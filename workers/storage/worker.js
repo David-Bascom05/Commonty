@@ -1250,6 +1250,16 @@ export class Mailbox {
   }
 }
 
+// a box's name, as boxes read it (arbiter.rs, box_name_ok)
+const BOX_NAME = /^[a-z0-9-]{1,63}$/;
+
+// The boxes list in one short word: who is on it and by which binding, in
+// one order. It says only that a list differs (storage/net/src/listed.rs)
+export const listMark = (boxes) => hex(blake3(encoder.encode(
+  boxes.map((b) => `${b.name} ${b.key} ${b.at}\n`).sort().join(''),
+))).slice(0, 16);
+export const listMessage = (at, mark) => `commonty storage boxes list v1\n${at}\n${mark}`;
+
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
 // Storage: lease:<owner>:<name> {holder, until, gen, target, claimed, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
@@ -1911,12 +1921,18 @@ export class Storage {
     return Object.hasOwn(await this.boxes(), key);
   }
 
-  // network key to {name, place}, for every box whose TPM key signed its key
+  // network key to {name, place, at, tpmSig}, for every box whose TPM key
+  // signed its key. Only what a box takes (arbiter.rs, parse_boxes): a name
+  // of its alphabet, a key once, by its newest binding. A box refuses a list
+  // it would have to take less of, so one odd entry must not be in it
   async boxes() {
     const out = {};
     const names = tpmKeys(this.env);
     for (const [k, b] of await this.storage.list({ prefix: 'bind:' })) {
-      if (Object.hasOwn(names, k.slice(5))) out[b.key] = { name: k.slice(5), place: b.place };
+      const name = k.slice(5);
+      if (!Object.hasOwn(names, name) || !BOX_NAME.test(name) || !HEX64.test(b.key ?? '') || !Number.isSafeInteger(b.at)) continue;
+      if (Object.hasOwn(out, b.key) && out[b.key].at >= b.at) continue;
+      out[b.key] = { name, place: b.place, at: b.at, tpmSig: b.tpmSig ?? null };
     }
     return out;
   }
@@ -1929,15 +1945,16 @@ export class Storage {
   // Reach records); nothing here keeps an address
   async boxList() {
     const sign = await signer(this.env);
-    const names = tpmKeys(this.env);
     const boxes = [];
-    for (const [k, b] of await this.storage.list({ prefix: 'bind:' })) {
-      const name = k.slice(5);
-      if (!Object.hasOwn(names, name)) continue;
-      const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
-      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig) });
+    for (const [key, b] of Object.entries(await this.boxes())) {
+      const sig = await sign(encoder.encode(boxMessage(b.name, key, b.at)));
+      boxes.push({ name: b.name, key, at: b.at, tpm_sig: b.tpmSig, sig: hex(sig) });
     }
-    return { boxes };
+    // the list as a whole, dated and signed, so a box that has a newer one
+    // never goes back to it (a box of 0.46 reads the entries alone)
+    const at = now();
+    const mark = listMark(boxes);
+    return { boxes, at, mark, sig: hex(await sign(encoder.encode(listMessage(at, mark)))) };
   }
 
   // A box says which network key is its own: signed by that key (it holds
@@ -2101,7 +2118,8 @@ export class Storage {
       return text(400, 'not a report');
     }
     const t = now();
-    const name = (await this.boxes())[key].name;
+    const known = await this.boxes();
+    const name = known[key].name;
     const s = await this.boxState(key);
     const before = JSON.stringify(s);
     const behindFor = Number(this.env.BEHIND ?? BEHIND);
@@ -2136,7 +2154,9 @@ export class Storage {
       s.at = t;
       await this.storage.put(`box:${key}`, s);
     }
-    return json({ ok: true });
+    // what the boxes list is now: a box whose own differs reads it again,
+    // and goes by the signed list alone (listed.rs, Reads)
+    return json({ ok: true, boxes: listMark(Object.entries(known).map(([k, b]) => ({ ...b, key: k }))) });
   }
 
   // a request to a box through its relay object, signed by this service

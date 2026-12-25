@@ -26,6 +26,7 @@ crate: #[derive(Debug)] pub enum Error :: Closed(String)
 crate: #[derive(Debug)] pub enum Error :: Io(io::Error)
 crate: #[derive(Debug)] pub enum Error :: Refused(String)
 crate: #[derive(Debug)] pub enum Error :: Unreachable(String)
+crate: #[derive(Default)] pub struct Open
 crate: #[derive(Default)] pub struct Roster
 crate: impl From<Error> for io::Error
 crate: impl From<io::Error> for Error
@@ -36,6 +37,9 @@ crate: impl NodeAddr :: pub fn spec(&self) -> String
 crate: impl NodeKey
 crate: impl NodeKey :: pub fn from_hex(s: &str) -> Option<NodeKey>
 crate: impl NodeKey :: pub fn hex(&self) -> String
+crate: impl Open
+crate: impl Open :: pub fn add(&self, conn: &Conn)
+crate: impl Open :: pub fn close(&self, key: &NodeKey) -> usize
 crate: impl RelaySpec
 crate: impl RelaySpec :: pub fn addr(&self) -> Option<SocketAddr>
 crate: impl RelaySpec :: pub fn host(&self) -> Option<String>
@@ -78,6 +82,7 @@ crate: pub trait Transport: Send + Sync :: fn accept(&self) -> BoxFuture<'_, Opt
 crate: pub trait Transport: Send + Sync :: fn addr(&self) -> NodeAddr
 crate: pub trait Transport: Send + Sync :: fn close(&self) -> BoxFuture<'_, ()>
 crate: pub trait Transport: Send + Sync :: fn dial<'a>(&'a self, to: &'a NodeAddr, alpn: &'a[u8]) -> BoxFuture<'a, Result<Conn, Error>>
+crate: pub trait Transport: Send + Sync :: fn drop_key(&self, key: &NodeKey) -> usize
 crate: pub trait Transport: Send + Sync :: fn key(&self) -> NodeKey
 crate: pub trait Trust: Send + Sync + 'static
 crate: pub trait Trust: Send + Sync + 'static :: fn check<'a>(&'a self, key: &'a NodeKey) -> BoxFuture<'a, Option<Peer>>

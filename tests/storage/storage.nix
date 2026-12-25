@@ -23,6 +23,8 @@
   # seconds between reads of the signed boxes list, an hour as on a box when
   # null (transport.md); 60 is the least either release takes
   listEvery ? null,
+  # a fifth box, a3 (tests/storage/joins.nix)
+  fifth ? false,
 }:
 { pkgs, lib, ... }:
 let
@@ -46,8 +48,16 @@ let
       }
     else
       b
-  ) (lib.filterAttrs (n: _: only == null || lib.elem n only) allBoxes);
+  ) (lib.filterAttrs (n: _: if only == null then fifth || n != "a3" else lib.elem n only) allBoxes);
   allBoxes = {
+    a3 = {
+      seed = "15";
+      hostId = "5a7e0015";
+      key = "d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da";
+      place = "7468567455991471927";
+      home = 1;
+      ip = "10.1.0.13";
+    };
     a1 = {
       seed = "11";
       hostId = "5a7e0011";
@@ -432,7 +442,7 @@ in
         };
         serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/storage/serve.mjs";
       }
-      // lib.optionalAttrs (older != [ ]) {
+      // lib.optionalAttrs flat {
         # which Worker runs is the test's to say, with the rows of the last
         script = ''exec ${pkgs.nodejs}/bin/node "$(cat /run/storage-worker.version)"/storage/serve.mjs'';
         serviceConfig = {
@@ -463,11 +473,11 @@ in
     relay = worker 1;
     workerKey = fixture.receipt.key;
   }
-  // lib.optionalAttrs (older != [ ]) {
+  // lib.optionalAttrs flat {
     inherit older;
     workers = {
-      old = "${serviceOf "${released}/workers"}";
       new = "${service}";
-    };
+    }
+    // lib.optionalAttrs (older != [ ]) { old = "${serviceOf "${released}/workers"}"; };
   };
 }

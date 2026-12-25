@@ -473,14 +473,40 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // one Worker request a round (an hour) for the list of keys;
                 // where boxes answer and their relays come from the boxes
                 // themselves, in the reach book (reach.rs)
+                // (sooner while this box is missing from it: listed.rs, Reads)
+                let mut reads = commonty_storage_net::listed::Reads::new(every.as_secs());
+                let mut enforced = commonty_storage_net::listed::Enforced::new(named);
+                let start = std::time::Instant::now();
                 std::thread::spawn(move || loop {
+                    // the transport by the list as it counts now, read or not
+                    let mut enforce = || {
+                        let t = transport.get().map(|t| t.as_ref() as &dyn commonty_transport::Transport);
+                        if let Some((gone, closed)) = enforced.pass(&listed, &boxes, t) {
+                            if gone > 0 {
+                                eprintln!("transport: {gone} box(es) no longer listed, cut off ({closed} open connections)");
+                            }
+                            if let Some(g) = relay_gate.get() {
+                                g.recheck();
+                            }
+                        }
+                    };
+                    enforce();
+                    listed.note_time();
+                    if let Some(word) = listed.word() {
+                        reads.heard(start.elapsed().as_secs(), &word, listed.mark().as_deref());
+                    }
+                    if !reads.due(start.elapsed().as_secs(), commonty_storage_net::wire::now()) {
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
                     let heard = asker.boxes_signed_text(&wk).or_else(|e| {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
                         commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
                     });
-                    match heard {
-                        Ok((text, list)) => {
-                            listed.heard(&text, list.clone());
+                    let taken = heard.and_then(|(text, _)| listed.take(&text, &wk));
+                    enforce();
+                    match taken {
+                        Ok(()) => {
                             // what this box saw of the others, signed, then the
                             // book from two others (statements and records)
                             let signing = signing.clone();
@@ -490,9 +516,6 @@ fn run(cli: Cli) -> Result<(), Error> {
                             }
                             // the list with where each box answers, from the book
                             let list = listed.boxes();
-                            let mut all = named.clone();
-                            all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
-                            boxes.replace(commonty_storage_net::link::roster_of(&all));
                             if let Some(g) = relay_gate.get() {
                                 g.recheck();
                             }
@@ -521,7 +544,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                         Err(e) => eprintln!("transport: the fleet's boxes, not heard: {e}"),
                     }
-                    std::thread::sleep(every);
+                    reads.made(start.elapsed().as_secs(), !listed.has(&me.0), listed.mark().as_deref());
                 });
             }
             // every relay server this box runs, for the gate's kicks

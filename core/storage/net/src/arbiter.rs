@@ -243,15 +243,18 @@ impl Worker {
         })
     }
 
-    pub fn report(&self, r: &Report) -> Result<Value, String> {
-        self.call(
+    // a repair round told; what the boxes list is now, in one word
+    // (list_mark), when the Worker says it (one of 0.46 does not)
+    pub fn report(&self, r: &Report) -> Result<Option<String>, String> {
+        let v = self.call(
             "report",
             json!({ "report": {
                 "stripes": r.stripes, "rebuilt": r.rebuilt, "removed": r.removed,
                 "bad_pieces": r.bad_pieces, "waiting": r.waiting, "stuck": r.stuck,
                 "no_room": r.no_room, "lease_refused": r.lease_refused,
             }}),
-        )
+        )?;
+        Ok(v["boxes"].as_str().map(str::to_string))
     }
 }
 
@@ -468,6 +471,42 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
+}
+
+// The whole list in one word, as the storage Worker makes it (listMark):
+// who is on it and by which binding, in one order. Of entries that were
+// read (parse_boxes): their names have neither spaces nor line ends, so no
+// two lists are written alike
+pub fn list_mark(boxes: &[FleetBox]) -> String {
+    let mut lines: Vec<String> = boxes.iter().map(|b| format!("{} {} {}\n", b.name, hex(&b.key), b.at)).collect();
+    lines.sort();
+    blake3::hash(lines.concat().as_bytes()).to_hex()[..16].to_string()
+}
+
+pub fn list_message(at: u64, mark: &str) -> String {
+    format!("commonty storage boxes list v1\n{at}\n{mark}")
+}
+
+// The Worker's answer to `boxes`, whole: its entries, and when the Worker
+// made it. None from a Worker of 0.46, which dates no list, and whose
+// entries are taken one by one as before. A dated list is what was signed or
+// nothing: one with an entry this box would leave out is refused
+pub fn parse_list(text: &str, worker_key: &Key) -> Result<(Vec<FleetBox>, Option<u64>), String> {
+    let boxes = parse_boxes(text, worker_key)?;
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("boxes: {e}"))?;
+    if ["at", "mark", "sig"].iter().all(|k| v.get(k).is_none()) {
+        return Ok((boxes, None));
+    }
+    let bad = || "boxes: the list as a whole is not the Worker's".to_string();
+    if v["boxes"].as_array().map(Vec::len) != Some(boxes.len()) {
+        return Err(bad());
+    }
+    let at = v["at"].as_u64().ok_or_else(bad)?;
+    let sig: [u8; 64] = v["sig"].as_str().and_then(unhex).and_then(|b| b.try_into().ok()).ok_or_else(bad)?;
+    if !commonty_storage::keys::verify(worker_key, list_message(at, &list_mark(&boxes)).as_bytes(), &sig) {
+        return Err(bad());
+    }
+    Ok((boxes, Some(at)))
 }
 
 // Where a box answers as a storage Worker from before the reach book still

@@ -861,8 +861,14 @@ impl Repairer {
             }
         }
         if let Some(w) = &self.worker {
-            if let Err(e) = w.report(&r) {
-                eprintln!("repair: report not taken: {e}");
+            match w.report(&r) {
+                Ok(Some(word)) => {
+                    if let Some(l) = &self.listed {
+                        l.told(word);
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("repair: report not taken: {e}"),
             }
         }
         self.erase_removed();

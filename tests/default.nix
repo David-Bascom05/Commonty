@@ -814,6 +814,8 @@ in
   storage-protected = vm "storage" "protected" { timeout = 1200; };
   # boxes of 0.46 and of this release together, under either Worker
   storage-mixed = vm "storage" "mixed" { timeout = 2400; };
+  # a box joins a running fleet, and one is removed from it
+  storage-joins = vm "storage" "joins" { timeout = 1200; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare

@@ -115,8 +115,13 @@ impl Replicas {
             .collect()
     }
 
-    // the first live copy in placement order
+    // the first live copy in placement order. None while the boxes list has
+    // run out and others hold a copy too: they are then not heard, by the
+    // list and not by being gone, and each would take itself for the first
     pub fn primary(&self, service: &str, copies: &[Key], t: u64) -> Option<Key> {
+        if copies.len() > 1 && self.copies.listed.lapsed() {
+            return None;
+        }
         self.live(service, copies, t).first().copied()
     }
 
@@ -358,6 +363,23 @@ mod tests {
         // the primary goes quiet: the standby is primary
         stand.heard().clear();
         assert_eq!(stand.primary("git", &copies, t), Some(other));
+        // its list run out, a copy is not the primary by being alone; the
+        // list read again, it is as before
+        let at = stand.copies.listed.boxes();
+        stand.copies.listed.replace_at(at.clone(), t - crate::listed::FRESH_FOR - 1);
+        assert_eq!(stand.primary("git", &copies, t), None);
+        stand.copies.listed.replace(at);
+        assert_eq!(stand.primary("git", &copies, t), Some(other));
+        // restarted with its kept list refused (a full disk, an older file
+        // put back): none held is not none there
+        let dir = tempfile::TempDir::new().unwrap();
+        let wk = [9; 32];
+        std::fs::write(dir.path().join(crate::listed::DATED), format!("{t} {t}")).unwrap();
+        let listed = Arc::new(Listed::kept_at(dir.path().join(crate::listed::FILE), &wk));
+        assert!(listed.boxes().is_empty());
+        let c = Copies::new(Arc::new(k(1)), listed, CopiesConfig::default(), vec![], None);
+        let p = Replicas::new(c, t1.clone(), Arc::new(|_: &Key| None), None);
+        assert_eq!(p.primary("git", &copies, t), None, "each copy would take the lead");
         // a box that holds no copy is not heard
         assert!(!stand.take(&k(9).verifying_key().to_bytes(), &Path::Other, &json!({ "service": "git" })));
     }
