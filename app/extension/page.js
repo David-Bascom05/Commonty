@@ -39,7 +39,8 @@ if (!globalThis.commonty.page) {
   const offer = async (field) => {
     if (!own || open?.field === field || !form(field)) return;
     close();
-    const token = crypto.randomUUID();
+    // not randomUUID: a page over http has none
+    const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const f = form(field);
     const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0 }).catch(() => null);
     show(field, token); // of no height until its page has something to show
