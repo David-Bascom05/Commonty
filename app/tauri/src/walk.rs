@@ -2143,7 +2143,9 @@ fn desktop() -> Vec<Step> {
         s("PasswordsEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=document.querySelectorAll('.pw-form c-field').length >= 5 && !!document.querySelector('.pw-pwrow c-button') && !document.querySelector('.pw-genpanel')"),
         s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.pw-genpanel .pw-gen')?.textContent.length === 20 && !!document.querySelector('.pw-genpanel c-slider') && !!document.querySelector('.pw-genpanel c-meter')"),
         s("PasswordsUse", "__w.click('.pw-genpanel c-button', 'Use this')", "=!document.querySelector('.pw-genpanel') && document.querySelector('.pw-pwrow c-field').value.length === 20"),
-        s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        // the password was changed by Use this, so Cancel asks; Discard leaves the item as it was
+        s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsCancelDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
         // the keys: n starts a new item (its name field is there), the arrows and Enter move along the list
         // saving an edit: Edit, Save puts the item back to its detail with a "Saved" said
         s("PasswordsEditSave", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-form')"),
