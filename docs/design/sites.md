@@ -24,7 +24,8 @@ yet). What a site is, where it runs and its addresses are decided in
    and all of them are put in one object (`bundle.rs`). What the way in does
    not carry is refused (The way in). Hidden files are left out. What came of
    it is the last line of the run's log; a site that cannot be deployed fails
-   no run, and what was live stays.
+   no run, and what was live stays. The Site tab shows each deployment's log
+   (its last 256 KB), and says when the last build failed or was not deployed.
 4. **The deployment** is a signed list of every file by its hash, the commit
    and the site's rules. It is named by its own hash and never changes. It is
    kept beside the repository, encrypted for a private one
@@ -191,7 +192,8 @@ A browser cannot check our signature, so:
   is signed by its storage and reaches the member's devices with the reach
   book, for a week. A device then asks for that file 12 times, and judges only
   by what it gets. It does so for one file of a site each six hours and reads
-  32 MB at most, so a box's false word costs little.
+  32 MB at most, so a box's false word costs little. At worst it wastes those reads, and
+  hides a true word among its own for longer; it takes no box out.
 - **Who it was.** The door puts two headers before the box's own: a name for
   the box that answered and one for itself (`answerer`, front.rs). A name is a
   hash of the box's key and the site: the member's device knows it, a visitor
@@ -334,7 +336,7 @@ CI's VM.
 
 Not yet: taking a lying box off the tunnel, the tunnel's
 wildcard route, the users Worker's order for withdrawals, the check on the pull
-request, a page to report a site on, automatic scanning, own domains, a
-list of all sites, and a build's log on the Site tab. Each deployment keeps all
+request, a page to report a site on, automatic scanning, own domains, and
+a list of all sites. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
 long as it keeps any.

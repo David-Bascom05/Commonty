@@ -4,6 +4,7 @@
 use crate::app::Local;
 use crate::device::Settings;
 use crate::gitcli::Git;
+use crate::record::RunRecord;
 use crate::repo::{self, Fresh, Update};
 use crate::sites::{self, Now};
 use crate::storage::Storage;
@@ -72,7 +73,30 @@ fn plan(local: &Local, repo: &str, branch: &str) -> Result<Result<Plan, Not>, St
     Ok(detect(&names, |n| r.blob(None, branch, n).ok().and_then(|b| b.text)))
 }
 
-fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Value, String> {
+// what a build that could not be deployed leaves beside its log: the reason
+pub const REFUSED: &str = "site-not-deployed.txt";
+
+/// The site's builds that kept a log, the last to end first.
+fn builds(c: &mut dyn Storage, repo: &str) -> Result<Vec<RunRecord>, String> {
+    let with_log = |r: &RunRecord| !r.deleted && r.workflow == FILE && r.outputs.iter().any(|o| o.name == "log");
+    let mut all: Vec<RunRecord> = crate::ci::runs(c, repo)?.into_values().filter(with_log).collect();
+    all.sort_by_key(|r| std::cmp::Reverse(r.finished));
+    Ok(all)
+}
+
+// the build a deployment came from: its run is kept just after it (app/git, ci.rs)
+fn build_of<'a>(builds: &'a [RunRecord], d: &sites::Deployed) -> Option<&'a RunRecord> {
+    builds.iter().rev().find(|r| r.commit == d.commit && r.conclusion == "success" && r.finished >= d.built)
+}
+
+// the last build, when it left nothing to show
+fn failed<'a>(builds: &'a [RunRecord], deployments: &[sites::Deployed]) -> Option<&'a RunRecord> {
+    let last = builds.first()?;
+    let nothing = last.conclusion == "failure" || last.outputs.iter().any(|o| o.name == REFUSED);
+    (nothing && deployments.iter().all(|d| d.built <= last.finished)).then_some(last)
+}
+
+fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunRecord]) -> Result<Value, String> {
     let Some(at) = at else {
         let found = match plan(local, repo, branch) {
             Ok(Ok(p)) => json!({ "framework": p.framework, "install": p.install, "build": p.build, "output": p.output }),
@@ -81,7 +105,8 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Valu
         };
         return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found }));
     };
-    let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()));
+    let failed = failed(builds, &at.deployments);
+    let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())));
     let kept: Vec<Value> = at
         .deployments
         .iter()
@@ -89,7 +114,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Valu
             json!({
                 "id": d.id, "commit": d.commit, "branch": d.branch, "pull": d.pull, "built": d.built, "files": d.files, "bytes": d.bytes,
                 "live": at.live.production.as_ref() == Some(&d.id),
-                "summary": titles.get(&d.commit),
+                "summary": titles.get(&d.commit), "run": build_of(builds, d).map(|r| &r.run),
             })
         })
         .collect();
@@ -97,6 +122,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Valu
     Ok(json!({ "domain": local.sites, "site": {
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
         "wrong": wrong(local, repo)?, "out": s.out.len(), "suspended": suspended_file(local, repo).exists(),
+        "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
     } }))
 }
 
@@ -215,7 +241,8 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
     let branch = loaded.meta.as_ref().map(|(_, m)| m.default_branch.clone()).ok_or("no such repository")?;
     let Some(change) = change else {
         let at = sites::now(c, repo)?;
-        return show(local, repo, &branch, at);
+        let builds = builds(c, repo)?;
+        return show(local, repo, &branch, at, &builds);
     };
     change.check()?;
     let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
@@ -269,7 +296,8 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
         }
     }
     let at = sites::now(c, repo)?;
-    show(local, repo, &branch, at)
+    let builds = builds(c, repo)?;
+    show(local, repo, &branch, at, &builds)
 }
 
 /// The addresses the member's repositories have sites at.
