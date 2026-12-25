@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Offline, on the admin's laptop: sign one updater package of an app release
 # with the update key (docs/internal/releases.md, App releases). Only a package
-# GitHub built is signed: the bundle of the app workflow's run for the push of
-# the tag app-v0.N, which points at <commit>, a commit on main that passed
-# every required check. The artifact's bytes must match the digest GitHub
-# recorded for it. Never a file from elsewhere.
+# GitHub built is signed: the bundle of package.yml's run on main at <commit>,
+# a commit whose tests passed (commonty checks). Its bytes must match the
+# digest GitHub recorded for it. Never a file from elsewhere.
 #   app/sign-update.sh <0.N> <commit> <platform> <file in the artifact> [<out dir>]
 # e.g. app/sign-update.sh 0.8 <sha> linux-x86_64 appimage/Commonty_0.8.0_amd64.AppImage
 # Writes the package, <package>.minisig and <package>.sig into <out dir> (here).
@@ -21,7 +20,6 @@ repo_slug=David-Bascom05/Commonty
 [[ $rev =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "the commit is a full id" >&2; exit 1; }
 [[ $platform =~ ^[a-z0-9]+-[a-z0-9_]+$ ]] || { echo "invalid platform" >&2; exit 1; }
 case "/$inside/" in */../*|*/./*|//*) echo "invalid path in the artifact" >&2; exit 1;; esac
-tag=app-v$version
 package=$out/$(basename "$inside")
 [ ! -e "$package" ] && [ ! -e "$package.minisig" ] && [ ! -e "$package.sig" ] \
   || { echo "$package is here already" >&2; exit 1; }
@@ -30,24 +28,21 @@ keys=${COMMONTY_KEYS:-$HOME/.config/commonty-os/keys}
 tools() { nix shell --inputs-from "$repo" nixpkgs#minisign -c "$@"; }
 api() { gh api -H 'Accept: application/vnd.github+json' "repos/$repo_slug/$1"; }
 
-# the commit: on main, and every required check passed on its push to main
+# the commit: on main, and every workflow's complete run passed
 "${COMMONTY:-commonty}" checks "$rev"
 
-# the tag names exactly that commit (an annotated tag is followed to its commit)
-ref=$(api "git/ref/tags/$tag")
-kind=$(jq -r .object.type <<<"$ref")
-sha=$(jq -r .object.sha <<<"$ref")
-[ "$kind" = tag ] && sha=$(api "git/tags/$sha" | jq -r 'select(.object.type == "commit") | .object.sha')
-[ "$sha" = "$rev" ] || { echo "$tag is $sha, not $rev" >&2; exit 1; }
+# the commit's app is this version
+is=$(git -C "$repo" show "$rev:app/tauri/tauri.conf.json" | jq -r .version)
+[ "$is" = "$version.0" ] || { echo "the app of $rev is $is, not $version.0" >&2; exit 1; }
 
-# the app workflow's finished, passing run for the push of that tag, in this repository
-run=$(api "actions/runs?head_sha=$rev&event=push&per_page=100" | jq -r --arg tag "$tag" --arg repo "$repo_slug" --arg rev "$rev" '
+# the package workflow's finished, passing run for this platform, started by hand on main at that commit
+run=$(api "actions/runs?head_sha=$rev&event=workflow_dispatch&per_page=100" | jq -r --arg title "package $platform" --arg repo "$repo_slug" --arg rev "$rev" '
   [.workflow_runs[]
-   | select(.path == ".github/workflows/app.yml" and .event == "push" and .head_branch == $tag
-            and .head_sha == $rev and .head_repository.full_name == $repo)]
+   | select(.path == ".github/workflows/package.yml" and .event == "workflow_dispatch" and .head_branch == "main"
+            and .display_title == $title and .head_sha == $rev and .head_repository.full_name == $repo)]
   | max_by(.run_number) // empty
   | select(.status == "completed" and .conclusion == "success") | .id')
-[ -n "$run" ] || { echo "no passing app run for the push of $tag at $rev" >&2; exit 1; }
+[ -n "$run" ] || { echo "no passing run of package.yml for $platform on main at $rev" >&2; exit 1; }
 
 # its bundle for this platform, and the digest GitHub recorded when it was uploaded
 artifact=$(api "actions/runs/$run/artifacts?per_page=100" | jq -c --arg name "app-$platform" '

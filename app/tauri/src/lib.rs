@@ -9,9 +9,11 @@ mod commands;
 mod doortest;
 mod frametest;
 mod headless;
+mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
+mod webprocess;
 mod smoke;
 mod tell;
 mod testexit;
@@ -21,17 +23,22 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
+mod projects;
 mod walk_movies;
+mod walk_music;
+#[cfg(all(test, target_os = "linux"))]
+mod nsstest;
 
 // the device and the services, each a crate of its own (services.rs), by
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{control, crash, device, net};
+pub(crate) use commonty_app_device::{crash, device, net};
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::{feed, notify, signin};
 #[cfg(target_os = "linux")]
@@ -47,7 +54,6 @@ pub(crate) use commonty_app_updater::updater;
 use services::prelude::*;
 
 use commonty_app_core::lock::Why;
-use commonty_app_device::buckets;
 use device::Device;
 use std::sync::Arc;
 use std::time::Duration;
@@ -70,6 +76,7 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::unlock,
         commands::lock,
+        commands::leave,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -93,6 +100,7 @@ fn handler() -> Handler {
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::music,
         commands::pages,
         commands::apps,
         commands::agent,
@@ -100,13 +108,31 @@ fn handler() -> Handler {
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::projects,
         commands::passwords,
     ]);
+    let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
     #[cfg(not(target_os = "android"))]
     real
+}
+
+/// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
+/// first, so no command has to remember to ask
+fn gated(real: Handler) -> Handler {
+    Box::new(move |invoke| {
+        let message = &invoke.message;
+        if !commonty_app_core::commands::WHILE_LOCKED.contains(&message.command())
+            && !doortest::report(message.command(), message.payload())
+            && message.webview_ref().state::<Device>().unlocked_here().is_err()
+        {
+            invoke.resolver.reject("locked");
+            return true;
+        }
+        real(invoke)
+    })
 }
 
 /// Phones: mail the boxes hold is taken in after each sync, and a
@@ -158,11 +184,16 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             #[cfg(desktop)]
             {
                 api.prevent_close();
-                let _ = window.hide();
+                // (not while a question is about to be asked in it)
+                if !leaving::LEAVING.holds() {
+                    let _ = window.hide();
+                }
             }
             #[cfg(not(desktop))]
             let _ = api;
-            // the page saves what it has not (Mail's draft)
+            // a phone's page saves what it has not (Mail's draft) on this; a
+            // desktop's is asked for it below (leaving.rs)
+            #[cfg(not(desktop))]
             if let Some(page) = app.get_webview_window("main") {
                 let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
             }
@@ -170,7 +201,16 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             // off the main thread: a program's request under way may
             // hold the state
             std::thread::spawn(move || {
-                // the save is on disk before anything is let go
+                #[cfg(desktop)]
+                {
+                    if leaving::asks(&app, "close") {
+                        return;
+                    }
+                    let _ = window.hide();
+                }
+                // a phone has no one to ask: the save is on disk before
+                // anything is let go
+                #[cfg(not(desktop))]
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
@@ -217,9 +257,10 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    smoke::began();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
-    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);
+    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
     // the private networks' helper, run as root by pkexec once the person
     // approves an interface (privnet.rs): nothing else of the app starts
     #[cfg(target_os = "linux")]
@@ -238,7 +279,10 @@ pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     // the services told what the device does, before anything opens it
     services::register();
-    headless::isolate();
+    let own = headless::isolate();
+    // where the environment cannot move the app's folder (Windows, the Macs),
+    // a test's app is given its own
+    let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
     let context = context();
@@ -326,11 +370,13 @@ pub fn run() {
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers (commonty-app-music)
+                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
-                // The grid's tiles too: a worker reads them (photos/tiles.js)
+                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
                 let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
@@ -352,9 +398,12 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
     builder
-        .setup(|app| {
+        .setup(move |app| {
             titlebar::buttons();
-            let dir = app.path().app_data_dir()?;
+            let dir = match own {
+                Some(d) => d,
+                None => app.path().app_data_dir()?,
+            };
             // one copy of the app at a time: a second start brings the first
             // one's window up and ends, before it opens anything
             #[cfg(desktop)]
@@ -375,6 +424,8 @@ pub fn run() {
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // the page's process ending: reported, and the page loaded again
+            webprocess::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
@@ -473,6 +524,8 @@ pub fn run() {
             // the live change feed: a signal syncs what changed at once and
             // tells the window (feed.rs); nothing runs while nothing changes
             let handle = app.handle().clone();
+            let page = handle.clone();
+            let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));
@@ -523,6 +576,7 @@ pub fn run() {
                 #[cfg(desktop)]
                 if serves_s3 {
                     // locked, offline or the port taken: the screen says which
+                    use commonty_app_device::buckets;
                     let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
                 }
                 // the uploader, after a sign-in too (one runs at a time)
@@ -556,13 +610,13 @@ pub fn run() {
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
-                if device.with_client(|_| Ok(())).is_ok() && (control::ci_due(device::now()) || synced) {
+                if device.with_client(|_| Ok(())).is_ok() && (commonty_app_git::ci::ci_due(device::now()) || synced) {
                     let h = handle.clone();
                     std::thread::spawn(move || {
                         if let Err(e) = h.state::<Device>().ci_tick(synced) {
                             eprintln!("public CI: {e}");
                         }
-                        control::ci_done();
+                        commonty_app_git::ci::ci_done();
                     });
                 }
                 // the page told when a service stops or starts answering,

@@ -26,6 +26,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+# the message size the mail Worker and the sealed format take
+commonty-mail-core = { path = "../../core/mail/core" }
 commonty-storage-net = { path = "../../core/storage/net" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }

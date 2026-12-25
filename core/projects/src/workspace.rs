@@ -1,0 +1,1125 @@
+//! A person's Projects on one device: their teams, the device's number
+//! blocks, the search index, and the window's actions (`projects`, app.md:
+//! small commands in, what changed out). Everything is drawn from what the
+//! device holds; nothing here waits on the network
+use crate::date::Date;
+use crate::filter::{self, Ctx, Filter};
+use crate::model::*;
+use crate::numbers::{self, Block, Keeper};
+use crate::rules;
+use crate::search::Index;
+use crate::store::{Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
+use crate::views::{self, Group, Names, Order};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+mod extras;
+pub use extras::State;
+
+/// asks for a block of numbers for a team while online
+type GiveBlock = Box<dyn FnMut(&str, u64) -> Option<Block> + Send>;
+/// the log of a new team: its id, its space, and whether it is the team's money
+type NewLog = Box<dyn Fn(&str, &str, bool) -> Box<dyn Log> + Send>;
+/// what a window needs to name things: statuses, labels, projects, milestones, cycles, people, prefix
+type CtxParts = (Vec<Status>, Vec<Label>, Vec<Project>, Vec<Milestone>, Vec<Cycle>, Vec<Person>, String);
+
+pub const MAX_TITLE: usize = 500;
+pub const MAX_TEXT: usize = 100_000;
+pub const MAX_NAME: usize = 100;
+
+pub struct Entry {
+    pub team: Team,
+    /// the space it is in: "" for the person's own, else the organisation's id
+    pub space: String,
+    pub keeper: Keeper,
+    indexed: u64,
+}
+
+pub struct Workspace {
+    pub me: String,
+    pub device: String,
+    pub teams: Vec<Entry>,
+    index: Index,
+    ids: Box<dyn FnMut() -> String + Send>,
+    access: Arc<dyn Access>,
+    blocks: Arc<dyn BlockCheck>,
+    /// gives this device a block of numbers while it is online (the users
+    /// Worker, once the store is on Pages' engine; in memory, the device)
+    pub give_block: GiveBlock,
+    /// a block is asked for before the last one is used up. Not where devices
+    /// give themselves blocks: one nobody else has seen would be given twice
+    pub block_ahead: bool,
+    /// where a new team's changes are kept
+    pub new_log: NewLog,
+    /// Git, Pages, Files and Photos as this device holds them (links.rs)
+    pub git: Arc<dyn crate::links::GitView>,
+    pub library: Arc<dyn crate::links::Library>,
+    /// the person's own file: subscriptions, inbox, settings (notify.rs)
+    pub personal: crate::notify::Personal,
+    pub personal_file: Box<dyn crate::notify::PersonalFile>,
+    /// the file could not be read: it is left as it is, never written over
+    pub(crate) personal_unread: bool,
+    /// a change the file has not taken yet
+    pub(crate) personal_unsaved: bool,
+    pub(crate) seen: HashMap<String, crate::notify::Seen>,
+    /// preview notes this device's changes call for, for the feed to seal
+    pub outbox: Vec<crate::notify::Preview>,
+    /// the extras' device-only state: money stores, the timer, imports
+    pub extras: State,
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn opt(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(|x| x.to_string())
+}
+
+fn bounded(text: String, max: usize, what: &str) -> Result<String, String> {
+    if text.chars().count() > max {
+        return Err(format!("{what} is at most {max} characters"));
+    }
+    Ok(text)
+}
+
+fn today(now: i64) -> Date {
+    Date::from_unix(now)
+}
+
+impl Workspace {
+    pub fn new(me: &str, device: &str, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, ids: Box<dyn FnMut() -> String + Send>) -> Workspace {
+        Workspace {
+            me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
+            new_log: Box::new(|_, _, _| Box::new(MemoryLog::default())),
+            git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
+            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(),
+        }
+    }
+
+    pub(crate) fn new_id(&mut self) -> String {
+        (self.ids)()
+    }
+
+    pub(crate) fn at(&self, team: &str) -> Result<usize, String> {
+        self.teams.iter().position(|e| e.team.id == team).ok_or_else(|| "no such team".to_string())
+    }
+
+    /// The team an issue is in
+    pub(crate) fn find(&self, issue: &str) -> Result<usize, String> {
+        self.teams.iter().position(|e| e.team.issue(issue).is_some()).ok_or_else(|| "no such issue".to_string())
+    }
+
+    pub(crate) fn write(&mut self, t: usize, now: i64, w: Vec<(Key, Value)>) {
+        let (me, dev) = (self.me.clone(), self.device.clone());
+        let pos = 0;
+        let cs = self.teams[t].team.write(&dev, &me, pos, now, w);
+        // a phone preview for whom this assigns or mentions (notify.rs)
+        let prefix = self.teams[t].team.settings().prefix;
+        let label = |i: &Issue| format!("{}: {}", numbers::label(&prefix, i.number), i.title);
+        let p = crate::notify::previews(&self.teams[t].team, &cs, &me, &label);
+        self.outbox.extend(p);
+        self.outbox.truncate(1000);
+    }
+
+    /// A new team in a space, its statuses Linear's
+    pub fn new_team(&mut self, name: &str, prefix: &str, space: &str, now: i64) -> Result<String, String> {
+        let name = bounded(name.trim().to_string(), MAX_NAME, "A name")?;
+        let prefix = prefix.trim().to_ascii_uppercase();
+        if name.is_empty() {
+            return Err("A team needs a name".into());
+        }
+        if prefix.is_empty() || prefix.len() > 6 || !prefix.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) || !prefix.as_bytes()[0].is_ascii_uppercase() {
+            return Err("A prefix is 1 to 6 letters or digits, starting with a letter".into());
+        }
+        if self.teams.iter().any(|e| e.space == space && e.team.settings().prefix == prefix) {
+            return Err(format!("{prefix} is taken in this space"));
+        }
+        let id = self.new_id();
+        let t = self.open_team(&id, space, (self.new_log)(&id, space, false), now);
+        let mut w = vec![(Key::new(Entity::Team, "", "name"), json!(name)), (Key::new(Entity::Team, "", "prefix"), json!(prefix))];
+        let mut order: Option<String> = None;
+        for (sid, sname, kind) in default_statuses() {
+            let o = crate::order::between(order.as_deref(), None);
+            w.push((Key::new(Entity::Status, sid, "name"), json!(sname)));
+            w.push((Key::new(Entity::Status, sid, "kind"), json!(kind)));
+            w.push((Key::new(Entity::Status, sid, "order"), json!(o)));
+            order = Some(o);
+        }
+        for (lid, lname, color) in [("bug", "Bug", "#C0392B"), ("feature", "Feature", "#1D5C42"), ("improvement", "Improvement", "#1D4470")] {
+            w.push((Key::new(Entity::Label, lid, "name"), json!(lname)));
+            w.push((Key::new(Entity::Label, lid, "color"), json!(color)));
+        }
+        self.write(t, now, w);
+        // whoever makes a team holds its Money grant first (a boundary of its
+        // own; in memory, an access record naming them alone)
+        let money = crate::local::LocalAccess::with(vec![(Person { account: self.me.clone(), name: self.name_of(&self.me), kind: Kind::Person }, Rung::Owner)]);
+        money.add_device(&self.me, &self.device);
+        self.open_money(&id, (self.new_log)(&id, space, true), money, now);
+        Ok(id)
+    }
+
+    /// A team this device was given (its changes, from another device)
+    pub fn join(&mut self, id: &str, space: &str, changes: Vec<crate::store::Change>, now: i64) {
+        let t = self.open_team(id, space, (self.new_log)(id, space, false), now);
+        self.teams[t].team.receive(changes, now);
+    }
+
+    /// A team with the log that keeps it, and the numbers this device was
+    /// given for it; where it is among the teams
+    pub fn open_team(&mut self, id: &str, space: &str, log: Box<dyn Log>, now: i64) -> usize {
+        let team = Team::open(id, log, self.access.clone(), self.blocks.clone(), now);
+        let mut keeper = Keeper::default();
+        for (n, b, device) in team.numbers_given() {
+            if device == self.device {
+                keeper.add(b, id, device);
+                keeper.used.insert(n);
+            }
+        }
+        keeper.tidy();
+        self.teams.push(Entry { team, space: space.into(), keeper, indexed: 0 });
+        self.teams.len() - 1
+    }
+
+    /// Everything written on this device is kept: an Err says it is not, and
+    /// it is tried again with the next action
+    pub fn keep(&mut self) -> Result<(), String> {
+        let mut out = Ok(());
+        for team in self.teams.iter_mut().map(|e| &mut e.team).chain(self.extras.money.values_mut()) {
+            out = team.keep().and(out);
+        }
+        out
+    }
+
+    /// Changes from another device, taken in
+    pub fn receive(&mut self, team: &str, changes: Vec<crate::store::Change>, now: i64) -> Result<(), String> {
+        let t = self.at(team)?;
+        self.teams[t].team.receive(changes, now);
+        Ok(())
+    }
+
+    /// Timer rules this device runs when it notices: cycles, archiving,
+    /// recurring issues (P14), and numbers for issues made while out
+    pub fn tick(&mut self, now: i64) {
+        let day = today(now);
+        // Git's records followed, and what changed told to the person
+        self.sync_git(now);
+        self.notice();
+        for t in 0..self.teams.len() {
+            let team = &self.teams[t].team;
+            let (rung, _) = team.rung_of(&self.me, 0);
+            if rung < Rung::Write {
+                continue;
+            }
+            let mut w = rules::wanted_cycles(team, day);
+            w.extend(rules::to_archive(team, day));
+            let due = rules::due_occurrences(team, day);
+            if !w.is_empty() {
+                self.write(t, now, w);
+            }
+            for (id, tpl, d, version) in due {
+                let mut w = rules::occurrence_writes(&id, &tpl, d, version);
+                w.extend(self.number_for(t, &id));
+                self.write(t, now, w);
+            }
+            self.top_up(t);
+            // issues this device made with no number yet, numbered now
+            let unnumbered: Vec<String> = self.teams[t]
+                .team
+                .issues()
+                .into_iter()
+                .filter(|i| i.number.is_none())
+                .filter(|i| self.teams[t].team.reg(&Key::new(Entity::Issue, &i.id, "created")).is_some_and(|r| r.device == self.device))
+                .map(|i| i.id)
+                .collect();
+            for id in unnumbered {
+                let w = self.number_for(t, &id);
+                if w.is_empty() {
+                    break;
+                }
+                self.write(t, now, w);
+            }
+        }
+    }
+
+    fn top_up(&mut self, t: usize) {
+        let team = self.teams[t].team.id.clone();
+        let mut asks = 0;
+        while asks < 2 && if self.block_ahead { self.teams[t].keeper.wants_more() } else { self.teams[t].keeper.left() == 0 } {
+            asks += 1;
+            // past every block this device knows of, its own and others'
+            let e = &self.teams[t];
+            let hint = e.keeper.blocks.iter().map(|b| b.last).chain(e.team.numbers_given().map(|g| g.1.last)).max().unwrap_or(0);
+            let Some(b) = (self.give_block)(&team, hint) else {
+                return;
+            };
+            let dev = self.device.clone();
+            self.teams[t].keeper.add(b, &team, &dev);
+        }
+    }
+
+    fn number_for(&mut self, t: usize, id: &str) -> Vec<(Key, Value)> {
+        self.top_up(t);
+        match self.teams[t].keeper.take() {
+            Some((n, b)) => vec![(Key::new(Entity::Issue, id, "number"), numbers::claim(n, &b))],
+            None => vec![],
+        }
+    }
+
+    // ---- reading ----
+
+    pub(crate) fn people(&self) -> Vec<Person> {
+        self.access.people()
+    }
+
+    pub(crate) fn name_of(&self, account: &str) -> String {
+        self.people().into_iter().find(|p| p.account == account).map(|p| p.name).unwrap_or_else(|| account.to_string())
+    }
+
+    pub(crate) fn key(&self, t: usize, i: &Issue) -> String {
+        numbers::label(&self.teams[t].team.settings().prefix, i.number)
+    }
+
+    fn text_of(&self, t: usize, i: &Issue) -> String {
+        let team = &self.teams[t].team;
+        let labels = team.labels();
+        let mut s = format!("{} {} {}", self.key(t, i), i.title, i.description);
+        for l in &i.labels {
+            if let Some(l) = labels.iter().find(|x| &x.id == l) {
+                s.push(' ');
+                s.push_str(&l.name);
+            }
+        }
+        for c in team.comments(&i.id) {
+            if !c.deleted {
+                s.push(' ');
+                s.push_str(&c.text);
+            }
+        }
+        s
+    }
+
+    /// The search index kept up with each team's changes
+    fn reindex(&mut self) {
+        for t in 0..self.teams.len() {
+            if self.teams[t].indexed == self.teams[t].team.version {
+                continue;
+            }
+            let team_id = self.teams[t].team.id.clone();
+            let issues = self.teams[t].team.issues();
+            let live: HashSet<String> = issues.iter().map(|i| i.id.clone()).collect();
+            for i in &issues {
+                let text = self.text_of(t, i);
+                self.index.put((team_id.clone(), i.id.clone()), &text);
+            }
+            // deleted ones out
+            let stale: Vec<(String, String)> = self.index_refs(&team_id).into_iter().filter(|r| !live.contains(&r.1)).collect();
+            for r in stale {
+                self.index.remove(&r);
+            }
+            self.teams[t].indexed = self.teams[t].team.version;
+        }
+    }
+
+    fn index_refs(&self, team: &str) -> Vec<(String, String)> {
+        self.index.refs().filter(|r| r.0 == team).cloned().collect()
+    }
+
+    fn blocked_set(team: &Team) -> HashSet<String> {
+        let open: HashSet<String> = team.issues().into_iter().filter(|i| !team.status_kind(&i.status).is_some_and(|k| k.closed())).map(|i| i.id).collect();
+        team.relations().into_iter().filter(|r| r.kind == RelationKind::Blocks && open.contains(&r.from)).map(|r| r.to).collect()
+    }
+
+    /// One issue as a list row
+    fn row(&self, t: usize, i: &Issue, cycles: &[Cycle], day: Date, subs: &HashMap<String, (usize, usize)>) -> Value {
+        let team = &self.teams[t].team;
+        let (cycle, carried) = rules::shown_cycle(team, cycles, i, day);
+        let sub = subs.get(&i.id).copied().unwrap_or((0, 0));
+        json!({
+            "id": i.id, "key": self.key(t, i), "team": team.id, "title": i.title, "status": i.status,
+            "kind": team.status_kind(&i.status), "assignee": i.assignee, "priority": i.priority.0,
+            "labels": i.labels, "estimate": i.estimate, "due": i.due, "project": i.project,
+            "milestone": i.milestone, "cycle": cycle, "carried": carried, "parent": i.parent,
+            "clash": i.clash, "order": i.order, "updated": i.updated, "created": i.created,
+            "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "triage": i.from_triage && !i.accepted,
+            "custom": i.custom,
+        })
+    }
+
+    fn sub_counts(team: &Team, issues: &[Issue]) -> HashMap<String, (usize, usize)> {
+        let mut m: HashMap<String, (usize, usize)> = HashMap::new();
+        for i in issues {
+            if let Some(p) = &i.parent {
+                let e = m.entry(p.clone()).or_default();
+                e.0 += 1;
+                if team.status_kind(&i.status).is_some_and(|k| k.closed()) {
+                    e.1 += 1;
+                }
+            }
+        }
+        m
+    }
+
+    /// A team's settings and the names the screens need
+    pub fn team_meta(&self, t: usize) -> Value {
+        let team = &self.teams[t].team;
+        let s = team.settings();
+        let (rung, role) = team.rung_of(&self.me, 0);
+        json!({
+            "id": team.id, "space": self.teams[t].space, "name": s.name, "prefix": s.prefix,
+            "estimates": s.estimates, "scale": s.estimates.values().iter().map(|v| json!({ "value": v, "word": s.estimates.word(*v) })).collect::<Vec<_>>(),
+            "cycleWeeks": s.cycle_weeks, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
+            "statuses": team.statuses(), "labels": team.labels(), "projects": team.projects(), "milestones": team.milestones(),
+            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "roles": team.roles(), "branch": s.branch,
+            "people": self.people().iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
+            "rung": rung, "role": role.id, "limits": role.limits, "version": team.version,
+            "fields": team.field_defs(), "money": self.holds_money(&team.id),
+            "projectExtras": team.projects().iter().map(|p| (p.id.clone(), json!(team.extras(&p.id)))).collect::<serde_json::Map<_, _>>(), "workload": s.workload, "calendar": s.calendar,
+            "capacity": team.capacity(),
+        })
+    }
+
+    fn ctx_parts(&self, t: usize) -> CtxParts {
+        let team = &self.teams[t].team;
+        (team.statuses(), team.labels(), team.projects(), team.milestones(), team.cycles(), self.people(), team.settings().prefix)
+    }
+
+    /// The issues of a scope that pass a filter, in one team
+    fn select(&self, t: usize, scope: &str, f: &Filter, now: i64) -> Vec<Issue> {
+        let team = &self.teams[t].team;
+        let day = today(now);
+        let (statuses, labels, projects, milestones, cycles, people, prefix) = self.ctx_parts(t);
+        let blocked = Self::blocked_set(team);
+        let fields = team.field_defs();
+        let current = rules::current_cycle(team, day).map(|c| c.id);
+        let blocked_fn = |id: &str| blocked.contains(id);
+        let text_fn = |i: &Issue| self.text_of(t, i).to_lowercase();
+        let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
+        let ctx = Ctx {
+            me: &self.me, today: day, prefix: &prefix, statuses: &statuses, labels: &labels, projects: &projects,
+            milestones: &milestones, cycles: &cycles, people: &people, blocked: &blocked_fn, text: &text_fn, cycle_of: &cycle_fn,
+            fields: &fields,
+        };
+        let archived_wanted = f.terms.iter().any(|(_, term)| matches!(term, filter::Term::Field { field: filter::Field::Is, values, .. } if values.iter().any(|v| v == "archived")));
+        team.issues()
+            .into_iter()
+            .filter(|i| archived_wanted || i.archived.is_none())
+            .filter(|i| {
+                let kind = team.status_kind(&i.status);
+                match scope {
+                    "triage" => kind == Some(StatusKind::Triage) && !i.snoozed.is_some_and(|d| d > day),
+                    "mine" => i.assignee.as_deref() == Some(&self.me) && !kind.is_some_and(|k| k.closed()),
+                    "backlog" => kind == Some(StatusKind::Backlog),
+                    "active" => kind.is_some_and(|k| k != StatusKind::Triage && !k.closed()),
+                    "cycle" => current.is_some() && cycle_fn(i) == current,
+                    s if s.starts_with("project:") => i.project.as_deref() == Some(&s[8..]),
+                    s if s.starts_with("cycle:") => cycle_fn(i).as_deref() == Some(&s[6..]),
+                    _ => kind != Some(StatusKind::Triage),
+                }
+            })
+            .filter(|i| filter::matches(f, i, &ctx))
+            .collect()
+    }
+
+    // ---- the window's actions ----
+
+    /// One action of the window's. Its answer comes once what it wrote is
+    /// kept; an Err may leave the change in what is shown, never said as saved
+    pub fn handle(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let out = self.act(a, now);
+        let kept = self.keep().map_err(|e| format!("not saved: {e}"));
+        out.and_then(|v| kept.map(|()| v))
+    }
+
+    fn act(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let what = a.get("do").and_then(|d| d.as_str()).ok_or("not a projects action")?;
+        match what {
+            "home" => {
+                self.tick(now);
+                Ok(self.home(now))
+            }
+            "team" => Ok(self.team_meta(self.at(&s(a, "team"))?)),
+            "newTeam" => {
+                let id = self.new_team(&s(a, "name"), &s(a, "prefix"), &s(a, "space"), now)?;
+                self.tick(now);
+                Ok(json!({ "id": id }))
+            }
+            "list" => self.list(a, now),
+            "issue" => self.issue_view(&s(a, "id"), now),
+            "create" => self.create(a, now),
+            "set" => self.set(a, now),
+            "label" => self.label(a, now),
+            "move" => self.move_issue(a, now),
+            "comment" => self.comment(a, now),
+            "editComment" | "deleteComment" => self.edit_comment(a, now, what == "deleteComment"),
+            "relate" if s(a, "kind") == "follows" => self.relate_follows(a, now),
+            "relate" => self.relate(a, now),
+            "unrelate" => {
+                let t = self.find(&s(a, "issue"))?;
+                self.write(t, now, vec![(Key::new(Entity::Relation, &s(a, "id"), "removed"), json!(true))]);
+                Ok(json!({}))
+            }
+            "delete" => {
+                let ids = Self::ids(a)?;
+                for id in ids {
+                    let t = self.find(&id)?;
+                    self.write(t, now, vec![(Key::new(Entity::Issue, &id, "deleted"), json!(true))]);
+                }
+                Ok(json!({}))
+            }
+            "triage" => self.triage(a, now),
+            "newProject" => self.new_project(a, now),
+            "setProject" => self.set_project(a, now),
+            "milestone" => self.milestone(a, now),
+            "postUpdate" => self.post_update(a, now),
+            "project" => self.project_page(&s(a, "id"), now),
+            "roadmap" => Ok(self.roadmap(now)),
+            "cycles" => self.cycles(&s(a, "team"), now),
+            "saveView" => self.save_view(a, now),
+            "deleteView" => {
+                let t = self.at(&s(a, "team"))?;
+                let id = s(a, "id");
+                if self.personal.views.get(&id).is_some_and(|v| v.2.is_some()) {
+                    self.set_own_view(&id, t, None, now)?;
+                } else {
+                    self.write(t, now, vec![(Key::new(Entity::View, &id, "deleted"), json!(true))]);
+                }
+                Ok(json!({}))
+            }
+            "search" => Ok(self.search(&s(a, "text"), now)),
+            "setTeam" => self.set_team(a, now),
+            "addLabel" => {
+                let t = self.at(&s(a, "team"))?;
+                let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A label")?;
+                if name.is_empty() {
+                    return Err("A label needs a name".into());
+                }
+                let id = self.new_id();
+                let color = opt(a, "color").filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_else(|| "#5B6B7F".into());
+                self.write(t, now, vec![(Key::new(Entity::Label, &id, "name"), json!(name)), (Key::new(Entity::Label, &id, "color"), json!(color))]);
+                Ok(json!({ "id": id }))
+            }
+            "template" => self.template(a, now),
+            other => self.handle_more(other, a, now),
+        }
+    }
+
+    fn ids(a: &Value) -> Result<Vec<String>, String> {
+        let ids: Vec<String> = match a.get("ids").and_then(|v| v.as_array()) {
+            Some(l) => l.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+            None => vec![s(a, "id")],
+        };
+        if ids.is_empty() || ids.len() > 5000 || ids.iter().any(|i| i.is_empty()) {
+            return Err("choose issues first".into());
+        }
+        Ok(ids)
+    }
+
+    pub fn home(&mut self, now: i64) -> Value {
+        let day = today(now);
+        let teams: Vec<Value> = (0..self.teams.len())
+            .map(|t| {
+                let team = &self.teams[t].team;
+                let issues = team.issues();
+                let triage = issues.iter().filter(|i| i.archived.is_none() && team.status_kind(&i.status) == Some(StatusKind::Triage) && !i.snoozed.is_some_and(|d| d > day)).count();
+                let open = issues.iter().filter(|i| i.archived.is_none() && team.status_kind(&i.status).is_some_and(|k| !k.closed() && k != StatusKind::Triage)).count();
+                let s = team.settings();
+                json!({ "id": team.id, "name": s.name, "prefix": s.prefix, "space": self.teams[t].space, "triage": triage, "open": open,
+                        "cycle": rules::current_cycle(team, day).map(|c| c.number), "views": self.views(t), "version": team.version })
+            })
+            .collect();
+        let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
+        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now) })
+    }
+
+    fn list(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let f = filter::parse(&s(a, "filter"))?;
+        let scope = s(a, "scope");
+        let group = Group::parse(&s(a, "group"));
+        let lanes = Group::parse(&s(a, "lanes"));
+        let order = Order::parse(&s(a, "order"));
+        let board = s(a, "layout") == "board";
+        let day = today(now);
+        // one team, or every team (My issues)
+        let teams: Vec<usize> = match opt(a, "team") {
+            Some(team) => vec![self.at(&team)?],
+            None => (0..self.teams.len()).collect(),
+        };
+        let mut rows = serde_json::Map::new();
+        let mut out_groups = vec![];
+        let mut out_board = Value::Null;
+        for &t in &teams {
+            let picked = self.select(t, &scope, &f, now);
+            let team = &self.teams[t].team;
+            let all = team.issues();
+            let subs = Self::sub_counts(team, &all);
+            let (statuses, labels, projects, _, cycles, people, _) = self.ctx_parts(t);
+            let fields = team.field_defs();
+            for i in &picked {
+                rows.insert(i.id.clone(), self.row(t, i, &cycles, day, &subs));
+            }
+            let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
+            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
+            let refs: Vec<&Issue> = picked.iter().collect();
+            if board && teams.len() == 1 {
+                let cols = if group == Group::None { &Group::Status } else { &group };
+                out_board = serde_json::to_value(views::board(&refs, cols, &lanes, order, &names)).unwrap_or(Value::Null);
+            } else {
+                out_groups.extend(views::group(&refs, &group, order, &names, true));
+            }
+        }
+        Ok(json!({ "rows": rows, "groups": out_groups, "board": out_board, "count": rows.len() }))
+    }
+
+    fn issue_view(&mut self, id: &str, now: i64) -> Result<Value, String> {
+        let t = self.find(id)?;
+        let day = today(now);
+        let team = &self.teams[t].team;
+        let i = team.issue(id).ok_or("no such issue")?;
+        let all = team.issues();
+        let subs = Self::sub_counts(team, &all);
+        let cycles = team.cycles();
+        let mut kids: Vec<&Issue> = all.iter().filter(|x| x.parent.as_deref() == Some(id)).collect();
+        views::sort(&mut kids, Order::Manual);
+        let rels: Vec<Value> = team
+            .relations()
+            .into_iter()
+            .filter(|r| r.from == id || r.to == id)
+            .map(|r| {
+                let other = if r.from == id { &r.to } else { &r.from };
+                let o = team.issue(other);
+                json!({ "id": r.id, "kind": r.kind, "outgoing": r.from == id, "lag": r.lag, "other": other,
+                        "key": o.as_ref().map(|o| self.key(t, o)), "title": o.as_ref().map(|o| o.title.clone()),
+                        "status": o.as_ref().map(|o| o.status.clone()) })
+            })
+            .collect();
+        let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.me })).collect();
+        let activity: Vec<Value> = team
+            .activity(id)
+            .into_iter()
+            .filter(|x| x.field != "created" && x.field != "order" && x.field != "number")
+            .map(|x| json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "from": x.from, "to": x.to, "at": x.at }))
+            .collect();
+        let s = team.settings();
+        let branch = branch_name(&s.branch, &s.prefix, i.number, &i.title);
+        let parent = i.parent.as_ref().and_then(|p| team.issue(p)).map(|p| json!({ "id": p.id, "key": self.key(t, &p), "title": p.title }));
+        Ok(json!({
+            "issue": self.row(t, &i, &cycles, day, &subs), "description": i.description, "creator": i.creator, "creatorName": self.name_of(&i.creator),
+            "subs": kids.iter().map(|k| self.row(t, k, &cycles, day, &subs)).collect::<Vec<_>>(),
+            "relations": rels, "comments": comments, "activity": activity, "branch": branch, "parentIssue": parent,
+            "declineReason": i.decline_reason, "team": self.team_meta(t), "extras": self.issue_extras(t, id, now),
+        }))
+    }
+
+    fn create(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let title = bounded(s(a, "title").trim().to_string(), MAX_TITLE, "A title")?;
+        if title.is_empty() {
+            return Err("An issue needs a title".into());
+        }
+        let nonce = self.new_id();
+        let id = rules::issue_id(&self.me, &nonce);
+        let team = &self.teams[t].team;
+        let mut w = vec![(Key::new(Entity::Issue, &id, "created"), json!({ "nonce": nonce })), (Key::new(Entity::Issue, &id, "title"), json!(title))];
+        let status = opt(a, "status").filter(|st| team.status_kind(st).is_some()).or_else(|| {
+            team.statuses().into_iter().find(|x| x.kind == StatusKind::Unstarted).map(|x| x.id)
+        });
+        if let Some(st) = status {
+            w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
+        }
+        let last = team.last_order();
+        w.push((Key::new(Entity::Issue, &id, "order"), json!(crate::order::between(last.as_deref(), None))));
+        for f in ["assignee", "project", "milestone", "cycle", "parent", "due"] {
+            if let Some(v) = opt(a, f) {
+                w.push((Key::new(Entity::Issue, &id, f), json!(v)));
+            }
+        }
+        if let Some(p) = a.get("priority").and_then(|p| p.as_u64()) {
+            w.push((Key::new(Entity::Issue, &id, "priority"), json!(p.min(4))));
+        }
+        if let Some(e) = a.get("estimate").and_then(|p| p.as_u64()) {
+            w.push((Key::new(Entity::Issue, &id, "estimate"), json!(e.min(10_000))));
+        }
+        if let Some(d) = opt(a, "description") {
+            w.push((Key::new(Entity::Issue, &id, "description"), json!(bounded(d, MAX_TEXT, "A description")?)));
+        }
+        for l in a.get("labels").and_then(|l| l.as_array()).into_iter().flatten().filter_map(|l| l.as_str()).take(50) {
+            w.push((Key::new(Entity::Issue, &id, &format!("label:{l}")), json!(true)));
+        }
+        w.extend(self.number_for(t, &id));
+        self.write(t, now, w);
+        let i = self.teams[t].team.issue(&id).ok_or("not made")?;
+        Ok(json!({ "id": id, "key": self.key(t, &i) }))
+    }
+
+    fn set(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let field = s(a, "field");
+        let value = a.get("value").cloned().unwrap_or(Value::Null);
+        let value = match field.as_str() {
+            "title" => {
+                let v = bounded(value.as_str().unwrap_or("").trim().to_string(), MAX_TITLE, "A title")?;
+                if v.is_empty() {
+                    return Err("An issue needs a title".into());
+                }
+                json!(v)
+            }
+            "description" => json!(bounded(value.as_str().unwrap_or("").to_string(), MAX_TEXT, "A description")?),
+            "status" | "assignee" | "project" | "milestone" | "cycle" | "parent" => {
+                json!(value.as_str().unwrap_or("").chars().take(200).collect::<String>())
+            }
+            "priority" => json!(value.as_u64().unwrap_or(0).min(4)),
+            "estimate" => value.as_u64().map(|e| json!(e.min(10_000))).unwrap_or(Value::Null),
+            "due" => match value.as_str().filter(|x| !x.is_empty()) {
+                Some(d) => json!(Date::parse(d).ok_or("not a date")?),
+                None => Value::Null,
+            },
+            _ => return Err(format!("{field} is not a field to set")),
+        };
+        let ids = Self::ids(a)?;
+        let mut changed = vec![];
+        for id in &ids {
+            let t = self.find(id)?;
+            if field == "status" && self.teams[t].team.status_kind(value.as_str().unwrap_or("")).is_none() {
+                return Err("not a status of this team".into());
+            }
+            if field == "parent" && value.as_str() == Some(id) {
+                return Err("an issue cannot be its own sub-issue".into());
+            }
+            self.write(t, now, vec![(Key::new(Entity::Issue, id, &field), value.clone())]);
+            // a move the tree refused shows as no parent change
+            changed.push(id.clone());
+        }
+        self.rows_of(&changed, now)
+    }
+
+    fn rows_of(&self, ids: &[String], now: i64) -> Result<Value, String> {
+        let day = today(now);
+        let mut rows = serde_json::Map::new();
+        for id in ids {
+            let t = self.find(id)?;
+            let team = &self.teams[t].team;
+            let all = team.issues();
+            let subs = Self::sub_counts(team, &all);
+            if let Some(i) = team.issue(id) {
+                rows.insert(id.clone(), self.row(t, &i, &team.cycles(), day, &subs));
+            }
+        }
+        Ok(json!({ "rows": rows }))
+    }
+
+    fn label(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let label = s(a, "label");
+        let on = a.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+        let ids = Self::ids(a)?;
+        for id in &ids {
+            let t = self.find(id)?;
+            if !self.teams[t].team.labels().iter().any(|l| l.id == label) {
+                return Err("not a label of this team".into());
+            }
+            self.write(t, now, vec![(Key::new(Entity::Issue, id, &format!("label:{label}")), json!(on))]);
+        }
+        self.rows_of(&ids, now)
+    }
+
+    /// Dragged: between two issues (their ids), and to a column's status
+    fn move_issue(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let id = s(a, "id");
+        let t = self.find(&id)?;
+        let team = &self.teams[t].team;
+        let ord = |x: Option<String>| x.and_then(|x| team.issue(&x)).map(|i| i.order);
+        let (before, after) = (ord(opt(a, "after")), ord(opt(a, "before")));
+        let key = crate::order::between(before.as_deref(), after.as_deref());
+        let mut w = vec![(Key::new(Entity::Issue, &id, "order"), json!(key))];
+        if let Some(st) = opt(a, "status") {
+            if team.status_kind(&st).is_none() {
+                return Err("not a status of this team".into());
+            }
+            w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
+        }
+        for f in ["assignee", "priority", "project", "cycle"] {
+            if let Some(v) = a.get(f) {
+                w.push((Key::new(Entity::Issue, &id, f), v.clone()));
+            }
+        }
+        self.write(t, now, w);
+        self.rows_of(&[id], now)
+    }
+
+    fn comment(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let issue = s(a, "id");
+        let t = self.find(&issue)?;
+        let text = bounded(s(a, "text").trim().to_string(), MAX_TEXT, "A comment")?;
+        if text.is_empty() {
+            return Err("Write something first".into());
+        }
+        let nonce = self.new_id();
+        let id = rules::comment_id(&self.me, &nonce);
+        // mentioned people who cannot read the team: the writer is asked
+        // whether to add them, and nothing is sent for them
+        let people: Vec<String> = self.people().into_iter().map(|p| p.account.to_ascii_lowercase()).collect();
+        let cannot: Vec<String> = crate::words::mentions(&text).into_iter().filter(|m| !people.contains(m)).collect();
+        self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), json!({ "issue": issue, "text": text, "nonce": nonce }))]);
+        Ok(json!({ "id": id, "cannotRead": cannot }))
+    }
+
+    fn edit_comment(&mut self, a: &Value, now: i64, delete: bool) -> Result<Value, String> {
+        let issue = s(a, "issue");
+        let t = self.find(&issue)?;
+        let id = s(a, "id");
+        let w = if delete {
+            (Key::new(Entity::Comment, &id, "deleted"), json!(true))
+        } else {
+            (Key::new(Entity::Comment, &id, "text"), json!(bounded(s(a, "text"), MAX_TEXT, "A comment")?))
+        };
+        self.write(t, now, vec![w]);
+        Ok(json!({}))
+    }
+
+    fn relate(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let (from, to) = (s(a, "from"), s(a, "to"));
+        let t = self.find(&from)?;
+        if self.teams[t].team.issue(&to).is_none() {
+            return Err("both issues must be in this team".into());
+        }
+        if from == to {
+            return Err("an issue cannot relate to itself".into());
+        }
+        let kind: RelationKind = serde_json::from_value(json!(s(a, "kind"))).map_err(|_| "not a kind of relation")?;
+        let id = self.new_id();
+        let lag = a.get("lag").and_then(|l| l.as_i64()).unwrap_or(0).clamp(-365, 365);
+        self.write(t, now, vec![(Key::new(Entity::Relation, &id, "relation"), json!({ "id": "", "kind": kind, "from": from, "to": to, "lag": lag }))]);
+        Ok(json!({ "id": id }))
+    }
+
+    /// Triage (docs/design/projects.md, Screens): accept to a status with an
+    /// assignee, decline with a reason, mark a duplicate, snooze
+    fn triage(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let id = s(a, "id");
+        let t = self.find(&id)?;
+        let team = &self.teams[t].team;
+        let cancelled = team.statuses().into_iter().find(|x| x.kind == StatusKind::Cancelled).map(|x| x.id);
+        let mut w = vec![];
+        match s(a, "action").as_str() {
+            "accept" => {
+                let st = opt(a, "status").filter(|x| team.status_kind(x).is_some_and(|k| k != StatusKind::Triage)).or_else(|| {
+                    team.statuses().into_iter().find(|x| x.kind == StatusKind::Backlog || x.kind == StatusKind::Unstarted).map(|x| x.id)
+                });
+                w.push((Key::new(Entity::Issue, &id, "accepted"), json!(true)));
+                w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
+                if let Some(who) = opt(a, "assignee") {
+                    w.push((Key::new(Entity::Issue, &id, "assignee"), json!(who)));
+                }
+            }
+            "decline" => {
+                w.push((Key::new(Entity::Issue, &id, "accepted"), json!(true)));
+                w.push((Key::new(Entity::Issue, &id, "status"), json!(cancelled)));
+                w.push((Key::new(Entity::Issue, &id, "declineReason"), json!(bounded(s(a, "reason"), 1000, "A reason")?)));
+            }
+            "duplicate" => {
+                let of = s(a, "of");
+                if team.issue(&of).is_none() || of == id {
+                    return Err("choose the issue it duplicates".into());
+                }
+                let rid = self.new_id();
+                w.push((Key::new(Entity::Relation, &rid, "relation"), json!({ "id": "", "kind": "duplicates", "from": id, "to": of, "lag": 0 })));
+                w.push((Key::new(Entity::Issue, &id, "accepted"), json!(true)));
+                w.push((Key::new(Entity::Issue, &id, "status"), json!(cancelled)));
+            }
+            "snooze" => {
+                let until = Date::parse(&s(a, "until")).unwrap_or_else(|| today(now).add_days(7));
+                w.push((Key::new(Entity::Issue, &id, "snoozed"), json!(until)));
+            }
+            _ => return Err("accept, decline, duplicate or snooze".into()),
+        }
+        self.write(t, now, w);
+        self.rows_of(&[id], now)
+    }
+
+    fn new_project(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+        if name.is_empty() {
+            return Err("A project needs a name".into());
+        }
+        let id = self.new_id();
+        let last = self.teams[t].team.projects().into_iter().map(|p| p.order).max();
+        let mut w = vec![
+            (Key::new(Entity::Project, &id, "name"), json!(name)),
+            (Key::new(Entity::Project, &id, "state"), json!("planned")),
+            (Key::new(Entity::Project, &id, "order"), json!(crate::order::between(last.as_deref(), None))),
+        ];
+        for f in ["lead", "icon"] {
+            if let Some(v) = opt(a, f) {
+                w.push((Key::new(Entity::Project, &id, f), json!(v.chars().take(100).collect::<String>())));
+            }
+        }
+        for f in ["start", "target"] {
+            if let Some(d) = opt(a, f).and_then(|d| Date::parse(&d)) {
+                w.push((Key::new(Entity::Project, &id, f), json!(d)));
+            }
+        }
+        self.write(t, now, w);
+        Ok(json!({ "id": id }))
+    }
+
+    fn project_team(&self, id: &str) -> Result<usize, String> {
+        self.teams.iter().position(|e| e.team.projects().iter().any(|p| p.id == id)).ok_or_else(|| "no such project".to_string())
+    }
+
+    fn set_project(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let id = s(a, "id");
+        let t = self.project_team(&id)?;
+        let field = s(a, "field");
+        let v = a.get("value").cloned().unwrap_or(Value::Null);
+        let value = match field.as_str() {
+            "name" => {
+                let n = bounded(v.as_str().unwrap_or("").trim().to_string(), MAX_NAME, "A name")?;
+                if n.is_empty() {
+                    return Err("A project needs a name".into());
+                }
+                json!(n)
+            }
+            "description" => json!(bounded(v.as_str().unwrap_or("").to_string(), MAX_TEXT, "A description")?),
+            "lead" | "icon" => json!(v.as_str().unwrap_or("").chars().take(100).collect::<String>()),
+            "state" => json!(serde_json::from_value::<ProjectState>(v).map_err(|_| "not a project state")?),
+            "start" | "target" => match v.as_str().filter(|x| !x.is_empty()) {
+                Some(d) => json!(Date::parse(d).ok_or("not a date")?),
+                None => Value::Null,
+            },
+            "deleted" => json!(true),
+            _ => return Err(format!("{field} is not a project field")),
+        };
+        self.write(t, now, vec![(Key::new(Entity::Project, &id, &field), value)]);
+        Ok(json!({}))
+    }
+
+    fn milestone(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let project = s(a, "project");
+        let t = self.project_team(&project)?;
+        let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+        let mut w = vec![(Key::new(Entity::Milestone, &id, "project"), json!(project)), (Key::new(Entity::Milestone, &id, "name"), json!(name))];
+        if let Some(d) = opt(a, "date").and_then(|d| Date::parse(&d)) {
+            w.push((Key::new(Entity::Milestone, &id, "date"), json!(d)));
+        }
+        if a.get("deleted").and_then(|d| d.as_bool()) == Some(true) {
+            w = vec![(Key::new(Entity::Milestone, &id, "deleted"), json!(true))];
+        }
+        self.write(t, now, w);
+        Ok(json!({ "id": id }))
+    }
+
+    fn post_update(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let project = s(a, "project");
+        let t = self.project_team(&project)?;
+        let health: Health = serde_json::from_value(json!(s(a, "health"))).map_err(|_| "on track, at risk or off track")?;
+        let text = bounded(s(a, "text").trim().to_string(), MAX_TEXT, "An update")?;
+        let id = self.new_id();
+        self.write(t, now, vec![(Key::new(Entity::Update, &id, "update"), json!({ "project": project, "health": health, "text": text }))]);
+        Ok(json!({ "id": id }))
+    }
+
+    fn progress(team: &Team, issues: &[Issue]) -> (usize, usize, u64, u64) {
+        let mut n = (0, 0, 0u64, 0u64);
+        for i in issues {
+            let done = team.status_kind(&i.status) == Some(StatusKind::Completed);
+            let cancelled = team.status_kind(&i.status) == Some(StatusKind::Cancelled);
+            if cancelled {
+                continue;
+            }
+            n.0 += 1;
+            n.2 += i.estimate.unwrap_or(0) as u64;
+            if done {
+                n.1 += 1;
+                n.3 += i.estimate.unwrap_or(0) as u64;
+            }
+        }
+        n
+    }
+
+    fn project_json(&self, t: usize, p: &Project) -> Value {
+        let team = &self.teams[t].team;
+        let issues: Vec<Issue> = team.issues().into_iter().filter(|i| i.project.as_deref() == Some(&p.id)).collect();
+        let (n, done, est, est_done) = Self::progress(team, &issues);
+        let last = team.updates(&p.id).into_iter().next();
+        json!({ "id": p.id, "team": team.id, "teamName": team.settings().name, "name": p.name, "icon": p.icon, "lead": p.lead,
+                "leadName": p.lead.as_ref().map(|l| self.name_of(l)), "state": p.state, "start": p.start, "target": p.target,
+                "issues": n, "done": done, "estimate": est, "estimateDone": est_done, "health": last.map(|u| u.health) })
+    }
+
+    fn project_page(&mut self, id: &str, now: i64) -> Result<Value, String> {
+        let t = self.project_team(id)?;
+        let team = &self.teams[t].team;
+        let p = team.projects().into_iter().find(|p| p.id == id).ok_or("no such project")?;
+        let day = today(now);
+        let issues: Vec<Issue> = team.issues().into_iter().filter(|i| i.project.as_deref() == Some(id) && i.archived.is_none()).collect();
+        let milestones: Vec<Value> = team
+            .milestones()
+            .into_iter()
+            .filter(|m| m.project == id)
+            .map(|m| {
+                let mine: Vec<Issue> = issues.iter().filter(|i| i.milestone.as_deref() == Some(&m.id)).cloned().collect();
+                let (n, done, _, _) = Self::progress(team, &mine);
+                json!({ "id": m.id, "name": m.name, "date": m.date, "issues": n, "done": done })
+            })
+            .collect();
+        let updates: Vec<Value> = team.updates(id).into_iter().map(|u| json!({ "id": u.id, "health": u.health, "text": u.text, "by": u.by, "name": self.name_of(&u.by), "at": u.at })).collect();
+        let mut info = self.project_json(t, &p);
+        info["description"] = json!(p.description);
+        Ok(json!({ "project": info, "milestones": milestones, "updates": updates, "team": self.team_meta(t), "today": day, "extras": team.extras(id) }))
+    }
+
+    /// Every team's projects on one time line
+    pub fn roadmap(&self, now: i64) -> Value {
+        let mut out = vec![];
+        for t in 0..self.teams.len() {
+            for p in self.teams[t].team.projects() {
+                out.push(self.project_json(t, &p));
+            }
+        }
+        json!({ "projects": out, "today": today(now) })
+    }
+
+    fn cycles(&mut self, team: &str, now: i64) -> Result<Value, String> {
+        let t = self.at(team)?;
+        let day = today(now);
+        let tm = &self.teams[t].team;
+        let cycles = tm.cycles();
+        let issues = tm.issues();
+        let out: Vec<Value> = cycles
+            .iter()
+            .map(|c| {
+                let mine: Vec<Issue> = issues.iter().filter(|i| rules::shown_cycle(tm, &cycles, i, day).0.as_deref() == Some(&c.id)).cloned().collect();
+                let carried = issues.iter().filter(|i| rules::shown_cycle(tm, &cycles, i, day) == (Some(c.id.clone()), true)).count();
+                let (n, done, est, est_done) = Self::progress(tm, &mine);
+                json!({ "id": c.id, "number": c.number, "start": c.start, "end": c.end, "current": c.start <= day && day <= c.end,
+                        "past": c.end < day, "issues": n, "done": done, "estimate": est, "estimateDone": est_done, "carried": carried })
+            })
+            .collect();
+        Ok(json!({ "cycles": out, "today": day }))
+    }
+
+    fn save_view(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+        if name.is_empty() {
+            return Err("A view needs a name".into());
+        }
+        filter::parse(&s(a, "filter"))?;
+        let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "labels", "due", "assignee"].contains(h)).map(String::from).collect();
+        let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout"), hide };
+        // the person's own until they share it with the team, which keeps its id
+        if a.get("mine").and_then(|m| m.as_bool()) == Some(true) {
+            self.set_own_view(&id, t, Some(v), now)?;
+        } else {
+            self.write(t, now, vec![(Key::new(Entity::View, &id, "view"), serde_json::to_value(v).unwrap_or(Value::Null))]);
+            if self.teams[t].team.views().iter().all(|v| v.id != id) {
+                return Err("your role may not change the team's views".into());
+            }
+            if self.personal.views.contains_key(&id) {
+                // the team's first: cut short between, it is there twice, not gone
+                self.keep()?;
+                self.set_own_view(&id, t, None, now)?;
+            }
+        }
+        Ok(json!({ "id": id }))
+    }
+
+    fn set_own_view(&mut self, id: &str, t: usize, v: Option<View>, now: i64) -> Result<(), String> {
+        let at = self.personal.views.get(id).map_or(now, |v| now.max(v.0 + 1));
+        self.personal.views.insert(id.into(), (at, self.teams[t].team.id.clone(), v));
+        self.save_personal()
+    }
+
+    /// A team's views, then the person's own of it, marked `mine`
+    fn views(&self, t: usize) -> Vec<Value> {
+        let team = &self.teams[t].team;
+        let shared = team.views();
+        let own = self.personal.views.iter().filter(|(id, v)| v.1 == team.id && shared.iter().all(|s| &s.id != *id)).filter_map(|(id, v)| {
+            let mut v = json!(v.2.as_ref()?);
+            v["id"] = json!(id);
+            v["mine"] = json!(true);
+            Some(v)
+        });
+        shared.iter().map(|v| json!(v)).chain(own).collect()
+    }
+
+    pub fn search(&mut self, text: &str, now: i64) -> Value {
+        self.reindex();
+        let day = today(now);
+        let hits = self.index.query(text, 50);
+        let rows: Vec<Value> = hits
+            .into_iter()
+            .filter_map(|(team, id)| {
+                let t = self.at(&team).ok()?;
+                let tm = &self.teams[t].team;
+                let i = tm.issue(&id)?;
+                Some(self.row(t, &i, &tm.cycles(), day, &HashMap::new()))
+            })
+            .collect();
+        json!({ "rows": rows })
+    }
+
+    fn set_team(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let field = s(a, "field");
+        let v = a.get("value").cloned().unwrap_or(Value::Null);
+        let w = match field.as_str() {
+            "name" => (Key::new(Entity::Team, "", "name"), json!(bounded(v.as_str().unwrap_or("").trim().to_string(), MAX_NAME, "A name")?)),
+            "estimates" => (Key::new(Entity::Team, "", "estimates"), json!(serde_json::from_value::<Estimates>(v).map_err(|_| "not an estimate scale")?)),
+            "cycleWeeks" => (Key::new(Entity::Team, "", "cycleWeeks"), json!(v.as_u64().unwrap_or(0).min(8))),
+            "cycleStart" => (Key::new(Entity::Team, "", "cycleStart"), json!(Date::parse(v.as_str().unwrap_or("")).ok_or("not a date")?)),
+            "guestIssues" | "private" => (Key::new(Entity::Team, "", &field), json!(v.as_bool().unwrap_or(false))),
+            "wip" => (Key::new(Entity::Status, &s(a, "status"), "wip"), v.as_u64().map(|n| json!(n.min(10_000))).unwrap_or(Value::Null)),
+            "removeLabel" => (Key::new(Entity::Label, v.as_str().unwrap_or(""), "deleted"), json!(true)),
+            _ => return Err(format!("{field} is not a team setting")),
+        };
+        self.write(t, now, vec![w]);
+        self.tick(now);
+        Ok(self.team_meta(t))
+    }
+
+    fn template(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let mut tpl: Template = serde_json::from_value(a.get("template").cloned().unwrap_or(Value::Null)).map_err(|e| format!("not a recurring issue: {e}"))?;
+        tpl.title = bounded(tpl.title.trim().to_string(), MAX_TITLE, "A title")?;
+        // an edit keeps the template's author and nonce; a new one is ours
+        let (id, author, nonce) = match opt(a, "id").and_then(|id| self.teams[t].team.templates().into_iter().find(|x| x.id == id)) {
+            Some(old) => (old.id, old.author, old.nonce),
+            None => {
+                let nonce = self.new_id();
+                (rules::template_id(&self.me, &nonce), self.me.clone(), nonce)
+            }
+        };
+        tpl.id = String::new();
+        tpl.author = author;
+        tpl.nonce = nonce;
+        self.write(t, now, vec![(Key::new(Entity::Template, &id, "template"), serde_json::to_value(tpl).unwrap_or(Value::Null))]);
+        self.tick(now);
+        Ok(json!({ "id": id }))
+    }
+}
+
+/// `eng-42-fix-the-gate` (Linear's form): lower case, words joined by `-`,
+/// at most 60 characters
+pub fn branch_name(form: &str, prefix: &str, n: Option<u64>, title: &str) -> String {
+    let slug: String = title
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let num = n.map_or("new".to_string(), |n| n.to_string());
+    let form = if form.is_empty() { "{prefix}-{number}-{title}" } else { form };
+    let out = form.replace("{prefix}", &prefix.to_lowercase()).replace("{number}", &num).replace("{title}", &slug);
+    let mut out: String = out.chars().take(60).collect();
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}

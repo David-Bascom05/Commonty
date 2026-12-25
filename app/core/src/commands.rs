@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "open_thing",
     "unlock",
     "lock",
+    "leave",
     "activity",
     "sign_in",
     "manage",
@@ -35,6 +36,7 @@ pub const COMMANDS: &[&str] = &[
     "agent",
     "photos",
     "movies",
+    "music",
     "pages",
     "apps",
     "games",
@@ -43,7 +45,29 @@ pub const COMMANDS: &[&str] = &[
     "computers",
     "crash",
     "buckets",
+    "projects",
     "passwords",
+];
+
+/// The commands a locked window may call: unlocking, signing in or
+/// recovering, and what the lock screen shows. The app refuses every other
+/// one before it runs (commonty-app's `gated`), so a new command is refused
+/// while locked until it is added here
+pub const WHILE_LOCKED: &[&str] = &[
+    // what the lock screen shows, and locking again
+    "status",
+    "lock",
+    // unlocking
+    "unlock",
+    // signing in and recovering, with a code scanned or opened by a link
+    "sign_in",
+    "scan_code",
+    "opened_code",
+    // no content: only whether the window still holds something typed, and
+    // the person's yes to closing. Refused, the flag would stay at what was
+    // said before the lock (lib.rs asks it at the close), and a question open
+    // when the idle lock came could not be answered
+    "leave",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
@@ -100,6 +124,9 @@ pub struct Status {
     pub update_ready: Option<String>,
     /// unlocked, and the users, storage or mail service does not answer
     pub offline: bool,
+    /// unlocked, and the boxes or the relay refuse what this device signs
+    /// because its clock is wrong
+    pub clock_wrong: bool,
     /// the add-a-device code can be read with this device's camera (`scan_code`)
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
@@ -702,6 +729,14 @@ pub struct Alias {
 mod tests {
     use super::*;
 
+    // the list a locked app answers: commands there are, and short. Making it
+    // longer is a decision (docs/design/testing/device-core.md)
+    #[test]
+    fn what_a_locked_window_may_call_is_listed() {
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
+        assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
+    }
+
     #[test]
     fn a_scanned_code_is_only_a_code() {
         assert_eq!(scanned_code(" k7d2p-4X9M2-C8QRT \n").as_deref(), Some("K7D2P-4X9M2-C8QRT"));
@@ -720,8 +755,10 @@ mod tests {
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"passwords"));
+        assert!(COMMANDS.contains(&"projects"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
+        assert!(COMMANDS.contains(&"music"));
         assert!(COMMANDS.contains(&"pages"));
         assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"games"));

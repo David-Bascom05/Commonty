@@ -141,6 +141,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "alsa"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812947049edcd670a82cd5c73c3661d2e58468577ba8489de58e1a73c04cbd5d"
+dependencies = [
+ "alsa-sys",
+ "bitflags 2.13.2",
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
+name = "alsa-sys"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad7569085a265dd3f607ebecce7458eaab2132a84393534c95b18dcbc3f31e04"
+dependencies = [
+ "libc",
+ "pkg-config",
+]
+
+[[package]]
 name = "ambient-authority"
 version = "0.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -495,6 +517,17 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+[[package]]
+name = "audiopus_sys"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62314a1546a2064e033665d658e88c620a62904be945f8147e6b16c3db9f8651"
+dependencies = [
+ "cmake",
+ "log",
+ "pkg-config",
+]
 
 [[package]]
 name = "auto-launch"
@@ -1211,6 +1244,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1316,10 +1358,9 @@ dependencies = [
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-testing",
  "commonty-accounts-worker",
  "commonty-feed",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-storage-net",
@@ -1344,7 +1385,6 @@ dependencies = [
  "commonty-accounts-core",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
- "hex",
  "proptest",
  "serde",
  "serde_json",
@@ -1360,13 +1400,36 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-mail-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
+ "proptest",
  "serde_json",
  "ssh-key",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-accounts-order"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "commonty-accounts-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "serde_json",
+ "ssh-key",
 ]
 
 [[package]]
@@ -1379,8 +1442,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-limited",
- "commonty-git-core",
- "commonty-mail-core",
+ "commonty-accounts-order",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
@@ -1402,7 +1464,7 @@ name = "commonty-agent"
 version = "0.1.0"
 dependencies = [
  "commonty-accounts-limited",
- "commonty-git-core",
+ "commonty-accounts-order",
  "libc",
  "serde",
  "serde_json",
@@ -1413,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "commonty-app"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1433,10 +1495,12 @@ dependencies = [
  "commonty-app-keystore",
  "commonty-app-mail",
  "commonty-app-movies",
+ "commonty-app-music",
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
  "commonty-app-photos",
+ "commonty-app-projects",
  "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
@@ -1444,6 +1508,7 @@ dependencies = [
  "commonty-feed",
  "commonty-games-core",
  "commonty-git",
+ "commonty-loopback",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-monty",
@@ -1451,11 +1516,13 @@ dependencies = [
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",
+ "commonty-music-core",
  "commonty-network",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-projects",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1489,6 +1556,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "webkit2gtk",
  "windows",
  "zbus",
  "zeroize",
@@ -1539,12 +1607,6 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
- "commonty-mail",
- "commonty-mail-core",
- "commonty-pages-core",
- "commonty-pages-engine",
- "commonty-storage",
- "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
  "mail-builder",
@@ -1555,7 +1617,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "zeroize",
 ]
 
@@ -1577,16 +1638,10 @@ dependencies = [
  "commonty-app-keystore",
  "commonty-buckets",
  "commonty-buckets-files",
- "commonty-ci-client",
- "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
- "commonty-git",
  "commonty-held",
- "commonty-mail",
- "commonty-mail-box",
  "commonty-network",
- "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1620,7 +1675,6 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
- "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
@@ -1648,9 +1702,13 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-ci-client",
  "commonty-ci-workflow",
+ "commonty-control-worker",
  "commonty-git",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1660,6 +1718,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -1700,6 +1759,7 @@ dependencies = [
  "commonty-app-keystore",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-mail-core",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
@@ -1754,6 +1814,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-app-music"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-loopback",
+ "commonty-music-cast",
+ "commonty-music-core",
+ "commonty-music-play",
+ "commonty-music-store",
+ "commonty-music-subsonic",
+ "commonty-storage",
+ "hex",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-app-org"
 version = "0.1.0"
 dependencies = [
@@ -1779,10 +1862,17 @@ dependencies = [
 name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-pages-core",
+ "commonty-pages-engine",
  "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -1816,15 +1906,14 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
- "commonty-app-movies",
  "commonty-app-org",
  "commonty-feed",
- "commonty-movies-convert",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-storage",
+ "commonty-storage-ffmpeg",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1834,6 +1923,28 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-projects"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts-worker",
+ "commonty-app-authn",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-projects",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "ureq",
  "zeroize",
 ]
 
@@ -1902,10 +2013,10 @@ name = "commonty-ci-client"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "blake3",
  "chacha20poly1305",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-control-jobs",
  "commonty-control-worker",
  "commonty-storage",
  "crypto_box",
@@ -1978,6 +2089,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "commonty-ci-core",
+ "commonty-control-jobs",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1993,19 +2105,15 @@ dependencies = [
 name = "commonty-compute-box"
 version = "0.1.0"
 dependencies = [
- "chacha20poly1305",
  "commonty-accounts-worker",
  "commonty-compute-core",
  "commonty-control-worker",
- "commonty-games-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
- "hkdf 0.12.4",
  "libc",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "ssh-key",
 ]
 
@@ -2019,13 +2127,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-compute-program"
+version = "0.1.0"
+dependencies = [
+ "commonty-compute-box",
+ "commonty-compute-core",
+ "commonty-control-worker",
+ "commonty-games-box",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "commonty-ci-client",
- "commonty-ci-workflow",
  "commonty-control-core",
+ "commonty-control-jobs",
  "commonty-control-worker",
  "commonty-power",
  "commonty-provenance",
@@ -2044,6 +2162,20 @@ name = "commonty-control-core"
 version = "0.1.0"
 
 [[package]]
+name = "commonty-control-jobs"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-control-worker",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-control-worker"
 version = "0.1.0"
 dependencies = [
@@ -2052,7 +2184,6 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-worker",
  "commonty-ci-core",
- "commonty-ci-workflow",
  "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
@@ -2083,6 +2214,8 @@ dependencies = [
 name = "commonty-decision-eval"
 version = "0.1.0"
 dependencies = [
+ "commonty-mail",
+ "commonty-monty",
  "commonty-monty-api",
  "serde",
  "serde_json",
@@ -2107,6 +2240,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-games-box"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "commonty-compute-box",
+ "commonty-games-core",
+ "hex",
+ "hkdf 0.12.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2211,6 +2359,7 @@ dependencies = [
 name = "commonty-git-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-accounts-order",
  "proptest",
 ]
 
@@ -2272,7 +2421,6 @@ dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
  "commonty-mail-core",
- "commonty-monty",
  "commonty-monty-api",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -2330,7 +2478,9 @@ dependencies = [
  "commonty-monty-w5",
  "commonty-monty-w8",
  "commonty-monty-w9",
+ "commonty-movies-monty",
  "commonty-pages-monty",
+ "commonty-photos-monty",
  "commonty-projects-monty",
  "serde_json",
 ]
@@ -2361,8 +2511,6 @@ name = "commonty-monty-w5"
 version = "0.1.0"
 dependencies = [
  "commonty-monty-api",
- "commonty-movies-core",
- "commonty-photos-core",
  "serde_json",
 ]
 
@@ -2385,6 +2533,8 @@ name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [
  "commonty-movies-core",
+ "commonty-storage-convert",
+ "commonty-storage-ffmpeg",
  "getrandom 0.3.4",
  "libc",
 ]
@@ -2400,17 +2550,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-movies-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-movies-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-movies-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "commonty-movies-core",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
+ "commonty-storage-media",
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-music-cast"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-music-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-music-play"
+version = "0.1.0"
+dependencies = [
+ "commonty-music-core",
+ "cpal",
+ "opus",
+ "proptest",
+ "serde",
+ "serde_json",
+ "symphonia",
+]
+
+[[package]]
+name = "commonty-music-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-music-core",
+ "commonty-storage",
+ "commonty-storage-media",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "commonty-music-subsonic"
+version = "0.1.0"
+dependencies = [
+ "commonty-loopback",
+ "serde_json",
 ]
 
 [[package]]
@@ -2425,7 +2631,6 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-control-worker",
  "commonty-feed",
- "commonty-games-core",
  "commonty-storage",
  "commonty-transport",
  "ed25519-dalek 2.2.0",
@@ -2539,6 +2744,7 @@ name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-storage-media",
  "hex",
  "proptest",
  "serde",
@@ -2564,6 +2770,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -2583,10 +2798,18 @@ name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-testing",
+ "commonty-accounts-worker",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",
  "commonty-storage",
+ "commonty-storage-media",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "hex",
  "image",
@@ -2600,6 +2823,16 @@ dependencies = [
 [[package]]
 name = "commonty-power"
 version = "0.1.0"
+
+[[package]]
+name = "commonty-projects"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "commonty-projects-monty"
@@ -2653,10 +2886,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-storage-convert"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-storage-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-storage-ffmpeg"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+]
+
+[[package]]
+name = "commonty-storage-media"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "hex",
+ "tempfile",
 ]
 
 [[package]]
@@ -2671,10 +2926,9 @@ dependencies = [
  "commonty-accounts-guests",
  "commonty-accounts-worker",
  "commonty-feed",
- "commonty-games-core",
- "commonty-movies-convert",
  "commonty-network",
  "commonty-storage",
+ "commonty-storage-convert",
  "commonty-storage-core",
  "commonty-transport",
  "crypto_box",
@@ -2886,6 +3140,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
 dependencies = [
  "libm",
+]
+
+[[package]]
+name = "coreaudio-rs"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d5d7dca3ebcf65a035582c9ad4385371a9d9ee6537474d2a278f4e1e475bb58"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "objc2-audio-toolbox",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+]
+
+[[package]]
+name = "cpal"
+version = "0.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
+dependencies = [
+ "alsa",
+ "block2",
+ "coreaudio-rs",
+ "dasp_sample",
+ "jni 0.22.4",
+ "js-sys",
+ "libc",
+ "mach2",
+ "ndk",
+ "ndk-context",
+ "num-derive",
+ "num-traits",
+ "objc2",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "web-sys",
+ "windows",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -3295,6 +3593,12 @@ dependencies = [
  "once_cell",
  "parking_lot_core 0.9.12",
 ]
+
+[[package]]
+name = "dasp_sample"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "data-encoding"
@@ -3991,6 +4295,12 @@ dependencies = [
  "event-listener",
  "pin-project-lite",
 ]
+
+[[package]]
+name = "extended"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 
 [[package]]
 name = "fallible-iterator"
@@ -7388,6 +7698,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3d25b0e0b648a86960ac23b7ad4abb9717601dec6f66c165f5b037f3f03065f"
 
 [[package]]
+name = "mach2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
 name = "mail-builder"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8116,6 +8432,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "objc2",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-avf-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-cloud-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8124,6 +8466,29 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2",
  "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
+dependencies = [
+ "dispatch2",
+ "objc2",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-audio-types"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2",
 ]
 
 [[package]]
@@ -8535,6 +8900,15 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "opus"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d3809943dff6fbad5f0484449ea26bdb9cb7d8efdf26ed50d3c7f227f69eb5c"
+dependencies = [
+ "audiopus_sys",
+]
 
 [[package]]
 name = "ordered-stream"
@@ -10919,6 +11293,164 @@ dependencies = [
  "base64 0.21.7",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "symphonia"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
+dependencies = [
+ "lazy_static",
+ "symphonia-bundle-flac",
+ "symphonia-bundle-mp3",
+ "symphonia-codec-aac",
+ "symphonia-codec-alac",
+ "symphonia-codec-pcm",
+ "symphonia-codec-vorbis",
+ "symphonia-core",
+ "symphonia-format-isomp4",
+ "symphonia-format-ogg",
+ "symphonia-format-riff",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-flac"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c91565e180aea25d9b80a910c546802526ffd0072d0b8974e3ebe59b686c9976"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
+name = "symphonia-bundle-mp3"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4872dd6bb56bf5eac799e3e957aa1981086c3e613b27e0ac23b176054f7c57ed"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-codec-aac"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c263845aa86881416849c1729a54c7f55164f8b96111dba59de46849e73a790"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-alac"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8413fa754942ac16a73634c9dfd1500ed5c61430956b33728567f667fdd393ab"
+dependencies = [
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-pcm"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e89d716c01541ad3ebe7c91ce4c8d38a7cf266a3f7b2f090b108fb0cb031d95"
+dependencies = [
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-vorbis"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
+name = "symphonia-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea00cc4f79b7f6bb7ff87eddc065a1066f3a43fe1875979056672c9ef948c2af"
+dependencies = [
+ "arrayvec",
+ "bitflags 1.3.2",
+ "bytemuck",
+ "lazy_static",
+ "log",
+]
+
+[[package]]
+name = "symphonia-format-isomp4"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243739585d11f81daf8dac8d9f3d18cc7898f6c09a259675fc364b382c30e0a5"
+dependencies = [
+ "encoding_rs",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
+name = "symphonia-format-ogg"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b4955c67c1ed3aa8ae8428d04ca8397fbef6a19b2b051e73b5da8b1435639cb"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
+name = "symphonia-format-riff"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2d7c3df0e7d94efb68401d81906eae73c02b40d5ec1a141962c592d0f11a96f"
+dependencies = [
+ "extended",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-metadata"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36306ff42b9ffe6e5afc99d49e121e0bd62fe79b9db7b9681d48e29fa19e6b16"
+dependencies = [
+ "encoding_rs",
+ "lazy_static",
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-utils-xiph"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee27c85ab799a338446b68eec77abf42e1a6f1bb490656e121c6e27bfbab9f16"
+dependencies = [
+ "symphonia-core",
+ "symphonia-metadata",
 ]
 
 [[package]]

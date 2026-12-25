@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 fn before_chunk_keys(c: &mut Client, cache: &Path) {
     let gen = c.ring().current().1.data;
     let naming = *c.ring().naming();
-    for (b, rec) in c.cat.bundles.clone() {
+    for (&b, rec) in &c.cat.bundles.clone() {
         let (old, mut new) = (std::fs::read(cache.join(hex(&b))).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {
             let mut loc = c.cat.chunks[&r.id];
@@ -83,7 +83,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
     let device = |name: &str, boxes: &[BoxRec]| {
         let dir = tmp.path().join(name);
-        Device::with_parts(&dir, Box::new(FileStore::new(dir.join("keys"))), Config {
+        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
             transport: Arc::new(Http::new(&url)),
             owner: Some(owner_key),
             admins: vec![admin_public.clone()],

@@ -591,7 +591,7 @@ fn a_move_that_ends_early_is_committed_by_the_next_flush() {
     a.put("film", &body).unwrap();
     a.seal_open().unwrap();
     let (gen, naming) = (a.ring().current().1.data, *a.ring().naming());
-    for (b, rec) in a.cat.bundles.clone() {
+    for (&b, rec) in &a.cat.bundles.clone() {
         let file = dir.path().join("laptop/cache").join(hex(&b));
         let (old, mut new) = (std::fs::read(&file).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {
@@ -2073,7 +2073,8 @@ fn a_wider_set_waits_only_for_a_device_that_is_dropping_it() {
         let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
         let before = pieces(&bs);
         let mut say = |old: bool| {
-            let r = b.cat.bundles.values_mut().next().unwrap();
+            let first = *b.cat.bundles.keys().next().unwrap();
+            let r = b.cat.bundles.get_mut(&first).unwrap();
             r.old = old.then(|| commonty_storage::stripe::Stripe { k: 4, m: 2, ..r.stripe.clone().unwrap() });
             b.cat.snapshot += 1;
             let n = b.writes().now().count;
@@ -2210,5 +2211,33 @@ fn bundles_two_devices_widen_at_once_stay_readable() {
         assert_eq!(b.lock().unwrap().get("x/f").unwrap(), want, "catalog {at}, the phone");
         assert_eq!(a.get("x/f").unwrap(), want, "catalog {at}, the laptop");
         assert_eq!((cuts(&a), cuts(&b.lock().unwrap())), (vec![((2, 1), false)], vec![((2, 1), false)]), "catalog {at}");
+    }
+}
+
+// Records signed again go to every box that takes them, whichever does not
+#[test]
+fn records_signed_again_go_on_past_a_box_that_takes_none() {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    let (mut c, _) = init_client(&dir.path().join("dev"), "laptop");
+    for (i, b) in bs.iter().enumerate() {
+        c.attach(i as u64 + 1, "r", &format!("h{i}"), &format!("box{i}"), b.clone());
+    }
+    c.put("f", &data(200_000, 3)).unwrap();
+    c.sync().unwrap();
+    let name = bs[0].list("stripes/").unwrap().remove(0);
+    let record = |b: &MemStore| b.get(&name).is_ok_and(|r| commonty_storage::stripe::Stripe::decode(&r).is_ok());
+    for refusing in 0..3 {
+        for b in &bs {
+            b.put(&name, b"none").unwrap();
+        }
+        bs[refusing].fail_puts.store(true, Ordering::SeqCst);
+        assert_eq!(c.resign_records(), 0, "not on every box");
+        for (i, b) in bs.iter().enumerate() {
+            assert_eq!(record(b), i != refusing, "box {i}, box {refusing} takes none");
+        }
+        bs[refusing].fail_puts.store(false, Ordering::SeqCst);
+        assert_eq!(c.resign_records(), 1);
+        assert!(bs.iter().all(|b| record(b)));
     }
 }

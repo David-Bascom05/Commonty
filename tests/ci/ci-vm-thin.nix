@@ -5,7 +5,7 @@
 { inputs, self, engine ? "cloud-hypervisor" }:
 { pkgs, lib, ... }:
 let
-  image = pkgs.callPackage ../../core/ci/image.nix { };
+  image = pkgs.callPackage ../../core/ci/image.nix { inherit inputs; };
   # the self-test image with a 256 GiB disk: GitHub's Windows runners' size
   big = pkgs.runCommand "ci-image-nixos-256g" { nativeBuildInputs = [ pkgs.qemu_kvm ]; } ''
     mkdir $out

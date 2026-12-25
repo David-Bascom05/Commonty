@@ -1,4 +1,6 @@
 import hashlib
+import os
+import select
 
 STATE = "/var/lib/commonty/update/state.json"
 published = {"counter": 0}
@@ -49,9 +51,12 @@ def running():
     return box.succeed("readlink -f /run/current-system").strip()
 
 
+def default():
+    return box.succeed("readlink -f /nix/var/nix/profiles/system").strip()
+
+
 def is_default(name):
-    target = box.succeed("readlink -f /nix/var/nix/profiles/system").strip()
-    assert target == RELEASES[name], target
+    assert default() == RELEASES[name], default()
 
 
 def boot_id():
@@ -86,6 +91,8 @@ def restart_into_release():
 def next_boot():
     """the next time the box gets as far as a running system"""
     box.connected = False
+    # connect() itself would wait for ever for a box that never restarts
+    assert select.select([box.shell], [], [], 180)[0], "the box did not restart"
     box.connect()
 
 
@@ -96,7 +103,15 @@ def settled():
     box.wait_until_succeeds("curl -s -o /dev/null http://192.168.1.250/", timeout=120)
 
 
-restore(box, worker, laptop)
+def run_parts(parts):
+    """the test's independent cases: all, or the one this machine is for
+    (`passthru.parts`, .github/vm-plan.py)"""
+    assert list(parts) == json.loads(str(nix["parts"])), "the test's .nix lists other parts"
+    for name in [os.environ["PART"]] if os.environ.get("PART") else parts:
+        parts[name]()
+
+
+restore(box, worker, laptop, boot=True)
 worker.wait_for_unit("nginx.service")
 worker.wait_for_open_port(5000)
 worker.wait_for_unit("alerts.service")
@@ -110,7 +125,6 @@ fleet["alertsUrl"] = "http://192.168.1.250:8001"
 laptop.succeed(f"echo {shlex.quote(json.dumps(fleet))} > /tmp/fleet/fleet/fleet.json")
 laptop.succeed("commonty alerts publish --repo /tmp/fleet --key /etc/admin-key")
 worker.succeed("mkdir -p /srv/release")
-box.start(allow_reboot=True)
 box.connect()
 settled()
 installed = running()

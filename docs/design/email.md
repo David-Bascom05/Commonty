@@ -109,10 +109,11 @@ appears. Replies to outside addresses are not built yet; the message says so.
 ## Drafts
 
 A mail being written is saved by itself: after a pause, at least every second
-while the person types, and at once when the screen is left, the app hides,
-closes or locks. It is on this device's disk first (sealed to the device's key,
-written beside, synced, renamed, the folder synced), which works locked,
-offline and during a sync, and goes into the account's storage after. A draft
+while the person types, at once when the screen is left or the app hides, and
+before the app closes, quits or is locked by hand. A lock the app makes by
+itself keeps the last pause's save. It is on this device's disk first (sealed
+to the device's key, written beside, synced, renamed, the folder synced),
+offline and during a sync too, and goes into the account's storage after. A draft
 is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
 list of attached files, each file kept once by the hash of its bytes (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft

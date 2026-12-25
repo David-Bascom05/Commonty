@@ -17,6 +17,7 @@ relay = str(nix["relay"])
 owner = str(nix["owner"])
 older = set(cast(list[str], nix["older"]))
 by_key = {b["key"]: n for n, b in boxes.items()}
+by_place = {b["place"]: n for n, b in boxes.items()}
 tpm: dict[str, str] = {}
 # the relay's cap for a box, a minute (relay_budget.rs, BOX)
 MINUTE = 10
@@ -27,7 +28,7 @@ def until(what, check, timeout=300):
     while time.time() < end:
         if check():
             return
-        time.sleep(3)
+        time.sleep(0.5)
     told()
     for n, m in named.items():
         print(n, m.execute("journalctl -u commonty-storage --no-pager | tail -25")[1])
@@ -37,7 +38,8 @@ def until(what, check, timeout=300):
 
 # what each box holds and last said, and its asks of each other box by the
 # relay: the last answer, and every ask in vain since with the time it is held
-# back for after it (core/storage/net/src/backoff.rs), in seconds from now
+# back for after it (core/storage/net/src/backoff.rs), in seconds from now; and
+# each rebuild begun and not done, with the box the piece was to go to
 def told():
     for n, m in named.items():
         held = m.execute(f"cd /data/storage/o/{owner} && find pieces -type f | sort")[1].split()
@@ -46,6 +48,11 @@ def told():
         print(n, "pieces unheard of:", m.execute("find / -xdev -name repair-quiet.json -exec cat {} +")[1])
     asks = json.loads(cloud.execute("curl -sf http://127.0.0.1:8787/test/asks")[1] or "[]")
     now = float(cloud.succeed("date +%s.%N"))
+    status, out = laptop.execute(f"commonty-storage fleet status --worker {relay}")
+    for lease, e in (json.loads(out)["leases"] if status == 0 else {}).items():
+        if e["until"] > 0:
+            to = by_place.get(e.get("claimed") or e["target"])
+            print(f"rebuild of {lease} by {by_key.get(e['holder'])} to {to}: not done, its lease ends in {e['until'] - now:.0f} s")
     for n, b in boxes.items():
         for other, o in boxes.items():
             its = [a for a in asks if a["by"] == b["ip"] and a["to"] == o["key"]]
@@ -211,12 +218,57 @@ def all_read():
     laptop.succeed(f"{theirs} commonty-storage get theirs /tmp/out", "cmp /tmp/theirs /tmp/out")
 
 
+# When a box's last repair round ended and what time it is, by its own clock
+def last_round(name):
+    ended, now = named[name].succeed(
+        "ended=$(journalctl -u commonty-storage --no-pager -o short-unix | grep 'repair (disk 0)' | tail -1 | cut -d' ' -f1 || true); echo ${ended:-0} $(date +%s.%N)"
+    ).split()
+    return float(ended), float(now)
+
+
+# Not tested here: a box that stops while a round of a 0.46 box runs. Such a
+# round asks once which boxes are up, then goes on asking the stopped one: 4 to
+# 6 times a stripe at 23 s each (two dials of 10 s, 3 s for the direct address),
+# and may send the rebuilds to it. With this test's stripes that is up to half
+# an hour, and it is the released code: a box of this release gives such a box
+# up for the round (core/storage/store/src/round.rs, with its own tests). So a
+# box is stopped while every 0.46 box left is between two rounds: it sleeps 5 s
+# after the line that ends one (storage.nix, repairEvery). The boxes of this
+# release are not waited for: a stop may fall into their rounds
+def stop_between_rounds(name):
+    left = [n for n in named if n != name and n in older]
+
+    def between():
+        return all(now - ended < 3.5 for ended, now in map(last_round, left))
+
+    end = time.time() + 300
+    # all at one moment, and still so right before the stop
+    while not (between() and between()):
+        if time.time() > end:
+            told()
+            raise Exception(f"{name} was never stopped, no rebuild failed: for 300 s the 0.46 boxes left ({', '.join(left)}) were not between two rounds at one moment")
+        time.sleep(0.5)
+    named[name].succeed("systemctl stop commonty-storage")
+
+
+# By each 0.46 box's own clock, when a box last came back. The next round there
+# can wait half a minute on the connection it had to that box before, and the
+# next stop must not meet it: `settled` only once a round ended after this
+since: dict[str, float] = {}
+
+
+def came_back(name):
+    named[name].wait_for_open_port(7480)
+    for n in older:
+        since[n] = float(named[n].succeed("date +%s.%N"))
+
+
 # one box lost: every piece it held is on another within the deadline, and
 # the leases that say who did it, each as its kind of box names a piece
 def lose(name, worker):
     before = {k: len(v["grants"]) for k, v in leases().items()}
     lost = pieces(name)
-    named[name].succeed("systemctl stop commonty-storage")
+    stop_between_rounds(name)
     rest = [n for n in named if n != name]
     # A box the relay alone reaches is asked again 3 hours after its last answer,
     # 180 s here (resource.rs, ROOM_EVERY); that ask in vain is the silence a
@@ -230,7 +282,8 @@ def lose(name, worker):
     did: set[str] = set()
     for lease, e in leases().items():
         if len(e["grants"]) > before.get(lease, 0):
-            by = by_key[e["grants"][-1]["box"]]
+            by, to = by_key[e["grants"][-1]["box"]], by_place.get(e["grants"][-1]["place"])
+            print(f"{name} lost: {lease} rebuilt by {by} ({'0.46' if by in older else 'new'}) on {to}")
             did.add("old" if by in older else "new")
             assert ("." in lease) == (worker == "old" or by in older), (worker, by, lease)
     # the test's own stops and starts are no failures: a box's five starts an
@@ -240,13 +293,15 @@ def lose(name, worker):
         "systemctl reset-failed commonty-storage || ! systemctl is-failed --quiet commonty-storage",
         "systemctl start commonty-storage",
     )
-    named[name].wait_for_open_port(7480)
+    came_back(name)
     laptop.succeed("commonty-storage sync")
     return did
 
 
 def settled():
     # every box had a round lately, and none finds anything missing
+    if any(last_round(n)[0] <= since.get(n, 0.0) for n in older):
+        return False
     for m in named.values():
         said = m.succeed("journalctl -u commonty-storage --no-pager -o cat --since -20s | grep 'repair (disk' || true")
         if not said.strip() or re.search(r"(waiting|stuck) [1-9]", said):
@@ -360,7 +415,7 @@ for name in ("b2", "a1"):
         kept_whole(f"before {name} is updated")
         out = named[name].execute("/etc/next/bin/switch-to-configuration test 2>&1")[1]
         named[name].succeed("systemctl start commonty-storage")
-        named[name].wait_for_open_port(7480)
+        came_back(name)
         assert "commonty-retention" in named[name].succeed("systemctl list-units --no-legend 'commonty-*'"), out
         older.discard(name)
         until("quiet after the update", settled)

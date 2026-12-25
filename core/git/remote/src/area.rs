@@ -56,10 +56,12 @@ pub trait Area {
 // each item's answer, in order, at most `most` asked at once
 fn side_by_side<I: Sync, T: Send>(items: &[I], most: usize, f: impl Fn(&I) -> T + Sync) -> Vec<T> {
     let mut out = Vec::with_capacity(items.len());
+    let way = commonty_storage::boxes::carried();
+    let way = &way;
     for chunk in items.chunks(most.max(1)) {
         std::thread::scope(|sc| {
             let f = &f;
-            let asks: Vec<_> = chunk.iter().map(|i| sc.spawn(move || f(i))).collect();
+            let asks: Vec<_> = chunk.iter().map(|i| sc.spawn(move || commonty_storage::boxes::carry_on(way, || f(i)))).collect();
             out.extend(asks.into_iter().map(|a| a.join().unwrap_or_else(|p| std::panic::resume_unwind(p))));
         });
     }
@@ -316,8 +318,11 @@ impl Public {
     }
 
     pub fn of(c: &dyn Storage, repo: &str) -> Public {
+        // a box still holding a deleted repository of this name is left out
+        let removing = crate::repo::not_removed(c, repo);
         let (stores, names): (Vec<_>, Vec<_>) = c.boxes()
             .iter()
+            .filter(|b| !removing.contains(&b.place))
             .filter_map(|b| c.store(b.place).cloned().map(|s| (s, b.name.clone())))
             .unzip();
         let mut p = Public::new(stores, repo);

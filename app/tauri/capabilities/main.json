@@ -9,6 +9,7 @@
     "allow-open-thing",
     "allow-unlock",
     "allow-lock",
+    "allow-leave",
     "allow-activity",
     "allow-sign-in",
     "allow-manage",
@@ -31,6 +32,7 @@
     "allow-agent",
     "allow-photos",
     "allow-movies",
+    "allow-music",
     "allow-pages",
     "allow-apps",
     "allow-games",
@@ -39,6 +41,7 @@
     "allow-computers",
     "allow-crash",
     "allow-buckets",
+    "allow-projects",
     "allow-passwords"
   ]
 }

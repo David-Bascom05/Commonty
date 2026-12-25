@@ -61,6 +61,31 @@ fn seeds(default: std::ops::Range<u64>) -> Vec<u64> {
     }
 }
 
+// each seed is a world of its own: they run side by side
+fn each_seed<T: Send>(seeds: Vec<u64>, run: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    let next = std::sync::Mutex::new(seeds.into_iter());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|s| {
+        let work: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let seed = next.lock().unwrap().next();
+                        match seed {
+                            Some(seed) => out.push(run(seed)),
+                            None => return out,
+                        }
+                    }
+                })
+            })
+            .collect();
+        work.into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Box_ {
     Up,
@@ -392,10 +417,9 @@ impl World {
 fn run_fleet(
     seeds: Vec<u64>,
     steps: u64,
-    make: &dyn Fn(u64) -> World,
+    make: &(dyn Fn(u64) -> World + Sync),
 ) -> (u64, u64, u64, u64, u64) {
-    let mut totals = (0u64, 0u64, 0u64, 0u64, 0u64);
-    for seed in seeds {
+    let each = each_seed(seeds, |seed| {
         let mut w = make(seed);
         for step in 0..steps {
             w.step(false);
@@ -409,13 +433,11 @@ fn run_fleet(
             settle += 1;
             assert!(settle < 100, "seed {seed}: repair did not converge");
         }
-        totals.0 += w.failures;
-        totals.1 += w.rebuilt;
-        totals.2 += w.aborted;
-        totals.3 += w.removed;
-        totals.4 += steps + settle;
-    }
-    totals
+        (w.failures, w.rebuilt, w.aborted, w.removed, steps + settle)
+    });
+    each.into_iter().fold((0, 0, 0, 0, 0), |t, e| {
+        (t.0 + e.0, t.1 + e.1, t.2 + e.2, t.3 + e.3, t.4 + e.4)
+    })
 }
 
 #[test]
@@ -476,7 +498,7 @@ fn simulated_thousand_box_fleets_many_seeds() {
 // having bytes changed, one at a time as a 2+1 ratio allows.
 #[test]
 fn simulated_boxes_with_real_pieces_keep_every_file() {
-    for seed in seeds(100..106) {
+    each_seed(seeds(100..106), |seed| {
         let mut rng = Rng(seed);
         let tmp = TempDir::new().unwrap();
         let (mut c, _) = init_client(&tmp.path().join("dev"), "laptop");
@@ -599,7 +621,7 @@ fn simulated_boxes_with_real_pieces_keep_every_file() {
                 }
             }
         }
-    }
+    });
 }
 
 // Growing from one disk to many: a 3+2 folder starts as one whole sealed copy
@@ -609,7 +631,7 @@ fn simulated_boxes_with_real_pieces_keep_every_file() {
 fn growing_from_one_disk_reaches_the_target_with_no_loss() {
     use commonty_storage::stripe::piece_name;
     use commonty_storage_core::ratio::effective_ratio;
-    for seed in seeds(200..203) {
+    each_seed(seeds(200..203), |seed| {
         let mut rng = Rng(seed);
         let tmp = TempDir::new().unwrap();
         let (mut c, _) = init_client(&tmp.path().join("dev"), "laptop");
@@ -716,5 +738,5 @@ fn growing_from_one_disk_reaches_the_target_with_no_loss() {
             .ratios
             .iter()
             .all(|r| r.effective == vec![((3, 2), r.effective[0].1)]));
-    }
+    });
 }

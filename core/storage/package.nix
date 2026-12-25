@@ -8,31 +8,9 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
   members =
-    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-net" ]
-      (rust.workspace {
-        commonty-storage-core = crate ./core [ ./core/tests ];
-        commonty-storage = crate ./store [
-          ./store/tests
-          ./store/benches
-        ];
-        commonty-storage-net = crate ./net [ ./net/tests ];
-        commonty-transport = crate ../transport [ ];
-        commonty-feed = crate ../feed [ ];
-        commonty-movies-convert = crate ../movies/convert [ ];
-      }).workspaceMembers;
+    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-convert" "commonty-storage-ffmpeg" "commonty-storage-media" "commonty-storage-net" ]
+      (rust.workspace { }).workspaceMembers;
   net = members.commonty-storage-net;
 in
 if speedTests then

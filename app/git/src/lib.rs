@@ -8,8 +8,14 @@ mod e2e_git;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+pub mod beside;
+pub mod ci;
+#[cfg(all(test, unix))]
+mod e2e_no_wait;
 pub mod git;
 pub mod gitworld;
+pub mod local;
+pub mod shared;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
@@ -17,7 +23,10 @@ use prelude::*;
 
 /// What this crate adds to the device
 pub mod prelude {
+    pub use crate::beside::GitStorage;
+    pub use crate::ci::CiExt;
     pub use crate::git::GitExt;
+    pub use crate::shared::SharedGitExt;
 }
 
 struct Git;
@@ -33,6 +42,9 @@ impl Service for Git {
         git::held(device)
     }
     fn users_ready(&self, device: &Device) {
+        // who owns a check's runner: the controller says, signed, when asked
+        // (branch protection's "a machine the author doesn't own")
+        device.ask_runner_owners();
         device.order_git();
     }
 }

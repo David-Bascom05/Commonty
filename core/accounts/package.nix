@@ -6,29 +6,9 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
   members =
-    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-limited" "commonty-accounts-guests" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
-      (rust.workspace {
-        commonty-accounts-core = crate ./core [ ./core/tests ];
-        commonty-accounts-limited = crate ./limited [ ./limited/tests ];
-        commonty-accounts-guests = crate ./guests [ ./guests/tests ];
-        commonty-accounts-worker = crate ./worker [ ./worker/tests ];
-        commonty-accounts = crate ./client [ ./client/tests ];
-        commonty-accounts-keys = crate ./keys [ ./keys/tests ];
-        commonty-accounts-mail-test = crate ./mailtest [ ./mailtest/tests ];
-      }).workspaceMembers;
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-limited" "commonty-accounts-guests" "commonty-accounts-order" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
+      (rust.workspace { }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-accounts-tests" (

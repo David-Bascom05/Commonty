@@ -402,6 +402,15 @@ pub fn moved(owner: &crate::record::Key, repo: &str) {
     tell_moved(repo);
 }
 
+// what a change left is read the usual way once more before the kept card
+// answers again: a mirror beside the change may have put an older one there
+pub fn changed_here(repo: &str) {
+    let mut m = MOVED.lock().unwrap_or_else(|e| e.into_inner());
+    m.0 += 1;
+    let n = m.0;
+    m.1.insert(commonty_git_core::name::repo_key(repo), n);
+}
+
 // the window told the repository moved (a push through another process
 // tells it too: the walk's stock git)
 pub fn tell_moved(repo: &str) {
@@ -608,6 +617,11 @@ impl Local {
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
+        // one at a time a repository, each from the newest there is: one begun
+        // on an older copy never puts its copy back
+        let one = self.one_at_a_time(repo);
+        let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+        c.renew();
         let began = std::time::Instant::now();
         let dir = self.bare(repo);
         let key = commonty_git_core::name::repo_key(repo);
@@ -632,12 +646,25 @@ impl Local {
         got
     }
 
+    // What writes a repository's copy here takes this first. The turns are
+    // told apart by a number made anew at each start, and only those somebody
+    // holds or waits for are there: no name of a repository stays
+    fn one_at_a_time(&self, repo: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+        use std::hash::{BuildHasher, RandomState};
+        type Turns = BTreeMap<u64, std::sync::Arc<std::sync::Mutex<()>>>;
+        static LOCKS: std::sync::Mutex<Option<(RandomState, Turns)>> = std::sync::Mutex::new(None);
+        let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        let (by, turns) = locks.get_or_insert_with(Default::default);
+        turns.retain(|_, t| std::sync::Arc::strong_count(t) > 1);
+        turns.entry(by.hash_one(self.bare(repo))).or_default().clone()
+    }
+
     // What a mirror found, remembered in memory and beside the copy. The
     // card goes to the disk (flushed, so slow on a busy one) after the lock
     // every cold read takes is let go: a page opened while the list's fresh
     // look mirrors other repositories never waits on their writes
-    // (GitRepoColdNew, 111 ms on a CI runner). Mirrors run one at a time,
-    // each holding the client, so the files are written in their order
+    // (GitRepoColdNew, 111 ms on a CI runner). Mirrors of one
+    // repository run one at a time, so its files are written in their order
     fn mirrored(&self, repo: &str, got: &Result<(Card, BTreeMap<String, String>), String>, stamped: u64, moves: Option<u64>) {
         let dir = self.bare(repo);
         let key = commonty_git_core::name::repo_key(repo);
@@ -809,6 +836,30 @@ impl Local {
         }
     }
 
+    // What this device kept of a repository deleted since, on any device: its
+    // records and its copy, so one made again under the name starts empty.
+    // `since` says which delete the copy is from after
+    fn drop_deleted(&self, c: &dyn Storage, repo: &str) -> Result<(), String> {
+        let gone = repo::deleted_at(c, repo);
+        if gone == 0 {
+            return Ok(());
+        }
+        let kept = self.kept(repo);
+        let at = kept.join("since");
+        let since = commonty_storage::kept::read(&at).map_err(|e| e.to_string())?;
+        if since != Some(gone.to_string().into_bytes()) {
+            self.forget(repo);
+            for dir in [&kept, &self.bare(repo)] {
+                if let Err(e) = std::fs::remove_dir_all(dir).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+                    return Err(format!("{}: {e}", dir.display()));
+                }
+            }
+            std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(&kept, "since", gone.to_string().as_bytes(), None).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn forget(&self, repo: &str) {
         self.cards(|m| m.remove(&self.bare(repo)));
         let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
@@ -817,6 +868,9 @@ impl Local {
     // The copy brought up to date, a repository with no record yet
     // included: what checked out, and the refs the copy has the commits of
     pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String> {
+        let one = self.one_at_a_time(repo);
+        let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+        c.renew();
         self.fill_timed(c, repo, &mut Took::default())
     }
 
@@ -828,6 +882,7 @@ impl Local {
         let owner = c.owner();
         let signers = c.signers();
         let kept = self.kept(repo);
+        self.drop_deleted(c, repo)?;
         let (_, public) = repo::locate_seen(c, repo, Some(&kept));
         std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
         let dir = self.bare(repo);
@@ -1013,40 +1068,22 @@ impl Local {
                     }
                 }
                 cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
-                // once, from a fresh look with every box answering: every
-                // repository's record ordered (repo::migrate)
-                if fresh && crate::order::get(&c.owner()).is_some() && !Settings::read(&self.dir)?.migrated && repo::reached_all(c) {
-                    let f = Fresh::with(true, 0, crate::order::get(&c.owner()));
-                    match repo::migrate(c, &f) {
-                        Ok(()) => {
-                            let mut s = Settings::read(&self.dir)?;
-                            s.migrated = true;
-                            let _ = s.write(&self.dir);
-                        }
-                        Err(e) => eprintln!("git: repositories' records not all ordered yet: {e}"),
-                    }
+                if fresh {
+                    self.order_all(c)?;
                 }
                 self.keep_cards(&cards);
                 to_json(cards)
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
             Action::Refresh { repo: Some(repo) } => {
-                repo::retry_purges(c, &|r| Settings::seen(&self.dir, r));
+                // read beside a sync, the rest is the device's to do behind
+                // the answer (`tidy`): it asks the boxes
+                if !c.renews() {
+                    repo::retry_purges(c, &|r| Settings::seen(&self.dir, r));
+                }
                 let card = self.mirror(c, &repo)?.0;
-                // a box that was away when it was pushed catches up now
-                if card.public {
-                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo)?, crate::order::get(&c.owner()));
-                    match repo::repair_public(c, &repo, &fresh, &self.bare(&repo)) {
-                        Ok(0) => {}
-                        Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
-                        Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),
-                    }
-                } else if let Some((_, m)) = repo::locate(c, &repo).0.filter(|(_, m)| !m.public) {
-                    // a box that was away when it went private purges its public copy now
-                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo)?, crate::order::get(&c.owner()));
-                    if let Err(e) = repo::clean_public(c, &repo, &m, &fresh) {
-                        eprintln!("git: {repo}: the public copy left on a box not purged: {e}");
-                    }
+                if !c.renews() {
+                    self.catch_up(c, &repo, card.public)?;
                 }
                 to_json(card)
             }
@@ -1109,9 +1146,9 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
-                repo::delete(c, &repo)?;
+                let deleted = repo::delete(c, &repo)?;
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
-                Ok(Value::Null)
+                Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
@@ -1606,6 +1643,56 @@ impl Local {
             .as_array()
             .and_then(|a| a.iter().find(|r| r["name"] == name).cloned())
             .unwrap_or(Value::Null))
+    }
+
+    /// What a fresh look finishes at the boxes behind its answer: purges and
+    /// deletes a box has not taken yet, a public copy a box lacks
+    pub fn tidy(&self, c: &mut dyn Storage, repo: &str) -> Result<(), String> {
+        repo::retry_purges(c, &|r| Settings::seen(&self.dir, r));
+        match repo::locate(c, repo).0 {
+            Some((_, m)) => self.catch_up(c, repo, m.public),
+            None => Ok(()),
+        }
+    }
+
+    fn catch_up(&self, c: &mut dyn Storage, repo: &str, public: bool) -> Result<(), String> {
+        let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, repo)?, crate::order::get(&c.owner()));
+        // a box that was away when it was pushed catches up now
+        if public {
+            match repo::repair_public(c, repo, &fresh, &self.bare(repo)) {
+                Ok(0) => {}
+                Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
+                Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),
+            }
+        } else if let Some((_, m)) = repo::locate(c, repo).0.filter(|(_, m)| !m.public) {
+            // a box that was away when it went private purges its public copy now
+            if let Err(e) = repo::clean_public(c, repo, &m, &fresh) {
+                eprintln!("git: {repo}: the public copy left on a box not purged: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether something is still done only on a whole view of the boxes:
+    /// repositories whose records no users service orders, or not all yet
+    pub fn wants_whole(&self, owner: &[u8; 32]) -> bool {
+        crate::order::get(owner).is_none() || !Settings::read(&self.dir).is_ok_and(|s| s.migrated)
+    }
+
+    // Once, from a view just synced with every box answering: every
+    // repository's record ordered (repo::migrate)
+    pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String> {
+        let Some(order) = crate::order::get(&c.owner()) else { return Ok(()) };
+        if Settings::read(&self.dir)?.migrated || !repo::reached_all(c) {
+            return Ok(());
+        }
+        match repo::migrate(c, &Fresh::with(true, 0, Some(order))) {
+            Ok(()) => {
+                let _ = Settings::change(&self.dir, |s| !std::mem::replace(&mut s.migrated, true));
+            }
+            Err(e) => eprintln!("git: repositories' records not all ordered yet: {e}"),
+        }
+        Ok(())
     }
 
     // the site's API, read for the page: only its GETs, nothing else

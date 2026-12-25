@@ -3,6 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # the kernel alone (os/base/system/kernel.nix)
+    kernel.url = "github:NixOS/nixpkgs/nixos-26.05";
     disko.url = "github:nix-community/disko/latest";
     disko.inputs.nixpkgs.follows = "nixpkgs";
     lanzaboote.url = "github:nix-community/lanzaboote/v1.2.0";
@@ -84,6 +86,7 @@
         installer =
           (nixpkgs.lib.nixosSystem {
             inherit system;
+            specialArgs = { inherit inputs; };
             modules = [ (import ./os/installer (nixpkgs.lib.importJSON ./fleet/fleet.json)) ];
           }).config.system.build.isoImage;
       }

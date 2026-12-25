@@ -128,11 +128,11 @@ fn a_draft_that_cannot_be_read_now_is_said_and_not_written_over() {
 
 #[test]
 fn a_damaged_draft_is_set_aside_and_said() {
-    let tmp = tempfile::tempdir().unwrap();
-    let w = world(tmp.path());
-    let (ann, _) = &w.member("ann");
     // damaged in its head, and in the sealed text
     for last_byte in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = world(tmp.path());
+        let (ann, _) = &w.member("ann");
         let stamp = save(ann, ID, "half written", None, vec![]).unwrap()["stamp"].as_str().unwrap().to_string();
         let at = saved_file(ann);
         let mut damaged = std::fs::read(&at).unwrap();
@@ -148,7 +148,6 @@ fn a_damaged_draft_is_set_aside_and_said() {
         assert!(said.contains("set aside"), "{said}");
         assert_eq!(aside(&at).unwrap(), damaged, "kept as it was");
         assert_eq!(ann.mail(&Mail::DraftOpen { id: ID.into() }).unwrap()["body"], "typed since");
-        std::fs::remove_dir_all(ann.storage_dir().join("saves")).unwrap();
     }
 }
 
