@@ -717,6 +717,7 @@ crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
 crate::client: pub struct Client :: pub flush_budget: Option<std::time::Duration>
 crate::client: pub struct Client :: pub keep_prefixes: Vec<String>
 crate::client: pub struct Client :: pub keeps_elsewhere: bool
+crate::client: pub struct Client :: pub kept_elsewhere: Option<KeptElsewhere>
 crate::client: pub struct Client :: pub limit: Option<u64>
 crate::client: pub struct Client :: pub own_home: Option<String>
 crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
@@ -741,6 +742,7 @@ crate::client: pub trait AccountService: Send + Sync :: fn tell(&self, account: 
 crate::client: pub trait Ranker: Send + Sync
 crate::client: pub trait Ranker: Send + Sync :: fn distance(&self, place: u64) -> u64
 crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>> + 'a
+crate::client: pub type KeptElsewhere = Arc<dyn Fn(&mut Client, &str) + Send + Sync>
 crate::client: pub use arrival::Read as FileRead
 crate::client: pub use based::safe_name
 crate::client: pub use commonty_storage_core::history::LARGE_FILE

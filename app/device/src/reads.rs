@@ -143,6 +143,18 @@ impl Views {
         s.view = Some((epoch, Arc::new(copy)));
     }
 
+    /// The same from the call that has the client, without the device's
+    /// state: nothing once that sitting ended
+    pub fn changed_still(&self, c: &Client, epoch: u64) {
+        let mut copy = c.read_copy();
+        let mut s = guard(&self.inner);
+        let State { view, revoked, .. } = &mut *s;
+        if let (Some(view), Some((_, flag))) = (view.as_mut().filter(|v| v.0 == epoch), revoked.as_ref().filter(|r| r.0 == epoch)) {
+            copy.revoked = Some(flag.clone());
+            view.1 = Arc::new(copy);
+        }
+    }
+
     /// The copy of sitting `epoch`, None while there is none (locked)
     pub fn take(&self, epoch: u64) -> Option<Arc<Client>> {
         guard(&self.inner).view.as_ref().filter(|(e, _)| *e == epoch).map(|(_, c)| c.clone())

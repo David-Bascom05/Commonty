@@ -75,11 +75,15 @@ impl Client {
     /// second head beside it, shown under its conflict name: nothing is
     /// overwritten unseen.
     pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.put_at(usable_name(path)?, data, Base::On(base))
+        let path = usable_name(path)?;
+        self.take_items(Some(&path))?;
+        self.put_at(path, data, Base::On(base))
     }
 
     /// The same, read in segments
     pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
-        self.put_reader_at(usable_name(path)?, reader, Base::On(base))
+        let path = usable_name(path)?;
+        self.take_items(Some(&path))?;
+        self.put_reader_at(path, reader, Base::On(base))
     }
 }
