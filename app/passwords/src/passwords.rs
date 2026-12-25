@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn first_use_checks_the_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         assert!(store.needs_pin());
         store.put(DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
         assert!(super::check_in(&store, DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
@@ -524,7 +524,7 @@ mod tests {
         store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
         assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap().as_deref(), Some(&b"keys"[..]));
         // a device whose own key is gone is never taken as a first use
-        let empty = FileStore::new(dir.path().join("none"));
+        let empty = FileStore::with_cost(dir.path().join("none"), 8 * 1024, 1);
         assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
     }
 

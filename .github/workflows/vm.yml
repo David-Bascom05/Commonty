@@ -91,8 +91,10 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # one job a test, the longest first: it runs what `build` made
+  # one job a test, the longest first, or one a part of it: it runs what
+  # `build` made
   vm:
+    name: vm (${{ matrix.test.check }})${{ matrix.test.part && format(' ({0})', matrix.test.part) }}
     needs: build
     if: needs.build.outputs.vm != '[]'
     runs-on: ubuntu-24.04
@@ -105,7 +107,7 @@ jobs:
       # of the account's twenty: four stay for the other workflows
       max-parallel: 16
       matrix:
-        check: ${{ fromJSON(needs.build.outputs.vm) }}
+        test: ${{ fromJSON(needs.build.outputs.vm) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,7 +118,7 @@ jobs:
       # download-artifact takes the whole of it, and once ended early and said it had succeeded
       - name: This test's part of the build
         env:
-          CHECK: ${{ matrix.check }}
+          CHECK: ${{ matrix.test.check }}
           ARTIFACT: ${{ needs.build.outputs.artifact }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -124,5 +126,6 @@ jobs:
           # install-nix-action leaves the job's token there: not for the test
           sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf
       - env:
-          CHECK: ${{ matrix.check }}
-        run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK"
+          CHECK: ${{ matrix.test.check }}
+          PART: ${{ matrix.test.part }}
+        run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK" "$PART"

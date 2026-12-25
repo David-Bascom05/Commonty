@@ -6,9 +6,12 @@ use commonty_storage::keys::Keys;
 use commonty_storage::piece;
 use commonty_storage::stripe::{parse_stripe_name, piece_name, Stripe};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
+
+#[path = "support/first_past.rs"]
+mod first_past;
 
 // the recovery keys of the owners these tests made, by owner key
 static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
@@ -147,24 +150,10 @@ fn crash_run(steps: u64) -> bool {
 
 #[test]
 fn a_crash_at_any_write_step_corrupts_nothing() {
-    // most of a run is waiting for the disk's flushes: runs go side by side,
-    // each with its own folders, until one goes through without a crash
-    let (next, whole) = (AtomicU64::new(0), AtomicU64::new(u64::MAX));
-    std::thread::scope(|s| {
-        for _ in 0..16 {
-            s.spawn(|| loop {
-                let step = next.fetch_add(1, Ordering::SeqCst);
-                if step > whole.load(Ordering::SeqCst) {
-                    return;
-                }
-                assert!(step < 500, "the save never finished");
-                if !crash_run(step) {
-                    whole.fetch_min(step, Ordering::SeqCst);
-                }
-            });
-        }
+    let steps = first_past::first_past(0, |step| {
+        assert!(step < 500, "the save never finished");
+        crash_run(step as u64)
     });
-    let steps = whole.into_inner();
     // the clean run went through every step a crash was tried at
     assert!(
         steps > 30,

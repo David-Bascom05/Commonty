@@ -728,7 +728,24 @@ mod tests {
 
     #[test]
     fn both_devices_end_the_same_wherever_the_app_is_killed() {
-        let steps = (0..).find(|n| !killed_at(*n)).unwrap();
+        // each kill is a world of its own, several side by side; no step
+        // before the first that comes too late is passed over
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let (next, steps) = (AtomicU64::new(0), AtomicU64::new(u64::MAX));
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+                s.spawn(|| loop {
+                    let n = next.fetch_add(1, SeqCst);
+                    if n >= steps.load(SeqCst) {
+                        break;
+                    }
+                    if !killed_at(n) {
+                        steps.fetch_min(n, SeqCst);
+                    }
+                });
+            }
+        });
+        let steps = steps.into_inner();
         eprintln!("== killed at each of {steps} steps");
         assert!(steps > 60, "{steps}");
     }

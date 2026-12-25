@@ -266,6 +266,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.lepton_jpeg]
 opt-level = 3
+# pieces made and rebuilt, and where each goes: the storage simulations are
+# little else
+[profile.dev.package.reed-solomon-simd]
+opt-level = 3
+[profile.dev.package.commonty-storage-core]
+opt-level = 3
 
 # Photos' pictures are made on the device as it shows them: built fast in
 # every profile, so the walk's timing targets hold in a debug build too
