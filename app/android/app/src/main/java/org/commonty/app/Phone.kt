@@ -42,7 +42,7 @@ object Phone {
 
     // One activity result, waited for: the launcher is registered for this
     // call only and let go after
-    private fun <I, O> ask(
+    internal fun <I, O> ask(
         contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
         input: I,
     ): Result<O> {
@@ -118,6 +118,21 @@ object Phone {
     @JvmStatic
     fun model(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
         JSONObject().put("text", android.os.Build.MODEL ?: "phone").toString()
+
+    // What the phone's collectors read for a backup (Collect.kt): the person is
+    // asked once for each permission not yet given, then what was allowed is read.
+    // A permission refused leaves that part out ("left_out"), the rest is kept
+    @JvmStatic
+    fun backupData(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val missing = Collect.PERMISSIONS.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) ask(ActivityResultContracts.RequestMultiplePermissions(), missing.toTypedArray())
+        return try {
+            Collect.read(context).toString()
+        } catch (e: Exception) {
+            Log.e(TAG, "the phone's data was not read", e)
+            failure(e.message)
+        }
+    }
 
     // A commonty.org/add link the app was opened with (a camera app read the
     // code): kept in memory until the window takes it, once

@@ -189,6 +189,35 @@ mod tests {
     }
 
     #[test]
+    fn what_the_android_collectors_write_is_kept_and_read_back() {
+        // the shape of app/android Collect.read: extra keys (left_out, number, package) are fine
+        let data = serde_json::json!({
+            "contacts": "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Doe\\, Jane\r\nTEL:+1 508 555 0111\r\nEND:VCARD\r\n",
+            "conversations": [{ "who": "Sam", "msgs": [{ "me": false, "text": "Saturday?", "time": 1766000000 }, { "me": true, "text": "Yes", "time": 1766000100 }] }],
+            "calls": [{ "who": "Mum", "number": "+15085550111", "kind": "Missed", "time": 1766000200, "secs": 0 }],
+            "apps": [{ "name": "Commonty", "package": "org.commonty.app", "version": "1.2.3" }],
+            "left_out": [],
+        });
+        let input = PhoneInput::from_json(&data).unwrap();
+        let mut store = MemSink::new();
+        let snap = backup(&mut store, "p1", 7, &input, true).unwrap();
+        assert_eq!(phone_category(&store, &snap, "contacts").unwrap()[0]["name"], "Doe, Jane");
+        assert_eq!(phone_category(&store, &snap, "messages").unwrap()[0]["msgs"][1]["text"], "Yes");
+        assert_eq!(phone_category(&store, &snap, "calls").unwrap()[0]["kind"], "Missed");
+        assert_eq!(phone_category(&store, &snap, "apps").unwrap()[0]["name"], "Commonty");
+    }
+
+    #[test]
+    fn a_phone_that_allowed_nothing_gives_the_apps_alone_or_is_refused() {
+        let only_apps = serde_json::json!({ "apps": [{ "name": "X", "package": "x", "version": "1" }], "left_out": ["contacts", "messages", "calls"] });
+        let mut store = MemSink::new();
+        let snap = backup(&mut store, "p1", 1, &PhoneInput::from_json(&only_apps).unwrap(), false).unwrap();
+        assert!(phone_counts(&snap).get("contacts").is_none() && phone_counts(&snap).get("apps").is_some());
+        let none = serde_json::json!({ "left_out": ["contacts", "messages", "calls", "apps"] });
+        assert!(backup(&mut store, "p1", 2, &PhoneInput::from_json(&none).unwrap(), false).is_err());
+    }
+
+    #[test]
     fn nothing_from_the_phone_is_refused() {
         let mut store = MemSink::new();
         assert!(backup(&mut store, "p1", 1, &PhoneInput::default(), false).is_err());

@@ -133,6 +133,24 @@ pub fn phone_counts(s: &Snapshot) -> Value {
     Value::Object(m)
 }
 
+// a vCard text value with its escapes read: \\ \, \; and \n
+fn vcard_text(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut chars = v.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') | Some('N') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 fn vcards(text: &str) -> Vec<Value> {
     let mut out = Vec::new();
     let (mut name, mut tel) = (String::new(), String::new());
@@ -142,8 +160,8 @@ fn vcards(text: &str) -> Vec<Value> {
         let key = key.split(';').next().unwrap_or("").to_ascii_uppercase();
         match key.as_str() {
             "BEGIN" => (name, tel) = (String::new(), String::new()),
-            "FN" => name = value.to_string(),
-            "TEL" if tel.is_empty() => tel = value.to_string(),
+            "FN" => name = vcard_text(value),
+            "TEL" if tel.is_empty() => tel = vcard_text(value),
             "END" => out.push(json!({ "name": name, "phone": tel })),
             _ => {}
         }
@@ -186,6 +204,15 @@ mod tests {
     use crate::store::MemSink;
     use commonty_backup::snapshot::{CheckRecord, FolderRoot};
     use commonty_backup::tree::TreeWriter;
+
+    #[test]
+    fn a_vcard_is_read_with_its_escapes_undone() {
+        // as the phone's collector writes it (app/android PhoneData.vcard)
+        let cards = vcards("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Doe\\, Jane\r\nTEL:+1 508 555 0111\r\nEMAIL:j@x.org\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\\;B\\\\C\\nD\r\nEND:VCARD\r\n");
+        assert_eq!(cards[0]["name"], "Doe, Jane");
+        assert_eq!(cards[0]["phone"], "+1 508 555 0111");
+        assert_eq!(cards[1]["name"], "A;B\\C\nD");
+    }
 
     #[test]
     fn check_column_says_the_newest_check() {
