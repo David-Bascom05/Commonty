@@ -51,6 +51,15 @@ const TESTS = {
     await page({ runs: [live("failed, 1 still running")] });
     must(checks() === "Failed", `says ${checks()}`);
   },
+  async "a commit's runs show the newest attempt, the earlier ones behind it"() {
+    await page({ runs: [run("build", "success", 20), run("build", "failure", 10), run("lint", "success", 12)] }, to.commit("ann", "garden", id));
+    const card = box.querySelector(".commit-runs");
+    const shown = [...card.querySelectorAll(".rrow")].filter((r) => !r.closest("details")).map((r) => r.textContent);
+    must(shown.length === 2 && !shown.join(" ").includes("Failed"), `shows ${shown.join(" | ")}`);
+    const behind = card.querySelector("details");
+    must(behind && !behind.open && behind.querySelector("summary").textContent === "1 earlier attempt", `behind: ${behind?.textContent}`);
+    must(behind.querySelector(".rrow").textContent.includes("Failed"), behind.textContent);
+  },
   async "a count that stopped short says so"() {
     await page({ about: { languages: [{ name: "rust", bytes: 10 }], contributors: [{ name: "Ann", commits: 200000 }], commits: 200000, cut: true, counting: false } });
     const side = box.querySelector(".about-side").textContent;

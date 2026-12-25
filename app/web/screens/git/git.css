@@ -167,6 +167,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .lang-4 { background: var(--ink-2); }
 .git .lang-5 { background: var(--edge); }
 .git .commit-runs[hidden] { display: none; }
+.git .older-runs > summary { padding: 8px 16px; cursor: pointer; color: var(--ink-2); }
 .git .bar-end { display: flex; align-items: center; gap: 12px; margin-left: auto; }
 .git .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; min-width: 0; }
 .git .tools h1 { font-size: 22px; font-weight: 700; }

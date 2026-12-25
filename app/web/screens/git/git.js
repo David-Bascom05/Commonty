@@ -1033,14 +1033,16 @@ function workflowName(p, run) {
 function commitRuns(p, host) {
   const card = el("div", { className: "card rrows commit-runs", hidden: true });
   host.data.runs(p.owner, p.repo).then((all) => {
-    const runs = (all ?? []).filter((r) => r.commit === p.id);
-    if (!runs.length) return;
+    const { going, latest, older } = standing(all, p.id);
+    if (!going.length && !latest.length) return;
     card.hidden = false;
-    card.replaceChildren(...runs.map((run) => {
+    const row = (run) => {
       const [word, tone] = run.live ? ["Running", "blue"] : CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       return el("div", { className: "rrow" }, el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run),
         el("span", { className: "grow" }), link(to.actions(p.owner, p.repo), { text: "All runs" })));
-    }));
+    };
+    card.replaceChildren(...[...going, ...latest].map(row), ...(older.length
+      ? [el("details", { className: "older-runs" }, el("summary", { text: plural(older.length, "earlier attempt") }), ...older.map(row))] : []));
   }).catch(() => {}); // the runs are beside the commit: it reads whole without them
   return card;
 }
