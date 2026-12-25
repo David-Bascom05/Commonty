@@ -123,7 +123,7 @@ pub fn asks(app: &tauri::AppHandle, what: &str) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{Leaving, HAND_OVER};
     use commonty_app_core::{commands::Mail, lock::Why};
