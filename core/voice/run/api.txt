@@ -4,6 +4,7 @@ crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Dictation
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Meeting
 crate: impl Backend for Ears
 crate: impl Backend for Pair
+crate: impl Drop for Recorder
 crate: impl Ears
 crate: impl Ears :: pub fn open(dir: &Path) -> Result<Ears, String>
 crate: impl Engines
