@@ -1012,6 +1012,13 @@ impl Team {
         let mut i = i.clone();
         i.clash = i.number.is_some_and(|n| self.numbers.get(&n).is_some_and(|s| s.len() > 1));
         i.parent = tree.get(&i.id).cloned();
+        // a milestone is its project's: none once it is deleted or the issue
+        // is in another project. Read here, as the milestone may change or
+        // come after the issue
+        i.milestone = i.milestone.take().filter(|m| {
+            let is = |f| self.val(Entity::Milestone, m, f);
+            is("project").and_then(|v| v.as_str()) == i.project.as_deref() && is("deleted").and_then(|v| v.as_bool()) != Some(true)
+        });
         i
     }
 

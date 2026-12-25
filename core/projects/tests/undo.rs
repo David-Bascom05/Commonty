@@ -112,6 +112,7 @@ fn every_action_is_undone_and_done_again() {
     let rel = id(ask(w, json!({ "do": "relate", "from": b, "to": a, "kind": "blocks" })));
     let hours = id(ask(w, json!({ "do": "logTime", "issue": a, "hours": 1, "date": "2025-12-19" })));
     let mile = id(ask(w, json!({ "do": "milestone", "project": project, "name": "Packed" })));
+    ask(w, json!({ "do": "set", "ids": [b], "field": "project", "value": project }));
     let view = id(ask(w, json!({ "do": "saveView", "team": team, "name": "Bugs", "filter": "label:bug", "group": "status", "order": "manual", "layout": "list" })));
     let own = id(ask(w, json!({ "do": "saveView", "team": team, "mine": true, "name": "Mine", "filter": "", "group": "status", "order": "manual", "layout": "list" })));
     let tpl = json!({ "id": "", "title": "Water the plants", "repeat": { "every": "weeks", "weeks": 1, "weekday": 0 }, "from": "2026-03-01", "status": null, "assignee": null, "labels": [], "stopped": false });

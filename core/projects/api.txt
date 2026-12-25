@@ -914,6 +914,7 @@ crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: 
 crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: Cycle
 crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: Field(String)
 crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: Label
+crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: Milestone
 crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: None
 crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: Priority
 crate::views: #[derive(Debug, Clone, PartialEq, Eq, Default)] pub enum Group :: Project
@@ -941,6 +942,7 @@ crate::views: pub struct Names<'a> :: pub cycle_of: &'a dyn Fn(&Issue) -> Option
 crate::views: pub struct Names<'a> :: pub cycles: &'a[Cycle]
 crate::views: pub struct Names<'a> :: pub fields: &'a[FieldDef]
 crate::views: pub struct Names<'a> :: pub labels: &'a[Label]
+crate::views: pub struct Names<'a> :: pub milestones: &'a[Milestone]
 crate::views: pub struct Names<'a> :: pub people: &'a[crate::store::Person]
 crate::views: pub struct Names<'a> :: pub projects: &'a[Project]
 crate::views: pub struct Names<'a> :: pub statuses: &'a[Status]

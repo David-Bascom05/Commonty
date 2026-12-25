@@ -72,6 +72,49 @@ fn issues_numbered_listed_and_changed() {
 }
 
 #[test]
+fn an_issues_milestone_is_its_projects_and_goes_with_it() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let p = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "House move" })));
+    let q = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "Garden" })));
+    let late = id(ask(&mut w, json!({ "do": "milestone", "project": p, "name": "Moved in", "date": "2026-02-01" })));
+    let first = id(ask(&mut w, json!({ "do": "milestone", "project": p, "name": "Packed", "date": "2026-01-15" })));
+    let i = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Boxes", "project": p, "milestone": first })));
+    let j = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Hedge", "project": q })));
+    let of = |w: &mut Workspace, i: &str| ask(w, json!({ "do": "issue", "id": i }))["issue"]["milestone"].clone();
+    assert_eq!(of(&mut w, &i), json!(first));
+    // another project's is refused, set or dropped on, for all of them
+    for a in [json!({ "do": "set", "ids": [j], "field": "milestone", "value": first }), json!({ "do": "move", "id": j, "milestone": first })] {
+        assert!(w.handle(&a, NOW).is_err(), "{a}");
+    }
+    assert_eq!(of(&mut w, &j), Value::Null);
+    // grouped: milestones by their dates, then the issues of none
+    let groups = |w: &mut Workspace| {
+        let l = ask(w, json!({ "do": "list", "team": t, "group": "milestone" }));
+        l["groups"].as_array().unwrap().iter().map(|g| format!("{} {}", g["name"].as_str().unwrap(), g["count"])).collect::<Vec<_>>()
+    };
+    let k = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Keys", "project": p, "milestone": late })));
+    assert_eq!(groups(&mut w), ["Packed 1", "Moved in 1", "No milestone 1"]);
+    // renamed, its date taken off; a name is needed
+    ask(&mut w, json!({ "do": "milestone", "project": p, "id": late, "name": "Living there", "date": "" }));
+    let page = ask(&mut w, json!({ "do": "project", "id": p }));
+    let m = page["milestones"].as_array().unwrap().iter().find(|m| m["id"] == json!(late)).unwrap().clone();
+    assert_eq!((&m["name"], &m["date"], &m["issues"]), (&json!("Living there"), &Value::Null, &json!(1)));
+    assert!(w.handle(&json!({ "do": "milestone", "project": p, "id": late, "name": " " }), NOW).is_err());
+    // the issue to another project, or the milestone deleted: none; Undo
+    // brings both back
+    ask(&mut w, json!({ "do": "set", "ids": [i], "field": "project", "value": q }));
+    assert_eq!(of(&mut w, &i), Value::Null);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(of(&mut w, &i), json!(first));
+    ask(&mut w, json!({ "do": "milestone", "project": p, "id": late, "deleted": true }));
+    assert_eq!(of(&mut w, &k), Value::Null);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(of(&mut w, &k), json!(late));
+}
+
+#[test]
 fn triage_projects_cycles_and_views() {
     let mut w = ws();
     let t = team(&mut w);
