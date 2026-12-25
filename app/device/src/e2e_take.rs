@@ -135,3 +135,41 @@ fn a_save_a_sync_and_a_lock_wait_for_one_step_of_a_large_file() {
     d.unlock(Some(PIN)).unwrap();
     assert!(d.read_copy().unwrap().list().into_iter().all(|f| f.name != "film.mkv"), "half a file");
 }
+
+/// Locked and unlocked again while a step waits for the client, whichever
+/// step it is: it is the ended sitting's, and does nothing in the next. An
+/// empty file too, which has no part that could be missing at its end
+#[test]
+fn a_step_that_waited_past_a_lock_does_nothing_in_the_next_sitting() {
+    const PIN: Option<&str> = Some("654321");
+    for (name, body) in [("empty", vec![]), ("small", b"a few words".to_vec()), ("large", vec![7; 6 << 20])] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::device::tests::old_device(tmp.path());
+        let d = Arc::new(crate::device::tests::device(tmp.path()));
+        d.unlock(PIN).unwrap();
+        // how many steps such a file takes
+        let steps = Arc::new(AtomicUsize::new(0));
+        let s = steps.clone();
+        *d.in_step.lock().unwrap() = Some(Box::new(move |_| { s.fetch_add(1, Ordering::SeqCst); }));
+        d.take_file("before", &mut &body[..]).unwrap();
+        *d.in_step.lock().unwrap() = None;
+        d.delete_for_test("before");
+        for waits in 0..steps.load(Ordering::SeqCst) {
+            let pause = Arc::new(std::sync::Barrier::new(2));
+            *d.before_client_lock.lock().unwrap() = Some(pause.clone());
+            let taking = { let (d, body) = (d.clone(), body.clone()); std::thread::spawn(move || d.take_file(name, &mut &body[..])) };
+            for _ in 0..waits {
+                pause.wait();
+                pause.wait();
+            }
+            pause.wait();
+            *d.before_client_lock.lock().unwrap() = None;
+            d.lock(Why::Asked);
+            d.unlock(PIN).unwrap();
+            pause.wait();
+            let out = taking.join().unwrap();
+            assert!(d.read_copy().unwrap().list().into_iter().all(|f| f.name != name), "{name}, step {waits}");
+            assert_eq!(out.unwrap_err(), "locked", "{name}, step {waits}");
+        }
+    }
+}
