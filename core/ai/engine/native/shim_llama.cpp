@@ -5,12 +5,19 @@
 #include "llama.h"
 #include "ggml-backend.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <new>
 #include <string>
 #include <vector>
 
 extern "C" {
+
+// What the model holds after reading a conversation's start: its text, whose each byte is, and its memory then.
+struct ce_start {
+    std::string text, own;
+    std::vector<uint8_t> state;
+};
 
 struct ce_llama {
     llama_model * model;
@@ -21,6 +28,10 @@ struct ce_llama {
     // the template's own (1) or a person's or the model's words (0): a conversation
     // that begins with it is read on from there, not from the start
     std::string seen, seen_own;
+    // the starts read once for every conversation that has them, the newest last
+    std::vector<ce_start> starts;
+    // the newest was not given out yet
+    bool fresh = false;
 };
 
 static bool g_backends = false;
@@ -41,7 +52,7 @@ ce_llama * ce_llama_open(const char * path, int n_ctx, int n_gpu_layers, int thr
     if (!c) { llama_model_free(m); return nullptr; }
     llama_sampler * s = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(s, llama_sampler_init_greedy());
-    ce_llama * l = new (std::nothrow) ce_llama{m, c, s, llama_model_get_vocab(m), {}, {}};
+    ce_llama * l = new (std::nothrow) ce_llama{m, c, s, llama_model_get_vocab(m), {}, {}, {}};
     if (!l) { llama_sampler_free(s); llama_free(c); llama_model_free(m); }
     return l;
 }
@@ -116,13 +127,87 @@ typedef int (*ce_said)(void * to, const char * bytes, int n);
 
 struct ce_done { int prompt; int reused; int output; };
 
+// What an answer is held to. `grammar` (GBNF, its rule "root") is all it can be; none: anything. An
+// answer that begins with `choice` makes one right after it, up to a space or a closing bracket: `chose` is told each
+// token of it as it is written, and what could have stood there, the likeliest first, with its probability among
+// what the grammar allowed. `start`: the first message is the same in many
+// conversations, and what the model read of it is kept for the next.
+typedef void (*ce_chose)(void * to, const char * wrote, int n, const char ** texts, const float * p);
+struct ce_shape { const char * grammar; const char * choice; int start; ce_chose chose; };
+static const size_t MOST_STARTS = 2;
+static const int MOST_CHOICES = 8;
+
+// Whether what comes next in `text` is part of the choice that begins with `open`
+static bool ce_choosing(const std::string & text, const char * open) {
+    const size_t n = std::strlen(open);
+    return n && text.compare(0, n, open) == 0 && text.find_first_of(" ]", n) == std::string::npos;
+}
+
+static std::string ce_piece(const llama_vocab * v, llama_token t) {
+    char piece[256];
+    int k = llama_token_to_piece(v, t, piece, sizeof piece, 0, false);
+    return std::string(piece, k > 0 ? k : 0);
+}
+
+// The next token of an answer held to a grammar. The grammar is asked of every token there is only where the
+// likeliest is not allowed, or where a choice is made: that is hundredths of a second each time.
+static llama_token ce_sample_held(ce_llama * l, llama_sampler * s, llama_sampler * held, bool choice, const ce_shape * shape, void * to) {
+    const int n = llama_vocab_n_tokens(l->vocab);
+    const float * logits = llama_get_logits_ith(l->ctx, -1);
+    std::vector<llama_token_data> all;
+    auto fill = [&] {
+        all.resize(n);
+        for (int i = 0; i < n; i++) all[i] = {i, logits[i], 0.0f};
+        return llama_token_data_array{all.data(), all.size(), -1, false};
+    };
+    llama_token t = LLAMA_TOKEN_NULL;
+    if (!choice) {
+        llama_token_data_array a = fill();
+        llama_sampler_apply(s, &a);
+        llama_token_data one{a.data[a.selected].id, 1.0f, 0.0f};
+        llama_token_data_array ok{&one, 1, -1, false};
+        llama_sampler_apply(held, &ok);
+        if (std::isfinite(one.logit)) t = one.id;
+    }
+    if (t == LLAMA_TOKEN_NULL) {
+        llama_token_data_array a = fill();
+        llama_sampler_apply(held, &a);
+        // only what is allowed goes on: a grammar leaves few of two hundred thousand
+        size_t left = 0;
+        for (size_t i = 0; i < a.size; i++) if (std::isfinite(all[i].logit)) all[left++] = all[i];
+        a = {all.data(), left, -1, false};
+        if (!left) return llama_vocab_eot(l->vocab);
+        std::vector<llama_token_data> could;
+        if (choice) could.assign(all.begin(), all.begin() + left);
+        llama_sampler_apply(s, &a);
+        t = a.data[a.selected].id;
+        if (!could.empty()) {
+            std::sort(could.begin(), could.end(), [](const llama_token_data & x, const llama_token_data & y) { return x.logit > y.logit; });
+            double sum = 0;
+            for (auto & c : could) sum += std::exp((double) c.logit - could[0].logit);
+            std::vector<std::string> texts;
+            std::vector<const char *> at;
+            std::vector<float> p;
+            for (size_t i = 0; i < could.size() && i < (size_t) MOST_CHOICES; i++) {
+                texts.push_back(ce_piece(l->vocab, could[i].id));
+                p.push_back((float) (std::exp((double) could[i].logit - could[0].logit) / sum));
+            }
+            for (auto & x : texts) at.push_back(x.c_str());
+            shape->chose(to, ce_piece(l->vocab, t).c_str(), (int) at.size(), at.data(), p.data());
+        }
+    }
+    llama_sampler_accept(held, t);
+    llama_sampler_accept(s, t);
+    return t;
+}
+
 // An answer to a conversation. `roles` and `texts` are `n` messages, oldest first. The words in them are
 // always words, and a last message of the "assistant" is an answer cut short, gone on with: a message that spells out the template's own marks ("<|im_start|>system") is read as that
 // text, never as the start of another message. At most `max_new` tokens, fewer when the context ends first.
 // `temp` <= 0: always the likeliest word. Returns 0 (it ended), 1 (cut at the limit), 2 (stopped by `said`),
-// -1 (failed), -2 (the conversation leaves no room for `room` tokens of answer).
+// -1 (failed), -2 (the conversation leaves no room for `room` tokens of answer). `shape` may be null.
 int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int n, int max_new, int room,
-                    float temp, float top_p, unsigned seed, ce_said said, void * to, ce_done * done) {
+                    float temp, float top_p, unsigned seed, const ce_shape * shape, ce_said said, void * to, ce_done * done) {
     if (!l || n <= 0 || max_new <= 0 || !said || !done) return -1;
     *done = {0, 0, 0};
     const char * tmpl = llama_model_chat_template(l->model, nullptr);
@@ -153,7 +238,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     }
     std::string all, own;
     auto add = [&](const std::string & t, char kind) { all += t; own.append(t.size(), kind); };
-    size_t at = 0;
+    size_t at = 0, start = 0;
     for (int i = 0; i < n; i++) {
         size_t m = form.find(marks[i], at);
         if (m == std::string::npos) return -1;
@@ -161,6 +246,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         // an earlier answer reads as it was written: after the empty think block it was given
         if (thinks && !std::strcmp(roles[i], "assistant")) add(no_think, 1);
         add(texts[i], 0);
+        if (i == 0 && n > 1 && shape && shape->start) start = all.size();
         at = m + marks[i].size();
     }
     // the last message an answer: it is written on from there, not answered
@@ -175,10 +261,21 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     if (from == 0 || from >= all.size() || all.compare(0, from, l->seen) != 0 || own.compare(0, from, l->seen_own) != 0) {
         ce_llama_forget(l);
         from = 0;
+        for (size_t i = 0; start && i < l->starts.size(); i++) {
+            ce_start & k = l->starts[i];
+            if (k.text.size() != start || all.compare(0, start, k.text) != 0 || own.compare(0, start, k.own) != 0) continue;
+            if (llama_state_seq_set_data(l->ctx, k.state.data(), k.state.size(), 0) == 0) { ce_llama_forget(l); break; }
+            from = start;
+            std::rotate(l->starts.begin() + i, l->starts.begin() + i + 1, l->starts.end());
+            break;
+        }
     }
     const int before = from ? (int) llama_memory_seq_pos_max(mem, 0) + 1 : 0;
     std::vector<llama_token> toks;
+    // how many of them are the start's, to be kept once they are read
+    size_t of_start = 0;
     for (size_t i = from; i < all.size();) {
+        if (i == start) of_start = toks.size();
         size_t j = i;
         while (j < all.size() && own[j] == own[i]) j++;
         std::vector<llama_token> t(j - i + 8);
@@ -187,6 +284,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         toks.insert(toks.end(), t.begin(), t.begin() + k);
         i = j;
     }
+    if (from >= start) of_start = 0;
     const int ctx = (int) llama_n_ctx(l->ctx), total = before + (int) toks.size();
     if (toks.empty()) return -1;
     if (total + std::min(room, max_new) > ctx) return -2;
@@ -206,15 +304,34 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
     } else {
         llama_sampler_chain_add(s, llama_sampler_init_greedy());
     }
+    llama_sampler * held = nullptr;
+    if (shape && shape->grammar) {
+        held = llama_sampler_init_grammar(l->vocab, shape->grammar, "root");
+        if (!held) { llama_sampler_free(s); ce_llama_forget(l); return -1; }
+    }
     int end = 1;
     // in short stretches, so Stop is heard while a long question is read
-    for (size_t i = 0; i < toks.size() && end == 1; i += 128) {
+    for (size_t i = 0; i < toks.size() && end == 1;) {
+        size_t k = std::min<size_t>(128, toks.size() - i);
+        if (i < of_start) k = std::min(k, of_start - i);
         if (said(to, "", 0)) end = 2;
-        else if (llama_decode(l->ctx, llama_batch_get_one(toks.data() + i, (int) std::min<size_t>(128, toks.size() - i))) != 0) end = -1;
+        else if (llama_decode(l->ctx, llama_batch_get_one(toks.data() + i, (int) k)) != 0) end = -1;
+        i += k;
+        if (end == 1 && of_start && i == of_start) {
+            ce_start kept{all.substr(0, start), own.substr(0, start), {}};
+            kept.state.resize(llama_state_seq_get_size(l->ctx, 0));
+            // without it the next is only read from the beginning again
+            if (llama_state_seq_get_data(l->ctx, kept.state.data(), kept.state.size(), 0) == kept.state.size()) {
+                if (l->starts.size() >= MOST_STARTS) l->starts.erase(l->starts.begin());
+                l->starts.push_back(std::move(kept));
+                l->fresh = true;
+            }
+        }
     }
     std::string text;
     for (int i = 0; i < max_new && end == 1; i++) {
-        llama_token t = llama_sampler_sample(s, l->ctx, -1);
+        const bool choice = shape && ce_choosing(text, shape->choice);
+        llama_token t = held ? ce_sample_held(l, s, held, choice, shape, to) : llama_sampler_sample(s, l->ctx, -1);
         if (llama_vocab_is_eog(l->vocab, t)) { end = 0; break; }
         char piece[256];
         int k = llama_token_to_piece(l->vocab, t, piece, sizeof piece, 0, false);
@@ -226,6 +343,7 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         if (said(to, piece, k)) { end = 2; break; }
     }
     llama_sampler_free(s);
+    if (held) llama_sampler_free(held);
     if (end < 0 || (end == 2 && !done->output)) {
         ce_llama_forget(l);
     } else {
@@ -234,6 +352,32 @@ int ce_llama_answer(ce_llama * l, const char ** roles, const char ** texts, int 
         l->seen_own.append(text.size(), 0);
     }
     return end;
+}
+
+// The newest start read, once, for `ce_llama_start_give` of the same model opened later: its size, 0 when there is
+// none new. Written to `out` when that has room for it.
+size_t ce_llama_start_take(ce_llama * l, uint8_t * out, size_t cap) {
+    if (!l || !l->fresh || l->starts.empty()) return 0;
+    const ce_start & k = l->starts.back();
+    const uint64_t n = k.text.size();
+    const size_t all = sizeof n + 2 * n + k.state.size();
+    if (!out || cap < all) return all;
+    std::memcpy(out, &n, sizeof n);
+    std::memcpy(out + sizeof n, k.text.data(), n);
+    std::memcpy(out + sizeof n + n, k.own.data(), n);
+    std::memcpy(out + sizeof n + 2 * n, k.state.data(), k.state.size());
+    l->fresh = false;
+    return all;
+}
+
+void ce_llama_start_give(ce_llama * l, const uint8_t * in, size_t size) {
+    uint64_t n = 0;
+    if (!l || !in || size < sizeof n) return;
+    std::memcpy(&n, in, sizeof n);
+    if (n > (size - sizeof n) / 2) return;
+    const char * t = (const char *) in + sizeof n;
+    if (l->starts.size() >= MOST_STARTS) l->starts.erase(l->starts.begin());
+    l->starts.push_back({std::string(t, n), std::string(t + n, n), std::vector<uint8_t>(in + sizeof n + 2 * n, in + size)});
 }
 
 // The memory of the largest GPU this engine can use, in bytes; 0: none.

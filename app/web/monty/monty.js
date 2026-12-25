@@ -6,7 +6,7 @@
 // monty.md). Text from Monty is drawn with textContent only.
 
 import { el, icon } from "../kit/dom.js";
-import { empty, member, applyAll, chip } from "./model.js";
+import { empty, member, words, applyAll, chip } from "./model.js";
 import { lift, hides, gutter, SIZE, STRIP, EDGE } from "./place.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -31,10 +31,12 @@ const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 const CONTROL = ".ph-time, button, a[href], input, select, textarea, summary, label, [role=button], [role=menuitem], [role=slider], [role=tab]";
 const scrolls = (e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1;
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => []) {
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => [], can = () => []) {
   if (document.getElementById("monty")) return null;
   let st = empty();
   let open = false;
+  // the message being answered; what comes for an earlier one is dropped
+  let turn = 0;
   let tucked = false;
   const btn = el("button", { className: "m-btn", type: "button", ariaLabel: "Ask Monty", onclick: () => pressed() },
     part("m-mark"), part("m-eyes", eye(), eye()), part("m-o"), part("m-hat"), part("m-z", "z"));
@@ -44,9 +46,12 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   const chipEl = el("button", { className: "m-chip", type: "button", onclick: () => { chipEl.title = JSON.stringify(where()); } });
   const stop = el("button", { className: "m-x", type: "button", ariaLabel: "Close", onclick: () => toggle(false) }, icon("x"));
   const expand = el("button", { className: "m-x", type: "button", ariaLabel: "Open in the AI app", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) }, icon("full"));
+  // while he writes it is Stop; typed words send, and end what he was writing
+  const sendBtn = el("button", { className: "m-send", type: "submit", text: "Send" });
+  const button = () => { sendBtn.textContent = st.working && !input.value.trim() ? "Stop" : "Send"; };
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
     el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, log,
-    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); send(input.value); input.value = ""; } }, input, el("button", { className: "m-send", type: "submit", text: "Send" })));
+    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); if (st.working && !input.value.trim()) { halt(); return; } send(input.value); input.value = ""; button(); } }, input, sendBtn));
   const root = el("div", { id: "monty" }, panel, arrow, btn);
   // the listeners on the window go with him at a lock
   const gone = new AbortController();
@@ -54,7 +59,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
 
   function draw() {
     log.replaceChildren(...st.lines.map((l) => el("p", { className: `m-line m-${l.who}`, text: l.text })));
-    if (st.working) log.append(el("p", { className: "m-line m-step", text: "Working…" }));
+    if (st.saying.trim()) log.append(el("p", { className: "m-line m-monty", text: st.saying.trimStart() }));
+    else if (st.working) log.append(el("p", { className: "m-line m-step", text: "Working…" }));
     for (const b of st.buttons) log.append(el("button", { className: "m-opt", type: "button", text: b.label, onclick: () => press(b.id) }));
     if (st.ask) {
       const a = st.ask;
@@ -62,19 +68,26 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
         el("button", { className: "m-opt", type: "button", text: "Do it", onclick: () => answer(a.id, "approve") }),
         el("button", { className: "m-opt", type: "button", text: "Cancel", onclick: () => answer(a.id, "cancel") })));
     }
-    if (st.noModel) log.append(el("p", { className: "m-line m-step", text: "No model is available here right now. You can still use Search and the Settings pages." }));
+    if (st.noModel) {
+      log.append(el("p", { className: "m-line m-step", text: "Monty answers from a box of yours with a model on it. None can answer now." }),
+        el("button", { className: "m-opt", type: "button", text: "Models on your boxes", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
+    }
     const w = where();
     chipEl.textContent = chip(w.app, w.title, w.selected);
     log.scrollTop = log.scrollHeight;
+    button();
   }
 
   async function call(action) {
+    const mine = ++turn;
     try {
-      const r = await invoke("monty", { action });
+      const r = await invoke("monty", { action: { ...action, turn: mine } });
+      if (mine !== turn) return;
       st = applyAll(st, r.events || []);
       if (st.go) { document.dispatchEvent(new CustomEvent("monty-go", { detail: st.go })); st = { ...st, go: null }; }
     } catch (e) {
-      st = { ...st, working: false, lines: [...st.lines, { who: "monty", text: "That didn't work." }] };
+      if (mine !== turn) return;
+      st = { ...st, working: false, saying: "", lines: [...st.lines, { who: "monty", text: "That didn't work." }] };
     }
     draw();
   }
@@ -83,17 +96,26 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     if (!t) return;
     st = member(st, t);
     draw();
-    call({ do: "send", text: t, state: where(), off: off() });
+    call({ do: "send", text: t, state: where(), off: off(), can: can() });
   }
+  // the words so far stay; the answer's own end comes back to `call`
+  function halt() { invoke("monty", { action: { do: "stop" } }).catch(() => { /* it ends by itself */ }); }
   function press(id) { st = { ...st, buttons: [] }; call({ do: "press", id }); }
   function answer(id, choice) { st = { ...st, ask: null }; call({ do: "answer", ask_id: id, choice }); }
 
   function toggle(want = !open) {
     open = want;
     panel.hidden = !open;
-    if (open) { still(); input.focus(); draw(); } else { btn.focus(); call({ do: "close" }); }
+    if (open) { still(); input.focus(); draw(); invoke("monty", { action: { do: "open", off: off(), can: can() } }).catch(() => { /* the first message says it */ }); } else { btn.focus(); st = applyAll(st, [{ t: "done" }]); call({ do: "close" }); }
   }
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) toggle(false); });
+
+  input.addEventListener("input", button);
+  on(window, "commonty-monty", (e) => {
+    if (e.detail?.turn !== turn || !st.working) return;
+    st = words(st, e.detail.text);
+    draw();
+  });
 
   // Tucked he is off the window; the strip at the edge, where he was, is the
   // way back. Neither it nor a press on him as he peeks opens the panel

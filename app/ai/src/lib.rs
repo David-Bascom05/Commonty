@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod endpoint;
-mod boxes;
+pub mod boxes;
 mod keys;
 mod local;
 pub use local::{engine_process, ENGINE_FLAG};

@@ -17,7 +17,7 @@ fn the_engine() {
 }
 
 fn count(most: u32) -> Job {
-    Job::Generate { messages: vec![Message::text(Role::User, "Count from one to one hundred in words.")], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: Some(0) }
+    Job::Generate { messages: vec![Message::text(Role::User, "Count from one to one hundred in words.")], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: Some(0), shape: None, start: false }
 }
 
 fn worker() -> Worker {
@@ -72,6 +72,40 @@ fn ended_in_the_middle_it_fails_at_once_and_the_next_starts_another() {
     assert_eq!((said, w.running()), (0, false));
     w.turn().load(CHAT_SHA, &chat_model(), false).unwrap();
     assert!(w.turn().run(&count(4), &mut |_| Flow::Go).is_ok());
+}
+
+#[test]
+fn what_was_read_of_a_start_outlives_its_process_and_nothing_else_does() {
+    let _one = alone();
+    let w = worker();
+    let ask = |start: bool, w: &Worker| {
+        let system = format!("Answer with one word. {}", "A fact: grass is green and the sky is blue. ".repeat(40));
+        let job = Job::Generate { messages: vec![Message::text(Role::System, &system), Message::text(Role::User, "What colour is grass?")], tools: vec![], limits: Limits { max_output: 6, temperature: Some(0.0), ..Limits::default() }, slot: None, shape: None, start };
+        let (mut text, mut looked) = (String::new(), 0);
+        w.turn().load(CHAT_SHA, &chat_model(), false).unwrap();
+        w.turn().run(&job, &mut |e| {
+            if let Event::Text { text: t } = e {
+                looked += u32::from(t.is_empty() && text.is_empty());
+                text += &t;
+            }
+            Flow::Go
+        }).unwrap();
+        (text, looked)
+    };
+    // each stretch of the question is asked about before it is read
+    let (first, whole) = ask(true, &w);
+    assert!(whole > 3, "{whole}");
+    w.end();
+    assert_eq!(ask(true, &w), (first.clone(), 1), "only the question was read");
+    w.end();
+    w.forget_start();
+    // read whole again, and as no start was asked for none is kept
+    for _ in 0..2 {
+        let (text, looked) = ask(false, &w);
+        assert_eq!(text, first);
+        assert!(looked > 3, "{looked}");
+        w.end();
+    }
 }
 
 #[test]

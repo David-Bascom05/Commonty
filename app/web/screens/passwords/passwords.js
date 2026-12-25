@@ -535,12 +535,14 @@ function unlockOver(page, first = false) {
 export const passwords = {
   frame: "app",
   service: "Passwords",
-  render() {
+  render(p) {
+    // a place can open a tab (`tab`); a Send being typed keeps its own
+    if (["items", "sends", "emergency"].includes(p?.tab) && !sendEditing) tab = p.tab;
     const page = el("div", { className: "pw" });
     redraw(page);
     ask({ do: "status" }).then((s) => {
       // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
-      if (s.open) load(page).then(async () => { if (tab === "sends") { sends = await ask({ do: "sends" }); redraw(page); } }).catch(fail);
+      if (s.open) load(page).then(async () => { if (tab === "sends") { sends = await ask({ do: "sends" }); redraw(page); } else if (tab === "emergency") { emergency = await ask({ do: "emergency" }); redraw(page); } }).catch(fail);
       else unlockOver(page, !s.on);
     }).catch(fail);
     return page;

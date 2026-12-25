@@ -16,7 +16,7 @@ fn main() {
     let spec = LoadSpec { sha256: String::new(), context: 8_192, slots: 1, gpu_layers: Some(layers), cpu_moe: 0, threads };
     engine.load(&spec, path.as_ref(), None).expect("the model loads");
     println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
-    let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
+    let ask = |text: &str, most| Job::Generate { messages: vec![Message::text(Role::User, text)], tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None, shape: None, start: false };
     for text in ["How do I descale a kettle?", "Why is the sky blue? Three sentences.", "What is 17 times 23? Then name three rivers in France."] {
         let (began, mut first, mut all) = (Instant::now(), None, String::new());
         engine

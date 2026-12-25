@@ -458,6 +458,8 @@ pub(crate) mod tests {
             tools: vec![],
             limits: Limits { max_output: 100, temperature: Some(0.5), ..Default::default() },
             slot: None,
+            shape: None,
+            start: false,
         }
     }
 

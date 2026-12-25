@@ -1,12 +1,13 @@
 //! What a device asks a box, checked field by field: only what is named here
 //! reaches the model, and what is out of bounds is refused.
-use commonty_ai_runtime::backend::{Job, Limits, Message, Role};
+use commonty_ai_runtime::backend::{Job, Limits, Message, Role, Shape};
 use serde::Deserialize;
 
 /// The longest ask, a long chat with its answers
 pub const MOST: u64 = 2 << 20;
 const MOST_MESSAGES: usize = 512;
 const MOST_OUTPUT: u32 = 16_000;
+const MOST_GRAMMAR: usize = 64 << 10;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,16 +27,17 @@ struct Said {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
 enum Wire {
-    Answer { messages: Vec<Said>, most: Option<u32>, #[serde(default)] keep: bool },
+    Answer { messages: Vec<Said>, most: Option<u32>, #[serde(default)] keep: bool, shape: Option<Shape>, #[serde(default)] start: bool },
 }
 
 /// The job of a `{"do":"answer","messages":[{"role","text"}],"most":n,"keep":true}`: kept, the
-/// chat's next message is read on from this one
+/// chat's next message is read on from this one. A `"shape":{"grammar","choice"}` holds the answer
+/// to a form, and `"start":true` keeps what was read of the first message for the next ask that has it
 pub fn job(ask: &[u8], temperature: f32, top_p: f32) -> Result<Job, &'static str> {
     if ask.len() as u64 > MOST {
         return Err("the chat is too long");
     }
-    let Wire::Answer { messages, most, keep } = serde_json::from_slice(ask).map_err(|_| "not something a box is asked")?;
+    let Wire::Answer { messages, most, keep, shape, start } = serde_json::from_slice(ask).map_err(|_| "not something a box is asked")?;
     if messages.is_empty() || messages.len() > MOST_MESSAGES {
         return Err("the chat is too long, or empty");
     }
@@ -43,8 +45,13 @@ pub fn job(ask: &[u8], temperature: f32, top_p: f32) -> Result<Job, &'static str
         .into_iter()
         .map(|m| Message::text(match m.role { Who::System => Role::System, Who::User => Role::User, Who::Assistant => Role::Assistant }, &m.text))
         .collect();
+    if shape.as_ref().is_some_and(|s| s.grammar.len() > MOST_GRAMMAR || s.choice.len() > 8 || s.choice.contains('\0') || s.grammar.contains('\0')) {
+        return Err("a form no answer can be held to");
+    }
+    // what is chosen is always the likeliest
+    let (temperature, top_p) = if shape.is_some() { (0.0, 1.0) } else { (temperature, top_p) };
     let max_output = most.unwrap_or(MOST_OUTPUT).clamp(1, MOST_OUTPUT);
-    Ok(Job::Generate { messages, tools: vec![], limits: Limits { max_output, temperature: Some(temperature), top_p: Some(top_p), seed: None }, slot: keep.then_some(0) })
+    Ok(Job::Generate { messages, tools: vec![], limits: Limits { max_output, temperature: Some(temperature), top_p: Some(top_p), seed: None }, slot: keep.then_some(0), shape, start })
 }
 
 #[cfg(test)]

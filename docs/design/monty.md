@@ -477,6 +477,37 @@ power is needed.
 - No decision text or screen state is ever sent on a route the row does not
   tick, by code, checked in the router with the labels (Privacy).
 
+### On the member's box
+
+Built first, and all there is today (`core/monty/src/short.rs`,
+`app/tauri/src/monty.rs`): the member's own box with a model on it decides
+and answers in one go, when AI is on and "Where AI runs" allows own boxes.
+No other box, device or provider is asked; without such a box the panel says
+what he needs.
+
+- **The short form.** The model writes plain words, or `[p12]` for a place, or
+  `[p12 p7]` when two fit. The first word of an answer is then the first thing
+  it writes, where the JSON of The decision has nine tokens before it: on a
+  processor alone each is a seventh of a second. The grammar allows nothing
+  else, the margin check reads the choice as above, and code opens the page.
+- **What is read once.** The start (persona, the places, the examples) has
+  nothing of the member in it and is the same for every member of a version,
+  so the places' codes are too. A place only opens a page. Items and actions
+  are not in the short form: their codes must be drawn afresh for each message
+  (Threats 2). The box keeps what its model read of the start, some 38 MB, in
+  its service's memory after the model is let go, and drops it when the box
+  needs memory. Nothing of a message is kept.
+- **Ready when the panel opens.** Opening it asks the box to load its model
+  and read the start, so the first message finds both there.
+- **Only what opens is offered.** `app/web/monty/places.js` has each place's
+  screen; a place that needs something named first (a file, a repository) is
+  not in the list he is given.
+- **One answer at a time.** Words are shown as they are written. Stop, another
+  message, closing the panel and a lock each end the answer on the box too.
+
+Measured with gpt-oss-20b on four cores at 2.1 GHz without a graphics card
+(`core/ai/box/examples/monty.rs`): @@M@@
+
 ## Latency budgets
 
 Targets from David's "fast but useful"; numbers are fleet settings and the
@@ -1403,7 +1434,7 @@ Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/sc
 
 Not yet:
 
-- no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
+- on a box he opens places and answers in words (On the member's box); tours, actions, items by name and the pass over a conversation for memory are not wired to it, and no device runs the decision model itself
 - the live registry is the apps' manifests together (`commonty-monty-all`): an app that is not in the build stays quiet, see the paragraph above
 - the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
 

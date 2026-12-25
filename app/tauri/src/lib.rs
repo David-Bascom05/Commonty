@@ -31,6 +31,7 @@ mod walk_pages;
 mod walk_crash;
 mod projects;
 mod walk_ai;
+mod walk_monty;
 mod walk_movies;
 mod walk_music;
 #[cfg(all(test, target_os = "linux"))]

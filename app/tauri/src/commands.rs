@@ -220,10 +220,19 @@ pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 /// Monty, the assistant in the corner: words and button ids in, typed
 /// records out (docs/design/monty.md). Nothing while locked.
 #[tauri::command(async)]
-pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn monty(app: tauri::AppHandle, device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.account_key()?;
     device.activity();
-    crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
+    let sitting = device.this_sitting().ok_or("locked")?;
+    let talk = crate::monty::talk(&sitting)?;
+    // the page's own number for this message goes back with its words
+    let turn = action["turn"].as_u64().unwrap_or(0);
+    crate::monty::command(&monty, &talk, Some(&sitting), &crate::monty::DeviceStore(&device), &crate::monty::OnBox(&sitting), &action, &mut |words| {
+        if let Some(w) = app.get_webview_window("main") {
+            let detail = serde_json::json!({ "turn": turn, "text": words });
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));
+        }
+    })
 })}
 
 /// The inbox: listing (after taking in what the boxes hold), opening,

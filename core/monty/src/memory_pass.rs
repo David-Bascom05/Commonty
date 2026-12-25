@@ -48,7 +48,7 @@ pub fn run(backend: &dyn Generate, memory: &mut Memory, messages: &MemberMessage
     if !memory.on || messages.0.is_empty() {
         return 0;
     }
-    let Ok(g) = backend.generate(&GenerateRequest { prompt: prompt(messages), grammar: GRAMMAR.into(), max_tokens: 400, seed: 0 }) else {
+    let Ok(g) = backend.generate(&GenerateRequest { prompt: prompt(messages), start: 0, grammar: GRAMMAR.into(), max_tokens: 400, seed: 0 }, &mut |_| true) else {
         return 0;
     };
     let Ok(v) = serde_json::from_str::<Vec<String>>(g.text.trim()) else { return 0 };

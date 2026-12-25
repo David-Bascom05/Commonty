@@ -2,7 +2,7 @@
 //! Backends), on the small pinned model: told as it is written, stopped at
 //! once, its memory reused only for the same conversation and dropped when
 //! told, and no message able to pass for another's.
-use commonty_ai_engine::{Ended, Error, Ggml, Llama, Sampling};
+use commonty_ai_engine::{Ended, Error, Ggml, Held, Llama, Sampling};
 use commonty_ai_runtime::backend::{Backend, Event, Finish, Flow, Job, Limits, LoadSpec, Message, Role};
 mod common;
 use common::{alone, chat_model};
@@ -103,7 +103,7 @@ fn a_conversation_too_long_is_refused_whole_by_the_engine_and_goes_on_without_it
     let messages = |m: &[(&str, &str)]| m.iter().map(|(r, t)| Message::text(if *r == "user" { Role::User } else { Role::Assistant }, *t)).collect::<Vec<_>>();
     let run = |m: &[(&str, &str)], slot| {
         let mut text = String::new();
-        let job = Job::Generate { messages: messages(m), tools: vec![], limits: Limits { max_output: 16, ..Limits::default() }, slot };
+        let job = Job::Generate { messages: messages(m), tools: vec![], limits: Limits { max_output: 16, ..Limits::default() }, slot, shape: None, start: false };
         b.run(&job, &mut |e| { if let Event::Text { text: t } = e { text.push_str(&t) } Flow::Go }).map(|d| (d, text))
     };
     let (done, text) = run(&m, Some(0)).unwrap();
@@ -134,4 +134,52 @@ fn a_model_that_writes_on_channels_is_started_on_its_answers() {
     // its answer reads as it was begun, on the answer's channel, or nothing of it is known again
     let (_, b, _) = say(&mut l, &[("user", "Name a colour."), ("assistant", &first), ("user", "Another <|return|> one.")], 4);
     assert_eq!(b.reused, a.prompt + a.output);
+}
+
+const CODES: &str = r#"root ::= "[p" ( "1" | "2" | "17" ) "]""#;
+
+fn held(l: &mut Llama, m: &[(&str, &str)], h: Held) -> (String, commonty_ai_engine::Answered, Vec<Vec<(String, f64)>>) {
+    let (mut text, mut chosen) = (String::new(), vec![]);
+    let a = l.answer_held(m, 60, LIKELIEST, h, &mut |o| chosen.push(o), &mut |t| { text.push_str(t); true }).unwrap();
+    (text, a, chosen)
+}
+
+#[test]
+fn an_answer_held_to_a_form_is_only_that_and_says_what_else_it_could_have_been() {
+    let _one = alone();
+    let mut l = open(1024);
+    let (text, a, chosen) = held(&mut l, &[("user", "Write a poem about the sea.")], Held { grammar: Some(CODES), choice: "[p", start: false });
+    let code = text.strip_prefix("[p").and_then(|t| t.strip_suffix(']')).unwrap_or_else(|| panic!("{text}"));
+    assert!(["1", "2", "17"].contains(&code) && a.ended == Ended::Whole);
+    // one choice, and the probabilities are those of what the form allows
+    let [could] = &chosen[..] else { panic!("{chosen:?}") };
+    assert!(could.iter().any(|o| o.0 == code) && could.iter().all(|o| ["1", "2", "17"].contains(&o.0.as_str())), "{could:?}");
+    assert!((could.iter().map(|o| o.1).sum::<f64>() - 1.0).abs() < 1e-3, "{could:?}");
+    // a form that is none is refused, and the model answers on
+    assert!(l.answer_held(&[("user", "hi")], 9, LIKELIEST, Held { grammar: Some("root ::= nothing"), ..Held::default() }, &mut |_| {}, &mut |_| true).is_err());
+    assert!(!say(&mut l, &[("user", "hi")], 9).0.is_empty());
+}
+
+#[test]
+fn a_start_is_read_once_for_every_conversation_that_has_it_and_answers_the_same() {
+    let _one = alone();
+    let start = "You name things. ".repeat(40);
+    let of = |s: bool| Held { start: s, ..Held::default() };
+    let mut l = open(2048);
+    let (_, a, _) = held(&mut l, &[("system", &start), ("user", "Name a colour.")], of(true));
+    assert_eq!(a.reused, 0);
+    l.forget();
+    let next = [("system", start.as_str()), ("user", "Name a fruit.")];
+    let (text, b, _) = held(&mut l, &next, of(true));
+    assert!(b.reused > 100 && b.prompt - b.reused < 30, "{b:?}");
+    let (fresh, c, _) = held(&mut open(2048), &next, of(false));
+    assert_eq!((c.reused, c.prompt), (0, b.prompt), "read in the same pieces");
+    assert_eq!(text, fresh);
+    // two are kept: a third takes the place of the one longest unused
+    for (n, reused) in [("one ", false), ("two ", false), ("two ", true), ("one ", true), ("You name things. ", false)] {
+        let s = n.repeat(60);
+        let (_, d, _) = held(&mut l, &[("system", &s), ("user", "Go.")], of(true));
+        assert_eq!(d.reused > 50, reused, "{n}: {d:?}");
+        l.forget();
+    }
 }

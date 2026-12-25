@@ -5872,6 +5872,18 @@ rec {
             features = [ "testing" ];
           }
           {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
+            name = "commonty-monty-all";
+            packageId = "commonty-monty-all";
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }

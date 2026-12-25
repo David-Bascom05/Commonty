@@ -1,0 +1,109 @@
+//! The short form a box's model answers in (monty.md, On the member's box):
+//! plain words, or `[p12]` to open a place, `[p12 p7]` when two fit. The first
+//! word of an answer is then the first thing it writes, and a place is three
+//! tokens: on a processor alone each token is a seventh of a second.
+//!
+//! The codes are the same for every member and message of one version of the
+//! app, so what the model read of the start serves them all. A place only
+//! opens a page. Items and actions are not in this form: theirs must be drawn
+//! afresh for each message (Threats 2).
+use crate::backend::ChoicePoint;
+use crate::codes::CodeTable;
+use crate::decision::{Decision, Target};
+use crate::margin::{self, Thresholds, Verdict};
+use crate::prompt::escape;
+use crate::types::Registry;
+use std::fmt::Write;
+
+/// Messages and what is written for them: a place, by its id, left out where it is not in the list, or an answer
+pub const EXAMPLES: &[(&str, Result<&str, &str>)] = &[
+    ("meine passwörter", Ok("passwords.vault")),
+    ("Was heißt Gabel auf Englisch?", Err("Auf Englisch heißt Gabel „fork“.")),
+    ("where do I change my PIN?", Ok("settings.account")),
+    ("how long does rice take?", Err("About 12 minutes for white rice, 30 for brown. Keep the lid on and let it stand for 5 minutes.")),
+    ("how do I get my pictures out of Google?", Ok("photos.import")),
+    ("Merci beaucoup !", Err("Avec plaisir.")),
+    ("inbox", Ok("mail.inbox")),
+    ("write a line to thank Ben for the lift", Err("Thanks for the lift, Ben. You saved my morning!")),
+    ("repos", Ok("git.repos")),
+    ("what can you do?", Err("I answer questions, write short texts, and take you to any page of Commonty. Just say what you need.")),
+];
+
+/// What was less likely than this is not offered as a button
+const LIKELY: f64 = 0.05;
+
+/// What a place's code begins with
+pub const OPEN: &str = "[p";
+
+/// The places' codes
+pub fn codes(reg: &Registry) -> CodeTable {
+    CodeTable::build(&Registry { places: reg.places.clone(), ..Default::default() }, &[], seed(reg))
+}
+
+/// The seed of the codes: the lists themselves
+fn seed(reg: &Registry) -> u64 {
+    reg.places.iter().flat_map(|p| p.id.bytes().chain([0])).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The start of the prompt: nothing in it is of the member
+pub fn start(reg: &Registry, codes: &CodeTable) -> String {
+    let mut p = String::from(crate::persona::ON_A_BOX);
+    p.push_str("\n\nPLACES\n");
+    for (c, i) in &codes.place_order {
+        let x = &reg.places[*i];
+        let _ = writeln!(p, "{c} {}: {}", escape(&x.title), escape(&x.description));
+    }
+    p.push_str("\nEXAMPLES\n");
+    for (m, to) in EXAMPLES {
+        let _ = match to {
+            Ok(id) => match codes.places.iter().find(|(_, i)| i == id) {
+                Some((c, _)) => writeln!(p, "{m} => [{c}]"),
+                None => Ok(()),
+            },
+            Err(words) => writeln!(p, "{m} => {words}"),
+        };
+    }
+    p
+}
+
+pub fn grammar(codes: &CodeTable) -> String {
+    let mut g = String::from("root ::= ");
+    if !codes.place_order.is_empty() {
+        g.push_str("\"[\" place ( \" \" place )? \"]\" | ");
+    }
+    g.push_str("[^\\[\\x00-\\x1f] ( [^\\x00-\\x1f] | \"\\n\" )*\n");
+    if !codes.place_order.is_empty() {
+        let all: Vec<String> = codes.place_order.iter().map(|(c, _)| format!("\"{c}\"")).collect();
+        let _ = writeln!(g, "place ::= {}", all.join(" | "));
+    }
+    g
+}
+
+/// The places written, the likeliest first; None: it is an answer in words
+fn places(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds) -> Option<Vec<String>> {
+    let inside = text.strip_prefix('[')?.split(']').next()?;
+    let mut found: Vec<String> = inside.split(' ').filter_map(|c| codes.places.get(c).cloned()).collect();
+    if found.len() == 1 {
+        // its own doubt is asked, not hidden
+        let doubt = choices.first().filter(|c| margin::check_point(c, t) != Verdict::Clear);
+        for (c, _) in doubt.iter().flat_map(|c| &c.options).filter(|(_, p)| *p >= LIKELY) {
+            if let Some(id) = codes.places.get(c).filter(|id| !found.contains(id)) {
+                found.push(id.clone());
+            }
+        }
+    }
+    found.truncate(3);
+    Some(found)
+}
+
+pub enum Written {
+    Words(String),
+    Places(Vec<Decision>),
+}
+
+pub fn parse(text: &str, codes: &CodeTable, choices: &[ChoicePoint], t: &Thresholds) -> Written {
+    match places(text, codes, choices, t) {
+        Some(all) => Written::Places(all.into_iter().map(|place| Decision::Go { target: Target { place, item: None }, alt: None }).collect()),
+        None => Written::Words(text.trim().into()),
+    }
+}

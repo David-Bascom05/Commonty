@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { empty, member, apply, applyAll, chip } from "./model.js";
+import { empty, member, words, apply, applyAll, chip } from "./model.js";
 
 test("a message shows working until the answer", () => {
   let s = member(empty(), "hi");
@@ -31,4 +31,21 @@ test("the chip says what Monty sees", () => {
 test("unknown records change nothing", () => {
   const s = empty();
   assert.deepEqual(apply(s, { t: "zzz" }), s);
+});
+
+test("words come as they are written, and what was written stays when it ends early", () => {
+  let s = words(words(member(empty(), "hi"), "Hel"), "lo.");
+  assert.equal(s.saying, "Hello.");
+  assert.equal(s.lines.length, 1);
+  // the whole answer takes their place
+  const whole = applyAll(s, [{ t: "working" }, { t: "text", text: "Hello." }]);
+  assert.deepEqual([whole.lines.length, whole.lines[1].text, whole.saying, whole.working], [2, "Hello.", "", false]);
+  // stopped
+  s = apply(s, { t: "done" });
+  assert.deepEqual([s.lines[1].text, s.saying, s.working], ["Hello.", "", false]);
+  // another message instead
+  s = member(words(member(empty(), "one"), "An ans"), "two");
+  assert.deepEqual(s.lines.map((l) => l.text), ["one", "An ans", "two"]);
+  assert.equal(s.saying, "");
+  assert.deepEqual(member(empty(), "x").lines.length, 1);
 });

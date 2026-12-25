@@ -4,11 +4,22 @@
 // monty.md, Typed requests). No DOM here, so node tests run it.
 
 export function empty() {
-  return { lines: [], buttons: [], ask: null, routineAsk: null, working: false, noModel: false, go: null };
+  return { lines: [], buttons: [], ask: null, routineAsk: null, working: false, noModel: false, go: null, saying: "" };
+}
+
+// what was written of an answer that ended early stays, as a line
+function kept(s) {
+  return s.saying.trim() ? { ...s, lines: [...s.lines, { who: "monty", text: s.saying.trim() }], saying: "" } : { ...s, saying: "" };
 }
 
 export function member(state, text) {
-  return { ...state, lines: [...state.lines, { who: "member", text }], buttons: [], working: true, noModel: false };
+  const s = kept(state);
+  return { ...s, lines: [...s.lines, { who: "member", text }], buttons: [], ask: null, working: true, noModel: false };
+}
+
+// words of the answer as they are written
+export function words(state, text) {
+  return { ...state, saying: state.saying + String(text) };
 }
 
 // one record in; text is only ever data, drawn with textContent by the view
@@ -17,13 +28,13 @@ export function apply(state, rec) {
   switch (rec.t) {
     case "working": s.working = true; break;
     case "step": s.lines = [...s.lines, { who: "step", text: String(rec.text) }]; break;
-    case "text": s.lines = [...s.lines, { who: "monty", text: String(rec.text) }]; s.working = false; break;
+    case "text": s.lines = [...s.lines, { who: "monty", text: String(rec.text) }]; s.saying = ""; s.working = false; break;
     case "buttons": s.buttons = (rec.buttons || []).map((b) => ({ id: b.id, label: String(b.label) })); s.working = false; break;
     case "ask": s.ask = { id: rec.id, text: String(rec.text), always: Boolean(rec.always) }; s.working = false; break;
     case "routine-ask": s.routineAsk = { id: rec.id, text: String(rec.text), buttons: rec.buttons }; s.working = false; break;
     case "go": s.go = { place: rec.place, item: rec.item ?? null }; s.working = false; break;
     case "no-model": s.noModel = true; s.working = false; break;
-    case "done": s.working = false; break;
+    case "done": return { ...kept(s), working: false };
     default: break;
   }
   return s;

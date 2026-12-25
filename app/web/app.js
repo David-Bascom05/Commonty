@@ -39,6 +39,7 @@ import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
+import { install as installMonty, can } from "./monty/places.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
@@ -129,7 +130,7 @@ let current = null;
 let corner = null;
 function syncMonty() {
   if (status?.unlocked && !corner) {
-    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key));
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }), () => catalog.filter((a) => !appOn(a.key)).map((a) => a.key), () => can(hasScreen));
   } else if (!status?.unlocked && corner) {
     corner.unmount();
     corner = null;
@@ -174,6 +175,8 @@ export function hasScreen(name) { return Boolean(screens[name]); }
 
 // Monty's `go` to Settings, Devices, Backups, Network, Computers, Games and Home
 installMontyW9(go, hasScreen);
+// and to the other apps' places
+installMonty(go, hasScreen);
 
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)

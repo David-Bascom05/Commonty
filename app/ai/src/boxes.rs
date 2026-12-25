@@ -187,6 +187,27 @@ pub fn wait_for(s: &Sitting, go: &dyn Fn() -> bool) {
     }
 }
 
+/// The person's own box that may answer another part of the app now (Monty),
+/// by the settings of AI. The boxes are asked first when none is known; that
+/// waits for the network
+pub fn own(s: &Sitting) -> Option<String> {
+    let d = s.device();
+    let set = d.ai_settings();
+    if !set.on || !set.where_.allows(Route::Own) {
+        return None;
+    }
+    if candidates(d).is_empty() {
+        look(s);
+    }
+    candidates(d).into_iter().next().map(|c| c.name)
+}
+
+/// `what` asked of the box `own` gave; each line of its answer, its signs of
+/// life too, and the last one. For this sitting only
+pub fn ask_own(s: &Sitting, id: &str, what: &Value, line: &mut dyn FnMut(&Value) -> Flow) -> Result<Value, String> {
+    ask(s.device(), id, what, &mut |v| if s.now() { line(v) } else { Flow::Stop })
+}
+
 /// What a box is sent of a chat: its words, and nothing else of it or of the person
 fn chat(job: &Job, remember: bool) -> Result<Value, String> {
     let Job::Generate { messages, tools, limits, .. } = job else { return Err("your box answers chats".into()) };
@@ -227,7 +248,7 @@ mod tests {
     fn job(parts: Vec<Part>) -> Job {
         let mut m = Message::text(Role::User, "hello");
         m.parts.extend(parts);
-        Job::Generate { messages: vec![m], tools: vec![], limits: Limits { max_output: 9, ..Default::default() }, slot: None }
+        Job::Generate { messages: vec![m], tools: vec![], limits: Limits { max_output: 9, ..Default::default() }, slot: None, shape: None, start: false }
     }
 
     /// A box whose AI answers with these lines, and holds the line open after them

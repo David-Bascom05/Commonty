@@ -84,6 +84,11 @@ fn next() -> String {
     hex(NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
 }
 
+/// AI is on, and the person's box has its model
+pub fn box_answers() -> bool {
+    world().as_ref().is_some_and(|w| w.settings["on"] == true && w.box_on && w.here == Some((LARGE, false)))
+}
+
 pub fn ai(action: &Value) -> Result<Value, String> {
     let locked = !crate::walk::unlocked();
     let mut g = world();

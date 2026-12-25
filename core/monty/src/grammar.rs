@@ -195,9 +195,11 @@ pub fn build(reg: &Registry, codes: &CodeTable, o: &GrammarOpts) -> Result<Strin
     texts.sort_unstable();
     texts.dedup();
     for n in texts {
-        let _ = writeln!(g, "text{n} ::= \"\\\"\" char{{0,{n}}} \"\\\"\"");
+        // a long repeat is more rules than the engine takes: its length is held to when it is read
+        let most = if n > 200 { "*".to_string() } else { format!("{{0,{n}}}") };
+        let _ = writeln!(g, "text{n} ::= \"\\\"\" char{most} \"\\\"\"");
     }
-    g.push_str("char ::= [^\"\\\\\\x00-\\x1f] | \"\\\\\" [\"\\\\/bnrt]\n");
+    g.push_str("char ::= [^\"\\\\\\x00-\\x1f] | \"\\\\\" [\"\\\\/n]\n");
     g.push_str("int ::= \"-\"? [0-9]{1,12}\n");
 
     if g.len() > o.max_bytes {

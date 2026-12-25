@@ -1,0 +1,60 @@
+// The walk's Monty: the app's own command and session, with a made-up box
+// that writes word by word. It answers while AI is on and the made-up box
+// (walk_ai.rs) has its model, and nothing leaves the machine
+use crate::monty::{command, Monty, Talk};
+use crate::walk::APP;
+use commonty_monty::backend::{choice, Generate, GenerateError, GenerateRequest, Generation};
+use commonty_monty::persist::MemStore;
+use serde_json::{json, Value};
+use std::sync::LazyLock;
+use std::time::Duration;
+use tauri::Manager;
+
+struct Made;
+
+impl Generate for Made {
+    fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+        if !crate::walk_ai::box_answers() {
+            return Err(GenerateError::Unavailable);
+        }
+        let asked = r.prompt.lines().last().unwrap_or_default();
+        // the code of the place with this title, as the list it is given has it
+        let code = |title: &str| {
+            let line = r.prompt.lines().find(|l| l.split_once(' ').is_some_and(|(c, t)| c.starts_with('p') && t.starts_with(&format!("{title}: "))));
+            line.and_then(|l| l.split(' ').next()).unwrap_or("p0").to_string()
+        };
+        let (mut text, mut choices) = (String::new(), vec![]);
+        let words: Vec<String> = match asked {
+            "what did I send?" => vec![format!("[{}]", code("Sent"))],
+            "my shows" => {
+                choices.push(choice([(code("Shows")[1..].into(), 0.6), (code("Movies &amp; TV")[1..].into(), 0.35)]));
+                vec![format!("[{}]", code("Shows"))]
+            }
+            "tell me a long story" => (1..500).map(|i| format!("word{i} ")).collect(),
+            _ => "Six minutes for a soft yolk, ten for a firm one. Start when the water boils.".split_inclusive(' ').map(String::from).collect(),
+        };
+        std::thread::sleep(Duration::from_millis(400));
+        for w in words {
+            if !said(&w) || !crate::walk::unlocked() {
+                return Err(GenerateError::Stopped);
+            }
+            text += &w;
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        Ok(Generation { text, choices, prompt_tokens: 0, output_tokens: 0 })
+    }
+}
+
+pub fn monty(action: &Value) -> Result<Value, String> {
+    static MONTY: LazyLock<(Monty, Talk, MemStore)> = LazyLock::new(Default::default);
+    if !crate::walk::unlocked() {
+        return Err("locked".into());
+    }
+    let turn = action["turn"].as_u64().unwrap_or(0);
+    command(&MONTY.0, &MONTY.1, None, &MONTY.2, &Made, action, &mut |words| {
+        if let Some(w) = APP.get().and_then(|a| a.get_webview_window("main")) {
+            let detail = json!({ "turn": turn, "text": words });
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-monty', {{ detail: {detail} }}));"));
+        }
+    })
+}

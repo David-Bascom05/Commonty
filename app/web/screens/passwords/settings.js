@@ -67,9 +67,10 @@ window.addEventListener("commonty-passwords-code", (e) => {
 export const passwordsSettings = {
   frame: "app",
   service: "Passwords",
-  render() {
+  render(p) {
     const body = el("div", { className: "pw-set" }, el("div", { className: "empty", text: "" }));
-    let page = "main";
+    // a place can open one of its pages (`page`)
+    let page = ["import", "apps"].includes(p?.page) ? p.page : "main";
     let last = null;
     const act = async (action, done) => {
       try { draw(await ask(action)); if (done) toast(done); }

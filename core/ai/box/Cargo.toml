@@ -25,6 +25,9 @@ rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 commonty-ai-device = { path = "../device", features = ["testing"] }
+commonty-ai-engine = { path = "../engine" }
+commonty-monty = { path = "../../monty" }
+commonty-monty-all = { path = "../../monty/all" }
 sha2 = "0.10"
 tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }

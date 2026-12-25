@@ -479,6 +479,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "ai" => crate::walk_ai::ai(&args["action"]),
+        "monty" => crate::walk_monty::monty(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
@@ -1951,8 +1952,20 @@ fn desktop() -> Vec<Step> {
         s("AiBoxPaused", "__w.click('.ai-model .act', 'Pause')", "=document.querySelector('.ai-model .act')?.textContent === 'Resume' && document.querySelector('.ai-model .meta').textContent.startsWith('home · 6.1 GB of 12.1 GB')"),
         s("AiBoxReady", "__w.click('.ai-model .act', 'Resume'); setTimeout(() => __w.click('.ai-side c-sidenav button', 'New chat'), 400)", "=[...document.querySelectorAll('.ai-pick option')].slice(0, 2).map((o) => o.textContent).join() === 'gpt-oss 20B · your box,Qwen3.5 4B · this device' && document.querySelector('.ai-pick').value === 'own' && document.querySelector('.ai-attach').hidden"),
         s("AiBoxAnswer", "__w.type('.ai-composer textarea', 'Is it level?'); __w.click('.ai-send button')", "=document.querySelector('.ai-where')?.textContent === 'Your box home · gpt-oss 20B'"),
+        // Monty answers from that box: word by word, and Stop leaves what he wrote
+        s("MontyOpen", "document.querySelector('#monty .m-btn').click()", "=!document.querySelector('#monty .m-panel').hidden && document.activeElement === document.querySelector('#monty .m-in')"),
+        s("MontyWriting", "window.__ask = (t) => { const i = document.querySelector('#monty .m-in'); i.value = t; document.querySelector('#monty form').requestSubmit(); }; __ask('how long does an egg take?')", "=/^Six minutes/.test([...document.querySelectorAll('#monty .m-monty')].at(-1)?.textContent) && document.querySelector('#monty .m-send').textContent === 'Stop'"),
+        s("MontyAnswer", "", "=document.querySelector('#monty .m-monty')?.textContent.endsWith('when the water boils.') && document.querySelectorAll('#monty .m-monty').length === 1 && document.querySelector('#monty .m-send').textContent === 'Send'"),
+        s("MontyStop", "__ask('tell me a long story'); setTimeout(() => document.querySelector('#monty .m-send').click(), 1200)", "=(() => { const l = [...document.querySelectorAll('#monty .m-monty')]; return l.length === 2 && /^word1 .*word\\d+$/.test(l[1].textContent) && document.querySelector('#monty .m-send').textContent === 'Send'; })()"),
+        s("MontyGo", "__ask('what did I send?')", "=document.querySelector('.mail .folders [aria-current], .mail c-sidenav [aria-current], .mail .list-head h1')?.textContent.startsWith('Sent')"),
+        s("MontyTwo", "__ask('my shows')", "=[...document.querySelectorAll('#monty .m-opt')].map((b) => b.textContent).join() === 'Shows,Movies & TV'"),
+        s("MontyTwoGo", "document.querySelector('#monty .m-opt').click()", "=document.querySelector('.mv-main button[aria-pressed=true]')?.textContent === 'Shows'"),
+        s("MontyClosed", "document.querySelector('#monty .m-head button[aria-label=Close]').click(); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300)", "=document.querySelector('#monty .m-panel').hidden && document.querySelector('.ai-side')"),
         s("AiOff", "__w.click('.ai-side c-sidenav button', 'Settings'); setTimeout(() => document.querySelector('c-toggle button[aria-label=\"Use AI\"]').click(), 300)", "=document.querySelector('c-toggle button[aria-label=\"Use AI\"]')?.ariaChecked === 'false'"),
         s("AiOffHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300)", "=document.querySelector('.ai-start c-choice input:checked')?.value === 'box 7:home' && !document.querySelector('.ai-side')"),
+        // and says what he needs when there is none
+        s("MontyNone", "document.querySelector('#monty .m-btn').click(); setTimeout(() => __ask('hi'), 200)", "=document.querySelector('#monty .m-opt')?.textContent === 'Models on your boxes'"),
+        s("MontyNoneClosed", "document.querySelector('#monty .m-head button[aria-label=Close]').click()", "=document.querySelector('#monty .m-panel').hidden"),
         s("GamesLibrary", "(() => { window.__g = -1; __w.click('c-header .home'); import('./screens/games/games.js').then((m) => m.warm()).then(() => { const ms = []; for (let i = 0; i < 3; i++) { if (i) __w.click('c-header .home'); const t = performance.now(); __w.click('.home-page .app', 'Games'); ms.push(performance.now() - t); } const d = Math.min(...ms); window.__note = `opened in ${ms.map(Math.round).join(', ')} ms`; const c = [...document.querySelectorAll('.ggrid .tile .cover')]; if (c.length > 100 && c.every((x) => x.dataset.name && getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(x, '::before').content.length > 2) && c.slice(0, 12).every((x) => x.querySelector('img.in')?.complete)) window.__g = d; }); })()", "=window.__g >= 0 && window.__g < 100 && document.querySelectorAll('.games-page .servers .server').length === 2"),
         // covers come from the app (the walk's own, never Steam) and fade in over the
         // tiles; a game with no Steam id keeps its tile

@@ -5,7 +5,8 @@
 //!
 //! What it keeps: the last chat stays in that process's memory, so its next
 //! message is read on from there, until another chat, `IDLE`, or its end.
-//! Nothing is written anywhere, and what is said here names no words.
+//! What it read of an ask's `start` stays in this process, for the model
+//! loaded next. Nothing is written anywhere, and what is said here names no words.
 use crate::ask;
 use crate::model;
 use crate::socket::Asker;
@@ -106,6 +107,7 @@ impl Answers {
         if self.ready().is_some_and(|m| (self.room)() < m.ram / 8) {
             self.taken.store(true, Ordering::SeqCst);
             self.worker.end();
+            self.worker.forget_start();
         }
     }
 
@@ -170,6 +172,7 @@ impl Answers {
                 turn.run(&job, &mut |e| {
                     let told = match e {
                         Event::Text { text } if !text.is_empty() => asker.say(&json!({ "type": "text", "text": text })).is_ok(),
+                        Event::Choice { options } => asker.say(&json!({ "type": "choice", "options": options })).is_ok(),
                         _ => true,
                     };
                     if told && !gone.load(Ordering::SeqCst) { Flow::Go } else { Flow::Stop }

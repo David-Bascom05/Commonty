@@ -1,11 +1,18 @@
 //! The `monty` window command (docs/design/monty.md, Typed requests). The
 //! window sends words and button ids; the logic is `commonty-monty`'s
-//! `Session`. No model runtime is wired into the app yet, so a message answers
-//! "no model" and the panel offers the lists that need none; the runtime's
-//! job replaces `NoRuntime` when it lands.
+//! `Session`. The person's own box decides and answers (app/ai, boxes.rs),
+//! where their setting for AI allows it; with none a message answers "no
+//! model".
+//!
+//! A conversation is held for its sitting: a lock ends the answer being
+//! written and drops it. Each message, Stop and Close ends the one before.
 
+use commonty_ai::runtime::backend::Flow;
+use commonty_app_ai::boxes;
+use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_monty::actions::Choice;
-use commonty_monty::decide::Settings;
+use commonty_monty::backend::{ask, choice, Generate, GenerateError, GenerateRequest, Generation};
+use commonty_monty::decide::{warm, Settings};
 use commonty_monty::face::{hat_for, Clock, Ctx as FaceCtx, Face, HATS};
 use commonty_monty::extras::NoReference;
 use commonty_monty::persist::{load_corrections, load_memory, save_corrections, save_memory, Store};
@@ -13,7 +20,8 @@ use commonty_monty::route::Route;
 use commonty_monty::session::{Env, NoRuntime, NoRules, Session};
 use commonty_monty::types::{AppState, Registry};
 use serde::Deserialize;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The places, tours and actions of the apps this build has, from every app's
 /// own manifest (`commonty-monty-all`), minus the apps the member (or the
@@ -27,22 +35,93 @@ fn live_registry(off: &[String]) -> Registry {
     }
 }
 
-pub struct Inner {
+struct Inner {
     session: Option<Session>,
     /// false while what is kept could not be read: then nothing of it is used
     /// or written (an unreadable file is not an empty one)
     memory_ok: bool,
     corrections_ok: bool,
-    /// the face's counters live on this device only, never synced
-    face: Face,
 }
 
-pub struct Monty(Mutex<Inner>);
+/// The conversation of one sitting
+pub struct Talk {
+    /// held while an answer is written
+    inner: Mutex<Inner>,
+    /// what is written is for this one; a later one ends it
+    turn: AtomicU64,
+    /// Settings changed what he remembers
+    changed: AtomicBool,
+}
+
+impl Default for Talk {
+    fn default() -> Self {
+        Talk { inner: Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true }), turn: AtomicU64::new(0), changed: AtomicBool::new(false) }
+    }
+}
+
+const APP: &str = "monty";
+
+#[derive(Default)]
+struct Held(Arc<Talk>);
+impl OfSitting for Held {
+    const APP: &'static str = APP;
+}
+
+/// The conversation of this sitting
+pub fn talk(s: &Sitting) -> Result<Arc<Talk>, String> {
+    s.memory(|h: &mut Held| h.0.clone()).ok_or_else(|| "locked".into())
+}
+
+/// The face's counters live on this device only, never synced
+pub struct Monty(Mutex<Face>);
 
 impl Default for Monty {
     fn default() -> Self {
-        Monty(Mutex::new(Inner { session: None, memory_ok: true, corrections_ok: true, face: Face::new(now() ^ 0xA5A5_5A5A) }))
+        Monty(Mutex::new(Face::new(now() ^ 0xA5A5_5A5A)))
     }
+}
+
+/// The person's own box
+pub struct OnBox<'a>(pub &'a Sitting);
+
+impl Generate for OnBox<'_> {
+    fn generate(&self, r: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+        if !said("") {
+            return Err(GenerateError::Stopped);
+        }
+        let on = boxes::own(self.0).ok_or(GenerateError::Unavailable)?;
+        let mut g = Generation { text: String::new(), choices: vec![], prompt_tokens: 0, output_tokens: 0 };
+        let done = boxes::ask_own(self.0, &on, &ask(r), &mut |v| {
+            if v["type"] == "choice" {
+                g.choices.push(choice(serde_json::from_value::<Vec<(String, f64)>>(v["options"].clone()).unwrap_or_default()));
+            }
+            // its signs of life carry no words
+            let words = if v["type"] == "text" { v["text"].as_str().unwrap_or("") } else { "" };
+            g.text += words;
+            if said(words) { Flow::Go } else { Flow::Stop }
+        });
+        match done {
+            Ok(d) if d["type"] == "stopped" => Err(GenerateError::Stopped),
+            Ok(_) => Ok(g),
+            // away, busy or out of memory: as if there were none
+            Err(_) if g.text.is_empty() => Err(GenerateError::Unavailable),
+            Err(e) => Err(GenerateError::Failed(e)),
+        }
+    }
+}
+
+/// The panel was opened: the box is made ready behind the window
+pub fn open(s: &Sitting, can: &[String], off: &[String]) {
+    let request = warm(&openable(live_registry(off), can));
+    s.device().behind(APP, move |s| {
+        let _ = OnBox(s).generate(&request, &mut |_| s.now());
+    });
+}
+
+/// Only the places the window can open
+fn openable(mut r: Registry, can: &[String]) -> Registry {
+    r.places.retain(|p| can.contains(&p.id));
+    r
 }
 
 #[derive(Deserialize, Default)]
@@ -65,7 +144,12 @@ struct FaceReq {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Req {
-    Send { text: String, #[serde(default)] state: AppState, #[serde(default)] off: Vec<String> },
+    /// `can`: the places the window can open
+    Send { text: String, #[serde(default)] state: AppState, #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    /// the panel was opened
+    Open { #[serde(default)] off: Vec<String>, #[serde(default)] can: Vec<String> },
+    /// the answer being written ends where it is
+    Stop,
     Press { id: u64 },
     Answer { ask_id: u64, choice: String },
     Close,
@@ -111,10 +195,10 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn env<'a>(settings: &'a Settings, registry: &'a Registry, state: &'a AppState, t: u64) -> Env<'a> {
+fn env<'a>(backend: &'a dyn Generate, settings: &'a Settings, registry: &'a Registry, state: &'a AppState, t: u64) -> Env<'a> {
     Env {
-        backend: &NoRuntime,
-        route: Route::Device,
+        backend,
+        route: Route::OwnBox,
         settings,
         registry,
         state,
@@ -130,65 +214,56 @@ fn env<'a>(settings: &'a Settings, registry: &'a Registry, state: &'a AppState, 
     }
 }
 
-pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+/// What the panel asks. `said` is told an answer's words as they are written
+pub fn command(m: &Monty, talk: &Talk, sitting: Option<&Sitting>, store: &dyn Store, backend: &dyn Generate, action: &serde_json::Value, said: &mut dyn FnMut(&str)) -> Result<serde_json::Value, String> {
     let req: Req = serde_json::from_value(action.clone()).map_err(|e| format!("not a monty request: {e}"))?;
-    let mut guard = m.0.lock().map_err(|_| "monty is busy".to_string())?;
-    let inner = &mut *guard;
     let t = now();
-    let settings = Settings::default();
-    let registry = match &req {
-        Req::Send { off, .. } => live_registry(off),
-        _ => live_registry(&[]),
-    };
-    if let Req::Face(f) = &req {
-        let c = Clock { s: t, day: f.day, month: f.month, dom: f.dom, minute_of_day: f.minute };
-        let x = FaceCtx { window_visible: f.visible, idle_s: f.idle_s, panel_open: f.panel_open, point_running: f.point_running, modal_or_ask: f.modal, form_focus: f.form_focus, other_app_front: f.other_app_front, reduced_motion: f.reduced_motion };
-        let ev = inner.face.tick(&c, &x);
-        return Ok(serde_json::json!({ "face": ev.map(|e| e.to_json()), "hat": hat_for(&HATS, f.month, f.dom), "tucked": inner.face.tucked_at.is_some() }));
-    }
     match &req {
-        Req::Tuck => {
-            inner.face.tuck(&Clock { s: t, day: 0, month: 0, dom: 0, minute_of_day: 0 });
-            return Ok(serde_json::json!({ "tucked": true }));
-        }
-        Req::Untuck => {
-            inner.face.untuck();
-            return Ok(serde_json::json!({ "tucked": false }));
+        Req::Face(_) | Req::Tuck | Req::Untuck => return face(m, &req, t),
+        Req::MemoryList | Req::MemoryEdit { .. } | Req::MemoryDelete { .. } | Req::MemoryDeleteAll | Req::MemorySwitch { .. } => return memory(talk, store, &req, t),
+        Req::Open { off, can } => {
+            if let Some(s) = sitting {
+                open(s, can, off);
+            }
+            return Ok(serde_json::json!({}));
         }
         _ => {}
     }
-    if let Req::MemoryList | Req::MemoryEdit { .. } | Req::MemoryDelete { .. } | Req::MemoryDeleteAll | Req::MemorySwitch { .. } = &req {
-        ensure(inner, store, &AppState::default(), t);
-        if !inner.memory_ok {
-            return Err("What Monty remembers can't be read right now, so nothing was changed.".into());
-        }
-        let s = inner.session.as_mut().ok_or("no session")?;
-        match &req {
-            Req::MemoryEdit { id, text } => s.memory.edit(id.parse().map_err(|_| "not a note")?, text, t).map_err(|e| format!("{e:?}"))?,
-            Req::MemoryDelete { id } => s.memory.delete(id.parse().map_err(|_| "not a note")?, t),
-            Req::MemoryDeleteAll => s.memory.delete_all(t),
-            Req::MemorySwitch { on } => s.memory.set_on(*on, t),
-            _ => s.memory.mark_seen(),
-        }
-        if !matches!(req, Req::MemoryList) {
-            s.memory = save_memory(store, &s.memory)?;
-        }
-        let notes: Vec<_> = s
-            .memory
-            .notes()
-            .iter()
-            .map(|n| serde_json::json!({ "id": n.id.to_string(), "text": n.text, "created": n.created, "new": n.new, "why": n.from.as_ref().map(|f| f.0.clone()) }))
-            .collect();
-        return Ok(serde_json::json!({ "on": s.memory.on, "notes": notes }));
+    // whatever is being written is for nobody from here on
+    let mine = talk.turn.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Req::Stop = req {
+        return Ok(serde_json::json!({}));
     }
+    let settings = Settings::on_a_box();
+    let registry = match &req {
+        Req::Send { off, can, .. } => openable(live_registry(off), can),
+        _ => live_registry(&[]),
+    };
+    let mut guard = talk.inner.lock().map_err(|_| "monty is busy".to_string())?;
+    let inner = &mut *guard;
+    let mut kept = false;
     let events = match req {
         Req::Send { text, state, .. } => {
+            if talk.changed.swap(false, Ordering::SeqCst) {
+                if let Some(s) = inner.session.as_mut() {
+                    s.memory_loaded_at = 0;
+                }
+            }
             ensure(inner, store, &state, t);
             let s = inner.session.as_mut().ok_or("no session")?;
-            s.send(&text, &env(&settings, &registry, &state, t))
+            s.send(&text, &env(backend, &settings, &registry, &state, t), &mut |words| {
+                let go = talk.turn.load(Ordering::SeqCst) == mine;
+                if go && !words.is_empty() {
+                    said(words);
+                }
+                go
+            })
         }
         Req::Press { id } => match inner.session.as_mut() {
-            Some(s) => s.press(id, &env(&settings, &registry, &AppState::default(), t)),
+            Some(s) => {
+                kept = true;
+                s.press(id, &env(backend, &settings, &registry, &AppState::default(), t))
+            }
             None => vec![],
         },
         Req::Answer { ask_id, choice } => {
@@ -198,32 +273,66 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
                 _ => Choice::Cancel,
             };
             match inner.session.as_mut() {
-                Some(s) => s.approve(ask_id, c, &env(&settings, &registry, &AppState::default(), t)),
+                Some(s) => s.approve(ask_id, c, &env(backend, &settings, &registry, &AppState::default(), t)),
                 None => vec![],
             }
         }
         Req::Close => {
             if let Some(s) = inner.session.as_mut() {
-                // the pass needs a model; with none it adds nothing
-                s.finish(&NoRuntime, t);
+                // no box has the pass over the conversation yet: it adds nothing
+                if s.finish(&NoRuntime, t) > 0 && inner.memory_ok {
+                    s.memory = save_memory(store, &s.memory)?;
+                }
                 s.close();
             }
             vec![]
         }
         _ => vec![],
     };
-    let (memory_ok, corrections_ok) = (inner.memory_ok, inner.corrections_ok);
-    if let Some(s) = inner.session.as_mut() {
+    if let Some(s) = inner.session.as_mut().filter(|_| kept && inner.corrections_ok) {
         // what the member corrected stays on this device, sealed with their files;
         // saving merges with what is there and never writes over what could not be read
-        if corrections_ok {
-            s.corrections = save_corrections(store, &s.corrections)?;
-        }
-        if memory_ok {
-            s.memory = save_memory(store, &s.memory)?;
-        }
+        s.corrections = save_corrections(store, &s.corrections)?;
     }
     Ok(serde_json::json!({ "events": events.iter().map(|e| e.to_json()).collect::<Vec<_>>(), "share": inner.session.as_ref().is_some_and(|s| s.corrections.offer_share()) }))
+}
+
+fn face(m: &Monty, req: &Req, t: u64) -> Result<serde_json::Value, String> {
+    let mut face = m.0.lock().map_err(|_| "monty is busy".to_string())?;
+    match req {
+        Req::Face(f) => {
+            let c = Clock { s: t, day: f.day, month: f.month, dom: f.dom, minute_of_day: f.minute };
+            let x = FaceCtx { window_visible: f.visible, idle_s: f.idle_s, panel_open: f.panel_open, point_running: f.point_running, modal_or_ask: f.modal, form_focus: f.form_focus, other_app_front: f.other_app_front, reduced_motion: f.reduced_motion };
+            let ev = face.tick(&c, &x);
+            return Ok(serde_json::json!({ "face": ev.map(|e| e.to_json()), "hat": hat_for(&HATS, f.month, f.dom), "tucked": face.tucked_at.is_some() }));
+        }
+        Req::Tuck => face.tuck(&Clock { s: t, day: 0, month: 0, dom: 0, minute_of_day: 0 }),
+        _ => face.untuck(),
+    }
+    Ok(serde_json::json!({ "tucked": face.tucked_at.is_some() }))
+}
+
+/// What he remembers, read, changed and saved: never waits for an answer
+/// being written, and the next message reads it again
+fn memory(talk: &Talk, store: &dyn Store, req: &Req, t: u64) -> Result<serde_json::Value, String> {
+    let mut m = load_memory(store).map_err(|_| "What Monty remembers can't be read right now, so nothing was changed.".to_string())?;
+    match req {
+        Req::MemoryEdit { id, text } => m.edit(id.parse().map_err(|_| "not a note")?, text, t).map_err(|e| format!("{e:?}"))?,
+        Req::MemoryDelete { id } => m.delete(id.parse().map_err(|_| "not a note")?, t),
+        Req::MemoryDeleteAll => m.delete_all(t),
+        Req::MemorySwitch { on } => m.set_on(*on, t),
+        _ => {}
+    }
+    if !matches!(req, Req::MemoryList) {
+        m = save_memory(store, &m)?;
+        talk.changed.store(true, Ordering::SeqCst);
+    }
+    let notes: Vec<_> = m
+        .notes()
+        .iter()
+        .map(|n| serde_json::json!({ "id": n.id.to_string(), "text": n.text, "created": n.created, "new": n.new, "why": n.from.as_ref().map(|f| f.0.clone()) }))
+        .collect();
+    Ok(serde_json::json!({ "on": m.on, "notes": notes }))
 }
 
 /// The session, made on first use, and what is kept read in. A file that
@@ -260,17 +369,90 @@ fn ensure(inner: &mut Inner, store: &dyn Store, state: &AppState, t: u64) {
 #[cfg(test)]
 mod t {
     use commonty_monty::persist::MemStore;
-    use serde_json::json;
+    use commonty_monty::backend::{Generate, GenerateError, GenerateRequest, Generation, Scripted};
+    use serde_json::{json, Value};
+
+    fn command(m: &super::Monty, st: &dyn commonty_monty::persist::Store, action: &Value) -> Result<Value, String> {
+        with(&TALK.with(|t| t.clone()), m, st, &super::NoRuntime, action, &mut |_| ())
+    }
+    fn with(talk: &super::Talk, m: &super::Monty, st: &dyn commonty_monty::persist::Store, b: &dyn Generate, action: &Value, said: &mut dyn FnMut(&str)) -> Result<Value, String> {
+        super::command(m, talk, None, st, b, action, said)
+    }
+    // each test is a thread of its own, and so a conversation of its own
+    thread_local!(static TALK: std::sync::Arc<super::Talk> = Default::default());
+
+    /// Every line of the window's table is a place there is, and the window
+    /// opens all of them that need nothing named first, but those with no page
+    #[test]
+    fn the_windows_places_are_the_registrys() {
+        let web = |f: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web").join(f)).unwrap();
+        let mut table: Vec<String> = [web("monty/places.js"), web("screens/monty-w9.js")]
+            .iter()
+            .flat_map(|js| js.lines().filter_map(|l| Some(l.strip_prefix("  \"")?.split_once("\": [\"")?.0.to_string())).collect::<Vec<_>>())
+            .collect();
+        table.sort();
+        let live = commonty_monty_all::live().unwrap();
+        let mut places: Vec<String> = live.available(&commonty_monty_all::space()).places.iter().filter(|p| p.params.is_empty()).map(|p| p.id.clone()).collect();
+        places.retain(|p| !["passwords.trash", "passwords.generator"].contains(&p.as_str()));
+        places.sort();
+        assert_eq!(table, places);
+        assert_eq!(super::openable(super::live_registry(&["mail".into()]), &table).places.iter().filter(|p| p.id.starts_with("mail.")).count(), 0);
+        assert!(super::openable(super::live_registry(&[]), &["mail.sent".into()]).places.len() == 1);
+    }
+
+    #[test]
+    fn a_boxs_words_are_told_as_they_come() {
+        let (m, st, talk) = (super::Monty::default(), MemStore::default(), super::Talk::default());
+        let b = Scripted::text("Six minutes.");
+        let mut told = String::new();
+        let r = with(&talk, &m, &st, &b, &json!({"do":"send","text":"how long does an egg take?","can":["mail.sent"],"turn":4}), &mut |w| told += w).unwrap();
+        assert_eq!((told.as_str(), &r["events"][1]["text"]), ("Six minutes.", &json!("Six minutes.")));
+        let asked = &b.seen.borrow()[0].prompt;
+        assert!(asked.contains("Mail this account sent") && !asked.contains("Your albums"), "only what the window can open is offered");
+    }
+
+    /// A model that writes until it is told to stop
+    struct Endless(std::sync::mpsc::Sender<()>);
+    impl Generate for Endless {
+        fn generate(&self, _: &GenerateRequest, said: &mut dyn FnMut(&str) -> bool) -> Result<Generation, GenerateError> {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while said("word ") {
+                let _ = self.0.send(());
+                assert!(std::time::Instant::now() < until, "never stopped");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Err(GenerateError::Stopped)
+        }
+    }
+
+    #[test]
+    fn stop_another_message_and_closing_end_an_answer_and_nothing_else_waits_for_it() {
+        let st = MemStore::default();
+        let (m, talk) = (super::Monty::default(), super::Talk::default());
+        for then in [json!({"do":"stop"}), json!({"do":"close"}), json!({"do":"send","text":"another"})] {
+            let (tx, writes) = std::sync::mpsc::channel();
+            std::thread::scope(|s| {
+                let first = s.spawn(|| with(&talk, &m, &st, &Endless(tx), &json!({"do":"send","text":"tell me all"}), &mut |_| ()).unwrap());
+                writes.recv().unwrap();
+                // Settings, and his face, while he writes
+                assert_eq!(with(&talk, &m, &st, &super::NoRuntime, &json!({"do":"memory_list"}), &mut |_| ()).unwrap()["on"], true);
+                with(&talk, &m, &st, &super::NoRuntime, &json!({"do":"face"}), &mut |_| ()).unwrap();
+                assert!(!first.is_finished());
+                with(&talk, &m, &st, &super::NoRuntime, &then, &mut |_| ()).unwrap();
+                assert_eq!(first.join().unwrap()["events"], json!([{"t":"working"},{"t":"done"}]));
+            });
+        }
+    }
 
     #[test]
     fn a_message_without_a_model_and_the_fixed_answer() {
         let m = super::Monty::default();
         let st = MemStore::default();
-        let r = super::command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
+        let r = command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
         assert_eq!(r["events"][1]["t"], "no-model");
-        let r = super::command(&m, &st, &json!({"do":"send","text":"what's your favourite programming language"})).unwrap();
+        let r = command(&m, &st, &json!({"do":"send","text":"what's your favourite programming language"})).unwrap();
         assert!(r.to_string().contains("Python, naturally."));
-        assert!(super::command(&m, &st, &json!({"do":"nope"})).is_err());
+        assert!(command(&m, &st, &json!({"do":"nope"})).is_err());
     }
 
     #[test]
@@ -282,15 +464,15 @@ mod t {
         let id = mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap().to_string();
         save_memory(&st, &mem).unwrap();
         let m = super::Monty::default();
-        let r = super::command(&m, &st, &json!({"do":"memory_list"})).unwrap();
+        let r = command(&m, &st, &json!({"do":"memory_list"})).unwrap();
         assert_eq!(r["on"], true);
         assert_eq!(r["notes"][0]["text"], "Anna is my sister");
         assert_eq!(r["notes"][0]["id"], id, "ids travel as text");
-        super::command(&m, &st, &json!({"do":"memory_edit","id":id,"text":"Anna is my cousin"})).unwrap();
+        command(&m, &st, &json!({"do":"memory_edit","id":id,"text":"Anna is my cousin"})).unwrap();
         assert_eq!(load_memory(&st).unwrap().notes()[0].text, "Anna is my cousin");
-        super::command(&m, &st, &json!({"do":"memory_switch","on":false})).unwrap();
+        command(&m, &st, &json!({"do":"memory_switch","on":false})).unwrap();
         assert!(!load_memory(&st).unwrap().on);
-        super::command(&m, &st, &json!({"do":"memory_delete_all"})).unwrap();
+        command(&m, &st, &json!({"do":"memory_delete_all"})).unwrap();
         assert!(load_memory(&st).unwrap().notes().is_empty());
     }
 
@@ -300,10 +482,10 @@ mod t {
         let st = MemStore::default();
         st.put(MEMORY_FILE, b"{damaged").unwrap();
         let m = super::Monty::default();
-        assert!(super::command(&m, &st, &json!({"do":"memory_list"})).is_err());
-        assert!(super::command(&m, &st, &json!({"do":"memory_delete_all"})).is_err());
+        assert!(command(&m, &st, &json!({"do":"memory_list"})).is_err());
+        assert!(command(&m, &st, &json!({"do":"memory_delete_all"})).is_err());
         // chatting still works, and saves nothing over it
-        super::command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
+        command(&m, &st, &json!({"do":"send","text":"hi","state":{"app":"files"}})).unwrap();
         assert_eq!(st.get(MEMORY_FILE).unwrap().unwrap(), b"{damaged");
     }
 
@@ -311,8 +493,8 @@ mod t {
     fn the_face_and_the_tuck() {
         let m = super::Monty::default();
         let st = MemStore::default();
-        let r = super::command(&m, &st, &json!({"do":"face","visible":true,"month":12,"dom":25,"minute":600})).unwrap();
+        let r = command(&m, &st, &json!({"do":"face","visible":true,"month":12,"dom":25,"minute":600})).unwrap();
         assert_eq!(r["hat"], "santa");
-        assert_eq!(super::command(&m, &st, &json!({"do":"tuck"})).unwrap()["tucked"], true);
+        assert_eq!(command(&m, &st, &json!({"do":"tuck"})).unwrap()["tucked"], true);
     }
 }
