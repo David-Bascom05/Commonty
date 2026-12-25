@@ -7,6 +7,7 @@ import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 import { built, appOn, catalog, inHomeOrder, setHomeOrder, SPACE_APPS } from "../apps.js";
 import { arrange } from "./arrange.js";
+import { bucketThings } from "../shared/buckets/things.js";
 import { shareState } from "./monty-w9.js";
 
 function greeting() {
@@ -175,6 +176,24 @@ export const search = {
     for (const space of selected) {
       if (looks(space, "files")) {
         list("Files");
+        // the buckets are the person's own: searched with their own space
+        if (!space.id && status.account) {
+          jobs.push(bucketThings(true).then((things) => {
+            const found = things.filter((t) => t.low.includes(q.toLowerCase()));
+            show("Files", found.slice(0, 50).map((t) => {
+              const cut = t.name.lastIndexOf("/");
+              const where = cut > 0 ? `${t.bucket}/${t.name.slice(0, cut)}` : t.bucket;
+              return hit(space, "file", t.name.slice(cut + 1), where, when(t.time, false), async () => {
+                await pickSpace(null); go("file", { name: t.name, bucket: t.bucket });
+              });
+            }));
+            if (found.length > 50) list("Files").append(el("div", { className: "empty", text: `and ${(found.length - 50).toLocaleString("en-US")} more` }));
+          }).catch((e) => {
+            // "Nothing found" would be a claim about buckets never looked in
+            list("Files").append(el("div", { className: "empty", text: "Buckets could not be searched" }));
+            throw e;
+          }));
+        }
         jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
           const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
           show("Files", found.slice(0, 50).map((t) => {

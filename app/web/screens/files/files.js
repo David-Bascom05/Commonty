@@ -4,10 +4,13 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, size, when, status } from "../../app.js";
+import { bucketThings } from "../../shared/buckets/things.js";
 export { filesSettings } from "./settings.js";
 
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
+
+const BUCKET_HITS = 200;
 
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
@@ -43,6 +46,14 @@ export const files = {
     let buckets = [];
     const find = el("c-search", { label: "Search", dataset: { monty: "files.search" }, oninput: () => draw() });
     let things = [];
+    let listed = false;
+    // the buckets' objects: read at the first search, kept while the screen stands
+    let inBuckets = null;
+    let asked_buckets = false;
+    let unsearched = false;
+    // what a search has not looked in yet, or could not
+    const note = el("c-empty", { quiet: true, hidden: true });
+    const tell = (words) => { note.hidden = !words; if (words) note.title = words; };
     const table = el("c-table", { className: "card", label: "Files", none: "Nothing found", picks: true, key: (r) => r.id ?? r.name, dataset: { monty: "files.table" }, onpick: (e) => e.detail.open(), columns: [
       { label: "Name", cell: (r) => el("span", { className: "fname" }, icon(r.kind), el("span", { text: r.name, title: r.name })) },
       { label: "Changed", width: "140px", wide: true, cell: (r) => (r.time ? when(r.time, false) : "") },
@@ -50,16 +61,33 @@ export const files = {
     ] });
     const empty = el("c-empty", { icon: "folder", title: "No files yet", dataset: { monty: "files.table" } });
     const draw = () => {
+      const q = find.value.trim().toLowerCase();
+      // from the top of Files, a search looks in the buckets too
+      const top = Boolean(q) && !bucket && !folder && Boolean(status.account);
+      if (top && !asked_buckets) {
+        asked_buckets = true;
+        Promise.all([bucketThings(false), parts()]).then(([t]) => { inBuckets = t; draw(); })
+          .catch((e) => { unsearched = true; inBuckets = []; fail(e); draw(); });
+      }
+      const looking = !q ? "" : !listed || (top && !inBuckets) ? "Still looking…" : top && unsearched ? "Buckets could not be searched" : "";
+      tell(looking);
       // the bucket names may come after an empty listing was drawn
-      if (!things.length && !buckets.length) {
+      if (!q && !things.length && !buckets.length) {
         table.replaceWith(empty);
         return;
       }
       empty.replaceWith(table);
-      const q = find.value.trim().toLowerCase();
       const file = (t, name) => ({ name, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, namespace: t.namespace, bucket }) });
       if (q) {
-        table.items = things.filter((t) => t.name.toLowerCase().includes(q)).map((t) => file(t, t.name));
+        const found = (t) => (t.low ??= t.name.toLowerCase()).includes(q);
+        // a bucket holds what programs write, often tens of thousands: a
+        // letter draws the first matches only, and says how many are left
+        const hits = ((top && inBuckets) || []).filter(found);
+        if (!looking && hits.length > BUCKET_HITS) tell(`and ${hits.length - BUCKET_HITS} more in buckets`);
+        table.items = [
+          ...things.filter(found).map((t) => file(t, t.name)),
+          ...hits.slice(0, BUCKET_HITS).map((t) => ({ id: `bucket:${t.bucket}/${t.name}`, name: `${t.bucket}/${t.name}`, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, bucket: t.bucket }) })),
+        ];
       } else {
         const here = inside(things, folder);
         table.items = [
@@ -72,7 +100,7 @@ export const files = {
     let asked = 0;
     const read = () => {
       const n = ++asked;
-      Promise.all([bucket ? bucketed({ do: "files", name: bucket }) : invoke("list_things"), parts()]).then(([t]) => { if (n === asked) { things = t; draw(); } }).catch(fail);
+      Promise.all([bucket ? bucketed({ do: "files", name: bucket }) : invoke("list_things"), parts()]).then(([t]) => { if (n === asked) { things = t; listed = true; draw(); } }).catch(fail);
       if (!bucket && !folder) Promise.all([bucketed({ do: "names" }), parts()]).then(([b]) => { if (n === asked && b.length) { buckets = b; draw(); } }).catch(() => {}); // the files show without the buckets
     };
     read();
@@ -94,7 +122,7 @@ export const files = {
       el("div", { className: "files-top" }, el("h1", {}, ...crumbs), find,
         ...(folder || bucket ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") }),
           status.filesFolder ? el("c-button", { label: "Files settings", variant: "secondary", size: "small", onclick: () => go("filesSettings") }) : null])),
-      table);
+      table, note);
   },
   back() { return false; },
 };

@@ -54,7 +54,11 @@ pub struct Address {
 pub enum Action {
     List {},
     /// The buckets Files shows as folders: none without any made here.
-    Names {},
+    Names {
+        /// Also while a shared space is chosen: a search looks everywhere.
+        #[serde(default)]
+        every: bool,
+    },
     /// A bucket's objects, as Files lists them.
     Files { name: String },
     /// One object, shown as a file of Files is.
@@ -170,7 +174,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     device.unlocked_here()?;
     // Files asks these: they start no address and need no key
     match &action {
-        Action::Names {} => return device.bucket_names(held, port),
+        Action::Names { every } => return device.bucket_names(held, port, *every),
         Action::Files { name } => return device.bucket_files(held, port, name),
         Action::Open { name, file } => return device.bucket_open(held, port, name, file),
         _ => {}
@@ -195,7 +199,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
             let make = if asks { Local::make_asking_key } else { Local::make_key };
             made = Some(make(&local, &name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
         }
-        Action::Waiting {} | Action::Names {} | Action::Files { .. } | Action::Open { .. } => {}
+        Action::Waiting {} | Action::Names { .. } | Action::Files { .. } | Action::Open { .. } => {}
         // a question already gone is what the screen then shows
         Action::Answer { id, yes } => drop(local.answer(id, yes, now)),
         Action::Replace { id } => made = Some(local.replace_key(&id, now)?),
@@ -244,9 +248,10 @@ impl Device {
         Ok(record_id(&self.users()?.owner(), &self.account_key()?))
     }
 
-    fn bucket_names<H: Holds>(&self, held: &H, port: u16) -> Result<Value, String> {
+    fn bucket_names<H: Holds>(&self, held: &H, port: u16, every: bool) -> Result<Value, String> {
         // a shared space chosen shows that space's files alone
-        if self.settings().space.is_some() || !self.dir.join(state_name(self)?).exists() {
+        // none without an account: a search asks every device
+        if self.account_key().is_err() || (!every && self.settings().space.is_some()) || !self.dir.join(state_name(self)?).exists() {
             return Ok(json!([]));
         }
         let names: Vec<String> = address(held, port)?.0.buckets().into_iter().map(|(name, _)| name).collect();
@@ -425,7 +430,7 @@ mod tests {
         assert!(matches!(read(public), Ok(Action::Publish { listing: false, .. })));
         assert!(matches!(read(r#"{"do":"unpublish","name":"docs"}"#), Ok(Action::Unpublish { .. })));
         assert!(matches!(read(r#"{"do":"waiting"}"#), Ok(Action::Waiting {})));
-        assert!(matches!(read(r#"{"do":"names"}"#), Ok(Action::Names {})));
+        assert!(matches!(read(r#"{"do":"names"}"#), Ok(Action::Names { every: false })));
         assert!(matches!(read(r#"{"do":"files","name":"docs"}"#), Ok(Action::Files { .. })));
         assert!(matches!(read(r#"{"do":"open","name":"docs","file":"a/b"}"#), Ok(Action::Open { .. })));
         assert!(matches!(read(r#"{"do":"answer","id":1,"yes":false}"#), Ok(Action::Answer { yes: false, .. })));

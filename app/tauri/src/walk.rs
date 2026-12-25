@@ -90,6 +90,8 @@ struct World {
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
+    // the bucket names cannot be read
+    buckets_fail: bool,
     // no account known (the users service never heard from)
     no_account: bool,
     password: bool,
@@ -121,6 +123,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     holding: None,
     update_ready: false,
     empty: false,
+    buckets_fail: false,
     no_account: false,
     password: true,
     offline: false,
@@ -483,11 +486,16 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
         // none where the walk shows an empty account or a shared space
+        "buckets" if args["action"]["do"] == "names" && world().buckets_fail => Err("the buckets cannot be read".into()),
         "buckets" if args["action"]["do"] == "names" => {
             let some = world().space.is_none() && things().as_array().is_some_and(|t| !t.is_empty());
             Ok(if some { json!(["my-backups"]) } else { json!([]) })
         }
-        "buckets" if args["action"]["do"] == "files" => Ok(json!([{ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 }])),
+        // as many objects as a bucket of caches holds, for the search's budget
+        "buckets" if args["action"]["do"] == "files" => Ok((0..50_000u32)
+            .map(|i| json!({ "name": format!("many/{i:05}.bin"), "size": 1, "time": 1_766_000_000u64 }))
+            .chain([json!({ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 })])
+            .collect()),
         "buckets" if args["action"]["do"] == "open" => Ok(json!({ "name": "2025/notes.txt", "size": 120, "text": "notes" })),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups for 10 minutes, the first being old/2025.tar" }], "keys": [{
@@ -1017,6 +1025,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                     let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
                 }
             }
+        }
+        if let Some(fail) = value["bucketsFail"].as_bool() {
+            w.buckets_fail = fail;
         }
         if let Some(ms) = value["gitSlow"].as_u64() {
             w.git_slow_ms = ms;
@@ -1625,6 +1636,11 @@ fn desktop() -> Vec<Step> {
         // a bucket is a folder of Files: opened, and a file in it read
         s("FilesBucket", "__w.click('.viewer-bar .back-link'); setTimeout(() => __w.click('.files-page .pick', 'my-backups'), 500)", "=document.querySelector('.files-top h1')?.textContent === 'Files/my-backups' && [...document.querySelectorAll('.files-page .pick')].some((e) => e.textContent.trim() === '2025')"),
         s("FilesBucketFile", "__w.click('.files-page .pick', '2025'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", "=document.querySelector('.viewer .page')?.textContent === 'notes' && document.querySelector('.viewer-bar .back-link')?.textContent === '2025'"),
+        s("FilesSearchBucket", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.type('.files-top c-search input', 'notes'), 900)", "=[...document.querySelectorAll('.files-page .pick')].some((e) => e.textContent.trim() === 'my-backups/2025/notes.txt')"),
+        // a letter typed over 50,000 objects: the middle of five, drawn and laid out
+        s("FilesSearchMany", "{ const i = document.querySelector('.files-top c-search input'); const took = ['b', 'bi', 'bin', 'bi', 'b'].map((q) => { const t = performance.now(); i.value = q; i.dispatchEvent(new Event('input')); document.querySelector('.files-page c-table').offsetHeight; return performance.now() - t; }).sort((a, b) => a - b); i.dataset.ms = took[2]; i.dataset.all = took.map(Math.round).join(' '); }", "=(window.__note = `a letter over 50,000 objects: ${document.querySelector('.files-top c-search input').dataset.all} ms, ${document.querySelector('.files-page c-table').items.length} rows`) && Number(document.querySelector('.files-top c-search input').dataset.ms) < 50 && document.querySelector('.files-page c-table').items.length === 201 && [...document.querySelectorAll('.files-page c-empty')].some((e) => !e.hidden && e.textContent.includes('49800 more in buckets'))"),
+        s("SearchBucketsUnread", "__w.world({ bucketsFail: true }).then(() => { __w.type('c-header .search input', 'notes'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })", "=[...document.querySelectorAll('.results .empty')].some((e) => e.textContent === 'Buckets could not be searched') && document.querySelector('.results .hit')"),
+        s("SearchBucketsRead", "__w.world({ bucketsFail: false })", ".results"),
         s("FilesBuckets", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.click('.files-top c-button button', 'Buckets'), 700)", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
