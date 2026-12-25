@@ -1161,7 +1161,8 @@ outside crate's features from the whole workspace (`.github/actions/cargo-unify`
 Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
 stable rustc). What ships is built by stable cargo alone, with each package's
 own features. `.github/test-run.py` runs four test binaries at a time, the
-longest first, so a test keeps to folders and ports of its own.
+longest first, so a test keeps to folders and ports of its own. The folders
+are in memory where 4 GB are free: the tests waited mostly for the disk.
 
 ### Debug information and optimisation
 

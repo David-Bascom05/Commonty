@@ -93,6 +93,8 @@ def main(args):
             runs = [json.loads(line) for line in f]
     start = time.monotonic()
     with tempfile.TemporaryDirectory(dir=memory()) as tmp:
+        # as /tmp: some tests act as another user
+        os.chmod(tmp, 0o1777)
         for r in runs:
             r["env"].pop(runner, None)
             r["env"]["TMPDIR"] = tmp
