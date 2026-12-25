@@ -144,15 +144,31 @@ fn a_locked_queue_on_repeat_ends_a_day_after_the_lock_paused_or_playing() {
         assert_eq!(lib.live_keys(), 0, "a day after the lock its keys go");
         assert_eq!(p.play(), Err(Refused::Empty));
     }
+    // the clock set back: a minute is a correction and plays on, an hour ends it for good
+    for (back, lives) in [(60_000, true), (60 * 60_000, false)] {
+        let now = Arc::new(AtomicU64::new(10 * 60 * 60_000));
+        let n = now.clone();
+        let (p, clock) = player(R, 1);
+        p.set_clock(Arc::new(move || n.load(SeqCst)));
+        p.set_queue(LockedQueue::build(&lib, &refs[..1]).unwrap(), 0).unwrap();
+        p.lock();
+        now.fetch_add(30 * 60_000, SeqCst);
+        clock.take(400);
+        now.fetch_sub(back, SeqCst);
+        assert_eq!(p.alive().is(), lives, "{back} ms back");
+        now.fetch_add(back, SeqCst);
+        assert_eq!(p.alive().is(), lives, "and stays so: {back} ms back");
+        assert_eq!(lib.live_keys(), usize::from(lives));
+    }
     // unlocked, no day counts: an unlock in between starts no clock
-    let now = Arc::new(AtomicU64::new(0));
+    let now = Arc::new(AtomicU64::new(1_000));
     let n = now.clone();
     let (p, _clock) = player(R, 1);
     p.set_clock(Arc::new(move || n.load(SeqCst)));
     p.set_queue(LockedQueue::build(&lib, &refs[..1]).unwrap(), 0).unwrap();
     p.lock();
     p.unlock(&lib);
-    now.store(3 * commonty_music_play::LOCKED_MOST_MS, SeqCst);
+    now.store(1_000 + 3 * commonty_music_play::LOCKED_MOST_MS, SeqCst);
     assert!(p.alive().is() && lib.live_keys() == 1);
 }
 

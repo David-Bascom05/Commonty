@@ -28,8 +28,12 @@ pub const RESTART_MS: u64 = 3000;
 /// at its next unlock)
 pub const LOCKED_MOST_MS: u64 = 24 * 60 * 60 * 1000;
 
+/// A clock set back by up to this does not end a locked queue (a correction)
+pub const CLOCK_BACK_MS: u64 = 5 * 60 * 1000;
+
 /// The time in milliseconds, for the bound on a locked queue: the wall
-/// clock, which goes on while the computer sleeps; a test sets its own
+/// clock, which goes on while the computer sleeps (0: it cannot be read);
+/// a test sets its own
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 fn wall_clock() -> Clock {
@@ -44,28 +48,65 @@ fn wall_clock() -> Clock {
 pub struct Alive(Arc<AliveState>);
 struct AliveState {
     live: AtomicBool,
-    // by the clock, when a locked queue ends; never while unlocked
-    until: AtomicU64,
+    // by the clock, when the lock began (u64::MAX: unlocked), and the
+    // highest time read since
+    locked_at: AtomicU64,
+    highest: AtomicU64,
+    // the lock by the computer's own count, which may not go on in sleep:
+    // a second bound, never the only one
+    since: Mutex<Option<std::time::Instant>>,
     clock: Mutex<Clock>,
 }
 
 impl Alive {
     fn new(clock: Clock, live: bool) -> Alive {
-        Alive(Arc::new(AliveState { live: AtomicBool::new(live), until: AtomicU64::new(u64::MAX), clock: Mutex::new(clock) }))
+        Alive(Arc::new(AliveState {
+            live: AtomicBool::new(live),
+            locked_at: AtomicU64::new(u64::MAX),
+            highest: AtomicU64::new(0),
+            since: Mutex::new(None),
+            clock: Mutex::new(clock),
+        }))
     }
-    /// Still the player's queue
+    fn now(&self) -> u64 {
+        (self.0.clock.lock().unwrap_or_else(|e| e.into_inner()))()
+    }
+    /// Still the player's queue. Locked, it is not once a day has passed by
+    /// the clock or by the computer's count, or the clock cannot be read or
+    /// went back more than `CLOCK_BACK_MS`; and then never again
     pub fn is(&self) -> bool {
-        let now = (self.0.clock.lock().unwrap_or_else(|e| e.into_inner()))();
-        self.0.live.load(Ordering::Acquire) && now < self.0.until.load(Ordering::Acquire)
+        if !self.0.live.load(Ordering::Acquire) {
+            return false;
+        }
+        let at = self.0.locked_at.load(Ordering::Acquire);
+        if at == u64::MAX {
+            return true;
+        }
+        let now = self.now();
+        let highest = self.0.highest.fetch_max(now, Ordering::AcqRel).max(at);
+        let back = now == 0 || now.saturating_add(CLOCK_BACK_MS) < highest;
+        let day = now.saturating_sub(at) >= LOCKED_MOST_MS
+            || self.0.since.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed().as_millis() >= u128::from(LOCKED_MOST_MS));
+        if back || day {
+            self.end();
+            return false;
+        }
+        true
     }
     fn end(&self) {
         self.0.live.store(false, Ordering::Release);
     }
     fn locked_at(&self, now: u64) {
-        self.0.until.store(now.saturating_add(LOCKED_MOST_MS), Ordering::Release);
+        self.0.highest.store(now, Ordering::Release);
+        *self.0.since.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        self.0.locked_at.store(now, Ordering::Release);
+        if now == 0 {
+            self.end();
+        }
     }
     fn unlocked(&self) {
-        self.0.until.store(u64::MAX, Ordering::Release);
+        self.0.locked_at.store(u64::MAX, Ordering::Release);
+        *self.0.since.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
