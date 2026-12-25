@@ -134,27 +134,66 @@ type Arriving = (Key, Key, Hash, u32, u32);
 // how long a rebuilt piece may be unknown to the other boxes: a round of
 // theirs, and the time the one that sent it takes to finish its own
 const UNHEARD_FOR: u64 = 20 * 60;
-// the piece last taken of each stripe: which, from which box, when
-static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, (u32, Key, u64)>> = Mutex::new(std::collections::BTreeMap::new());
+// the piece last taken of a stripe: which, from which box, when; how many
+// were let in and how many of those are written or failed, and onto which disks
+#[derive(Clone)]
+struct Taken {
+    index: u32,
+    from: Key,
+    at: u64,
+    let_in: u64,
+    ended: u64,
+    disks: Vec<Arc<DirStore>>,
+}
+static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, Taken>> = Mutex::new(std::collections::BTreeMap::new());
 
-// Whether piece `index` from box `from` may come: not beside another piece of
-// its stripe that another box sent just now. Noted before the piece is
-// written, so of two that come together one is refused
-fn arrives(set: Arriving, index: u32, from: Key, t: u64) -> bool {
-    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|_, (_, _, at)| t.saturating_sub(*at) < UNHEARD_FOR);
-    match all.get(&set) {
-        Some((i, by, _)) if *i != index && *by != from => false,
-        _ => {
-            all.insert(set, (index, from, t));
-            true
+// Whether piece `index` from box `from` may come to `disk`: not beside another
+// piece of its stripe that another box sent just now. Noted before the piece
+// is written, so of two that come together one is refused. What came and was
+// let go since is in nobody's way. Its receipt changes nothing: the other box
+// may have picked this one before it heard. So a copy that stays until one of
+// the owner's devices syncs can hold up a second loss for 20 minutes: accepted,
+// nothing is deleted by it
+fn arrives(set: Arriving, index: u32, from: Key, disk: &Arc<DirStore>, t: u64) -> bool {
+    let theirs = |n: &Taken| n.index != index && n.from != from;
+    let note = |all: &mut std::collections::BTreeMap<Arriving, Taken>| {
+        let n = all.entry(set).or_insert_with(|| Taken { index, from, at: t, let_in: 0, ended: 0, disks: vec![] });
+        (n.index, n.from, n.at, n.let_in) = (index, from, t, n.let_in + 1);
+        if !n.disks.iter().any(|d| Arc::ptr_eq(d, disk)) {
+            n.disks.push(disk.clone());
         }
+        true
+    };
+    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, n| t.saturating_sub(n.at) < UNHEARD_FOR);
+    let Some(was) = all.get(&set).filter(|n| theirs(n)).cloned() else { return note(&mut all) };
+    // the disks are asked with nothing held
+    drop(all);
+    if was.let_in != was.ended || was.disks.iter().any(|d| holds_another(d, &set, index)) {
+        return false;
     }
+    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
+    if all.get(&set).is_some_and(|n| theirs(n) && (n.at, n.let_in) != (was.at, was.let_in)) {
+        return false;
+    }
+    note(&mut all)
 }
 
-// it was not written after all
-fn not_taken(set: &Arriving) {
-    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).remove(set);
+// Whether the disk has a piece of the stripe other than `index`, waiting for
+// its record or filed; looked for in this order, as `file_staged` moves it. A
+// disk that cannot say has one
+fn holds_another(disk: &DirStore, (_, owner, bundle, k, m): &Arriving, index: u32) -> bool {
+    (0..k + m).filter(|i| *i != index).any(|i| {
+        let name = format!("{}{}", owner_prefix(owner), piece_name(bundle, *k, *m, i));
+        [staged_name(&name), name].iter().any(|n| disk.exists(n).unwrap_or(true))
+    })
+}
+
+// a piece that was let in is written, or was not taken after all
+fn arrived(set: &Arriving) {
+    if let Some(n) = ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).get_mut(set) {
+        n.ended += 1;
+    }
 }
 
 // A box keeps any owner's encrypted pieces and signed records, each owner's
@@ -1395,7 +1434,7 @@ impl PieceServer {
             let set = (self.me, owner, bundle, k, m);
             let fits = |st: &Stripe| st.fingerprints.get(index as usize) == Some(&fp);
             let held = self.record(&owner, &bundle, k, m);
-            if held.as_ref().is_none_or(fits) && !arrives(set, index, from, now()) {
+            if held.as_ref().is_none_or(fits) && !arrives(set, index, from, &self.store, now()) {
                 return Answer::status(Status::Refused, "this box takes another piece of that stripe");
             }
             let r = match held {
@@ -1406,7 +1445,7 @@ impl PieceServer {
                 Some(_) => return Answer::status(Status::Refused, "not the owner's piece"),
                 None => {
                     if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
-                        not_taken(&set);
+                        arrived(&set);
                         return Answer::status(Status::Refused, "too much waiting for records");
                     }
                     let staged = staged_name(name);
@@ -1415,12 +1454,10 @@ impl PieceServer {
                     self.store.put(&staged, body)
                 }
             };
+            arrived(&set);
             return match r {
                 Ok(()) => Answer::ok(vec![]),
-                Err(e) => {
-                    not_taken(&set);
-                    io_answer(e)
-                }
+                Err(e) => io_answer(e),
             };
         }
         if let Some(named) = parse_stripe_name(inner) {

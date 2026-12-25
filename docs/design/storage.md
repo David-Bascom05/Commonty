@@ -1175,7 +1175,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   are on one box alone are spread again once a box has room.
 - For 20 minutes after a box sent a rebuilt piece, no other piece of that
   stripe is taken from another box, which picks again in its next round
-  (`server.rs`, `arrives`). That memory is gone when the box starts again.
+  (`server.rs`, `arrives`): it may have picked this one before it heard. That
+  memory is gone when the copy is let go, and when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it
