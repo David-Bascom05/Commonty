@@ -1299,6 +1299,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-backup",
  "commonty-power",
  "commonty-provenance",
  "commonty-updates-core",

@@ -65,6 +65,7 @@ fn append(chain: &Account, d: &Draft, checkpoint: Option<Checkpoint>) -> Account
         }),
         checkpoint,
         protected: d.protected,
+        temporary: vec![],
         signature: [0; 64],
     };
     let message = next.link_message(next.links.len(), &link);

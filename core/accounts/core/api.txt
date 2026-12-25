@@ -463,6 +463,7 @@ crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefus
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Removed
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Replayed
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Taken
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Temporary
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: TooManyRotations
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: TooManyWays
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum SignInRefused :: Waiting
@@ -485,6 +486,9 @@ crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub new: Key
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub old: Key
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct RootAsk :: pub since: u64
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary :: pub key: Key
+crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary :: pub until: u64
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way :: pub key: Key
 crate::signin: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way :: pub kind: u8
@@ -504,6 +508,7 @@ crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub root: Key
 crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub root_ask: Option<RootAsk>
 crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub rotations: u64
 crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub storage: Key
+crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub temporary: Vec<Temporary>
 crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub vouched: Vec<Key>
 crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub vouched_adds: u64
 crate::signin: #[derive(Clone, Debug)] pub struct Ways :: pub ways: Vec<Way>
@@ -520,6 +525,8 @@ crate::signin: pub const ROTATION_MOST: u64
 crate::signin: pub const SECOND: u64
 crate::signin: pub const SECURITY_KEY: u8
 crate::signin: pub const SIGNIN_CUTOVER: u64
+crate::signin: pub const TEMPORARY: u8
+crate::signin: pub const TEMPORARY_LIFE: u64
 crate::signin: pub const WAIT: u64
 crate::signin: pub fn apply(s: &mut SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused>
 crate::signin: pub fn apply_at(s: &mut SignIn, names: &Names, st: &Step, index: u64) -> Result<(), SignInRefused>
@@ -530,8 +537,10 @@ crate::signin: pub fn check_entry(s: &SignIn, names: &Names, e: &Entry, by: &Key
 crate::signin: pub fn check_rules(s: &SignIn, names: &Names, st: &Step, legacy: bool) -> Result<(), SignInRefused>
 crate::signin: pub fn drop_ways(s: &mut SignIn, account: &Key)
 crate::signin: pub fn entry_power(a: &Action) -> Power
+crate::signin: pub fn expire(s: &mut SignIn, at: u64)
 crate::signin: pub fn find(s: &SignIn, account: &Key) -> Option<usize>
 crate::signin: pub fn is_held(holds: &[HoldRef], p: &Pending) -> bool
+crate::signin: pub fn leaves(w: &Ways, k: &Key, by: &Key) -> bool
 crate::signin: pub fn listed(ways: &[Way], k: &Key) -> bool
 crate::signin: pub fn may(w: &Ways, holds: &[HoldRef], by: &Key, power: Power) -> Result<(), SignInRefused>
 crate::signin: pub fn may_in(s: &SignIn, account: &Key, holds: &[HoldRef], by: &Key, power: Power) -> Result<(), SignInRefused>
@@ -545,6 +554,7 @@ crate::signin: pub fn speaker_ok(s: &SignIn, names: &Names, signer: &Key, by: &K
 crate::signin: pub fn speaks(w: &Ways, by: &Key) -> bool
 crate::signin: pub fn step_power(s: &SignIn, st: &Step) -> Power
 crate::signin: pub fn taken(s: &SignIn, k: &Key) -> bool
+crate::signin: pub fn temporary_way(ways: &[Way], k: &Key) -> bool
 crate::signin: pub fn ways_in(s: &SignIn, account: &Key) -> usize
 crate::usage: pub fn capacity(limit: u64, k: u64, m: u64) -> Option<u64>
 crate::usage: pub fn ceil_div(a: u64, b: u64) -> Option<u64>

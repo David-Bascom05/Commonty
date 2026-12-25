@@ -12,7 +12,8 @@ set_option linter.deprecated false
 * `signin.check_remove_ok` (g): a revoke of a listed way that is not vouched, by the root or a
   listed way not barred, with a fresh sequence number, is never refused, whatever the account's
   size.
-* `signin.check_remove_spec`: removing a vouched way is always asked first (`RemoveRules`) and
+* `signin.check_remove_spec`: a temporary way removes itself at once; removing a vouched way is
+  always asked first (`RemoveRules`) and
   done by the same step as `Completes` says: at once by the root when a vouched way asked;
   otherwise by the one that asked, once its wait is over (a day from a vouched way, a week from
   the root or an unvouched way, two weeks for the root's second ask after a contest), and never
@@ -29,7 +30,8 @@ set_option linter.deprecated false
   and no removal of it is asked, and witnesses only when no ask of its is held and no device's
   uncontestable removal of it is asked (`may_disputed_asker_only_loses_remove`). Corollaries: `may_root_all`,
   `may_target_cannot_escape`, `may_held_target_only_contests`, `may_held_asker_frozen`,
-  `may_frozen_no_grant`, `may_one_device_silences_none`, and `may_witness_not_asked_by_device`
+  `may_frozen_no_grant`, `may_one_device_silences_none`, `may_temporary_only_uses` (a temporary
+  way, the Commonty USB, uses and nothing else), and `may_witness_not_asked_by_device`
   (a way whose removal a device asked, not to be contested, never witnesses a new root:
   `check_root_spec` requires the table's Witness row).
 * `signin.check_contest_spec`: a vouched way's contest cancels the root's or an unvouched way's
@@ -775,13 +777,68 @@ theorem signin.frozen_spec (v : Slice signin.Pending) (hs : Slice signin.HoldRef
   step as ⟨ r, hr ⟩
   simpa using hr
 
-/-- The table (accounts.md, Who may do what). The root may do anything. A way whose removal is
-held only contests. Otherwise every way uses and contests; signs in with a password only while
+/-- A listed way of kind `TEMPORARY` (the Commonty USB). -/
+def TempWay (w : signin.Ways) (k : Key) : Prop :=
+  ∃ x ∈ w.ways.val, x.key = k ∧ x.kind = signin.TEMPORARY
+
+@[step]
+theorem signin.temporary_way_loop_spec (v : Slice signin.Way) (k : Key) (i : Usize)
+    (hi : i.val ≤ v.length) :
+    signin.temporary_way_loop v k i ⦃ b => b = true ↔
+      ∃ x ∈ v.val.drop i.val, x.key = k ∧ x.kind = signin.TEMPORARY ⦄ := by
+  unfold signin.temporary_way_loop
+  simp only []
+  split
+  · have hil : i.val < v.val.length := by scalar_tac
+    have hd : v.val.drop i.val = v.val[i.val] :: v.val.drop (i.val + 1) := List.drop_eq_getElem_cons hil
+    step as ⟨ x, hx ⟩
+    step as ⟨ b, hb ⟩
+    rw [hd]
+    split
+    · rename_i hbt
+      split
+      · rename_i hk
+        rw [WP.spec_ok]; simp only [true_iff]
+        exact ⟨x, by rw [hx]; exact List.mem_cons_self .., hb.mp hbt, hk⟩
+      · rename_i hk
+        step as ⟨ i2, hi2 ⟩
+        step as ⟨ r, hr ⟩
+        rw [hr, hi2]
+        constructor
+        · rintro ⟨y, hy, h1, h2⟩; exact ⟨y, List.mem_cons_of_mem _ hy, h1, h2⟩
+        · rintro ⟨y, hy, h1, h2⟩
+          rcases List.mem_cons.mp hy with rfl | hy
+          · rw [← hx] at h2; exact absurd h2 hk
+          · exact ⟨y, hy, h1, h2⟩
+    · rename_i hbt
+      step as ⟨ i2, hi2 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hi2]
+      constructor
+      · rintro ⟨y, hy, h1, h2⟩; exact ⟨y, List.mem_cons_of_mem _ hy, h1, h2⟩
+      · rintro ⟨y, hy, h1, h2⟩
+        rcases List.mem_cons.mp hy with rfl | hy
+        · rw [← hx] at h1; exact absurd (hb.mpr h1) hbt
+        · exact ⟨y, hy, h1, h2⟩
+  · have : v.val.drop i.val = [] := by simp; scalar_tac
+    rw [WP.spec_ok, this]; simp
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem signin.temporary_way_spec (v : Slice signin.Way) (k : Key) :
+    signin.temporary_way v k ⦃ b => b = true ↔ ∃ x ∈ v.val, x.key = k ∧ x.kind = signin.TEMPORARY ⦄ := by
+  unfold signin.temporary_way
+  step as ⟨ r, hr ⟩
+  simpa using hr
+
+/-- The table (accounts.md, Who may do what). The root may do anything. A temporary way uses
+and nothing else. A way whose removal is held only contests. Otherwise every way uses and contests; signs in with a password only while
 no removal of it is asked; disputes unless an ask of its is held or was disputed; removes only
 when none of that holds and no removal of it is asked; grants and redirects only when, besides,
 no ask of the account is held. -/
 def MayTable (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key) (pw : signin.Power) : Prop :=
-  by_ = w.root ∨
+  by_ = w.root ∨ (TempWay w by_ ∧ pw = .Use) ∨ (¬ TempWay w by_ ∧
     ((HeldTarget w.pending.val hs by_ → pw = .Contest) ∧
      (¬ HeldTarget w.pending.val hs by_ →
       match pw with
@@ -797,7 +854,7 @@ def MayTable (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key) (pw : sign
           ¬ AskedOf w.pending.val by_
       | .Witness => ¬ HeldAsker w.pending.val hs by_ ∧ ¬ AskedHard w.pending.val w.root by_
       | .Finish since => ¬ HeldAsker w.pending.val hs by_ ∧ ¬ DisputedAsker w.pending.val by_ ∧
-          (AskedOf w.pending.val by_ → AskedSince w.pending.val by_ since)))
+          (AskedOf w.pending.val by_ → AskedSince w.pending.val by_ since))))
 
 @[step]
 theorem signin.may_spec (w : signin.Ways) (hs : Slice signin.HoldRef) (by_ : Key) (pw : signin.Power) :
@@ -807,11 +864,17 @@ theorem signin.may_spec (w : signin.Ways) (hs : Slice signin.HoldRef) (by_ : Key
   split
   · rw [WP.spec_ok]; simp only [true_iff]; exact Or.inl (hb.mp ‹_›)
   · have hnr : by_ ≠ w.root := fun h => ‹¬ b = true› (hb.mpr h)
+    step as ⟨ tw, htw ⟩
+    simp only [Vec.deref_val] at htw
+    split
+    · have hW : TempWay w by_ := htw.mp ‹_›
+      cases pw <;> (rw [WP.spec_ok]; simp [hnr, hW])
+    have hN : ¬ TempWay w by_ := fun h => ‹¬ tw = true› (htw.mpr h)
     step as ⟨ t, ht ⟩
     simp only [Vec.deref_val] at ht
     split
     · have hT := ht.mp ‹_›
-      cases pw <;> (rw [WP.spec_ok]; simp [hnr, hT])
+      cases pw <;> (rw [WP.spec_ok]; simp [hnr, hT, hN])
     · have hT : ¬ HeldTarget w.pending.val hs.val by_ := fun h => ‹¬ t = true› (ht.mpr h)
       step as ⟨ a1, ha1 ⟩
       step as ⟨ a2, ha2 ⟩
@@ -877,10 +940,10 @@ theorem may_target_cannot_escape (w : signin.Ways) (hs : List signin.HoldRef) (b
 
 /-- A way whose removal is held from email only contests. -/
 theorem may_held_target_only_contests (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key)
-    (pw : signin.Power) (hr : by_ ≠ w.root) (hT : HeldTarget w.pending.val hs by_) :
+    (pw : signin.Power) (hr : by_ ≠ w.root) (hN : ¬ TempWay w by_) (hT : HeldTarget w.pending.val hs by_) :
     MayTable w hs by_ pw ↔ pw = .Contest := by
   unfold MayTable
-  simp [hr, hT]
+  simp [hr, hT, hN]
 
 /-- A way whose ask is held from email removes, grants, redirects and disputes nothing. -/
 theorem may_held_asker_frozen (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key)
@@ -901,7 +964,7 @@ theorem may_frozen_no_grant (w : signin.Ways) (hs : List signin.HoldRef) (by_ : 
 (its removal not asked or held, no ask of its held, the account not frozen), it still uses, signs
 in, contests, disputes, grants, redirects and witnesses. -/
 theorem may_disputed_asker_only_loses_remove (w : signin.Ways) (hs : List signin.HoldRef)
-    (by_ : Key) (hr : by_ ≠ w.root) (hD : DisputedAsker w.pending.val by_)
+    (by_ : Key) (hr : by_ ≠ w.root) (hN : ¬ TempWay w by_) (hD : DisputedAsker w.pending.val by_)
     (hT : ¬ HeldTarget w.pending.val hs by_) (hA : ¬ HeldAsker w.pending.val hs by_)
     (hF : ¬ Frozen w.pending.val hs) (hQ : ¬ AskedOf w.pending.val by_) :
     ¬ MayTable w hs by_ .Remove ∧ (∀ since, ¬ MayTable w hs by_ (.Finish since)) ∧
@@ -909,11 +972,11 @@ theorem may_disputed_asker_only_loses_remove (w : signin.Ways) (hs : List signin
   have hH : ¬ AskedHard w.pending.val w.root by_ := by
     rintro ⟨p, hp, -, -⟩; exact hQ ⟨p, (pendingOf_some hp).1, (pendingOf_some hp).2⟩
   refine ⟨?_, fun since => ?_, fun pw hpw hfin => ?_⟩
-  · unfold MayTable; simp [hr, hT, hD]
-  · unfold MayTable; simp [hr, hT, hD]
+  · unfold MayTable; simp [hr, hT, hD, hN]
+  · unfold MayTable; simp [hr, hT, hD, hN]
   · cases pw
     case Finish since => exact absurd rfl (hfin since)
-    all_goals (unfold MayTable; right; refine ⟨fun h => absurd h hT, fun _ => ?_⟩; simp_all)
+    all_goals (unfold MayTable; right; right; refine ⟨hN, fun h => absurd h hT, fun _ => ?_⟩; simp_all)
 
 /-- A way whose removal a device asked (not to be contested) never witnesses a new root. -/
 theorem may_witness_not_asked_by_device (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key)
@@ -925,20 +988,29 @@ theorem may_witness_not_asked_by_device (w : signin.Ways) (hs : List signin.Hold
 `since`, completes when its own removal was asked later (unless an ask of its is held or
 disputed, or its own removal is held). -/
 theorem may_finish_begun_before (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key)
-    (since : U64) (hT : ¬ HeldTarget w.pending.val hs by_) (hA : ¬ HeldAsker w.pending.val hs by_)
+    (since : U64) (hN : ¬ TempWay w by_) (hT : ¬ HeldTarget w.pending.val hs by_)
+    (hA : ¬ HeldAsker w.pending.val hs by_)
     (hD : ¬ DisputedAsker w.pending.val by_) (hL : AskedSince w.pending.val by_ since) :
     MayTable w hs by_ (.Finish since) := by
   unfold MayTable
-  right
-  exact ⟨fun h => absurd h hT, fun _ => ⟨hA, hD, fun _ => hL⟩⟩
+  right; right
+  exact ⟨hN, fun h => absurd h hT, fun _ => ⟨hA, hD, fun _ => hL⟩⟩
 
 /-- No single device silences another: a way whose removal is not held may always use the
-account and contest, whatever removal of it is asked or disputed. -/
+account and contest, whatever removal of it is asked or disputed (a temporary way only uses). -/
 theorem may_one_device_silences_none (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key)
-    (hT : ¬ HeldTarget w.pending.val hs by_) :
+    (hN : ¬ TempWay w by_) (hT : ¬ HeldTarget w.pending.val hs by_) :
     MayTable w hs by_ .Use ∧ MayTable w hs by_ .Contest := by
   unfold MayTable
-  simp [hT]
+  simp [hT, hN]
+
+/-- A temporary way (the Commonty USB) uses, and grants, removes, redirects, witnesses,
+contests, disputes and signs in with a password nothing, whatever its state. -/
+theorem may_temporary_only_uses (w : signin.Ways) (hs : List signin.HoldRef) (by_ : Key)
+    (pw : signin.Power) (hr : by_ ≠ w.root) (hW : TempWay w by_) :
+    MayTable w hs by_ pw ↔ pw = .Use := by
+  unfold MayTable
+  simp [hr, hW]
 
 /-- A names-log entry passes the sign-in rule only when its signer speaks for it. -/
 theorem signin.check_entry_speaker (s : signin.SignIn) (n : log.Names) (e : log.Entry) (k : Key) :
@@ -977,8 +1049,9 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
     signin.check_register s n st root w ⦃ r => r = .Ok () ↔ RegisterOK s n st root w ⦄ := by
   unfold signin.check_register RegisterOK signin.kind_ok
   step as ⟨ m, hm ⟩
-  split
-  · have hacc : Member n st.account ∨ GuestMember n st.account := Or.inl (hm.1 ‹_›)
+  by_cases hmt : m = true
+  · rw [if_pos hmt]
+    have hacc : Member n st.account ∨ GuestMember n st.account := Or.inl (hm.1 ‹_›)
     try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
     step as ⟨ o1, ho1 ⟩
     rcases o1 with _ | y
@@ -986,9 +1059,13 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
       step as ⟨ b2, hb2 ⟩
       split
       · have hby := hb2.1 ‹_›
-        simp only [signin.PASSWORD]
+        simp only [signin.TEMPORARY]
         split
         · rename_i hk
+          split
+          · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+            rename_i hk4; exact fun _ _ _ h => absurd h (by scalar_tac)
+          rename_i hk4
           split
           · rename_i hp
             step as ⟨ b4, hb4 ⟩
@@ -1024,9 +1101,11 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
       dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
       simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
       exact fun _ h => absurd hya (h _ (List.getElem_mem hy))
-  · step as ⟨ g, hg ⟩
-    split
-    · have hacc : Member n st.account ∨ GuestMember n st.account := Or.inr (hg.1 ‹_›)
+  · rw [if_neg hmt]
+    step as ⟨ g, hg ⟩
+    by_cases hgt : g = true
+    · rw [if_pos hgt]
+      have hacc : Member n st.account ∨ GuestMember n st.account := Or.inr (hg.1 ‹_›)
       try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
       step as ⟨ o1, ho1 ⟩
       rcases o1 with _ | y
@@ -1034,9 +1113,13 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
         step as ⟨ b2, hb2 ⟩
         split
         · have hby := hb2.1 ‹_›
-          simp only [signin.PASSWORD]
+          simp only [signin.TEMPORARY]
           split
           · rename_i hk
+            split
+            · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+              rename_i hk4; exact fun _ _ _ h => absurd h (by scalar_tac)
+            rename_i hk4
             split
             · rename_i hp
               step as ⟨ b4, hb4 ⟩
@@ -1072,7 +1155,7 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
         dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
         simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
         exact fun _ h => absurd hya (h _ (List.getElem_mem hy))
-    · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+    · rw [if_neg hgt, WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
       intro h1; rcases h1 with h1 | h1
       · exact absurd (hm.2 h1) ‹_›
       · exact absurd (hg.2 h1) ‹_›
@@ -1083,7 +1166,7 @@ def WaysCaps (s : signin.SignIn) : Prop := ∀ w ∈ s.accounts.val, w.removed.v
 /-- `check_add` (with the registration found, a fresh sequence number): the model's `add`. -/
 def AddRules (s : signin.SignIn) (n : log.Names) (w : signin.Ways) (x : signin.Way) (by_ : Key)
     (proven : Bool) : Prop :=
-  Speaks w by_ ∧ MayTable w [] by_ .Grant ∧ x.kind.val ≤ 3 ∧ proven = true ∧ FreeWay s n x.key ∧
+  Speaks w by_ ∧ MayTable w [] by_ .Grant ∧ x.kind.val ≤ 4 ∧ proven = true ∧ FreeWay s n x.key ∧
     w.ways.val.length < 32 ∧
     (if by_ ∈ w.vouched.val then w.vouched_adds.val else w.other_adds.val) < 256
 
@@ -1112,7 +1195,7 @@ theorem signin.check_add_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (x
     have hna : MayTable w [] k .Grant := by simpa [hs1] using hq.mp rfl
     step as ⟨ cf, hcf ⟩
     rw [hcf]; dsimp only
-    simp only [signin.PASSWORD]
+    simp only [signin.TEMPORARY]
     split
     · split
       · step as ⟨ b2, hb2 ⟩
@@ -1391,14 +1474,16 @@ theorem may_ask_own_count (w : signin.Ways) (k by_ : Key) («at» : U64)
 theorem may_ask_bounded (w : signin.Ways) (k by_ : Key) («at» : U64) (hr : by_ ≠ w.root)
     (h : MayAsk w k by_ «at») : (AsksOf w.asks.val by_).val < 256 := h.1 hr
 
-/-- `check_remove`: speaks, listed, not itself, not barred (its own removal asked, or an ask of
-its disputed); and a vouched way only by an ask: completed as `Completes` says, or asked when
-`MayAsk`. Nothing about room. -/
+/-- `check_remove`: speaks, listed; a temporary way removing itself, taken at once; otherwise
+not itself, not barred (its own removal asked, or an ask of its disputed); and a vouched way only
+by an ask: completed as `Completes` says, or asked when `MayAsk`. Nothing about room. -/
 def RemoveRules (w : signin.Ways) (k by_ : Key) («at» : U64) : Prop :=
-  Speaks w by_ ∧ (∃ x ∈ w.ways.val, x.key = k) ∧ k ≠ by_ ∧ MayTable w [] by_ (RemovePower w k by_) ∧
-    (k ∈ w.vouched.val → match PendingOf w.pending.val k with
-      | some p => Completes w p by_ «at»
-      | none => MayAsk w k by_ «at»)
+  Speaks w by_ ∧ (∃ x ∈ w.ways.val, x.key = k) ∧
+    ((k = by_ ∧ TempWay w k) ∨
+     (k ≠ by_ ∧ MayTable w [] by_ (RemovePower w k by_) ∧
+      (k ∈ w.vouched.val → match PendingOf w.pending.val k with
+        | some p => Completes w p by_ «at»
+        | none => MayAsk w k by_ «at»)))
 
 @[step]
 theorem signin.check_remove_spec (s : signin.SignIn) (a : Usize) (k by_ : Key) («at» : U64)
@@ -1415,8 +1500,14 @@ theorem signin.check_remove_spec (s : signin.SignIn) (a : Usize) (k by_ : Key) (
     split
     · step as ⟨ d, hd ⟩
       split
-      · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-        exact fun _ _ h => absurd (hd.1 ‹_›) h
+      · have hkb : k = by_ := hd.1 ‹_›
+        step as ⟨ tw, htw ⟩
+        simp only [Vec.deref_val] at htw
+        split
+        · rw [WP.spec_ok]; simp only [true_iff]
+          exact ⟨hb.1 ‹_›, hc.1 ‹_›, Or.inl ⟨hkb, htw.mp ‹_›⟩⟩
+        · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+          refine fun _ _ h => h.elim (fun h => ‹¬ tw = true› (htw.mpr h.2)) (fun h => h.1 hkb)
       · have hkb : k ≠ by_ := fun h => ‹¬ d = true› (hd.2 h)
         step as ⟨ s2, hs2 ⟩
         step as ⟨ pw, hpw ⟩
@@ -1429,7 +1520,7 @@ theorem signin.check_remove_spec (s : signin.SignIn) (a : Usize) (k by_ : Key) (
           step as ⟨ cf, hcf ⟩
           rw [hcf]; dsimp only
           rw [from_residual_err_any, WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-          exact fun _ _ _ h => absurd h hm
+          exact fun _ _ h => h.elim (fun h => hkb h.1) (fun h => hm h.2.1)
         · have hnb : MayTable w [] by_ (RemovePower w k by_) := by simpa [hs2] using he.mp rfl
           step as ⟨ cf, hcf ⟩
           rw [hcf]; dsimp only
@@ -1443,13 +1534,15 @@ theorem signin.check_remove_spec (s : signin.SignIn) (a : Usize) (k by_ : Key) (
             rcases o with _ | p
             · apply WP.spec_mono (signin.may_ask_spec w k by_ «at»)
               intro r hr; rw [hr, ← ho]
-              exact ⟨fun h => ⟨hb.1 ‹_›, hc.1 ‹_›, hkb, hnb, fun _ => h⟩, fun h => h.2.2.2.2 hkv⟩
+              exact ⟨fun h => ⟨hb.1 ‹_›, hc.1 ‹_›, Or.inr ⟨hkb, hnb, fun _ => h⟩⟩,
+                fun h => h.2.2.elim (fun h => absurd h.1 hkb) (fun h => h.2.2 hkv)⟩
             · apply WP.spec_mono (signin.completes_spec w p by_ «at»)
               intro r hr; rw [hr, ← ho]
-              exact ⟨fun h => ⟨hb.1 ‹_›, hc.1 ‹_›, hkb, hnb, fun _ => h⟩, fun h => h.2.2.2.2 hkv⟩
+              exact ⟨fun h => ⟨hb.1 ‹_›, hc.1 ‹_›, Or.inr ⟨hkb, hnb, fun _ => h⟩⟩,
+                fun h => h.2.2.elim (fun h => absurd h.1 hkb) (fun h => h.2.2 hkv)⟩
           · rename_i hft
             rw [WP.spec_ok]; simp only [true_iff]
-            exact ⟨hb.1 ‹_›, hc.1 ‹_›, hkb, hnb, fun h => absurd (hf.mpr h) hft⟩
+            exact ⟨hb.1 ‹_›, hc.1 ‹_›, Or.inr ⟨hkb, hnb, fun h => absurd (hf.mpr h) hft⟩⟩
     · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
       exact fun _ h => absurd (hc.2 h) ‹_›
   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
@@ -2252,17 +2345,17 @@ theorem signin.check_remove_ok (s : signin.SignIn) (n : log.Names) (st : signin.
   obtain ⟨r, hr, hp⟩ := spec_exists (signin.check_spec s n st hcap)
   rw [hr]
   congr 1
-  exact hp.2 (by unfold StepOK; rw [hc]; exact ⟨hnr, i, hi, hseq, hb, hk, hkb, hnb, fun h => absurd h hv⟩)
+  exact hp.2 (by unfold StepOK; rw [hc]; exact ⟨hnr, i, hi, hseq, hb, hk, Or.inr ⟨hkb, hnb, fun h => absurd h hv⟩⟩)
 
 /-- A way whose removal is asked never escapes it: no step of it adding a way passes, and no
-removal by it passes while it is barred (its own removal asked, or an ask of its disputed). A
-vouched way's removal completed by anyone but the root is by the one that asked, after its wait,
-and never a disputed one. -/
+removal by it passes while it is barred (its own removal asked, or an ask of its disputed), but a
+temporary way's removal of itself. A vouched way's removal completed by anyone but the root is by
+the one that asked, after its wait, and never a disputed one. -/
 theorem signin.target_cannot_escape (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     (hcap : WaysCaps s) (h : signin.check s n st = ok (.Ok ())) (i : ℕ)
     (hi : FirstReg s.accounts.val st.account i) :
     (∀ x, st.change = .Add x → MayTable (s.accounts.val[i]'hi.1) [] st.«by» .Grant) ∧
-    (∀ k, st.change = .Remove k →
+    (∀ k, st.change = .Remove k → (k = st.«by» ∧ TempWay (s.accounts.val[i]'hi.1) k) ∨
       MayTable (s.accounts.val[i]'hi.1) [] st.«by» (RemovePower (s.accounts.val[i]'hi.1) k st.«by») ∧
       ∀ p, k ∈ (s.accounts.val[i]'hi.1).vouched.val →
         PendingOf (s.accounts.val[i]'hi.1).pending.val k = some p →
@@ -2276,8 +2369,11 @@ theorem signin.target_cannot_escape (s : signin.SignIn) (n : log.Names) (st : si
     obtain ⟨j, hj, -, -, hna, -⟩ := hok
     have := firstReg_unique hj hi; subst this; exact hna
   · rw [hc] at hok
-    obtain ⟨j, hj, -, -, -, -, hnb, hv⟩ := hok
+    obtain ⟨j, hj, -, -, -, hrest⟩ := hok
     have := firstReg_unique hj hi; subst this
+    rcases hrest with hleave | ⟨-, hnb, hv⟩
+    · exact Or.inl hleave
+    right
     refine ⟨hnb, fun p hkv hp hr => ?_⟩
     have hm := hv hkv
     rw [hp] at hm

@@ -34,6 +34,11 @@ pub const DEVICE: u8 = 0;
 pub const SECURITY_KEY: u8 = 1;
 pub const PASSKEY: u8 = 2;
 pub const PASSWORD: u8 = 3;
+// a device that signs itself out (the Commonty USB, docs/design/device-backups.md,
+// Signing in on a blank machine): never vouched, it only uses, and it goes by
+// itself TEMPORARY_LIFE of log time after it was added
+pub const TEMPORARY: u8 = 4;
+pub const TEMPORARY_LIFE: u64 = 24 * 3600;
 
 // at most this many ways listed at once, so the log stays small
 pub const MAX_WAYS: usize = 32;
@@ -108,6 +113,13 @@ pub struct Way {
     pub kind: u8,
 }
 
+// a temporary way and the log time it goes at
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Temporary {
+    pub key: Key,
+    pub until: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Ways {
     // the names log's account key
@@ -145,6 +157,8 @@ pub struct Ways {
     pub asks: Vec<AskCount>,
     // a replacement of the recovery key a device asked, waiting (one at a time)
     pub root_ask: Option<RootAsk>,
+    // the temporary ways listed, each with when it goes
+    pub temporary: Vec<Temporary>,
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +230,8 @@ pub enum SignInRefused {
     TooManyRotations,
     // a removal on hold from the member's email: the recovery key decides
     Held,
+    // a temporary way only uses
+    Temporary,
 }
 
 pub fn new_sign_in() -> SignIn {
@@ -225,7 +241,7 @@ pub fn new_sign_in() -> SignIn {
 }
 
 fn kind_ok(k: u8) -> bool {
-    k <= PASSWORD
+    k <= TEMPORARY
 }
 
 fn way_is(w: &Way, k: &Key) -> bool {
@@ -236,6 +252,18 @@ pub fn listed(ways: &[Way], k: &Key) -> bool {
     let mut i = 0;
     while i < ways.len() {
         if way_is(&ways[i], k) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// a listed way of kind TEMPORARY
+pub fn temporary_way(ways: &[Way], k: &Key) -> bool {
+    let mut i = 0;
+    while i < ways.len() {
+        if way_is(&ways[i], k) && ways[i].kind == TEMPORARY {
             return true;
         }
         i += 1;
@@ -387,7 +415,8 @@ fn check_register(
     if !same_key(&st.by, &st.account) {
         return Err(SignInRefused::NotSpeaker);
     }
-    if !kind_ok(w.kind) {
+    // the first way is vouched, so never temporary
+    if !kind_ok(w.kind) || w.kind == TEMPORARY {
         return Err(SignInRefused::BadKind);
     }
     if !st.proven {
@@ -632,6 +661,13 @@ pub fn may(w: &Ways, holds: &[HoldRef], by: &Key, power: Power) -> Result<(), Si
     if same_key(by, &w.root) {
         return Ok(());
     }
+    // a temporary way uses and does nothing else
+    if temporary_way(&w.ways, by) {
+        return match power {
+            Power::Use => Ok(()),
+            _ => Err(SignInRefused::Temporary),
+        };
+    }
     if held_target(&w.pending, holds, by) {
         return match power {
             Power::Contest => Ok(()),
@@ -710,6 +746,12 @@ pub fn may_in(s: &SignIn, account: &Key, holds: &[HoldRef], by: &Key, power: Pow
     }
 }
 
+// a temporary way removing itself: done at once, since it takes nothing from
+// anyone else
+pub fn leaves(w: &Ways, k: &Key, by: &Key) -> bool {
+    same_key(k, by) && temporary_way(&w.ways, k)
+}
+
 // the power removing `k` asks of `by`: finishing its own ask, or removing
 pub fn remove_power(w: &Ways, k: &Key, by: &Key) -> Power {
     match pending_of(&w.pending, k) {
@@ -728,7 +770,13 @@ pub fn remove_power(w: &Ways, k: &Key, by: &Key) -> Power {
 pub fn step_power(s: &SignIn, st: &Step) -> Power {
     match st.change {
         Change::Remove(k) => match find(s, &st.account) {
-            Some(a) => remove_power(&s.accounts[a], &k, &st.by),
+            Some(a) => {
+                if leaves(&s.accounts[a], &k, &st.by) {
+                    Power::Use
+                } else {
+                    remove_power(&s.accounts[a], &k, &st.by)
+                }
+            }
             None => Power::Remove,
         },
         _ => change_power(&st.change),
@@ -927,6 +975,9 @@ fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key, at: u64) -> Result<(), 
         return Err(SignInRefused::NotListed);
     }
     if same_key(k, by) {
+        if temporary_way(&s.accounts[a].ways, k) {
+            return Ok(());
+        }
         return Err(SignInRefused::Itself);
     }
     let w = &s.accounts[a];
@@ -1234,7 +1285,7 @@ fn drop_unvouched(accounts: &mut Vec<Ways>, a: usize) {
 // a device way a vouched way added is vouched; a password, passkey or
 // security key never is (whoever learns a password could witness with it)
 fn vouch(accounts: &mut Vec<Ways>, a: usize, w: &Way, by: &Key) {
-    if a < accounts.len() && contains_key(&accounts[a].vouched, by) {
+    if a < accounts.len() && contains_key(&accounts[a].vouched, by) && w.kind != TEMPORARY {
         // any way a vouched way added stays at a rotation
         accounts[a].endorsed.push(w.key);
         if w.kind == DEVICE {
@@ -1449,6 +1500,7 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
                 contested: Vec::new(),
                 asks: Vec::new(),
                 root_ask: None,
+                temporary: Vec::new(),
             });
         }
         Change::Add(w) => match find(s, &st.account) {
@@ -1456,6 +1508,9 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
                 add_way(&mut s.accounts, a, w, &st.by, st.seq);
                 vouch(&mut s.accounts, a, w, &st.by);
                 contest(&mut s.accounts, a, &st.by, st.seq);
+                if w.kind == TEMPORARY {
+                    add_temporary(&mut s.accounts, a, &w.key, st.at);
+                }
             }
             None => {}
         },
@@ -1467,6 +1522,7 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
                     remove_way(&mut s.accounts, a, k, st.seq);
                     unvouch(&mut s.accounts, a, k);
                     contest(&mut s.accounts, a, &st.by, st.seq);
+                    forget_temporary(&mut s.accounts, a, k);
                 }
             }
             None => {}
@@ -1502,6 +1558,83 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
             }
             None => {}
         },
+    }
+}
+
+fn add_temporary(accounts: &mut Vec<Ways>, a: usize, k: &Key, at: u64) {
+    if a < accounts.len() {
+        accounts[a].temporary.push(Temporary {
+            key: *k,
+            until: at.saturating_add(TEMPORARY_LIFE),
+        });
+    }
+}
+
+fn temporary_is(t: &Temporary, k: &Key) -> bool {
+    same_key(&t.key, k)
+}
+
+fn temporary_without(t: &[Temporary], k: &Key) -> Vec<Temporary> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < t.len() {
+        if !temporary_is(&t[i], k) {
+            out.push(t[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn forget_temporary(accounts: &mut Vec<Ways>, a: usize, k: &Key) {
+    if a < accounts.len() {
+        let t = temporary_without(&accounts[a].temporary, k);
+        accounts[a].temporary = t;
+    }
+}
+
+// the temporary ways of registration `a` whose time is up at `at`
+fn expired(t: &[Temporary], at: u64) -> Vec<Key> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < t.len() {
+        if t[i].until <= at {
+            out.push(t[i].key);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn expire_account(accounts: &mut Vec<Ways>, a: usize, at: u64) {
+    if a < accounts.len() {
+        let gone = expired(&accounts[a].temporary, at);
+        let mut j = 0;
+        while j < gone.len() {
+            let k = gone[j];
+            if listed(&accounts[a].ways, &k) {
+                let rest = without(&accounts[a].ways, &k);
+                accounts[a].ways = rest;
+                accounts[a].removed.push(k);
+                let p = pending_free_of(&accounts[a].pending, &k);
+                accounts[a].pending = p;
+            }
+            let t = temporary_without(&accounts[a].temporary, &k);
+            accounts[a].temporary = t;
+            j += 1;
+        }
+    }
+}
+
+// Before anything at log time `at` (a record, or a request the users Worker
+// answers): every temporary way whose time is up goes, kept as removed like
+// any removed way, so it never speaks again. Replaying a log does the same at
+// each record's time, so every reader drops it at the same place
+pub fn expire(s: &mut SignIn, at: u64) {
+    let mut a = 0;
+    while a < s.accounts.len() {
+        expire_account(&mut s.accounts, a, at);
+        a += 1;
     }
 }
 
