@@ -47,6 +47,29 @@ function music() {
 const settled = () => new Promise((ok) => setImmediate(ok));
 const LYRICS = { synced: [[0, "one"], [5000, "two"]] };
 
+// the search as it runs, with the sources a stand-in: what each is asked
+function searching(own) {
+  const asked = [];
+  const page = node("div");
+  page.isConnected = true;
+  const body = node("div");
+  body.append(node("div"), node("div"));
+  Object.defineProperty(body, "lastChild", { get: () => body.children.at(-1) });
+  body.children[1].classList.add = body.children[1].classList.remove = () => {};
+  const ask = (a) => { asked.push(a); return Promise.resolve(a.do === "catalogueSuggest" ? { genres: [{ source: "made" }] } : { items: [] }); };
+  const m = new Function("el", "page", "ask", "whole", "fillOwn", "fill", "recordCard", "ownOnly", `const search = { turn: 0, sources: null, names: [] }, view = { kind: "search" }, query = "rope", lib = {};
+    ${cut("function fillSearch(")}
+    return fillSearch;`)(el, page, ask, (l) => l, () => () => true, () => {}, () => ({}), () => own);
+  m(body);
+  return asked;
+}
+test("a search of one's own music alone asks no catalogue, and one of everything does", async () => {
+  const own = searching(true), all = searching(false);
+  await settled(); await settled();
+  assert.deepEqual(own.filter((a) => a.do === "catalogueSearch"), []);
+  assert.equal(all.filter((a) => a.do === "catalogueSearch" && a.words === "rope").length, 2);
+});
+
 test("lyrics that come once the player has stopped draw nothing and throw nothing", async () => {
   const m = music();
   m.set({ track: "t1", ms: 6000, order: [], queue: [], at: 0 }, "lyrics");
