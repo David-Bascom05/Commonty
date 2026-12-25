@@ -231,6 +231,9 @@ pub struct Issue {
     pub number: Option<u64>,
     /// another issue holds the same number: a counter that signed twice
     pub clash: bool,
+    /// the numbers it had before this one: what was written down of it still
+    /// finds it
+    pub was: Vec<u64>,
     pub title: String,
     pub description: String,
     pub status: String,

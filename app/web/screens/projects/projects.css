@@ -168,6 +168,9 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-comment-box { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; margin-top: var(--s3); }
 .pj-comment-in { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: var(--r); padding: var(--s2) var(--s3); resize: vertical; }
 
+/* what an issue was called before (Numbers) */
+.pj-was { margin: 0; font-size: 13px; color: var(--ink-4); }
+
 /* projects, cycles, the roadmap */
 .pj-projects, .pj-cycles { padding: var(--s3) var(--s6); display: flex; flex-direction: column; gap: 2px; }
 .pj-project-row, .pj-cycle { display: grid; grid-template-columns: minmax(0, 2fr) 100px 90px 160px 120px 90px; align-items: center; gap: var(--s3); padding: 10px var(--s3); border: 0; border-bottom: 1px solid var(--line-soft); background: none; text-align: left; cursor: pointer; font-size: 14px; }

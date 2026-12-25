@@ -422,6 +422,7 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub template: Option<String>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub title: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub updated: i64
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Issue :: pub was: Vec<u64>
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Label
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Label :: pub color: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Label :: pub id: String
@@ -811,6 +812,7 @@ crate::store: impl Team
 crate::store: impl Team :: pub fn access(&self) -> &Arc<dyn Access>
 crate::store: impl Team :: pub fn activity(&self, id: &str) -> Vec<Activity>
 crate::store: impl Team :: pub fn allowed(&self, c: &Change) -> bool
+crate::store: impl Team :: pub fn called(&self, n: u64) -> Vec<String>
 crate::store: impl Team :: pub fn changes(&self) -> &[Change]
 crate::store: impl Team :: pub fn comments(&self, issue: &str) -> Vec<Comment>
 crate::store: impl Team :: pub fn creator(&self, id: &str) -> Option<(String, u64)>
@@ -823,12 +825,15 @@ crate::store: impl Team :: pub fn issue(&self, id: &str) -> Option<Issue>
 crate::store: impl Team :: pub fn issue_count(&self) -> usize
 crate::store: impl Team :: pub fn issues(&self) -> Vec<Issue>
 crate::store: impl Team :: pub fn keep(&mut self) -> Result<(), String>
+crate::store: impl Team :: pub fn keeps_block(&self, first: u64, last: u64, peer: u64) -> bool
 crate::store: impl Team :: pub fn labels(&self) -> Vec<Label>
 crate::store: impl Team :: pub fn last_order(&self) -> Option<String>
 crate::store: impl Team :: pub fn milestones(&self) -> Vec<Milestone>
 crate::store: impl Team :: pub fn new(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>) -> Team
+crate::store: impl Team :: pub fn number_came(&self, id: &str) -> Option<i64>
 crate::store: impl Team :: pub fn number_taken(&self, n: u64) -> bool
 crate::store: impl Team :: pub fn numbers_given(&self) -> impl Iterator<Item = (u64, crate::numbers::Block, &str)>
+crate::store: impl Team :: pub fn numbers_unsaid(&self, peer: u64) -> Option<u64>
 crate::store: impl Team :: pub fn open(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, now: i64) -> Team
 crate::store: impl Team :: pub fn parent_of(&self, id: &str) -> Option<String>
 crate::store: impl Team :: pub fn projects(&self) -> Vec<Project>
@@ -848,12 +853,14 @@ crate::store: impl Team :: pub fn triage_status(&self) -> Option<String>
 crate::store: impl Team :: pub fn updates(&self, project: &str) -> Vec<Update>
 crate::store: impl Team :: pub fn views(&self) -> Vec<View>
 crate::store: impl Team :: pub fn write(&mut self, device: &str, author: &str, position: u64, at: i64, writes: Vec<(Key, Value)>) -> Vec<Change>
+crate::store: impl Team :: pub fn yields(&self, id: &str) -> bool
 crate::store: pub const SKEW: i64
 crate::store: pub enum Inserted
 crate::store: pub enum Inserted :: Known
 crate::store: pub enum Inserted :: New(usize)
 crate::store: pub enum Inserted :: Replaced(usize)
 crate::store: pub fn peer_of(device: &str, team: &str) -> u64
+crate::store: pub fn sent_field(peer: u64) -> String
 crate::store: pub struct Team
 crate::store: pub struct Team :: pub id: String
 crate::store: pub struct Team :: pub version: u64
@@ -964,10 +971,13 @@ crate::workspace: impl Workspace :: pub fn join(&mut self, id: &str, space: &str
 crate::workspace: impl Workspace :: pub fn keep(&mut self) -> Result<(), String>
 crate::workspace: impl Workspace :: pub fn new(me: &str, device: &str, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, ids: Box<dyn FnMut() -> String + Send>) -> Workspace
 crate::workspace: impl Workspace :: pub fn new_team(&mut self, name: &str, prefix: &str, space: &str, now: i64) -> Result<String, String>
+crate::workspace: impl Workspace :: pub fn numbers_unsaid(&self) -> Vec<(String, u64)>
 crate::workspace: impl Workspace :: pub fn open_team(&mut self, id: &str, space: &str, log: Box<dyn Log>, now: i64) -> usize
 crate::workspace: impl Workspace :: pub fn receive(&mut self, team: &str, changes: Vec<crate::store::Change>, now: i64) -> Result<(), String>
 crate::workspace: impl Workspace :: pub fn roadmap(&self, now: i64) -> Value
+crate::workspace: impl Workspace :: pub fn say_sent(&mut self, upto: &[(String, u64)], now: i64) -> Result<(), String>
 crate::workspace: impl Workspace :: pub fn search(&mut self, text: &str, now: i64) -> Value
+crate::workspace: impl Workspace :: pub fn settle(&mut self, now: i64) -> Result<(), String>
 crate::workspace: impl Workspace :: pub fn team_meta(&self, t: usize) -> Value
 crate::workspace: impl Workspace :: pub fn tick(&mut self, now: i64)
 crate::workspace: pub const MAX_NAME: usize

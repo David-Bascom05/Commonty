@@ -283,15 +283,32 @@ links         Git links, page links, attachments (Integrations)
   one block ahead; creating an issue takes the next number of its block at
   once, online or not.
 - Each block is signed by the Worker (team id, first, last, the device's
-  key). Every device takes a number only when the issue's creating device
-  holds a block naming it, and shows two issues claiming one number as that,
-  never as one (a Worker that signed one block twice). Numbers are unique
-  but not in creation order across devices: ENG-130 can be older than
+  key). Every device takes a number only when the device that wrote it
+  holds a block naming it. Numbers are unique but not in creation order across devices: ENG-130 can be older than
   ENG-124. Linear's are in order; ours cannot be without asking online, and
   David accepted that (2026-12-20).
 - A device that runs out offline creates issues with no number yet
   (`ENG-?`), numbered from its next block when it comes back online; the
   issue's id, not its number, is what everything links to.
+- Until that counter, a device gives itself the block after every one it
+  knows of, so two that make issues before either hears of the other give one
+  number twice. Both issues stay, and one of them gets a new number:
+  - The one that keeps it is the same on every device: the first its device
+    said had reached the account's storage, else the one numbered first. A
+    device says so once its changes are sent and what others wrote is read
+    (`sent:` and the device in the team's fields, up to which of its
+    changes), so one that comes back after days takes no number from an issue
+    others have seen under it.
+  - The device that made the other gives it its next number when it hears of
+    the first. If it has not within ten minutes, another device of the same
+    person does. The rest of the block is left to the device that kept its.
+  - An issue keeps every number it had: search, a filter and Git's words find
+    it by them, after the one that is called so now. In Git a branch or pull
+    request already linked stays with its issue, and a branch named with an
+    issue's title goes to that one.
+  - Until then the issue says "Gets a new number"; after, its page says what
+    it was, and the activity when. Links in the app hold the issue's id and
+    never notice.
 - Moving an issue to another team gives it a number there; the old number
   keeps pointing to it (a forward record in the old team's `issues`).
 
@@ -790,7 +807,7 @@ P6  A dependency loop hangs or        refused when added; on merge the highest
     ends
 P7  A number is claimed twice         signed blocks per device
     test: numbers_unique_or_shown: an issue numbered outside its device's
-    block is refused; a Worker's double block shows both issues as a clash
+    block is refused; a Worker's double block gives one of the issues a new number
 P8  A stranger's commit closes an     only linked repositories act
     issue
     test: unlinked_repo_does_nothing: "fixes ENG-1" merged in a repository
@@ -942,7 +959,7 @@ team's changes, and `PersonalFile`, a person's own file.
   people, guests and the roles between them need Records.
 - Number blocks are given by the device itself, past every block it knows,
   not signed by a Worker. Two devices that both number issues before either
-  hears of the other can give one number twice, shown as Numbers says.
+  hears of the other can give one number twice, settled as Numbers says.
 
 Not built: teams shared with other people, the app's Git records, Pages,
 Files and Photos as Projects' view of them, previews and wakes by tag, and

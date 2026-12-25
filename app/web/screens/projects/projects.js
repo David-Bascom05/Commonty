@@ -336,7 +336,7 @@ function rowEl(r, depth, triage) {
     depth ? el("span", { className: "pj-sub", text: "↳ " }) : null, r.title,
     r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
     r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null,
-    r.clash ? el("c-badge", { className: "pj-tag", tone: "red", text: "Number clash" }) : null),
+    r.clash ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Gets a new number" }) : null),
   el("span", { className: "pj-cell labels" }, ...labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name }))),
   el("span", { className: "pj-cell due", text: r.due ? shortDate(r.due) : "" }),
   el("span", { className: "pj-cell who", title: r.assignee ? personName(m, r.assignee) : "No assignee" },
@@ -957,7 +957,8 @@ function drawIssue() {
     ...links.issueButtons(r.id));
   const notes = [];
   if (r.triage) notes.push(el("c-notice", { text: "In triage: someone with Write accepts it before it is planned." }));
-  if (r.clash) notes.push(note(`Another issue holds ${r.key}: the number counter signed it twice.`));
+  if (r.clash) notes.push(el("c-notice", { text: `Another issue made at the same time is ${r.key} too. This one gets a new number once the device it was made on syncs; ${r.key} will still find it.` }));
+  if (r.was?.length) notes.push(el("p", { className: "pj-was", text: `Was ${r.was.join(", ")}. The old number still finds it.` }));
   if (v.declineReason) notes.push(el("c-notice", { text: `Declined: ${v.declineReason}` }));
   notes.push(...ex.issueNotes(v));
   const subs = el("section", { className: "pj-subs" }, el("h3", { text: `Sub-issues${v.subs.length ? ` · ${v.subs.filter((s) => s.kind === "completed").length}/${v.subs.length}` : ""}` }),
@@ -1019,6 +1020,7 @@ function activityWords(a, m) {
   if (a.field === "status") return `set the status to ${statusOf(m, a.to)?.name ?? a.to}`;
   if (a.field === "assignee") return a.to ? `assigned ${personName(m, a.to)}` : "took the assignee off";
   if (a.field === "priority") return `set the priority to ${PRIORITY[a.to] ?? "none"}`;
+  if (a.field === "number") return `gave it a new number, ${a.to}: another issue is ${a.from}`;
   return FIELD_WORD[a.field] ?? `changed ${a.field}`;
 }
 
