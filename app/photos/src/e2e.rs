@@ -111,15 +111,6 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
-    // Trash and back, with a sync holding the storage: kept
-    // at once, refused nowhere, waiting for nothing
-    with_a_sync_out(&laptop, || {
-        for v in [
-            serde_json::json!({ "do": "trash", "id": id }),
-            serde_json::json!({ "do": "restore", "id": id }),
-        ] { ask(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}")); }
-    });
-
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
@@ -436,84 +427,6 @@ fn photos_import_ente_with_its_key_and_takeout() {
     // locked: nothing to plan
     laptop.lock(Why::Asked);
     assert!(laptop.photos_import_plan("takeout", None).is_err());
-}
-
-// An import cut off by a lock goes on after the unlock, and what came in
-// before it is in its albums; a file already in the library joins the
-// albums of a later import too
-#[cfg(unix)]
-#[test]
-fn photos_an_import_cut_off_keeps_its_albums() {
-    use commonty_photos_import::plan::Found;
-    crate::register();
-    let tmp = tempfile::tempdir().unwrap();
-    let d = commonty_app_device::testing::alone(tmp.path());
-    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
-    d.photos(&serde_json::json!({ "do": "session" })).unwrap();
-    let src = tempfile::tempdir().unwrap();
-    let found = |i: usize, album: &str| Found { path: src.path().join(format!("{i}.png")), name: format!("{i}.png"), modified: 1_600_000_000, from: "Takeout".into(), albums: vec![album.into()], ..Found::default() };
-    for i in 0..8 { std::fs::write(src.path().join(format!("{i}.png")), format!("photo {i}")).unwrap(); }
-    // the ninth is a pipe: the import waits in its read, eight brought in
-    let pipe = src.path().join("8.png");
-    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    std::thread::scope(|s| {
-        s.spawn(|| d.photos_import_run((0..9).map(|i| found(i, "Trip")).collect()));
-        // opened once the import reads it
-        let mut open = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
-        assert_eq!(d.photos_import_state()["done"], 8);
-        d.lock(Why::Asked);
-        std::io::Write::write_all(&mut open, b"photo 8").unwrap();
-    });
-    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
-    // a source that went meanwhile takes no album from what came in
-    std::fs::remove_file(src.path().join("0.png")).unwrap();
-    std::fs::remove_file(&pipe).unwrap();
-    d.photos_resume();
-    let st = d.photos_import_state();
-    assert_eq!((st["running"].as_bool(), st["waiting"].as_u64(), st["failed"].as_u64()), (Some(false), Some(0), Some(1)), "only the pipe is not in: {st}");
-    let count = |name: &str| d.photos(&serde_json::json!({ "do": "albums" })).unwrap().as_array().unwrap().iter().find(|a| a["name"] == name).map(|a| a["count"].clone());
-    assert_eq!(count("Trip"), Some(8.into()));
-    d.photos_import_run((1..4).map(|i| found(i, "Best")).collect());
-    assert_eq!(count("Best"), Some(3.into()));
-}
-
-// A star, a caption and albums are kept at once while a sync has the
-// client, show after the library is read again or opened anew, and are in
-// storage after
-#[test]
-fn photos_marks_and_albums_wait_for_no_sync() {
-    crate::register();
-    let tmp = tempfile::tempdir().unwrap();
-    let d = commonty_app_device::testing::alone(tmp.path());
-    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
-    let ask = |v: serde_json::Value| d.photos(&v).unwrap();
-    let added = d.photos_add((0..2).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
-    let ids: Vec<&str> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
-    let (old, new) = ("a".repeat(32), "b".repeat(32));
-    ask(serde_json::json!({ "do": "albumNew", "album": old, "name": "Old" }));
-    let shows = |at: &str| {
-        let one = ask(serde_json::json!({ "do": "details", "id": ids[0] }));
-        assert_eq!((one["favourite"].as_bool(), one["caption"].as_str()), (Some(true), Some("the lake")), "{at}");
-        let albums = ask(serde_json::json!({ "do": "albums" }));
-        assert_eq!(albums.as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["count"].as_u64().unwrap())).collect::<Vec<_>>(), [("New", 2)], "{at}");
-    };
-    with_a_sync_out(&d, || {
-        ask(serde_json::json!({ "do": "favourite", "id": ids[0], "on": true }));
-        ask(serde_json::json!({ "do": "caption", "id": ids[0], "text": "the lake" }));
-        ask(serde_json::json!({ "do": "albumNew", "album": new, "name": "New" }));
-        ask(serde_json::json!({ "do": "albumAdd", "album": new, "ids": ids }));
-        ask(serde_json::json!({ "do": "albumDelete", "album": old }));
-        shows("changed");
-        ask(serde_json::json!({ "do": "refresh" }));
-        shows("read again");
-        crate::photos::close_library(&d);
-        shows("opened anew");
-    });
-    d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
-    ask(serde_json::json!({ "do": "refresh" }));
-    shows("in storage");
-    let stored = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with("photos/a/")).count())).unwrap();
-    assert_eq!(stored, 1);
 }
 
 // Backup from this computer: new photos in a watched folder go up once; a
