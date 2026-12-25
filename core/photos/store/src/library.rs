@@ -1148,6 +1148,7 @@ impl Photos {
     /// device or put aside, nothing is saved and that is the answer: the
     /// person is asked. `instead`: such edits, once this one was chosen over
     /// them; they stay beside it.
+    #[allow(clippy::too_many_arguments)]
     pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String> {
         Self::writable(b)?;
         let has = self.edits_now(b, id)?;

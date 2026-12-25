@@ -136,7 +136,7 @@ pub(crate) fn save(b: &dyn Blobs, i: &Item, edit: Option<&Recipe>, seen: &[Recip
         let (other, mut apart) = (r.other.clone(), r.apart.clone());
         let (stored, _) = r.of(i);
         for r in instead { put_aside(&mut apart, r, &[]); }
-        for r in &stored.made { put_aside(&mut apart, r, seen); }
+        if let Some(r) = &stored.made { put_aside(&mut apart, r, seen); }
         // the marks of the edit before stay until the one after this
         let mut marks = stored.made.as_ref().map(by_content).transpose()?.unwrap_or_default();
         for (k, v) in &mut marks { if let Some(was) = stored.marks.get(k) { v.clone_from(was); } }
@@ -179,7 +179,7 @@ fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let mut apart = Vec::new();
     for r in one.iter().chain(two).filter(|r| !old.contains(r) || (one.contains(r) && two.contains(r))) { put_aside(&mut apart, r, &[]); }
     if first.now.at != was.now.at && second.now.at != was.now.at {
-        for r in &second.now.made { put_aside(&mut apart, r, first.now.made.as_slice()); }
+        if let Some(r) = &second.now.made { put_aside(&mut apart, r, first.now.made.as_slice()); }
     }
     // the later one's entry not written yet: what is stored is the later of
     // the one it was made over and the other device's
