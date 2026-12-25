@@ -52,6 +52,22 @@
         "type": "github"
       }
     },
+    "kernel": {
+      "locked": {
+        "lastModified": 1797892221,
+        "narHash": "sha256-prwHy0C0QfNuCFloU3kYw4FWSNToAoMHHJ2wrAoMJSw=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d2459b10f99a84d4807eb2be29a0bb2ff2330323",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.05",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "lanzaboote": {
       "inputs": {
         "crane": "crane",
@@ -134,6 +150,7 @@
     "root": {
       "inputs": {
         "disko": "disko",
+        "kernel": "kernel",
         "lanzaboote": "lanzaboote",
         "nixpkgs": "nixpkgs",
         "released": "released",
