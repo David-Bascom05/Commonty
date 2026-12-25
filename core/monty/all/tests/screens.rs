@@ -7,14 +7,22 @@ fn three() -> [Manifest; 3] {
     [commonty_monty_w5::files::manifest(), commonty_photos_monty::manifest(), commonty_movies_monty::manifest()]
 }
 
+/// A file of the app's window: beside this crate, or where its Nix build has it
+fn web(file: &str) -> String {
+    let at = std::env::var("COMMONTY_WINDOW")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/web"));
+    std::fs::read_to_string(at.join(file)).unwrap()
+}
+
 /// Every control a manifest publishes is marked in its screen, and every mark in
 /// those screens is a published control: the routines can point at what is there
 #[test]
 fn controls_are_marked_in_the_screens() {
     let screens = [
-        include_str!("../../../../app/web/screens/files/files.js"),
-        include_str!("../../../../app/web/screens/photos/photos.js"),
-        include_str!("../../../../app/web/screens/movies/movies.js"),
+        web("screens/files/files.js"),
+        web("screens/photos/photos.js"),
+        web("screens/movies/movies.js"),
     ]
     .join("\n");
     // a mark is `dataset: { monty: "id" }` or `x.dataset.monty = "id"`
@@ -29,9 +37,9 @@ fn controls_are_marked_in_the_screens() {
 /// The sidebar lets a section carry its control id, and Movies opens the tab it is told
 #[test]
 fn the_kit_and_movies_take_the_marks_and_the_tab() {
-    assert!(include_str!("../../../../app/web/kit/sidenav.js").contains("t.monty"));
-    assert!(include_str!("../../../../app/web/screens/movies/movies.js").contains("p?.tab"));
-    assert!(include_str!("../../../../app/web/screens/movies/movies.js").contains("p?.title"), "movies/title opens a title");
+    assert!(web("kit/sidenav.js").contains("t.monty"));
+    assert!(web("screens/movies/movies.js").contains("p?.tab"));
+    assert!(web("screens/movies/movies.js").contains("p?.title"), "movies/title opens a title");
 }
 
 #[test]

@@ -15,5 +15,17 @@ let
         ./tests
       ];
     }).workspaceMembers.commonty-monty-all;
+  # what tests/screens.rs reads of the app
+  window = src ../../../app/web [
+    ../../../app/web/kit/sidenav.js
+    ../../../app/web/screens/files/files.js
+    ../../../app/web/screens/movies/movies.js
+    ../../../app/web/screens/photos/photos.js
+  ];
 in
-if runTests then (rust.tested member).test else member.build
+if runTests then
+  ((rust.tested member).override (old: {
+    testPreRun = "${old.testPreRun or ""}\nexport COMMONTY_WINDOW=${window}";
+  })).test
+else
+  member.build
