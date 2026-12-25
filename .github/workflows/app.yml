@@ -144,7 +144,7 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3 git-lfs openssh-server
           save: "true"
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -167,6 +167,18 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      # the developer pages (core/git/testing/tests/docs.rs) are run with the
+      # S3 programs a reader has: Ubuntu's boto3 is too old for conditional
+      # writes, and it has no aws
+      - name: The S3 programs of the developer pages
+        if: env.CARGO_CACHE_FRESH != 'true' && needs.changes.outputs.mode != 'cache' && contains(needs.changes.outputs.linux, 'commonty-git-testing')
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" rclone jq python3-venv
+          python3 -m venv "$RUNNER_TEMP/s3"
+          "$RUNNER_TEMP/s3/bin/pip" -q install awscli==1.46.3 boto3==1.43.62
+          echo "$RUNNER_TEMP/s3/bin" >> "$GITHUB_PATH"
       # Passwords' contract test drives the real Bitwarden command line
       # client: Bitwarden's standalone build at the version
       # core/passwords/clients.toml pins, checked against its pinned sha256

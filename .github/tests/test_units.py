@@ -88,6 +88,12 @@ class Units(unittest.TestCase):
         self.assertEqual(plan("workers/mail/index.js")["units"], ["commonty-app-mail"])
         self.assertIn("commonty-app-device", plan("fleet/fleet.json")["units"])
 
+    def test_the_developer_pages_run_their_examples(self):
+        p = units.plan(["docs/guide/developers/cli/examples.md"], *units.graph())
+        self.assertEqual(p["units"], ["commonty-agent", "commonty-git-testing"])
+        self.assertFalse(p["walk"])
+        self.assertEqual(plan("docs/guide/install.md")["units"], [])
+
     def test_notes_run_nothing(self):
         p = plan("docs/design/ci.md", "app/photos/NOTES.md")
         self.assertEqual(p["units"], [])

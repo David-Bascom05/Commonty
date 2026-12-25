@@ -2390,14 +2390,19 @@ dependencies = [
 name = "commonty-git-testing"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "commonty-agent",
+ "commonty-buckets",
+ "commonty-ci-workflow",
  "commonty-git",
  "commonty-storage",
  "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
  "rustls",
  "serde_json",
  "tempfile",
+ "yaml_serde",
 ]
 
 [[package]]

@@ -30,6 +30,12 @@ crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub opts: &
 crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub prints: &'static str
 crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub usage: &'static str
 crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub verb: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Group
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Group :: pub about: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Group :: pub description: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Group :: pub json: bool
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Group :: pub name: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Group :: pub title: &'static str
 crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt
 crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub about: &'static str
 crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub name: &'static str
@@ -43,8 +49,10 @@ crate::commands: impl Command :: pub fn help(&self) -> String
 crate::commands: impl Command :: pub fn line(&self) -> String
 crate::commands: impl Command :: pub fn opt(&self, name: &str) -> Option<&'static Opt>
 crate::commands: pub const COMMANDS: &[Command]
+crate::commands: pub const GROUPS: &[Group]
 crate::commands: pub fn find(group: &str, verb: &str) -> Option<&'static Command>
 crate::commands: pub fn help(groups: &[&str]) -> String
+crate::commands: pub fn page(g: &Group, order: usize) -> String
 crate::commands: pub fn usage() -> String
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: Data(Vec<u8>)

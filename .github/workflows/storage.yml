@@ -104,7 +104,9 @@ jobs:
         if: matrix.protection
         run: |
           cargo build --locked -p commonty-git --bins --features commonty-storage/home-loss-protection
-          cargo test --locked -p commonty-git -p commonty-git-testing --features commonty-storage/home-loss-protection
+          # the developer pages' examples run in app.yml's linux job, which
+          # has the programs they use
+          cargo test --locked -p commonty-git -p commonty-git-testing --features commonty-storage/home-loss-protection -- --skip every_block_of_the_developer_pages
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests

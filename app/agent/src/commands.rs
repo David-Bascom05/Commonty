@@ -1,6 +1,8 @@
 //! Every command `commonty` has, in one table: the command takes no verb
-//! that is not here and no option its row does not name, and its help is
-//! printed from here (tests/commands.rs)
+//! that is not here and no option its row does not name, its help is
+//! printed from here (tests/commands.rs), and the reference pages
+//! (docs/guide/developers/cli) are written from here by tests/reference.rs.
+//! So a command or an option cannot be added without its help and its page
 
 /// What a command does to the account, as `Request` says (tests/commands.rs
 /// holds the two together)
@@ -38,6 +40,19 @@ pub struct Command {
     pub prints: &'static str,
 }
 
+/// A group of commands: one page of the reference
+#[derive(Debug, Clone, Copy)]
+pub struct Group {
+    pub name: &'static str,
+    pub title: &'static str,
+    /// the page's one line in lists and search
+    pub description: &'static str,
+    /// the page's opening words
+    pub about: &'static str,
+    /// its failures are JSON on standard error (`pr`, `issue`, `queue`)
+    pub json: bool,
+}
+
 const fn flag(name: &'static str, about: &'static str) -> Opt {
     Opt { name, value: "", about }
 }
@@ -47,6 +62,65 @@ const fn opt(name: &'static str, value: &'static str, about: &'static str) -> Op
 const NOTHING: &str = "Nothing.";
 const REPO_LINE: &str = "The repository in one line: `owner/name`, `public` or `private`, its description, then its topics in brackets.";
 const JSON: &str = "The app's answer, as JSON.";
+
+pub const GROUPS: &[Group] = &[
+    Group {
+        name: "git",
+        title: "commonty git",
+        description: "Repositories, runs, releases, packages, caches, secrets and actions from a terminal.",
+        about: "Cloning, fetching and pushing are git's own commands. These do the rest: a repository's settings, its runs, releases, packages, caches, secrets and actions. They work on your own repositories, named `notes` or `ann/notes`.",
+        json: false,
+    },
+    Group {
+        name: "pr",
+        title: "commonty pr",
+        description: "Pull requests from a terminal, answered as JSON.",
+        about: "Open, read, review and merge pull requests. Name your own repository `notes`; name another member's `bo/tool` to read it, comment and review. You merge and queue only in your own.",
+        json: true,
+    },
+    Group {
+        name: "issue",
+        title: "commonty issue",
+        description: "Issues from a terminal, answered as JSON.",
+        about: "Open, read and change issues, in your own repositories (`notes`) and in other members' (`bo/tool`).",
+        json: true,
+    },
+    Group {
+        name: "queue",
+        title: "commonty queue",
+        description: "The merge queue from a terminal, answered as JSON.",
+        about: "Turn a repository's merge queue on or off, and have it take its next step now.",
+        json: true,
+    },
+    Group {
+        name: "files",
+        title: "commonty files",
+        description: "List, get, put and delete files in Commonty from a terminal.",
+        about: "Read and write the files in your Files. A name is a path without a leading slash, such as `reports/june.csv`; there are no folders to make first.",
+        json: false,
+    },
+    Group {
+        name: "mail",
+        title: "commonty mail",
+        description: "List, read and send mail from a terminal.",
+        about: "Read your mail, and send plain text to other members.",
+        json: false,
+    },
+    Group {
+        name: "photos",
+        title: "commonty photos",
+        description: "Find, import, export and sort photos from a terminal.",
+        about: "Work with your photo library. When you allow a program Photos, you also choose whether it may add photos, and whether it reaches the whole library or only some albums. Photos and albums are named by their ids, which `list` and `albums` print.",
+        json: false,
+    },
+    Group {
+        name: "computer",
+        title: "commonty computer",
+        description: "List your computers and open a shell on one.",
+        about: "See your computers, and log in to one with your system's own ssh. Your key stays in the app, which signs each login.",
+        json: false,
+    },
+];
 
 pub const COMMANDS: &[Command] = &[
     // git
@@ -419,4 +493,41 @@ pub fn usage() -> String {
         help(&["git"]),
         help(&["files", "mail", "photos", "computer"])
     )
+}
+
+/// A group's page of the reference, `order`ed in the CLI's section
+pub fn page(g: &Group, order: usize) -> String {
+    let mut s = format!(
+        "---\ntitle: {}\nsection: Command line\norder: {order}\ndescription: {}\n---\n\n{}\n\n",
+        g.title, g.description, g.about
+    );
+    s += "This page is written from the command itself. [Examples](examples.md) shows these commands at work.\n";
+    for c in COMMANDS.iter().filter(|c| c.group == g.name) {
+        let name = if c.verb.is_empty() { c.group.to_string() } else { format!("{} {}", c.group, c.verb) };
+        s += &format!("\n## {name}\n\n```text\n{}\n```\n\n{}\n", c.line(), c.about);
+        if !c.opts.is_empty() {
+            s += "\n";
+            for o in c.opts {
+                let shown = if o.value.is_empty() { format!("--{}", o.name) } else { format!("--{} {}", o.name, o.value) };
+                s += &format!("- `{shown}`: {}\n", o.about);
+            }
+        }
+        s += &format!("\n**Prints:** {}\n", c.prints);
+        s += match (c.does, c.group) {
+            (_, "queue") => "\n**Asks first:** `on` and `off`, every time. `run` changes things too, but does not ask.\n",
+            (Does::Reads, _) => "\n**Changes nothing.**\n",
+            (Does::Changes, _) => "\n**Makes a change.** A program you allowed only to read is refused.\n",
+            (Does::Asks, _) => "\n**Asks first.** The app asks you every time, unless you chose \"Allow everything\" for this program.\n",
+        };
+    }
+    s += "\n## Exit codes\n\n- `0`: done.\n";
+    s += if g.json {
+        "- `1`: not done. Standard error has one line of JSON, `{\"error\":{\"code\":…,\"message\":…}}`. The `code` is `locked`, `denied`, `not_found`, `refused` or `failed`; [Exit codes and errors](errors.md) says what each means.\n- `3`: Git is off for programs, or its app is off. The JSON is the same.\n"
+    } else {
+        "- `1`: not done. Standard error says why, after `commonty:`.\n- `3`: this service is off for programs, or its app is off. The message names the setting.\n"
+    };
+    if g.name == "computer" {
+        s += "- `computer ssh` ends with ssh's own code: the remote command's, or 255 when ssh could not connect.\n";
+    }
+    s
 }

@@ -287,6 +287,11 @@ test("markdown: headings with ids, lists, code, notes and links, escaped", () =>
   assert.match(md.html, /class="note"/);
   assert.deepEqual(md.headings, [{ id: "two-words", html: "Two words" }]);
   assert.throws(() => markdown("```\nopen"), /unclosed/);
+  assert.match(markdown("Read `${{ a }}`.\n\n```\n${{ a.b }}\n```\n").html, /<code>\$&#123;&#123; a \}\}<\/code>.*<pre><code>\$&#123;&#123; a\.b \}\}<\/code>/s);
+  const table = markdown("| Call | Works |\n| --- | --- |\n| `a\\|b` | **Yes** |\n| <i> | |\n\nAfter.");
+  assert.match(table.html, /<tr><th>Call<\/th><th>Works<\/th><\/tr><\/thead><tbody><tr><td><code>a\|b<\/code><\/td><td><b>Yes<\/b><\/td><\/tr><tr><td>&lt;i&gt;<\/td><td><\/td><\/tr>/);
+  assert.match(table.html, />After\.<\/p>$/);
+  assert.throws(() => markdown("| a | b |\n| --- | --- |\n| c |"), /another length/);
 });
 
 test("templates refuse a value or partial they don't have", () => {

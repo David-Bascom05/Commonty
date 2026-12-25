@@ -244,7 +244,10 @@ import, export, delete asking).
 ## Building
 
 A command is a row of the table in `app/agent/src/commands.rs`: `commonty`
-takes no verb and no option that is not there, and prints its help from it.
+takes no verb and no option that is not there, prints its help from it, and
+the reference (docs/guide/developers/cli) is written from it
+(`app/agent/tests/reference.rs`). The pages' examples are run by
+`core/git/testing/tests/docs.rs`.
 An option a command does not have is refused before the app is asked
 anything (`app/agent/tests/cli.rs`).
 

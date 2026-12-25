@@ -9349,12 +9349,32 @@ rec {
         ];
         devDependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
           {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "yaml_serde";
+            packageId = "yaml_serde";
           }
         ];
 

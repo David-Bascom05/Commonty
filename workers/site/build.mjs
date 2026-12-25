@@ -22,10 +22,13 @@ export const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;
 // **bold**, *em*, `code` and [links](url), the site's own written in full
 // (https://commonty.org/...) so the repository's link check passes them;
 // nothing else is meant to be in it
+// code as text; a workflow's `${{ }}` is not one of our templates' `{{ }}`
+const codeText = (s) => escape(s).replace(/\{\{/g, "&#123;&#123;");
+
 function inline(text) {
   const parts = text.split(/(`[^`]+`)/);
   return parts.map((p) => {
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return `<code>${escape(p.slice(1, -1))}</code>`;
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return `<code>${codeText(p.slice(1, -1))}</code>`;
     return escape(p)
       .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
       .replace(/\*(.+?)\*/g, "<em>$1</em>")
@@ -62,7 +65,7 @@ export function markdown(src) {
       const code = [];
       for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
       if (i >= lines.length) throw new Error("unclosed code block");
-      out.push(`<pre><code>${escape(code.join("\n"))}</code></pre>`);
+      out.push(`<pre><code>${codeText(code.join("\n"))}</code></pre>`);
       text.push(code.join(" "));
       i++;
       continue;
@@ -83,6 +86,22 @@ export function markdown(src) {
       for (; i < lines.length && lines[i].startsWith("> "); i++) note.push(lines[i].slice(2));
       out.push(`<div class="note" role="note">${NOTE_ICON}<p>${inline(note.join(" "))}</p></div>`);
       text.push(note.join(" "));
+      continue;
+    }
+    // a table: a header, the line of dashes, and rows of as many cells
+    if (line.startsWith("|") && /^\|( ?-+ ?\|)+$/.test(lines[i + 1] ?? "")) {
+      flush();
+      const cells = (l) => l.trim().slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+      const head = cells(line), rows = [];
+      for (i += 2; i < lines.length && lines[i].startsWith("|"); i++) {
+        const row = cells(lines[i]);
+        if (row.length !== head.length) throw new Error(`a table's row of another length: ${lines[i]}`);
+        rows.push(row);
+      }
+      const tr = (tag, row) => `<tr>${row.map((c) => `<${tag}>${inline(c)}</${tag}>`).join("")}</tr>`;
+      // scrolls by itself in a narrow window: focusable, for the keyboard
+      out.push(`<div class="table" tabindex="0"><table><thead>${tr("th", head)}</thead><tbody>${rows.map((x) => tr("td", x)).join("")}</tbody></table></div>`);
+      text.push([head, ...rows].flat().join(" "));
       continue;
     }
     const li = /^(- |\d+\. )/.exec(line);

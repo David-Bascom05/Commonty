@@ -14,6 +14,13 @@
   { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
   { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },
   { "title": "Developers", "groups": [
-    { "title": "CI", "pages": ["developers/ci/failures"] }
+    { "title": "First steps", "pages": ["developers/index", "developers/start/set-up"] },
+    { "title": "Command line", "pages": ["developers/cli/index", "developers/cli/install", "developers/cli/examples", "developers/cli/errors", "developers/cli/git", "developers/cli/pr", "developers/cli/issue", "developers/cli/queue", "developers/cli/files", "developers/cli/mail", "developers/cli/photos", "developers/cli/computer"] },
+    { "title": "Git", "pages": ["developers/git/index", "developers/git/first-repository", "developers/git/clone-and-push", "developers/git/large-files", "developers/git/pull-requests", "developers/git/merge-queue", "developers/git/releases", "developers/git/packages", "developers/git/move-a-repository"] },
+    { "title": "Computers", "pages": ["developers/computers/index", "developers/computers/first-computer", "developers/computers/ssh", "developers/computers/files", "developers/computers/ports-and-names", "developers/computers/system", "developers/computers/limits"] },
+    { "title": "Workflows", "pages": ["developers/ci/index", "developers/ci/first-workflow", "developers/ci/triggers", "developers/ci/jobs-and-machines", "developers/ci/secrets", "developers/ci/caches", "developers/ci/artifacts", "developers/ci/failures", "developers/ci/github-actions"] },
+    { "title": "Buckets", "pages": ["developers/s3/index", "developers/s3/first-bucket", "developers/s3/address-and-keys", "developers/s3/aws-cli", "developers/s3/rclone", "developers/s3/python", "developers/s3/javascript", "developers/s3/calls"] },
+    { "title": "Programs", "pages": ["developers/api/index", "developers/api/from-a-program", "developers/api/limited-keys", "developers/api/addresses", "developers/api/errors"] },
+    { "title": "Build an app", "pages": ["developers/build-an-app/index", "developers/build-an-app/example-app", "developers/build-an-app/device", "developers/build-an-app/the-wall", "developers/build-an-app/screens", "developers/build-an-app/shared-spaces", "developers/build-an-app/add-it"] }
   ] }
 ]
