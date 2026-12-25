@@ -104,13 +104,13 @@ pub(crate) struct Playing {
     /// a catalogue's song: its source, record and song
     pub record: Option<Record>,
 }
-pub(crate) struct Record { pub source: String, pub id: String, pub song: String }
+pub(crate) struct Record { pub source: String, pub id: String, pub song: String, /** its name and maker, as the player leads to them */ pub title: String, pub by: String }
 
 /// What the window shows of one that plays or is queued.
 pub(crate) fn look(p: &Playing) -> Value {
     let r = p.record.as_ref();
     json!({ "title": p.title, "show": p.show, "feed": p.feed, "episode": p.episode, "key": p.key, "art": p.art,
-        "record": r.map(|r| json!({ "source": r.source, "id": r.id, "song": r.song })) })
+        "record": r.map(|r| json!({ "source": r.source, "id": r.id, "song": r.song, "title": r.title, "by": r.by })) })
 }
 
 
