@@ -414,6 +414,7 @@ pub fn changed_here(repo: &str) {
 // the window told the repository moved (a push through another process
 // tells it too: the walk's stock git)
 pub fn tell_moved(repo: &str) {
+    crate::changes::tell();
     let mut m = MOVED.lock().unwrap_or_else(|e| e.into_inner());
     m.0 += 1;
     let n = m.0;

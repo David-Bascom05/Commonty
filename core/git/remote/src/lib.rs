@@ -9,6 +9,7 @@ pub mod actions;
 pub mod app;
 pub mod area;
 pub mod caches;
+pub mod changes;
 pub mod checks;
 pub mod collabapp;
 pub mod ci;

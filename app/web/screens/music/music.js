@@ -8,6 +8,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail } from "../../app.js";
 
 const scheme = (() => {
@@ -16,7 +17,7 @@ const scheme = (() => {
 const ask = (action) => {
   const r = invoke("music", { action });
   // how many answers had come when the first screen was drawn (the walk: only the library's own)
-  r.then(() => { window.__music.answered++; }, () => {});
+  r.then(() => { window.__music.answered++; }, () => {}); // timed only: the caller has the error
   return r;
 };
 
@@ -89,19 +90,19 @@ function startPolling() {
     ask({ do: "status" }).then(async (s) => {
       // casting: the bar shows the speaker's place, and the next song follows the one that ended
       if (castTo && s) {
-        const k = await ask({ do: "castStatus" }).catch(() => null);
-        if (!k) { outputError = `Lost ${castTo}: it stopped answering, so the music is back on this device.`; castTo = ""; ask({ do: "castStop" }).catch(() => {}); } else {
+        const k = await ask({ do: "castStatus" }).catch(() => null); // said on the bar, in the next line
+        if (!k) { outputError = `Lost ${castTo}: it stopped answering, so the music is back on this device.`; castTo = ""; ask({ do: "castStop" }).catch(() => {}); } else { // it has stopped by itself
           const ended = castWas === "PLAYING" && (k.state === "STOPPED" || k.state === "NO_MEDIA_PRESENT") && k.length && k.ms >= k.length - 3000;
           castWas = k.state;
           s = { ...s, playing: k.state === "PLAYING" || k.state === "TRANSITIONING", ms: k.ms ?? s.ms, length: k.length ?? s.length };
-          if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(() => {}); }
+          if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(fail); }
         }
       }
       status = s;
       drawBar();
       // where the person has got to in a podcast episode, kept every 15 seconds
-      if (s?.podcast && s.playing && ++ticks % 15 === 0) ask({ do: "podcastPlace" }).catch(() => {});
-    }, () => {});
+      if (s?.podcast && s.playing && ++ticks % 15 === 0) ask({ do: "podcastPlace" }).catch(() => {}); // its place is kept again in a moment
+    }, () => {}); // asked again within the second; under Recent errors
   }, 1000);
 }
 
@@ -127,7 +128,7 @@ export const music = {
   // another device changed the library (the change feed)
   changed(services) {
     if (!services.includes("music") || !page?.isConnected) return;
-    ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((l) => { lib = l; draw(whole(l)); }, () => {});
+    ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((l) => { lib = l; draw(whole(l)); }, () => {}); // what is here stays; under Recent errors
   },
 };
 
@@ -136,20 +137,20 @@ function load() {
     base = `${scheme}${l.token}/`;
     lib = l;
     status = l.player;
-    ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {});
-    ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {});
+    ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
+    ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
     // drawn even if the page is not on the document yet: an answer from this device can come first
     draw(whole(l));
     if (l.import?.running) followImport();
-    ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && !lib.songs.length) drawMain(); }, () => {});
+    ask({ do: "prefs" }).then((p) => { lookups = p.lookups; if (page?.isConnected && lib && !lib.songs.length) drawMain(); }, () => {}); // the look-ups stay off; under Recent errors
     // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
-    ask({ do: "lookup" }).then(followLookup, () => {});
+    ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
     // what other devices added, behind the first screen
     ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((n) => {
       if (JSON.stringify({ ...n, player: 0, import: 0 }) !== JSON.stringify({ ...lib, player: 0, import: 0 })) { lib = n; if (page?.isConnected) draw(whole(n)); }
-    }, () => {});
+    }, () => {}); // what was drawn stays; under Recent errors
   }, (e) => {
-    page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: `The library did not open: ${e}` }));
+    page.querySelector(".mu-main").replaceChildren(says(el("p", { className: "mu-empty" }), `The library did not open: ${e}`));
   });
 }
 
@@ -188,7 +189,7 @@ function speakerMenu(button) {
     if (!o.found.length) pop.append(el("p", { className: "mu-modal-note", text: "No speakers found on this network." }));
     for (const s of o.found) pop.append(el("button", { type: "button", role: "menuitem", text: s.name + (s.sonos ? " (Sonos)" : ""), onclick: () => { pop.remove(); ask({ do: "castStart", id: s.id }).then(() => { castTo = s.name; drawBar(); }, fail); } }));
     pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 8)}px`;
-  }, (e) => { if (pop.isConnected) pop.querySelector("p").textContent = String(e); });
+  }, (e) => { if (pop.isConnected) says(pop.querySelector("p"), e); });
 }
 
 function openMenu(button) {
@@ -223,7 +224,7 @@ function followLookup(s) {
     if (n.running) return setTimeout(step, 3000);
     looking = false;
     if (n.lyrics || n.covers) return ask({ do: "open" }).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
-  }).catch(() => { looking = false; });
+  }).catch(() => { looking = false; }); // what it found is drawn at the next opening
   setTimeout(step, 3000);
 }
 
@@ -236,7 +237,7 @@ function followImport() {
     if (page?.isConnected) drawNote();
     if (s.running) return setTimeout(step, 700);
     following = false;
-    ask({ do: "lookup" }).then(followLookup, () => {});
+    ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
     return ask({ do: "open" }).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
   }).catch((e) => { following = false; fail(e); });
   step();
@@ -300,7 +301,7 @@ function play(ids, start) {
     drawBar();
     drawMain();
     if (window.__music.play < 0) window.__music.play = performance.now() - t0;
-  }, (e) => { outputError = String(e); drawBar(); });
+  }, (e) => { outputError = e; drawBar(); });
 }
 
 function tile(item, onclick, round) {
@@ -397,7 +398,7 @@ function podcastView() {
       el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
         ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(); }, fail) })),
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
-  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
+  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)));
   return body;
 }
 
@@ -410,7 +411,7 @@ function archiveView() {
       list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
       ask({ do: "archiveSearch", words: find.value }).then((r) => {
         list.replaceChildren(...(r.items.length ? r.items.map((i) => tile({ name: i.title, sub: i.creator, art: null }, () => show({ kind: "archiveitem", id: i.id }))) : [el("p", { className: "mu-empty", text: "Nothing found." })]));
-      }, (e) => list.replaceChildren(el("p", { className: "mu-empty", text: `The Archive did not answer: ${e}` })));
+      }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
     } });
   const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Free catalogue" }), el("h1", { text: "Internet Archive" })));
   head.style.setProperty("--h", hue("Internet Archive"));
@@ -424,12 +425,12 @@ function archiveItemView() {
   ask({ do: "archiveItem", id: view.id }).then((r) => {
     const head = el("div", { className: "mu-hero" }, cover(r.item.title, null), el("div", {}, el("span", { className: "kind", text: "Internet Archive" }), el("h1", { text: r.item.title }), el("span", { className: "by", text: r.item.creator })));
     head.style.setProperty("--h", hue(r.item.title));
-    const play = (f) => ask({ do: "archivePlay", id: r.item.id, file: f.name }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = String(e); drawBar(); });
+    const play = (f) => ask({ do: "archivePlay", id: r.item.id, file: f.name }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = e; drawBar(); });
     const rows = r.files.map((f) => el("tr", { tabIndex: 0, onclick: () => play(f), onkeydown: (k) => { if (k.key === "Enter") play(f); } },
       el("td", { className: "n", text: f.track ?? "" }), el("td", {}, el("b", { text: f.title }), el("small", { text: f.format })), el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" })));
     body.replaceChildren(head, rows.length ? el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows))
       : el("p", { className: "mu-empty", text: "This item has no audio files we can play." }));
-  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The Archive did not answer: ${e}` })));
+  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
   return body;
 }
 
@@ -448,7 +449,7 @@ function serverView() {
         ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: null }, () => show({ kind: "serveralbum", id, album: a.id }))),
         ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: null }, () => serverPlay(id, null, so.id))));
       if (!r.albums.length && !r.songs.length) list.replaceChildren(el("p", { className: "mu-empty", text: "Nothing found." }));
-    }, (e) => list.replaceChildren(el("p", { className: "mu-empty", text: `The server did not answer: ${e}` })));
+    }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
   };
   const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Server" }), el("h1", { text: name })));
   head.style.setProperty("--h", hue(name));
@@ -470,12 +471,12 @@ function serverAlbumView() {
     const rows = r.songs.map((so) => el("tr", { tabIndex: 0, onclick: () => serverPlay(view.id, r.album.id, so.id), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so.id); } },
       el("td", { className: "n", text: so.track ?? "" }), el("td", {}, el("b", { text: so.title }), el("small", { text: so.artist })), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
     body.replaceChildren(head, el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
-  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The server did not answer: ${e}` })));
+  }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
   return body;
 }
 
 function serverPlay(id, album, song) {
-  ask({ do: "serverPlay", id, album: album ?? "", song }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = String(e); drawBar(); });
+  ask({ do: "serverPlay", id, album: album ?? "", song }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = e; drawBar(); });
 }
 
 // add a server: its address, the account and its password (checked once, then kept with the person's own records)
@@ -487,7 +488,7 @@ function serverAdd() {
   const note = el("p", { className: "mu-modal-note", text: "The password is kept with your own records and is never sent to the server: each request carries a one-time token made from it." });
   const go = () => {
     note.textContent = "Checking the server…";
-    ask({ do: "serverAdd", name: name.value, base: base.value, user: user.value, password: pass.value }).then((r) => ask({ do: "servers" }).then((p) => { servers = p.servers; close(); chip = "servers"; show({ kind: "server", id: r.id }); }), (e) => { note.textContent = String(e); });
+    ask({ do: "serverAdd", name: name.value, base: base.value, user: user.value, password: pass.value }).then((r) => ask({ do: "servers" }).then((p) => { servers = p.servers; close(); chip = "servers"; show({ kind: "server", id: r.id }); }), (e) => { says(note, e); });
   };
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Add a server" },
     el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Add a server" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))),
@@ -498,7 +499,7 @@ function serverAdd() {
 }
 
 function playEpisode(feed, episode) {
-  ask({ do: "podcastPlay", url: feed, episode }).then((s) => { outputError = ""; status = s; drawBar(); drawMain(); }, (e) => { outputError = String(e); drawBar(); });
+  ask({ do: "podcastPlay", url: feed, episode }).then((s) => { outputError = ""; status = s; drawBar(); drawMain(); }, (e) => { outputError = e; drawBar(); });
 }
 
 // follow a podcast by its feed's address, or choose from an OPML list
@@ -515,7 +516,7 @@ function podcastFollow() {
       body.replaceChildren(el("p", { className: "mu-modal-note", text: `${plural(r.feeds.length, "podcast")} in that list.` }),
         el("div", { className: "mu-lines" }, ...r.feeds.map((x, i) => el("label", { className: "mu-line" }, boxes[i], el("span", {}, el("b", { text: x.title || x.feed }), el("small", { text: x.feed }))))),
         el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-play wide", text: "Follow the chosen", onclick: async () => {
-          for (let i = 0; i < r.feeds.length; i++) if (boxes[i].checked) await ask({ do: "podcastFollow", url: r.feeds[i].feed }).catch(() => {});
+          for (let i = 0; i < r.feeds.length; i++) if (boxes[i].checked) await ask({ do: "podcastFollow", url: r.feeds[i].feed }).catch(fail);
           ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; close(); chip = "podcasts"; drawSide(whole(lib)); });
         } })));
     }, fail);
@@ -530,7 +531,7 @@ function podcastFollow() {
       results.replaceChildren(el("p", { className: "mu-modal-note", text: "Searching…" }));
       ask({ do: "podcastSearch", term: term.value }).then((r) => {
         results.replaceChildren(...(r.found.length ? r.found.map((x) => el("button", { type: "button", className: "mu-line", onclick: () => follow(x.feed) }, el("span", {}, el("b", { text: x.title }), el("small", { text: x.author })))) : [el("p", { className: "mu-modal-note", text: "Nothing found." })]));
-      }, (e) => results.replaceChildren(el("p", { className: "mu-modal-note", text: String(e) })));
+      }, (e) => results.replaceChildren(says(el("p", { className: "mu-modal-note" }), e)));
     } });
   body.append(url, term, results, el("div", { className: "mu-modal-row" }, opml, el("button", { type: "button", className: "mu-btn", text: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Follow a podcast" },
@@ -580,6 +581,9 @@ function markNow() {
 
 // why nothing plays, when no sound output opened: shown on the player until a song plays
 let outputError = "";
+// the bar is drawn again and again while it plays: one error is one failure
+let barFailure = null;
+const barError = (e) => (barFailure = barFailure?.text === String(e) ? barFailure : failure(e));
 
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
@@ -621,7 +625,7 @@ function drawBar() {
       el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => { panel = panel === "lyrics" ? null : "lyrics"; drawPanel(); } }),
       el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !on || !s.queue?.length, onclick: () => { panel = panel === "queue" ? null : "queue"; drawPanel(); } }),
       el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
-    ...(s?.error || outputError ? [el("p", { className: "mu-error", role: "alert", text: s?.error || outputError })] : []));
+    ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));
   drawPanel();
 }
 
@@ -646,7 +650,7 @@ function drawPanel() {
       const lines = l.synced?.length ? l.synced.map(([ms, t]) => el("p", { className: at >= ms ? "past" : "", text: t })) : [el("p", { text: l.plain ?? "No lyrics for this song." })];
       box.querySelector("p")?.remove();
       box.append(...lines);
-    }, () => {});
+    }, (e) => says(box.querySelector("p"), `The lyrics did not open: ${e}`));
   }
   page.append(box);
 }

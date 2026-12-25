@@ -48,8 +48,8 @@ jobs:
         run: python3 -B .github/changes.py vm
 
   vm-required:
-    if: always()
-    needs: [changes, build, vm]
+    if: ${{ !cancelled() }}
+    needs: [changes, vm]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -57,57 +57,25 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, build, vm: $RESULTS"
+          echo "changes, vm: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
-  # everything the tests need that nixpkgs' cache has not, built once
-  build:
+  # one job a test, the longest first, or one a part of it: it builds what its
+  # test needs and nixpkgs' cache has not, and runs it
+  vm:
+    name: vm (${{ matrix.test.check }})${{ matrix.test.part && format(' ({0})', matrix.test.part) }}
     needs: changes
     if: needs.changes.outputs.vm != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    outputs:
-      vm: ${{ steps.build.outputs.vm }}
-      artifact: ${{ steps.hand-on.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
-      - uses: ./.github/actions/vm-test
-      - id: build
-        env:
-          CHECKS: ${{ needs.changes.outputs.vm }}
-        run: |
-          time python3 -P .github/vm-plan.py build "$RUNNER_TEMP/vm"
-          du -sh "$RUNNER_TEMP/vm" || true; df -h /
-      - id: hand-on
-        if: steps.build.outputs.vm != '[]'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: vm
-          path: ${{ runner.temp }}/vm
-          compression-level: 0
-          retention-days: 1
-
-  # one job a test, the longest first, or one a part of it: it runs what
-  # `build` made
-  vm:
-    name: vm (${{ matrix.test.check }})${{ matrix.test.part && format(' ({0})', matrix.test.part) }}
-    needs: build
-    if: needs.build.outputs.vm != '[]'
-    runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
     timeout-minutes: 90
     strategy:
       fail-fast: false
       # of the account's twenty: four stay for the other workflows
       max-parallel: 16
       matrix:
-        test: ${{ fromJSON(needs.build.outputs.vm) }}
+        test: ${{ fromJSON(needs.changes.outputs.vm) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,17 +83,23 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
-      # download-artifact takes the whole of it, and once ended early and said it had succeeded
-      - name: This test's part of the build
+      # the slow parts only flake.lock changes, from main's cache (kept.yml)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kept
+          key: nix-kept-
+          restore-keys: nix-kept-
+      - id: make
         env:
           CHECK: ${{ matrix.test.check }}
-          ARTIFACT: ${{ needs.build.outputs.artifact }}
-          GH_TOKEN: ${{ github.token }}
+          SAME: ${{ join(matrix.test.same, ' ') }}
         run: |
-          python3 -P .github/vm-plan.py fetch "$RUNNER_TEMP/vm" "$CHECK" "$ARTIFACT"
+          python3 -P .github/vm-plan.py make "$CHECK" $SAME
           # install-nix-action leaves the job's token there: not for the test
           sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf
-      - env:
-          CHECK: ${{ matrix.test.check }}
+      # changes.py takes a test for passed only where this step ran
+      - name: The test
+        if: steps.make.outputs.run
+        env:
           PART: ${{ matrix.test.part }}
-        run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK" "$PART"
+        run: python3 -P .github/vm-plan.py run "$PART"

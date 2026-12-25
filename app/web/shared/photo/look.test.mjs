@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, whole, within, zoomed, swiped, pieces, PIECE, MOST, look } from "./look.js";
+import { fitted, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -78,4 +78,20 @@ test("100 % is the original's own, also when its size is learnt after the double
   eye.by(2);
   eye.known({ w: 4000, h: 3000 });
   assert.equal(eye.view.s, 2);
+});
+
+test("however fast a photo is moved, no more pieces are held than the limit", () => {
+  globalThis.devicePixelRatio = 1;
+  const made = new Set();
+  // pictures that never get ready: a device slower than the hand
+  globalThis.document = { createElement: () => { const img = { isConnected: false, style: {}, decode: () => new Promise(() => {}), remove() { made.delete(img); } }; made.add(img); return img; } };
+  const d = deep({ append() {}, replaceChildren() {} }, (l, c, r) => `${l}/${c}-${r}`);
+  const box = { w: 1280, h: 800 }, pic = { w: 1000, h: 750 }, original = { w: 8160, h: 6120 };
+  for (let i = 0; i < 40; i++) {
+    const view = { s: 8.16, x: -150 * i, y: -100 * i }, sight = pieces(view, box, pic, original, 1).length;
+    d.show(view, box, pic, original);
+    assert.ok(made.size <= Math.max(HELD, sight), `${made.size} held, ${sight} in sight`);
+    assert.ok(made.size >= sight);
+  }
+  delete globalThis.document;
 });
