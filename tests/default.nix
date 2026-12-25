@@ -671,11 +671,30 @@ in
     assert (settings big).installed.maximum_scratch_bytes == 64 * gib;
     assert (settings small).installed.maximum_scratch_bytes == 64 * gib;
     # remote computers on every box that qualifies (os/services/compute/
-    # capability.nix): a quarter of its cores and memory, its images built
+    # capability.nix): all but 4 GiB of its memory, each core promised twice,
+    # its images built
     # by the box itself, and the release says so to the controller
     assert big.commonty.compute.enable;
-    assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
-    assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
+    assert big.commonty.compute.capacity == { cpuMillis = 16000; memory = 12 * gib; };
+    assert builtins.elem "compute-memory:12288" big.commonty.control.capabilities;
+    # and the whole machine, hosting computers or not (the allowance)
+    assert builtins.elem "box-cpu:8000" big.commonty.control.capabilities;
+    assert builtins.elem "box-memory:8192" small.commonty.control.capabilities;
+    assert builtins.elem "compute-shared" big.commonty.control.capabilities;
+    # boxes of 8, 16 and 33 GB as they report themselves (7, 14 and 30 GiB);
+    # on the largest a 12 GiB game server fits beside a 5 GiB computer
+    assert
+      let
+        of = cpus: memoryGiB: (import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { inherit cpus memoryGiB; };
+      in
+      of 4 7 == { cpuMillis = 8000; memoryMiB = 3 * 1024; }
+      && of 8 14 == { cpuMillis = 16000; memoryMiB = 10 * 1024; }
+      && of 24 30 == { cpuMillis = 48000; memoryMiB = 26 * 1024; }
+      # 12,288 MiB and 4 cores, the VM's own 256 MiB on top: on the 33 GB
+      # box beside a 5 GiB, 5 core computer, never on the 16 GB one
+      && (12288 + 256) + (5 * 1024 + 256) <= (of 24 30).memoryMiB
+      && 4000 + 5000 <= (of 24 30).cpuMillis
+      && 12288 + 256 > (of 8 14).memoryMiB;
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
@@ -712,6 +731,13 @@ in
       kept windows-lean cannot "the box has no Windows licence of its own"
       jq -e '.state == "cannot"' builds/ci-windows-lean.json
       [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
+      # a build waits for memory only while computers run
+      echo "MemAvailable: 4194304 kB" > mem
+      systemctl() { return 0; }
+      MEMINFO=mem room 3
+      if MEMINFO=mem room 4; then exit 1; fi
+      systemctl() { return 3; }
+      MEMINFO=mem room 40
       touch $out
     '';
 
