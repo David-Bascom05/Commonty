@@ -52,7 +52,7 @@ dependency, (t) target-specific.
 | curve25519-dalek 4 | storage-net | X25519 public key for Noise | **Keep**: crypto |
 | ed25519-dalek 2 | 24 crates | signatures | **Keep**: signatures; **Remove** from mail-box (unused) |
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
-| fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
+| fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | fuser 0.23 | app-files (t Linux) | Files as a folder (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. It brings nix 0.32 beside 0.31 | **Keep**: platform binding |
@@ -68,7 +68,7 @@ dependency, (t) target-specific.
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls | **Keep**: platform binding |
+| libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
 | loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
@@ -123,7 +123,7 @@ dependency, (t) target-specific.
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
 | zip | games-runner | mod archives | **Keep**: untrusted archive parser |
-| zstd | git, photos-import, storage | compression | **Keep**: compression |
+| zstd | backup, git, photos-import, storage | compression; device backups use levels 1 to 19 of the same crate (adaptive level, `crypto::Compression`) | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 
 Unused internal dependency, removed with the above: ci-client's

@@ -314,6 +314,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
+        ("backups", &[
+            "view", "estimate", "start", "pause", "resume", "cancel", "dismiss", "browse", "search", "versions", "restore", "phone", "phoneBackup",
+            "delete", "undelete", "pin", "settings", "suggest", "chooseFolders", "addFolders",
+        ]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "terminal", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
         ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch", "invite", "manager", "dont-wait", "keep", "resize"]),

@@ -42,6 +42,7 @@ BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", 
 # no entry
 ALLOWED = {
     "storage-speed": "timings: a shared hosted runner is no measure of them",
+    "backup": "its filesystem tests make LUKS and LVM volumes on image files and need loop devices and root: run on the laptop",
     "android-vm": "the phone walk under an emulator (KVM): not yet tried on a hosted runner",
     "android-apk": "the release's build, not a test; app.yml lints the same code for Android",
     "android-phone-apk": "a build to try on a real phone by hand",

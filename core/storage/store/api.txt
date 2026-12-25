@@ -566,6 +566,7 @@ crate::client: impl Client :: pub fn flush(&mut self) -> Result<FlushReport, Err
 crate::client: impl Client :: pub fn freshest_stripe(&self, known: &Stripe) -> Stripe
 crate::client: impl Client :: pub fn gc(&mut self) -> Result<GcReport, Error>
 crate::client: impl Client :: pub fn get(&self, name: &str) -> Result<Vec<u8>, Error>
+crate::client: impl Client :: pub fn get_versioned(&self, name: &str) -> Result<(Vec<u8>, VersionId), Error>
 crate::client: impl Client :: pub fn hand_over(&mut self, old: &Keys, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_by_device(&mut self, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_ready(&mut self, old: &Keys) -> Result<(), Error>
@@ -741,6 +742,7 @@ crate::client: pub trait Ranker: Send + Sync
 crate::client: pub trait Ranker: Send + Sync :: fn distance(&self, place: u64) -> u64
 crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>> + 'a
 crate::client: pub use arrival::Read as FileRead
+crate::client: pub use backup::
 crate::client: pub use based::safe_name
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
@@ -754,6 +756,71 @@ crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read :
 crate::client::arrival: impl Client
 crate::client::arrival: impl Client :: pub fn on_its_way(&self, path: &str) -> bool
 crate::client::arrival: impl Client :: pub fn read(&self, name: &str) -> Result<Read, Error>
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct BackupSize
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct BackupSize :: pub chunks: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct BackupSize :: pub freed: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct BackupSize :: pub on_boxes: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct BackupSize :: pub plain: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct BackupSize :: pub sealed: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Estimate
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Estimate :: pub on_boxes: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Estimate :: pub stored: u64
+crate::client::backup: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct SessionId(pub[u8; 16])
+crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack
+crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub bad_pieces: Vec<(Hash, u32)>
+crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub bytes_read: u64
+crate::client::backup: #[derive(Clone, Debug, Default)] pub struct ReadBack :: pub chunks: Vec<(ChunkRef, Check)>
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check :: Failed(String)
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Check :: Ok
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry :: pub deleted: Option<u64>
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry :: pub id: BackupId
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupEntry :: pub saved: u64
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupRecord
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupRecord :: pub body: Vec<u8>
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupRecord :: pub bytes: u64
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupRecord :: pub chunks: u64
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BackupRecord :: pub id: BackupId
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Session
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Session :: pub chunks: usize
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Session :: pub id: SessionId
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Session :: pub started: u64
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Session :: pub touched: u64
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct BackupId
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct BackupId :: pub device: String
+crate::client::backup: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct BackupId :: pub time: u64
+crate::client::backup: impl BackupId
+crate::client::backup: impl BackupId :: pub fn new(device: &str, time: u64) -> Result<BackupId, Error>
+crate::client::backup: impl Client
+crate::client::backup: impl Client :: pub fn backup_abort(&mut self, s: SessionId) -> Result<(), Error>
+crate::client::backup: impl Client :: pub fn backup_begin(&mut self) -> Result<SessionId, Error>
+crate::client::backup: impl Client :: pub fn backup_checkpoint(&mut self, s: SessionId) -> Result<(), Error>
+crate::client::backup: impl Client :: pub fn backup_chunks(&self, id: &BackupId) -> Result<Vec<ChunkRef>, Error>
+crate::client::backup: impl Client :: pub fn backup_commit(&mut self, s: SessionId, id: &BackupId, body: &[u8], chunks: &[ChunkRef]) -> Result<BackupRecord, Error>
+crate::client::backup: impl Client :: pub fn backup_delete(&mut self, id: &BackupId, confirm: &str) -> Result<(), Error>
+crate::client::backup: impl Client :: pub fn backup_deleted(&self) -> Vec<BackupEntry>
+crate::client::backup: impl Client :: pub fn backup_estimate(&self, plain: u64, sample: &[u8], how: &Compression) -> Estimate
+crate::client::backup: impl Client :: pub fn backup_expire(&mut self) -> Result<usize, Error>
+crate::client::backup: impl Client :: pub fn backup_get(&self, id: &BackupId) -> Result<BackupRecord, Error>
+crate::client::backup: impl Client :: pub fn backup_list(&self) -> Vec<BackupEntry>
+crate::client::backup: impl Client :: pub fn backup_pin(&mut self, s: SessionId, refs: &[ChunkRef]) -> Result<Vec<bool>, Error>
+crate::client::backup: impl Client :: pub fn backup_put(&mut self, s: SessionId, mut reader: impl Read, how: &Compression) -> Result<Vec<ChunkRef>, Error>
+crate::client::backup: impl Client :: pub fn backup_resume(&mut self, s: SessionId) -> Result<Session, Error>
+crate::client::backup: impl Client :: pub fn backup_sessions(&self) -> Result<Vec<Session>, Error>
+crate::client::backup: impl Client :: pub fn backup_size(&self, id: &BackupId) -> Result<BackupSize, Error>
+crate::client::backup: impl Client :: pub fn backup_undelete(&mut self, id: &BackupId) -> Result<(), Error>
+crate::client::backup: impl Client :: pub fn backup_verify(&self, chunks: &[ChunkRef]) -> ReadBack
+crate::client::backup: impl ReadBack
+crate::client::backup: impl ReadBack :: pub fn all_ok(&self) -> bool
+crate::client::backup: impl ReadBack :: pub fn failed(&self) -> Vec<Hash>
+crate::client::backup: impl SessionId
+crate::client::backup: impl SessionId :: pub fn hex(&self) -> String
+crate::client::backup: impl SessionId :: pub fn parse(s: &str) -> Option<SessionId>
+crate::client::backup: impl std::fmt::Display for BackupId
+crate::client::backup: pub const BACKUPS: &str
+crate::client::backup: pub const RECENTLY_DELETED: u64
+crate::client::backup: pub const SESSION_LAPSE: u64
 crate::client::based: impl Client
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
@@ -938,12 +1005,26 @@ crate::coverage: pub const MAX_FRAME:usize
 crate::coverage: pub fn encode_frame<T:Serialize>(value:&T) -> io::Result<Vec<u8>>
 crate::coverage: pub fn read_frame(input:&mut impl Read) -> io::Result<Vec<u8>>
 crate::coverage: pub fn write_frame(output:&mut impl Write, bytes:&[u8]) -> io::Result<()>
+crate::crypto: #[derive(Clone, Debug, Default)] pub enum Compression
+crate::crypto: #[derive(Clone, Debug, Default)] pub enum Compression :: Adaptive(Arc<Adaptive>)
+crate::crypto: #[derive(Clone, Debug, Default)] pub enum Compression :: Default
+crate::crypto: #[derive(Clone, Debug, Default)] pub enum Compression :: Fixed(i32)
+crate::crypto: #[derive(Debug)] pub struct Adaptive
+crate::crypto: impl Adaptive
+crate::crypto: impl Adaptive :: pub fn level(&self) -> i32
+crate::crypto: impl Adaptive :: pub fn new(upload_rate: u64, threads: usize) -> Arc<Adaptive>
+crate::crypto: impl Adaptive :: pub fn rates(&self) -> [f64; 20]
+crate::crypto: impl Adaptive :: pub fn set_upload_rate(&self, rate: u64)
 crate::crypto: pub const CODEC_NONE: u8
 crate::crypto: pub const CODEC_ZSTD: u8
+crate::crypto: pub const MAX_LEVEL: i32
+crate::crypto: pub const MIN_LEVEL: i32
 crate::crypto: pub const NONCE: usize
 crate::crypto: pub const OVERHEAD: usize
 crate::crypto: pub const TAG: usize
+crate::crypto: pub fn choose_level(rates: &[f64; 20], threads: u64, upload: u64) -> i32
 crate::crypto: pub fn chunk_id(key: &Key, data: &[u8]) -> Hash
+crate::crypto: pub fn compressed(plain: &[u8], how: &Compression) -> Option<Vec<u8>>
 crate::crypto: pub fn key_commit(key: &Key) -> Hash
 crate::crypto: pub fn open(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error>
 crate::crypto: pub fn open_chunk(key: &Key, naming: &Key, id: &Hash, sealed: &mut[u8], out: &mut[u8]) -> Result<(), Error>
@@ -954,6 +1035,7 @@ crate::crypto: pub fn padded_len(body: usize) -> usize
 crate::crypto: pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error>
 crate::crypto: pub fn seal(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::crypto: pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::crypto: pub fn seal_chunk_with(key: &Key, id: &Hash, plain: &[u8], how: &Compression) -> Result<Vec<u8>, Error>
 crate::erasure: pub const MAX_ENCODED_BYTES:usize
 crate::erasure: pub fn join(data: &[Vec<u8>], k: usize, bundle_len: usize) -> Vec<u8>
 crate::erasure: pub fn restore(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
@@ -1440,6 +1522,7 @@ crate::pipeline: pub fn cut(data: &[u8]) -> Vec<(usize, usize)>
 crate::pipeline: pub fn name_chunks(naming: &Key, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Hash>
 crate::pipeline: pub fn pieces(bundle: &Hash, bytes: &[u8], k: usize, m: usize) -> Result<(u64, Vec<PieceFile>), Error>
 crate::pipeline: pub fn prepare(data: &[u8], cuts: &[(usize, usize)], ids: &[Hash], known: &(dyn Fn(&Hash) -> bool + Sync)) -> Result<Vec<Prepared>, Error>
+crate::pipeline: pub fn prepare_with(data: &[u8], cuts: &[(usize, usize)], ids: &[Hash], known: &(dyn Fn(&Hash) -> bool + Sync), how: &Compression) -> Result<Vec<Prepared>, Error>
 crate::pipeline: pub struct PieceFile
 crate::pipeline: pub struct PieceFile :: pub file: Vec<u8>
 crate::pipeline: pub struct PieceFile :: pub fingerprint: Hash

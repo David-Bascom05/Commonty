@@ -35,6 +35,7 @@ import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
+import * as backupScreens from "./screens/backups/backups.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
@@ -117,6 +118,7 @@ const screens = {
   ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  ...backupScreens.screens,
 };
 
 let current = null;
@@ -176,7 +178,7 @@ installMontyW9(go, hasScreen);
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Backups") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -534,6 +536,10 @@ header.addEventListener("search", (e) => {
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
+// Backups, as Settings is: one page, with a way back to where the person was
+header.addEventListener("backups", () => {
+  if (current?.name !== "backups") go("backups", { from: current ? { name: current.name, params: current.params } : null });
+});
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");
