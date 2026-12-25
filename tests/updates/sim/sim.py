@@ -363,6 +363,9 @@ def main():
             scenario(box, kind, None, 0, False)
         except Broken as why:
             sys.exit(f"sim: {kind} with no fault at all: {why}\n" + "\n".join(box.log))
+        told = "\n".join(box.log)
+        if kind == "never-boots" and (told.count("release 2 did not stay") != 2 or "release 2 failed here before" not in told):
+            sys.exit(f"sim: {kind}: not two chances and then never again\n{told}")
         box = Box(agent, keys, old)
         box.publish(2, kind)
         _, again = box.run_agent("update")

@@ -49,9 +49,12 @@ def running():
     return box.succeed("readlink -f /run/current-system").strip()
 
 
+def default():
+    return box.succeed("readlink -f /nix/var/nix/profiles/system").strip()
+
+
 def is_default(name):
-    target = box.succeed("readlink -f /nix/var/nix/profiles/system").strip()
-    assert target == RELEASES[name], target
+    assert default() == RELEASES[name], default()
 
 
 def boot_id():

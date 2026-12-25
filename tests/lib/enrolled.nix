@@ -41,7 +41,7 @@ import ./installed.nix {
       commonty.update = {
         window = null;
         # long enough for a good release's network to come up, with room
-        deadline = 30;
+        deadline = 20;
         # the test says when
         interval = "1d";
         # a release switched to is not restarted into to prove it boots,
@@ -50,7 +50,9 @@ import ./installed.nix {
         # a release a stranger signed is refused within a test step
         signatureRetries = [ 1 ];
       };
-      commonty.unlock.giveUp = 25;
+      commonty.unlock.giveUp = 15;
+      # no one is at the menu
+      boot.loader.timeout = pkgs.lib.mkForce 0;
       # restarted at once after a panic: nobody reads this screen for the box's
       # own 30 s (os/base/system/watchdog.nix). The last one counts
       boot.kernelParams = pkgs.lib.mkAfter [ "panic=1" ];

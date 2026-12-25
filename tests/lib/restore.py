@@ -28,12 +28,12 @@ def restore(box, worker, laptop):
     names = [f.name for f in (saved / "box-swtpm").iterdir()]
     copy_files(saved / "box-swtpm", box.state_dir / "box-swtpm", names)
     worker.start()
+    laptop.start()
     worker.wait_for_unit("unlock.service")
     worker.wait_for_unit("dnsmasq.service")
     worker.copy_from_host(str(saved / "state.json"), "/var/lib/unlock/state.json")
     worker.succeed("systemctl restart unlock.service")
     worker.wait_for_open_port(8000)
-    laptop.start()
     laptop.wait_for_unit("multi-user.target")
     laptop.copy_from_host(str(saved / "fleet.tar"), "/tmp/fleet.tar")
     laptop.succeed("tar -xf /tmp/fleet.tar -C /tmp")
