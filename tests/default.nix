@@ -665,7 +665,11 @@ in
       of 4 7 == { cpuMillis = 8000; memoryMiB = 3 * 1024; }
       && of 8 14 == { cpuMillis = 16000; memoryMiB = 10 * 1024; }
       && of 24 30 == { cpuMillis = 48000; memoryMiB = 26 * 1024; }
-      && (12 * 1024 + 256) + (5 * 1024 + 256) <= (of 24 30).memoryMiB;
+      # 12,288 MiB and 4 cores, the VM's own 256 MiB on top: on the 33 GB
+      # box beside a 5 GiB, 5 core computer, never on the 16 GB one
+      && (12288 + 256) + (5 * 1024 + 256) <= (of 24 30).memoryMiB
+      && 4000 + 5000 <= (of 24 30).cpuMillis
+      && 12288 + 256 > (of 8 14).memoryMiB;
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
