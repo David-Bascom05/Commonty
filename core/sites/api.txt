@@ -6,6 +6,7 @@ crate: pub mod detect
 crate: pub mod host
 crate: pub mod limits
 crate: pub mod pack
+crate: pub mod preview
 crate: pub mod record
 crate: pub mod rules
 crate: pub mod serve
@@ -76,6 +77,8 @@ crate::pack: pub const CHUNK: usize
 crate::pack: pub const MOST_BYTES: u64
 crate::pack: pub fn kind(name: &str) -> &'static str
 crate::pack: pub type Store<'a> = dyn FnMut(&[u8]) -> Result<String, String> + 'a
+crate::preview: pub const UNUSED: Duration
+crate::preview: pub fn open(d: Deployment, chunks: Arc<dyn Chunks>, secret: &[u8; 32], unused: Duration, stands: impl Fn() -> bool + Send + 'static) -> Result<String>
 crate::record: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choice
 crate::record: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choice :: pub held: bool
 crate::record: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Choice :: pub production: Option<String>

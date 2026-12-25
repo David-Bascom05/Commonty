@@ -6881,6 +6881,11 @@ rec {
             features = [ "jpeg" ];
           }
           {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
@@ -11028,6 +11033,11 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "net" "rt" "time" ];
           }
         ];
         devDependencies = [

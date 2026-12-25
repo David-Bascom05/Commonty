@@ -429,6 +429,14 @@ fn sites_in_storage() {
     assert_eq!(host.get(HOST, "/").1, "five");
     assert_eq!(host.get("pr-7--blog--ann.sites.example", "/").0, 404, "only for members until opened");
     assert!(!host.chunks.lock().unwrap().values().any(|b| b == b"proposed"), "the box is not even given it");
+    // the member opens it on either device, and nothing of it stays there
+    let id = sites::now(&mut c, "blog").unwrap().unwrap().deployments.iter().find(|d| d.pull == Some(7)).unwrap().id.clone();
+    d.sync().unwrap();
+    let (list, bundle) = sites::one(&mut d, "blog", &id).unwrap();
+    let chunks = &list.files["index.html"].chunks;
+    assert_eq!(commonty_buckets::public::Chunks::chunk(&bundle, &chunks[0]).unwrap(), b"proposed");
+    assert_eq!(std::fs::read_dir(w.p("desktop").join("site-tmp")).unwrap().count(), 0);
+    assert!(sites::one(&mut d, "blog", &"0".repeat(64)).is_err());
     let f = fresh(&mut c);
     sites::open_previews(&mut c, "blog", true, &f).unwrap();
     sites::tell(&mut c, "blog", &host).unwrap();
