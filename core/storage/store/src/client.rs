@@ -4562,10 +4562,11 @@ impl Client {
             slots.push(slot);
             rest = tail;
         }
+        let way = crate::boxes::carried();
         slots
             .into_par_iter()
             .zip(refs.par_iter())
-            .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))?;
+            .try_for_each(|(slot, r)| crate::boxes::carry_on(&way, || self.read_chunk_as(r, slot, keep)))?;
         Ok(out)
     }
 
@@ -5042,15 +5043,18 @@ impl Client {
             pos += take;
         }
         let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
+        let way = crate::boxes::carried();
         let read: Vec<Vec<u8>> = parts
             .par_iter()
             .map(|&(p, o, l)| {
-                if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
-                    if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
-                        return Ok(b);
+                crate::boxes::carry_on(&way, || {
+                    if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
+                        if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
+                            return Ok(b);
+                        }
                     }
-                }
-                self.read_piece_range(stripe, p, o, l)
+                    self.read_piece_range(stripe, p, o, l)
+                })
             })
             .collect::<Result<_, _>>()?;
         Ok(read.concat())
@@ -5069,9 +5073,10 @@ impl Client {
         let plen = stripe.piece_len;
         let a = offset / 64 * 64;
         let b = (offset + len).div_ceil(64).saturating_mul(64).min(plen);
+        let way = crate::boxes::carried();
         let got: Vec<(u64, Vec<u8>)> = from
             .par_iter()
-            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))
+            .map(|&i| Ok((i, crate::boxes::carry_on(&way, || self.read_piece_range(stripe, i as u32, a, b - a))?)))
             .collect::<Result<_, Error>>()?;
         let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
         for (i, bytes) in got {
@@ -5131,8 +5136,10 @@ impl Client {
         // one of which can want that same lock on that same thread: it never
         // returns (net.rs files_survive_a_box_going_away_and_coming_back hung
         // so on GitHub, 2026-12-21)
+        let way = crate::boxes::carried();
         let got: Vec<(u64, Option<Vec<u8>>)> = std::thread::scope(|scope| {
-            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, self.fetch_piece(stripe, i as u32)))).collect();
+            let way = &way;
+            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, crate::boxes::carry_on(way, || self.fetch_piece(stripe, i as u32))))).collect();
             each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
         });
         for (i, p) in got {
@@ -5628,11 +5635,13 @@ impl Client {
             });
         }
         self.save()?;
+        let way = crate::boxes::carried();
         files
             .par_iter()
             .zip(chosen.par_iter())
             .enumerate()
             .try_for_each(|(i, (f, place))| -> Result<(), Error> {
+                crate::boxes::carry_on(&way, || {
                 let file = &f.file;
                 let store = self
                     .stores
@@ -5642,6 +5651,7 @@ impl Client {
                 crate::recovery::reserve_write(store.as_ref(),&name,file)?;
                 store.put(&name, file)?;
                 Ok(())
+                })
             })?;
         self.put_stripe_records(&st)?;
         self.put_keep(&st, &st.holders, 1, vec![0; st.n() as usize]);

@@ -27,10 +27,12 @@ pub(super) struct PlaceView {
 impl PlaceView {
     // the places, and each one's total bytes (0 when its box does not say)
     pub(super) fn places_and_totals(&self) -> (Vec<Place>, Vec<u64>) {
+        // how this thread treats its boxes goes to the ones that ask
+        let way = crate::boxes::carried();
         self.all
             .par_iter()
             .map(|(id, b)| {
-                let space = self.stores.get(id).map(|s| s.space());
+                let space = self.stores.get(id).map(|s| crate::boxes::carry_on(&way, || s.space()));
                 let unknown = (locate::UNKNOWN.to_string(), locate::UNKNOWN.to_string());
                 let (region, home) = self.located.get(&b.place).unwrap_or(&unknown);
                 let (free, total) = match &space {
