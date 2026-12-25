@@ -37,22 +37,29 @@ export class Kit extends HTMLElement {
   }
   // several properties at once, rebuilt once
   update(props) {
+    this.hold?.();
     for (const [k, v] of Object.entries(props)) this[`_${k}`] = v;
     this.rebuild();
   }
   rebuild() {
     if (!this.built) return;
+    // whoever was typing in its input goes on, at the same place
+    const typing = this.input && document.activeElement === this.input;
+    const from = typing ? this.input.selectionStart : null, to = typing ? this.input.selectionEnd : null;
     this.replaceChildren();
     this.build();
+    if (typing) this.input.focus({ preventScroll: true });
+    if (from !== null) this.input.setSelectionRange(from, to);
   }
 }
 
-// a property that rebuilds the element when it changes
+// a property that rebuilds the element when it changes. A part a person types
+// in or ticks has hold(): it keeps what is there now, to be built again with
 export function prop(cls, ...names) {
   for (const name of names) {
     Object.defineProperty(cls.prototype, name, {
       get() { return this.opt(name); },
-      set(v) { this[`_${name}`] = v; this.rebuild(); },
+      set(v) { this.hold?.(); this[`_${name}`] = v; this.rebuild(); },
       configurable: true,
     });
   }
@@ -70,4 +77,18 @@ export function link(href, props = {}, ...children) {
     e.preventDefault();
     e.currentTarget.dispatchEvent(new CustomEvent("go", { bubbles: true, detail: href }));
   } }, ...children);
+}
+
+// what the keyboard can reach
+export const FOCUSABLE = "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
+// Tab goes round inside `box`
+export function wrapTab(e, box) {
+  const all = [...box.querySelectorAll(FOCUSABLE)].filter((x) => x.tabIndex >= 0 && x.getClientRects().length);
+  if (!all.length) { e.preventDefault(); return; }
+  const at = document.activeElement, first = all[0], last = all[all.length - 1];
+  if (e.shiftKey ? at === first || !box.contains(at) || at === box : at === last || !box.contains(at)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
 }
