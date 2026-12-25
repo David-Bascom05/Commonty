@@ -1060,6 +1060,12 @@ impl Net {
         })
     }
 
+    /// The files of a site that boxes saw answered with something else than
+    /// was deployed (commonty_storage_net::doubts), as the book last had it.
+    pub fn site_doubts(&self, label: &str) -> Vec<String> {
+        BOOK.lock().unwrap_or_else(|e| e.into_inner()).values().flat_map(|b| b.doubted(label)).collect()
+    }
+
     /// A member's always-on service placed from this device (docs/design/
     /// addresses.md, Copies across homes): from the boxes' reach book, the
     /// choice signed with the device key, handed to each box named over the

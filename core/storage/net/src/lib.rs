@@ -30,6 +30,7 @@ pub mod public;
 pub mod public_fetch;
 pub mod reach;
 pub mod replica;
+pub mod doubts;
 pub mod front;
 pub mod removed;
 pub mod roots;

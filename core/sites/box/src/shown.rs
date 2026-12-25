@@ -218,9 +218,9 @@ fn key(s: &str) -> Result<Key, String> {
     Ok(out)
 }
 
-fn write_doors(path: &Path, doors: &BTreeMap<String, Door>) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, what: &impl serde::Serialize) -> std::io::Result<()> {
     let new = path.with_extension("new");
-    std::fs::write(&new, serde_json::to_vec(doors)?)?;
+    std::fs::write(&new, serde_json::to_vec(what)?)?;
     std::fs::rename(new, path)
 }
 
@@ -243,6 +243,8 @@ pub async fn run(c: Config) -> Result<(), String> {
     let data = Arc::new(DirStore::reading(&c.data).map_err(|e| e.to_string())?);
     let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone()));
     let listener = tokio::net::TcpListener::bind(c.listen).await.map_err(|e| e.to_string())?;
+    let (checking, domain, doors) = (shown.clone(), c.domain.clone(), c.doors.clone());
+    std::thread::spawn(move || crate::checks::run(&checking, &domain, &doors));
     let looking = shown.clone();
     std::thread::spawn(move || {
         let (mut known, mut told) = (Vec::new(), None);
@@ -255,7 +257,7 @@ pub async fn run(c: Config) -> Result<(), String> {
             if !known.is_empty() {
                 let doors = looking.look(&known);
                 if told.as_ref() != Some(&doors) {
-                    match write_doors(&c.doors, &doors) {
+                    match write(&c.doors, &doors) {
                         Ok(()) => told = Some(doors),
                         Err(e) => eprintln!("commonty-site-box: {}: {e}", c.doors.display()),
                     }

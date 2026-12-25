@@ -157,7 +157,7 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
         let done = getrandom::getrandom(&mut pick).map_err(|e| e.to_string()).and_then(|()| {
             // on a copy: nothing waits for a site that is slow to answer
             let mut c = device.read_copy()?.read_copy();
-            commonty_git::siteapp::check(&mut c, local, repo, u64::from_le_bytes(pick))
+            commonty_git::siteapp::check(&mut c, local, repo, u64::from_le_bytes(pick), &|label| device.net.site_doubts(label))
         });
         match done {
             Ok(None) => {}

@@ -416,10 +416,28 @@ fn sites_in_storage() {
         });
         at
     };
-    let laid = |d: &mut Client, at: &str| sites::check(d, "blog", at, 0, TUNNEL).unwrap().unwrap().by;
+    let laid = |d: &mut Client, at: &str| sites::check(d, "blog", at, 0, None, TUNNEL).unwrap().unwrap().by;
     assert_eq!(laid(&mut d, &turns("the first page of all")), ["b1"]);
     assert!(laid(&mut d, &turns("another lie")).is_empty(), "nobody is right: the way there may change it");
     assert!(laid(&mut d, &answers("200 OK", "a lie, by nobody named")).is_empty());
+    // one box in ten changes one file: another box's word finds it
+    let rarely = |lie: u64| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                use std::io::{Read, Write};
+                let (mut s, (by, body)) = (s.unwrap(), if n as u64 % 10 == lie { ("b1", "a lie") } else { ("b2", "the first page of all") });
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncommonty-box: {by}\r\ncommonty-door: b2\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    let told = |d: &mut Client, file: Option<&str>| sites::check(d, "blog", &rarely(7), 0, file, TUNNEL).unwrap().map(|w| w.by);
+    assert_eq!(told(&mut d, None), None);
+    assert_eq!(told(&mut d, Some("not-there.js")), None, "a box's word alone is nothing");
+    assert_eq!(told(&mut d, Some("index.html")), Some(vec!["b1".to_string()]));
     let out = |c: &mut Client| sites::now(c, "blog").unwrap().unwrap().site.out;
     let f = fresh(&mut c);
     sites::take_out(&mut c, "blog", &[[7; 32]], &f).unwrap();
@@ -432,7 +450,7 @@ fn sites_in_storage() {
     assert!(out(&mut d).is_empty());
     c.sync().unwrap();
 
-    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, TUNNEL).unwrap().map(|w| w.path);
+    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, None, TUNNEL).unwrap().map(|w| w.path);
     assert_eq!(check(&answers("200 OK", "the first page of all")), None);
     assert_eq!(check(&answers("200 OK", "the first page of alL")).as_deref(), Some("/"));
     assert_eq!(check(&answers("302 Found", "")).as_deref(), Some("/"), "sent elsewhere");

@@ -121,15 +121,36 @@ fn wrong(local: &Local, repo: &str) -> Result<Option<Wrong>, String> {
 
 /// Holds the live site against what the member signed, and keeps what is
 /// wrong for the member to see. A site on My hardware only has no public
-/// address yet.
-pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<sites::Wrong>, String> {
+/// address yet. `doubted`: the files of a site other boxes saw answered
+/// wrongly.
+pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String> {
     let Some(domain) = &local.sites else { return Ok(None) };
     let Some(at) = sites::now(c, repo)?.filter(|n| !n.site.mine_only) else { return Ok(None) };
-    let found = sites::check(c, repo, &format!("https://{}.{domain}", at.site.label), pick, commonty_sites::way::TUNNEL)?;
+    let doubted = doubted(&at.site.label);
+    let doubted = if doubted.is_empty() || !doubt_due(local, repo)? { None } else { doubted.get(pick as usize % doubted.len()) };
+    let found = sites::check(c, repo, &format!("https://{}.{domain}", at.site.label), pick, doubted.map(String::as_str), commonty_sites::way::TUNNEL)?;
     if let Some(w) = &found {
         note_wrong(local, repo, &w.path)?;
     }
     Ok(found)
+}
+
+const DOUBT_EVERY: u64 = 6 * 60 * 60;
+
+/// Whether a file another box doubts is looked into now, which is then noted:
+/// one a site each [`DOUBT_EVERY`], so a box that lies about them costs little.
+fn doubt_due(local: &Local, repo: &str) -> Result<bool, String> {
+    let dir = local.dir.join("site-doubts");
+    let last = kept::read(&dir.join(repo)).map_err(|e| e.to_string())?;
+    let last: u64 = last.and_then(|b| String::from_utf8(b).ok()?.parse().ok()).unwrap_or(0);
+    let now = crate::repo::now();
+    // one dated ahead was written by a clock since put right
+    if (last..last.saturating_add(DOUBT_EVERY)).contains(&now) {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    kept::write(&dir.join(repo), now.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Takes boxes that changed the site out of it.
@@ -332,6 +353,19 @@ fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_doubt_is_looked_into_every_six_hours_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local::new(dir.path(), "ann");
+        let due = |repo: &str| doubt_due(&local, repo).unwrap();
+        assert!(due("blog") && !due("blog") && due("other"));
+        let now = crate::repo::now();
+        for at in [now - DOUBT_EVERY, now + 3600] {
+            kept::write(&local.dir.join("site-doubts/blog"), at.to_string().as_bytes()).unwrap();
+            assert!(due("blog") && !due("blog"), "{at}");
+        }
+    }
 
     #[test]
     fn what_a_check_found_is_told_for_a_month() {

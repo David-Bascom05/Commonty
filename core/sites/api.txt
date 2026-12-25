@@ -33,6 +33,8 @@ crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By :: pub by: String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By :: pub door: String
 crate::checks: pub fn ask(d: &Deployment, pick: u64) -> Vec<(String, String)>
+crate::checks: pub fn ask_for(d: &Deployment, name: &str) -> Option<(String, String)>
+crate::checks: pub fn fetch(url: &str, most: u64) -> Result<Got, String>
 crate::checks: pub fn verdict<'a>(name: &str, got: &Got, mut kept: impl Iterator<Item = &'a Deployment>) -> Verdict
 crate::checks: pub fn who(wrong: &By, right: &[By]) -> Vec<String>
 crate::checks: pub struct Got
@@ -166,6 +168,8 @@ crate::serve: #[derive(Debug, PartialEq, Eq)] pub enum Taken :: Yes
 crate::serve: impl Sites
 crate::serve: impl Sites :: pub fn add(&self, label: &str, owner: [u8; 32], keys: Vec<[u8; 32]>)
 crate::serve: impl Sites :: pub fn keep_only(&self, labels: &HashSet<String>)
+crate::serve: impl Sites :: pub fn live(&self) -> Vec<String>
+crate::serve: impl Sites :: pub fn may_show(&self, label: &str) -> Vec<Arc<Deployment>>
 crate::serve: impl Sites :: pub fn new(domain: &str) -> Sites
 crate::serve: impl Sites :: pub fn serve(&self, req: &Request) -> Answer
 crate::serve: impl Sites :: pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>)
