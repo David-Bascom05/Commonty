@@ -282,7 +282,7 @@ impl Ci<'_> {
         if waiting.iter().all(|s| s.environment.is_none()) {
             return Ok(waiting);
         }
-        let (go, refused) = self.git_change(|c| commonty_git::environments::sift(c, queue, waiting))?;
+        let (go, refused) = self.git_change(|c| commonty_git::environments::sift(c, queue, waiting.clone()))?;
         for (spec, why) in refused {
             self.unrun_run(&spec, "failure", &why)?;
             queue.take(&spec.job)?;

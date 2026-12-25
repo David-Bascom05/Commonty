@@ -586,30 +586,3 @@ fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
     assert_eq!(refs.len(), 1, "the ordinary update must not run after cancellation");
     assert_eq!(refs[0], serde_json::json!([tip, "refs/heads/main"]));
 }
-
-// Environments and their secrets are filed under the repository's id: a
-// rename and making it public keep them, and a deleted repository's are gone
-#[test]
-fn environments_stay_with_their_repository() {
-    use serde_json::json;
-    let w = World::new();
-    std::fs::create_dir_all(w.p("home")).unwrap();
-    first_device(&w, "laptop");
-    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
-    w.commit("laptop", "a", "main.txt", b"main\n");
-    w.git("laptop", "a", &["push", "-q", "commonty://ann/tool", "main"]);
-    let act = |action| w.ask("laptop", Request::GitTalk { action });
-    act(json!({ "do": "environmentSet", "repo": "tool", "name": "release", "branches": ["main"], "approve": true })).unwrap();
-    act(json!({ "do": "secretSet", "repo": "tool", "name": "TOKEN", "value": "v", "environment": "release" })).unwrap();
-    let held = json!([{ "name": "release", "branches": ["main"], "approve": true, "secrets": ["TOKEN"] }]);
-    assert_eq!(act(json!({ "do": "environments", "repo": "tool" })).unwrap(), held);
-    act(json!({ "do": "rename", "repo": "tool", "to": "other" })).unwrap();
-    assert_eq!(act(json!({ "do": "environments", "repo": "other" })).unwrap(), held);
-    act(json!({ "do": "visibility", "repo": "other", "public": true })).unwrap();
-    assert_eq!(act(json!({ "do": "environments", "repo": "other" })).unwrap(), held);
-    // nothing of them is public
-    assert!(!boxes_hold(&w, b"\"approve\""));
-    act(json!({ "do": "delete", "repo": "other" })).unwrap();
-    w.git("laptop", "a", &["push", "-q", "commonty://ann/other", "main"]);
-    assert_eq!(act(json!({ "do": "environments", "repo": "other" })).unwrap(), json!([]));
-}

@@ -1168,7 +1168,15 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
+                // filed under its id, which no later repository of the name has.
+                // Not inside `delete`: a rename deletes the old name too
+                let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
                 let deleted = repo::delete(c, &repo)?;
+                if let Some(rid) = rid {
+                    if let Err(e) = crate::environments::forget(c, &rid) {
+                        eprintln!("git {repo}: its environments are not removed: {e}");
+                    }
+                }
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }

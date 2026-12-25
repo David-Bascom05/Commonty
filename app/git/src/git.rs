@@ -110,6 +110,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Secrets { .. }
         | Action::SecretSet { .. }
         | Action::SecretDelete { .. }
+        | Action::Environments { .. }
+        | Action::EnvironmentSet { .. }
+        | Action::EnvironmentDelete { .. }
+        | Action::EnvironmentWaiting { .. }
+        | Action::EnvironmentApprove { .. }
         | Action::OnFailure { .. }
         | Action::Releases { .. }
         | Action::ReleaseSave { .. }

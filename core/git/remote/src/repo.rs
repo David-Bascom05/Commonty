@@ -1967,10 +1967,6 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
         m = Fresh::sync(c, m.seq - 1).record(c, m)?;
     }
     let seq = (m.seq / AFTER + 1) * AFTER;
-    // filed under its id, which no later repository of the name has
-    if let Some(rid) = m.rid {
-        crate::environments::forget(c, &rid)?;
-    }
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
     let _ = std::fs::remove_file(purges_dir(c).join(&key));
