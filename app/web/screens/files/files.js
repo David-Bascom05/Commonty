@@ -94,6 +94,14 @@ export const files = {
     const pane = el("aside", { className: "fs-pane", ariaLabel: "Details", hidden: true });
     const page = el("div", { className: "fs" }, bar, main, pane);
     const list = el("div", { className: "fs-list", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } });
+    const grids = [0, 1].map(() => el("div", { className: "fs-grid", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } }));
+    let across = 1;
+    // cards of 176 pixels or more, 14 apart; two on a phone
+    const fits = () => {
+      if (matchMedia("(max-width: 720px)").matches) return 2;
+      const s = getComputedStyle(body);
+      return Math.max(1, Math.floor((body.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 14) / 190));
+    };
 
     const appsOn = () => Boolean(status?.settings?.filesApps);
     const listing = () => {
@@ -338,7 +346,7 @@ export const files = {
         act("Files settings", "gear", () => { look.set = !look.set; moving = null; drawTop(); drawPane(); }, look.set));
     };
     // the rest of a long list is still being made (kit/rows.js)
-    const filling = () => list.isConnected && [...list.children].some((b) => b.matches(".rows-block") && !b.firstElementChild);
+    const filling = () => [...body.querySelectorAll(".rows-block")].some((b) => !b.firstElementChild);
     // the list from `before` to `ids` without moving a row; false if one moves
     const weave = (before, ids, was, make) => {
       const stay = ids.filter((n) => was.has(n)), left = before.filter((n) => now.has(n));
@@ -369,7 +377,8 @@ export const files = {
       const make = kept(look.grid ? card : row);
       // the same rows in the same order: each that says something else is
       // made again where it is
-      const ids = [...now.keys()], before = [...was.keys()], how = JSON.stringify([look.grid, look.by, look.down]);
+      if (look.grid) across = fits();
+      const ids = [...now.keys()], before = [...was.keys()], how = JSON.stringify([look.grid && across, look.by, look.down]);
       const there = how === drawnAs && body.querySelector("[data-id]");
       const same = there && before.length === ids.length && ids.every((n, i) => n === before[i]);
       // in a list, new ones go in between and the others stay where they are
@@ -386,11 +395,12 @@ export const files = {
       }
       drawnAs = how; drawn = ids.length;
       if (look.grid) {
-        const at = body.scrollTop, focus = document.activeElement?.dataset?.id;
-        const [dirs, plain] = [shown.filter((t) => t.folder), shown.filter((t) => !t.folder)];
-        body.replaceChildren(...[dirs, plain].filter((x) => x.length).map((x) => el("div", { className: "fs-grid", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } }, ...x.map(make))));
-        body.scrollTop = at;
-        if (focus !== undefined) rowOf(focus)?.focus({ preventScroll: true });
+        // in lines of as many cards as fit, each a row of the long list
+        const parts = [shown.filter((t) => t.folder), shown.filter((t) => !t.folder)];
+        const used = grids.filter((_, i) => parts[i].length);
+        if (body.childElementCount !== used.length || used.some((g, i) => body.children[i] !== g)) body.replaceChildren(...used);
+        const line = (l) => { const e = el("div", { className: "fs-cards" }, ...l.map(make)); e.style.setProperty("--across", across); return e; };
+        parts.forEach((x, i) => { if (x.length) longList(grids[i], Array.from({ length: Math.ceil(x.length / across) }, (_, n) => x.slice(n * across, (n + 1) * across)), line); });
         return;
       }
       // Recent and Trash are by time, the newest first
@@ -552,10 +562,25 @@ export const files = {
       }, 450);
       addEventListener("pointermove", onmove); addEventListener("pointerup", end); addEventListener("pointercancel", end); at.addEventListener("touchmove", stay, { passive: false });
     };
+    // near the list's upper or lower edge it scrolls, faster the nearer, and
+    // `moved` is told as if the pointer had
+    const scrolls = (moved) => {
+      let last = null, frame = 0;
+      const step = () => {
+        frame = 0;
+        const r = body.getBoundingClientRect(), y = last.clientY;
+        if (last.clientX < r.left || last.clientX > r.right) return;
+        const by = y < r.top + 48 ? y - r.top - 48 : y > r.bottom - 48 ? y - r.bottom + 48 : 0;
+        const was = body.scrollTop;
+        if (by) body.scrollTop += Math.max(-24, Math.min(24, by / 2));
+        if (body.scrollTop !== was) { moved(last); frame = requestAnimationFrame(step); }
+      };
+      return { at: (m) => { last = m; frame ||= requestAnimationFrame(step); }, stop: () => cancelAnimationFrame(frame) };
+    };
     const carry = (e, t) => {
       const x0 = e.clientX, y0 = e.clientY;
       let ghost = null, over = null, going = [];
-      const end = () => { removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); removeEventListener("pointercancel", off); removeEventListener("keydown", onkey, true); over?.classList.remove("into"); ghost?.remove(); page.classList.remove("carrying"); busy = false; };
+      const end = () => { edge.stop(); removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); removeEventListener("pointercancel", off); removeEventListener("keydown", onkey, true); over?.classList.remove("into"); ghost?.remove(); page.classList.remove("carrying"); busy = false; };
       const onmove = (m) => {
         if (m.pointerId !== e.pointerId) return;
         if (!ghost) {
@@ -568,10 +593,15 @@ export const files = {
           page.classList.add("carrying");
         }
         ghost.style.transform = `translate(${m.clientX + 12}px, ${m.clientY + 8}px)`;
+        onto(m);
+        edge.at(m);
+      };
+      const onto = (m) => {
         const at = document.elementFromPoint(m.clientX, m.clientY)?.closest("[data-into]") ?? null;
         const ok = at && page.contains(at) && !going.some((g) => (g.folder && within(at.dataset.into, g.name)) || parent(g.name) === at.dataset.into) ? at : null;
         if (ok !== over) { over?.classList.remove("into"); ok?.classList.add("into"); over = ok; }
       };
+      const edge = scrolls(onto);
       const onup = (u) => {
         if (u.pointerId !== e.pointerId) return;
         const to = over?.dataset.into, carried = Boolean(ghost);
@@ -598,17 +628,22 @@ export const files = {
       const x0 = e.clientX - at.left, y0 = e.clientY - at.top + body.scrollTop;
       const had = e.ctrlKey || e.metaKey ? new Set(picked) : new Set();
       const box = el("div", { className: "fs-box" });
-      const onmove = (m) => {
+      const drawn = (m) => {
         const x = m.clientX - at.left, y = m.clientY - at.top + body.scrollTop;
         if (!box.isConnected) { if (Math.hypot(x - x0, y - y0) < 4) return; busy = true; body.append(box); }
         Object.assign(box.style, { left: `${Math.min(x, x0)}px`, top: `${Math.min(y, y0)}px`, width: `${Math.abs(x - x0)}px`, height: `${Math.abs(y - y0)}px` });
         const b = box.getBoundingClientRect();
         picked.clear();
         for (const n of had) picked.add(n);
-        for (const r of body.querySelectorAll("[data-id]")) { const q = r.getBoundingClientRect(); if (q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top) picked.add(r.dataset.id); }
+        const meets = (r) => { const q = r.getBoundingClientRect(); return q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; };
+        // a part of a long list first, then the rows in it
+        const parts = [...body.querySelectorAll(".rows-block")];
+        for (const part of parts.length ? [...parts.filter(meets), ...body.querySelectorAll(".fs-grid > .fs-cards")] : [body]) for (const r of part.querySelectorAll("[data-id]")) if (meets(r)) picked.add(r.dataset.id);
         mark();
       };
-      const onup = () => { removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); const held = busy; busy = false; if (!box.isConnected && picked.size) { picked.clear(); mark(); } box.remove(); if (held) draw(); };
+      const edge = scrolls(drawn);
+      const onmove = (m) => { drawn(m); if (box.isConnected) edge.at(m); };
+      const onup = () => { edge.stop(); removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); const held = busy; busy = false; if (!box.isConnected && picked.size) { picked.clear(); mark(); } box.remove(); if (held) draw(); };
       addEventListener("pointermove", onmove); addEventListener("pointerup", onup);
     });
     // the keyboard: along the rows, and what a file manager's keys do
@@ -617,8 +652,8 @@ export const files = {
       const l = pickedThings();
       const ctrl = e.ctrlKey || e.metaKey;
       const at = shown.findIndex((t) => idOf(t) === (document.activeElement?.dataset?.id ?? from));
-      const across = look.grid && shown.length ? Math.max(1, getComputedStyle(body.querySelector(".fs-grid:last-child")).gridTemplateColumns.split(" ").length) : 1;
-      const to = { ArrowDown: at + across, ArrowUp: at - across, ArrowRight: look.grid ? at + 1 : undefined, ArrowLeft: look.grid ? at - 1 : undefined, Home: 0, End: shown.length - 1 }[e.key];
+      const by = look.grid ? across : 1;
+      const to = { ArrowDown: at + by, ArrowUp: at - by, ArrowRight: look.grid ? at + 1 : undefined, ArrowLeft: look.grid ? at - 1 : undefined, Home: 0, End: shown.length - 1 }[e.key];
       if (to !== undefined && shown.length) {
         const t = shown[Math.max(0, Math.min(shown.length - 1, to))];
         focusRow(idOf(t));
@@ -671,7 +706,9 @@ export const files = {
       store.paste(files, folder);
     };
     document.addEventListener("paste", pasted);
-    this.leave = () => { unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); document.removeEventListener("paste", pasted); };
+    const wide = new ResizeObserver(() => { if (look.grid && shown.length && fits() !== across) draw(); });
+    wide.observe(body);
+    this.leave = () => { wide.disconnect(); unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); document.removeEventListener("paste", pasted); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
