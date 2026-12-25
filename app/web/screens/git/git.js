@@ -1041,7 +1041,7 @@ function commitRuns(p, host) {
       return el("div", { className: "rrow" }, el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run),
         el("span", { className: "grow" }), link(to.actions(p.owner, p.repo), { text: "All runs" })));
     }));
-  }).catch(() => {});
+  }).catch(() => {}); // the runs are beside the commit: it reads whole without them
   return card;
 }
 
