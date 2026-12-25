@@ -377,8 +377,9 @@ pub fn run() {
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
-                    // Music's covers (commonty-app-music)
-                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers, the library's and the catalogues' (commonty-app-music)
+                    // fetched here when it is not kept: not handed over once locked meanwhile
+                    else if kind == "mu" || kind == "mr" { device.in_one_sitting(|| device.music_art(&path)).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
