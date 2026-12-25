@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 # What a screen may not add, and what to do instead. A real exception says
-# why in a comment on its line. What stood on 2026-12-25 is counted, a file
+# why in a comment on its line. What stood when the kit came is counted, a file
 # each, in web_had.json: a count is lowered when it falls, never raised
 DECLARED = r":(?=[^;{}]*[;}])[^;{}]*?"
 RULES = {
