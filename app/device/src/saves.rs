@@ -43,6 +43,14 @@ pub struct Stamp {
     base: Option<VersionId>,
 }
 
+impl Stamp {
+    /// The text this device typed last, still waiting for storage: while it
+    /// waits, a save is made on it
+    pub fn waits(&self) -> bool {
+        self.at != 0
+    }
+}
+
 impl std::fmt::Display for Stamp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.base {

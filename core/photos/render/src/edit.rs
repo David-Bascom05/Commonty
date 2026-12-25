@@ -92,7 +92,7 @@ fn bilinear(img: &RgbImage, x: f32, y: f32) -> Rgb<u8> {
 }
 
 // CSS filters' own formulas (Filter Effects 1), on 0..1 values
-fn adjust(img: &mut RgbImage, r: &Recipe) {
+pub(crate) fn adjust(img: &mut RgbImage, r: &Recipe) {
     if r.brightness == 0.0 && r.contrast == 0.0 && r.saturation == 0.0 && r.warmth <= 0.0 {
         return;
     }

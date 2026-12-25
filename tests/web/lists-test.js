@@ -1,0 +1,184 @@
+// The app's own page over made-up answers: Files with 10,000 files and Mail
+// with 20,000 messages. What it finds goes back as `results`; counts, no clock
+"use strict";
+const FILES = 10_000, MAILS = 20_000;
+const now = Math.floor(Date.now() / 1000);
+const pad = (n) => String(n).padStart(5, "0");
+let files = Array.from({ length: FILES }, (_, i) => ({ namespace: null, name: `Work/Report ${pad(i)}.txt`, size: 1000 + i, time: now - i * 60 }));
+let mails = Array.from({ length: MAILS }, (_, i) => ({ id: `m${pad(i)}`, from: `Person ${i % 700}`, fromAddress: `p${i % 700}@example.com`, to: "sam", subject: `Letter ${pad(i)}`,
+  received: now - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
+const mail = {
+  list: () => ({ protectionWarning: null, entries: mails.map((m) => ({ ...m })), unread: 1, addresses: ["sam"] }),
+  open: ({ id }) => ({ entry: { ...mails.find((m) => m.id === id), read: true }, text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
+  takeIn: () => ({ changed: false, warning: null }),
+};
+const answers = {
+  status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
+  list_things: () => files,
+  mail: ({ action }) => mail[action.do]?.(action) ?? { ok: true },
+};
+window.__TAURI__ = { core: { invoke: async (command, args) => answers[command]?.(args) ?? null }, event: { listen: async () => () => {} } };
+
+const bad = [];
+const said = {};
+const check = (what, ok) => { if (!ok) bad.push(what); };
+const all = (q) => [...document.querySelectorAll(q)];
+const frame = () => new Promise((d) => requestAnimationFrame(() => setTimeout(d, 0)));
+async function until(what, ready) {
+  for (const end = performance.now() + 60_000; !ready();) {
+    if (performance.now() > end) throw new Error(`never: ${what}`);
+    await frame();
+  }
+}
+const drawnNow = (e) => e.checkVisibility({ contentVisibilityAuto: true });
+const inView = (e, box) => { const r = e.getBoundingClientRect(), b = box.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; };
+const changed = (service) => window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: [service] } }));
+
+async function list(name, { row, scroller, count, open, last, change }) {
+  const { phone } = await import("/app.js");
+  name = phone.matches ? `${name} on a phone` : name;
+  open();
+  await until(`${name}: its first rows`, () => all(row).length);
+  said[`${name}, rows made before the first draw`] = all(row).length;
+  check(`${name}: ${all(row).length} rows made before the page drew any`, all(row).length <= 200);
+  const box = document.querySelector(scroller);
+  const room = box.scrollHeight;
+  await until(`${name}: every row`, () => all(row).length === count);
+  await frame();
+  check(`${name}: the scroll bar moved, ${room} to ${box.scrollHeight}`, Math.abs(box.scrollHeight - room) < room / 50);
+  const laid = all(row).filter(drawnNow).length;
+  said[`${name}, rows laid out of ${count}`] = laid;
+  check(`${name}: ${laid} rows laid out`, laid > 0 && laid < 1000);
+
+  // text far down is found, and its row can be brought into view (a browser
+  // without a window does not scroll to what it finds by itself)
+  getSelection().removeAllRanges();
+  check(`${name}: "${last}" not found`, window.find(last));
+  getSelection().anchorNode?.parentElement.scrollIntoView({ block: "center" });
+  await frame(); await frame();
+  const found = getSelection().anchorNode?.parentElement.closest(row);
+  check(`${name}: what was found is not in view: "${getSelection()}" ${found?.dataset.id} at ${Math.round(found?.getBoundingClientRect().top)}, scrolled to ${box.scrollTop} of ${box.scrollHeight}`, found && inView(found, box));
+
+  // a row far from view takes the focus as any does, and comes into view
+  box.scrollTop = 0;
+  await frame();
+  const rows = all(row), far = rows[count / 2];
+  far.focus();
+  await frame(); await frame();
+  check(`${name}: a far row does not take the focus`, document.activeElement === far && inView(far, box));
+  check(`${name}: rows out of the keyboard's order`, rows.every((r) => r.tabIndex === 0 && !r.closest("[hidden], [inert], [aria-hidden=true]")));
+
+  // changed elsewhere: drawn again where it was, the focus kept
+  const at = box.scrollTop, focused = far.dataset.id;
+  const place = (r) => r.getBoundingClientRect().top;
+  const stood = place(far);
+  const moved = () => Math.round(place(document.querySelector(`[data-id="${CSS.escape(focused)}"]`)) - stood);
+  check(`${name}: not scrolled`, at > 1000);
+  change();
+  await until(`${name}: drawn again`, () => !far.isConnected);
+  check(`${name}: the rows in view moved by ${moved()} at a change`, Math.abs(moved()) < 2);
+  check(`${name}: nothing in view after a change`, all(row).some((r) => inView(r, box)));
+  count++; // one came before them all
+  await until(`${name}: every row again`, () => all(row).length === count);
+  await frame();
+  check(`${name}: the focus was lost by a change`, document.activeElement?.dataset.id === focused);
+  check(`${name}: the rows in view moved by ${moved()} once all were there`, Math.abs(moved()) < 2);
+  // and with the focus on a row that is scrolled out of view
+  const before = document.activeElement;
+  box.scrollTop = 0;
+  await frame();
+  change();
+  await until(`${name}: drawn a third time`, () => !before.isConnected && all(row).length === count + 1);
+  await frame();
+  check(`${name}: the focus out of view was lost, or scrolled to`, document.activeElement?.dataset.id === focused && box.scrollTop === 0);
+}
+
+async function run() {
+  const { go, phone } = await import("/app.js");
+  await until("the app", () => document.body.className === "frame-app");
+  await list("Files", { row: "c-table .pick", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
+    change: () => { files = [{ namespace: null, name: `Work/A new one ${files.length}.txt`, size: 5, time: now }, ...files]; changed("files"); } });
+  // a line between every two rows, across the blocks they are in too
+  const bare = all("c-table .rows-block .c-at").filter((r) => getComputedStyle(r).borderTopWidth !== "1px").length;
+  check(`Files: ${bare} rows with no line above, not the first alone`, bare === 1);
+  // searched, changed meanwhile: still searched
+  const find = document.querySelector("c-search input");
+  find.value = "0999";
+  find.dispatchEvent(new Event("input"));
+  const hits = all("c-table .pick").length;
+  check(`Files: ${hits} rows for a search`, hits === 11);
+  changed("files");
+  await frame(); await frame();
+  check("Files: the search was lost by a change", find.isConnected && find.value === "0999" && all("c-table .pick").length === hits);
+  files = [];
+  changed("files");
+  await until("Files: said to be empty", () => document.querySelector("c-empty"));
+  files = [{ namespace: null, name: "Work/0999.txt", size: 1, time: now }];
+  changed("files");
+  await until("Files: a first file", () => all("c-table .pick").length === 1);
+
+  await list("Mail", { row: ".msg", scroller: ".items", count: MAILS, last: `Letter ${pad(MAILS - 1)}`, open: () => go("mail"),
+    change: () => { mails = [{ ...mails[1], id: `new${mails.length}`, subject: "New" }, ...mails]; changed("mail"); } });
+  check("Mail: its days", all(".items .day").map((d) => d.textContent).join() === "Today,Earlier");
+  // an unread message opened: its row alone changes, the list stands
+  const row = document.querySelector(".msg.unread"), box = document.querySelector(".items"), at = box.scrollTop;
+  row.click();
+  await until("Mail: a message open", () => document.querySelector(".mail.reading .reader-in"));
+  check("Mail: the list was drawn again to open a message", row.isConnected && box.scrollTop === at);
+  check("Mail: the open row", row.classList.contains("on") && !row.classList.contains("unread") && all(".msg.on").length === 1);
+  if (phone.matches) {
+    // the list is not shown now: a change waits until it is
+    changed("mail");
+    for (let i = 0; i < 10; i++) await frame();
+    check("Mail on a phone: a list not shown was drawn", row.isConnected);
+    document.getElementById("header").dispatchEvent(new CustomEvent("home"));
+    await until("Mail on a phone: drawn again once shown", () => !row.isConnected);
+    check(`Mail on a phone: ${all(".msg").length} rows made at once when shown`, all(".msg").length <= 400);
+    check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
+    return;
+  }
+  changed("mail");
+  await until("Mail: drawn again under an open message", () => !row.isConnected);
+  check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
+}
+// a list drawn before its screen's styles came (a slow start): its rows are
+// measured too low, then grow. A far row focused and the list changed: the
+// focused row and every row in view are there in the frame the change is
+// drawn in, whatever the first guess was
+async function lateStyles() {
+  const { go } = await import("/app.js");
+  go("files", { folder: "Work" });
+  await until("away from Mail", () => !document.querySelector(".items"));
+  const late = Object.assign(document.createElement("style"), {
+    textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
+  document.head.append(late);
+  go("mail");
+  await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
+  const box = document.querySelector(".items");
+  const short = all(".msg")[1].getBoundingClientRect().height;
+  // someone scrolled down when the styles come: the row at the top of the view stays
+  box.scrollTop = box.scrollHeight / 3;
+  await frame(); await frame();
+  const pinned = all(".msg").find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 1);
+  const stood = pinned.getBoundingClientRect().top;
+  late.remove();
+  await frame(); await frame();
+  check(`Mail: the row at the top of the view moved by ${Math.round(pinned.getBoundingClientRect().top - stood)} when the styles came`,
+    pinned.isConnected && Math.abs(pinned.getBoundingClientRect().top - stood) < 2);
+  const tall = all(".msg")[1].getBoundingClientRect().height;
+  said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
+  check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  await until("Mail: every row after the styles came", () => all(".msg").length >= MAILS);
+  const far = all(".msg")[Math.floor(MAILS / 2)];
+  far.focus();
+  await frame(); await frame();
+  const id = far.dataset.id;
+  mails = [{ ...mails[1], id: `late${mails.length}`, subject: "Late" }, ...mails];
+  changed("mail");
+  await until("Mail: drawn again after the styles came", () => !far.isConnected);
+  const now = document.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+  check(`Mail: the focused row ${id} is not there in the frame the change is drawn in`, Boolean(now));
+  check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
+  check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
+}
+addEventListener("load", () => run().then(lateStyles).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

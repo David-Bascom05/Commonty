@@ -88,13 +88,27 @@ impl Filter {
     }
 }
 
+// a comma inside quotes, until the values are taken apart
+const COMMA: char = '\u{1f}';
+
 // one token: a run of non-space, where "..." may hold spaces
 fn tokens(s: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
     let mut had = false;
-    for c in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        // inside quotes: \" is a quote, and a comma is the name's own
+        if quoted && c == '\\' && chars.peek() == Some(&'"') {
+            chars.next();
+            cur.push('"');
+            continue;
+        }
+        if quoted && c == ',' {
+            cur.push(COMMA);
+            continue;
+        }
         if c == '"' {
             quoted = !quoted;
             had = true;
@@ -118,6 +132,10 @@ fn tokens(s: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+fn whole(s: &str) -> String {
+    s.replace(COMMA, ",")
+}
+
 pub fn parse(input: &str) -> Result<Filter, String> {
     if input.len() > MAX_INPUT {
         return Err(format!("a filter is at most {MAX_INPUT} characters"));
@@ -133,7 +151,7 @@ pub fn parse(input: &str) -> Result<Filter, String> {
         };
         let Some((k, v)) = body.split_once(':') else {
             if !body.is_empty() {
-                f.terms.push((neg, Term::Text(body.to_lowercase())));
+                f.terms.push((neg, Term::Text(whole(&body).to_lowercase())));
             }
             continue;
         };
@@ -149,13 +167,13 @@ pub fn parse(input: &str) -> Result<Filter, String> {
         } else {
             (Op::Eq, v.strip_prefix('=').unwrap_or(v))
         };
-        let values: Vec<String> = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        let values: Vec<String> = v.split(',').map(|x| whole(x.trim())).filter(|x| !x.is_empty()).collect();
         let Some(field) = field else {
             // an unknown key may be a custom field's name; else it is text
             if values.is_empty() || values.len() > MAX_VALUES {
-                f.terms.push((neg, Term::Text(body.to_lowercase())));
+                f.terms.push((neg, Term::Text(whole(&body).to_lowercase())));
             } else {
-                f.terms.push((neg, Term::Custom { name: k.to_lowercase(), op, values, raw: body.to_lowercase() }));
+                f.terms.push((neg, Term::Custom { name: whole(k).to_lowercase(), op, values, raw: whole(&body).to_lowercase() }));
             }
             continue;
         };
@@ -255,7 +273,7 @@ pub fn matches(f: &Filter, i: &Issue, ctx: &Ctx) -> bool {
         let hit = match t {
             Term::Text(w) => {
                 let num = crate::numbers::label(ctx.prefix, i.number).to_lowercase();
-                num == *w || text.get_or_insert_with(|| (ctx.text)(i)).contains(w.as_str())
+                num == *w || i.was.iter().any(|n| crate::numbers::label(ctx.prefix, Some(*n)).to_lowercase() == *w) || text.get_or_insert_with(|| (ctx.text)(i)).contains(w.as_str())
             }
             Term::Field { field, op, values } => field_hit(field, *op, values, i, ctx),
             Term::Custom { name, op, values, raw } => match ctx.fields.iter().find(|f| f.name.to_lowercase() == *name) {
@@ -302,7 +320,9 @@ fn field_hit(field: &Field, op: Op, values: &[String], i: &Issue, ctx: &Ctx) -> 
             let v = v.to_lowercase();
             match v.as_str() {
                 "open" => kind.is_some_and(|k| !k.closed()),
-                "closed" | "done" if kind.is_some_and(|k| k.closed()) => true,
+                "closed" if kind.is_some_and(|k| k.closed()) => true,
+                // the team's own Done, where it has one
+                "done" if kind.is_some_and(|k| k.closed()) && ctx.statuses.iter().all(|s| s.name.to_lowercase() != "done") => true,
                 _ => {
                     StatusKind::parse(&v).is_some_and(|k| Some(k) == kind)
                         || ctx.statuses.iter().any(|s| s.id == i.status && s.name.to_lowercase() == v)
@@ -404,6 +424,10 @@ mod tests {
         assert!(parse("label:>bug").is_err());
         assert!(parse("\"open").is_err());
         assert!(parse("status:").is_err());
+        // names as people write them: a comma and quotes inside
+        let named = parse(r#"project:"Paint, then \"dry\"",Garden"#).unwrap();
+        assert_eq!(named.terms, [(false, Term::Field { field: Field::Project, op: Op::Eq, values: vec![r#"Paint, then "dry""#.into(), "Garden".into()] })]);
+        assert_eq!(parse(r#""doors, hinges""#).unwrap().words(), ["doors, hinges"]);
         assert_eq!(parse("fix the gate").unwrap().words(), vec!["fix", "the", "gate"]);
         assert_eq!(day("2w", Date::parse("2026-12-20").unwrap()), Date::parse("2027-01-03"));
     }
