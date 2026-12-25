@@ -545,6 +545,11 @@ pub fn run() {
                     if !told.get() {
                         tell::feed(&handle, &p);
                     }
+                    // and programs that wait (git.md, Programs), now that the
+                    // change is taken in
+                    if p.services().contains(&"git") {
+                        commonty_git::changes::tell();
+                    }
                     // what the signal's topics did not name (mail's files), and
                     // Photos again now its library is read
                     let named = p.services();
@@ -604,6 +609,9 @@ pub fn run() {
                 let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
                 if !changed.is_empty() {
                     tell::changed(&handle, &changed);
+                }
+                if changed.contains(&"git") {
+                    commonty_git::changes::tell();
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop

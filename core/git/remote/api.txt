@@ -4,6 +4,7 @@ crate: pub mod actions
 crate: pub mod app
 crate: pub mod area
 crate: pub mod caches
+crate: pub mod changes
 crate: pub mod checks
 crate: pub mod ci
 crate: pub mod collabapp
@@ -249,6 +250,9 @@ crate::caches: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Cache>
 crate::caches: pub fn lookup(c: &mut dyn Storage, repo: &str, scopes: &[String], key: &str, restore_keys: &[String], version: &str) -> Result<Option<Cache>, String>
 crate::caches: pub fn read(c: &mut dyn Storage, repo: &str, e: &Cache, dest: &Path) -> Result<u64, String>
 crate::caches: pub fn save(c: &mut dyn Storage, repo: &str, scope: &str, key: &str, version: &str, archive: &Path, now: u64, fresh: &Fresh) -> Result<Cache, String>
+crate::changes: impl Changes
+crate::changes: pub fn tell()
+crate::changes: pub fn wait(since: Option<u64>, most: Duration) -> u64
 crate::checks: #[derive(Clone)] pub struct Held
 crate::checks: #[derive(Clone)] pub struct Held :: pub assigners: BTreeSet<String>
 crate::checks: #[derive(Clone)] pub struct Held :: pub checks: Vec<Check>

@@ -224,6 +224,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecrets { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitTalk { action: serde_json::Value }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitWait { since: Option<u64>, seconds: u32 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailList { unread: bool, sent: bool, spam: bool, label: Option<String>, text: Option<String>, limit: Option<u32>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailRead { id: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailSend { to: String, subject: String, body: String, confirm: Option<String>}
@@ -301,6 +302,7 @@ crate::proto: pub const MOST_LFS: u64
 crate::proto: pub const MOST_PACK: u64
 crate::proto: pub const MOST_PHOTO: u64
 crate::proto: pub const MOST_SIGN: usize
+crate::proto: pub const MOST_WAIT: u32
 crate::proto: pub const VERSION: u32
 crate::proto: pub fn file_name(n: &str) -> Result<(), String>
 crate::proto: pub fn hidden(c: char) -> bool
