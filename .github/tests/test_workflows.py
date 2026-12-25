@@ -158,6 +158,12 @@ class App(unittest.TestCase):
             # before the cache, whose key names the cargo that built it
             self.assertLess(body.index("actions/cargo-unify"), body.index("actions/cargo-cache"), job)
 
+    def test_a_step_s_condition_names_only_what_its_job_sets(self):
+        # an unset one is empty, and the step is left out without a word
+        for name, body in self.jobs.items():
+            for var in set(re.findall(r"(?m)^ +if:.*\benv\.(\w+)", body)) - {"CARGO_CACHE_FRESH"}:
+                self.assertRegex(body, rf"(?m)^      {var}: ", name)
+
     def test_main_s_cache_builds_run_no_test(self):
         for job in ("linux", "platforms"):
             self.assertIn("NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}", self.jobs[job], job)
