@@ -309,7 +309,7 @@ fn nothing_of_friends_shows_until_an_ask_can_be_taken() {
     again();
     w.reach(ann);
     w.until(&[ann], "it is there", || count() == 0);
-    drop(w._rt);
+    w._rt.shutdown_background();
     again();
     assert_eq!(count(), 0);
 }
