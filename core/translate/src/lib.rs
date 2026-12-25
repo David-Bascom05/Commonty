@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! let engine = Engine::load(&folder)?;  // seconds: not on the screen's thread
-//! let events = engine.start(Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false })?;
+//! let talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false };
+//! let events = engine.start(talk, &begin)?; // `begin`: runs work on a thread of the app's
 //! // the microphone's thread             // another thread
 //! engine.feed(&samples);                 for event in events { show(event) }
 //! engine.stop();                         // the last words come, then `events` ends
@@ -18,7 +19,7 @@
 mod audio;
 mod commit;
 #[cfg(test)]
-mod contract;
+mod contract_test;
 pub mod engine;
 mod listen;
 #[cfg(any(target_os = "android", target_os = "linux"))]

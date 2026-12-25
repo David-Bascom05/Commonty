@@ -3,18 +3,15 @@
 //! sound it hands in, and Android's voice
 use crate::models::Manifest;
 use crate::voice::{Out, Utterance, Voice};
-use crate::{Host, Load, Translate, LIVE};
-use commonty_app_device::android;
+use crate::{Host, Load, Translate};
+use commonty_app_device::android::{self, Told};
 use commonty_app_device::device::Device;
 use commonty_translate::pack::File;
 #[cfg(feature = "stand-in")]
 use commonty_translate::pack::Part;
 use commonty_translate::{Engine, Lang};
-use jni::objects::{JObject, JShortArray};
-use jni::sys::{jboolean, jint, jlong};
-use jni::JNIEnv;
 use std::path::{Path, PathBuf};
-use zeroize::Zeroize;
+use std::sync::Arc;
 
 /// Work begun for a sitting: the device's `behind`
 type Behind = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
@@ -23,7 +20,6 @@ struct Phone {
     /// the emulator test's: it has less memory than the real models need
     test: bool,
     behind: Behind,
-    sitting: Box<dyn Fn() -> u64 + Send + Sync>,
     used: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -67,9 +63,6 @@ impl Host for Phone {
     fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool {
         (self.behind)(work)
     }
-    fn sitting(&self) -> u64 {
-        (self.sitting)()
-    }
     fn used(&self) {
         (self.used)()
     }
@@ -105,16 +98,19 @@ impl Voice for Phone {
     }
 }
 
-pub fn translator(dir: PathBuf, device: Device) -> Translate {
-    let (d, u) = (device.clone(), device.clone());
-    with(dir, Box::new(move |work| d.behind("translate", |_| work())), Box::new(move || device.sitting().unwrap_or(0)), Box::new(move || u.activity()))
+pub fn translator(dir: PathBuf, device: Device) -> Arc<Translate> {
+    let d = device.clone();
+    with(dir, Box::new(move |work| d.behind("translate", |_| work())), Box::new(move || device.activity()))
 }
 
 /// The translator with the phone's microphone and voice, its work begun by
-/// `behind`
-pub(crate) fn with(dir: PathBuf, behind: Behind, sitting: Box<dyn Fn() -> u64 + Send + Sync>, used: Box<dyn Fn() + Send + Sync>) -> Translate {
+/// `behind`, and told what they have to say
+pub(crate) fn with(dir: PathBuf, behind: Behind, used: Box<dyn Fn() + Send + Sync>) -> Arc<Translate> {
     let (test, manifest, load) = scripted(&dir).unwrap_or_else(|| (false, crate::models::shipped(), Box::new(Engine::load) as Load));
-    Translate::new(dir, manifest, load, Box::new(Phone { test, behind, sitting, used }))
+    let it = Arc::new(Translate::new(dir, manifest, load, Box::new(Phone { test, behind, used })));
+    let told: Arc<dyn Told> = it.clone();
+    android::translate_tell(&told);
+    it
 }
 
 /// The emulator test's: the engine with scripted words and a made-up file,
@@ -136,47 +132,24 @@ fn scripted(_: &Path) -> Option<(bool, Manifest, Load)> {
     None
 }
 
-/// TranslateService.heard: the next of the microphone's sound
-#[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint) {
-    let Some(translate) = LIVE.get() else { return };
-    let mut copy = vec![0i16; usize::try_from(length).unwrap_or(0).min(16_000)];
-    if env.get_short_array_region(&sound, 0, &mut copy).is_ok() {
-        translate.hear(&copy);
+/// What the phone tells: TranslateService's sound, and how the voice goes
+impl Told for Translate {
+    fn heard(&self, sound: &[i16]) {
+        self.hear(sound);
     }
-    copy.zeroize();
-}
-
-/// TranslateService.ended: Stop in the notification, or the microphone lost.
-/// Told on the screen's thread, so the stopping is another's
-#[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>) {
-    if let Some(translate) = LIVE.get() {
-        translate.aside(|t| t.stop());
+    // told on the screen's thread, so the stopping is another's
+    fn ended(self: Arc<Self>) {
+        self.aside(|t| t.stop());
     }
-}
-
-/// TranslateVoice.playing
-#[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean) {
-    if let Some(translate) = LIVE.get() {
-        translate.playing(if speaker != 0 { Out::Speaker } else { Out::Earbuds }, on != 0);
+    fn playing(&self, speaker: bool, on: bool) {
+        Translate::playing(self, if speaker { Out::Speaker } else { Out::Earbuds }, on);
     }
-}
-
-/// TranslateVoice.said: what waits next is handed over on another thread,
-/// for this one may be the voice's own
-#[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong) {
-    if let Some(translate) = LIVE.get() {
-        translate.aside(move |t| t.said(u64::try_from(id).unwrap_or(0)));
+    // what waits next is handed over on another thread, for this one may be
+    // the voice's own
+    fn said(self: Arc<Self>, id: u64) {
+        self.aside(move |t| Translate::said(t, id));
     }
-}
-
-/// TranslateVoice.earbudsGone
-#[no_mangle]
-pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>) {
-    if let Some(translate) = LIVE.get() {
-        translate.earbuds_gone();
+    fn earbuds_gone(&self) {
+        Translate::earbuds_gone(self);
     }
 }

@@ -90,6 +90,11 @@ crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, Strin
 crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>)
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint)
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
+crate::android: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
@@ -118,6 +123,7 @@ crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn testing() -> bool
 crate::android: pub fn translate_folder(wanted: &Value) -> Result<bool, String>
 crate::android: pub fn translate_mic(mode: &str) -> Result<(), String>
+crate::android: pub fn translate_tell(to: &Arc<dyn Told>)
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn voice_hush()
 crate::android: pub fn voice_say(utterance: &Value) -> Result<(), String>
@@ -125,6 +131,12 @@ crate::android: pub fn voice_settings() -> Result<(), String>
 crate::android: pub fn voice_state() -> Result<Value, String>
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
 crate::android: pub fn vpn_stop()
+crate::android: pub trait Told: Send + Sync
+crate::android: pub trait Told: Send + Sync :: fn earbuds_gone(&self)
+crate::android: pub trait Told: Send + Sync :: fn ended(self: Arc<Self>)
+crate::android: pub trait Told: Send + Sync :: fn heard(&self, sound: &[i16])
+crate::android: pub trait Told: Send + Sync :: fn playing(&self, speaker: bool, on: bool)
+crate::android: pub trait Told: Send + Sync :: fn said(self: Arc<Self>, id: u64)
 crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>

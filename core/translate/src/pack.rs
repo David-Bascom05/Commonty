@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pack {
@@ -57,9 +56,8 @@ struct Memory {
     translate: u64,
 }
 
-pub fn pack() -> &'static Pack {
-    static PACK: OnceLock<Pack> = OnceLock::new();
-    PACK.get_or_init(|| serde_json::from_str(include_str!("../pack/pack.json")).expect("pack.json is the crate's own, and a test reads it"))
+pub fn pack() -> Pack {
+    serde_json::from_str(include_str!("../pack/pack.json")).expect("pack.json is the crate's own, and a test reads it")
 }
 
 /// The words of a licence named in the pack

@@ -1048,7 +1048,7 @@ pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     {
         use tauri::Manager;
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("translate");
-        let translator = commonty_app_translate::phone(dir, &device);
+        let translator = commonty_app_translate::phone(dir, &device)?;
         if action["do"] == "save" {
             return translator.save(action["when"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
         }

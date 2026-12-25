@@ -5,6 +5,9 @@
 //! may
 use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Out, Utterance, Voice};
+use commonty_app_core::lock::Why;
+use commonty_app_device::device::Device;
+use commonty_app_device::testing::{alone, PIN};
 use commonty_app_translate::{Host, Translate, MEMORY};
 use commonty_translate::pack::{File, Part};
 use commonty_translate::standin::Plan;
@@ -25,7 +28,8 @@ struct Phone {
     /// what the folder a person picks holds as `m`; none: they pick none
     folder: Option<Vec<u8>>,
     said: Mutex<Vec<Utterance>>,
-    sitting: std::sync::atomic::AtomicU64,
+    /// its work is this device's `behind`; none: threads
+    device: Option<Device>,
     used: std::sync::atomic::AtomicU64,
     // the voice's answers go back to the translator
     to: OnceLock<std::sync::Weak<Translate>>,
@@ -59,11 +63,11 @@ impl Host for Shared {
         &*self.0
     }
     fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool {
+        if let Some(device) = &self.0.device {
+            return device.behind("translate", |_| work());
+        }
         std::thread::spawn(work);
         true
-    }
-    fn sitting(&self) -> u64 {
-        self.0.sitting.load(Ordering::SeqCst)
     }
     fn used(&self) {
         self.0.used.fetch_add(1, Ordering::SeqCst);
@@ -193,19 +197,88 @@ fn listening_only_leaves_your_words_untranslated() {
     assert_eq!((&yours["side"], &yours["said"], &yours["draft"]), (&json!("yours"), &json!(""), &json!("")));
 }
 
+// the translator of the sitting now, as the app asks for it, and its phone
+fn of_device(device: &Device, dir: &Path, plan: Plan) -> (Arc<Translate>, Arc<Phone>) {
+    let mut made = None;
+    let t = commonty_app_translate::of(&device.this_sitting().unwrap(), || {
+        let (t, p) = translator(dir, plan, Phone { device: Some(device.clone()), ..phone() });
+        made = Some(p);
+        t
+    });
+    (t.unwrap(), made.expect("a new one in each sitting"))
+}
+
 #[test]
 fn work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone() {
-    let dir = tempfile::tempdir().unwrap();
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     with_files(dir.path());
-    let (t, p) = translator(dir.path(), Plan::default(), phone());
-    p.sitting.store(2, Ordering::SeqCst);
+    commonty_app_translate::register();
+    let device = alone(home.path());
+    device.unlock(Some(PIN)).unwrap();
+    // a line in work when the lock comes: its thread ends a second later
+    let (old, was) = of_device(&device, dir.path(), Plan { slow: Duration::from_millis(1000), ..Plan::default() });
+    ask(&old, json!({ "do": "start" }));
+    hear_until(&old, "a line", || !lines(&old).is_empty());
+    device.lock(Why::Asked);
+    assert!(!old.running() && !was.mic.load(Ordering::SeqCst));
+    assert_eq!(old.text(), None);
+    device.unlock(Some(PIN)).unwrap();
+    let (t, p) = of_device(&device, dir.path(), Plan::default());
     ask(&t, json!({ "do": "start" }));
     hear_lines(&t, 1);
-    t.ended(1);
-    assert!(t.running() && t.text().is_some());
-    t.ended(2);
+    // one who still holds the old one gets no talk from it
+    let _ = old.start();
+    assert!(!old.running() && !was.mic.load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(t.running() && t.text().is_some() && p.mic.load(Ordering::SeqCst));
+    device.lock(Why::Asked);
     assert!(!t.running() && !p.mic.load(Ordering::SeqCst));
-    assert_eq!(t.text(), None);
+    assert_eq!((t.text(), old.text()), (None, None));
+}
+
+// a phone locks itself long before 1.2 GB are there
+#[test]
+fn a_download_cut_off_by_a_lock_goes_on_when_the_translator_is_opened_again() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut list = manifest();
+    list.address = format!("http://{}/", listener.local_addr().unwrap());
+    // sha256 of "abc"
+    list.files[0].sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into();
+    std::thread::spawn(move || {
+        // the first time two bytes and then nothing more; then the rest
+        for (n, stream) in listener.incoming().flatten().enumerate() {
+            let mut stream = stream;
+            let mut ask = BufReader::new(stream.try_clone().unwrap()).lines();
+            while ask.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+            if n == 0 {
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab").unwrap();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    let _ = stream.write_all(b"x");
+                });
+            } else {
+                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nConnection: close\r\n\r\nc").unwrap();
+            }
+        }
+    });
+    let new = || {
+        let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+        Arc::new(Translate::new(dir.path().into(), list.clone(), load, Box::new(Shared(Arc::new(phone())))))
+    };
+    let old = new();
+    ask(&old, json!({ "do": "download" }));
+    hear_until(&old, "two bytes", || state(&old)["models"]["here"] == 2);
+    old.over();
+    let t = new();
+    assert_eq!(state(&t)["models"]["downloading"], true);
+    let m = settled(&t);
+    assert_eq!((&m["ready"], &m["problem"]), (&json!(true), &json!(null)));
+    // the old one's late byte is written nowhere
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(std::fs::read(dir.path().join("models/m")).unwrap(), b"abc");
+    assert_eq!(std::fs::read_dir(dir.path().join("models")).unwrap().count(), 1);
 }
 
 #[test]
@@ -215,7 +288,7 @@ fn a_lock_closes_the_microphone_and_leaves_no_word() {
     let (t, p) = translator(dir.path(), Plan::default(), phone());
     ask(&t, json!({ "do": "start" }));
     hear_lines(&t, 1);
-    t.forget();
+    t.over();
     assert!(!p.mic.load(Ordering::SeqCst) && !t.running());
     assert_eq!(t.text(), None);
     // sound and words still on their way are dropped

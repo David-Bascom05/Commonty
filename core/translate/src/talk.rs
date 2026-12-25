@@ -4,13 +4,12 @@
 
 use crate::audio::RATE;
 use crate::commit::Committer;
-use crate::engine::{Models, Translator};
+use crate::engine::{Begin, Models, Shared, Translator};
 use crate::listen::{Follower, Phrase, Recogniser};
 use crate::{Error, Event, Lang, Talk};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
@@ -59,7 +58,7 @@ impl Sound {
     }
 
     /// Nothing more is coming
-    fn close(&self) {
+    pub fn close(&self) {
         self.held().over = true;
         self.more.notify_one();
     }
@@ -116,12 +115,43 @@ fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
 pub struct Running {
     pub sound: Arc<Sound>,
     phrases: Phrases,
-    ears: JoinHandle<Result<Box<dyn Recogniser>, Error>>,
-    mouth: JoinHandle<Result<Box<dyn Translator>, Error>>,
+}
+
+/// A model lent to one of the talk's two threads. It goes back when that is
+/// done with it, and when the thread never began; `None`, when it broke
+struct Lent<T> {
+    model: Option<T>,
+    back: fn(&Shared, Option<T>),
+    to: Arc<Shared>,
+}
+
+impl<T> Lent<T> {
+    fn work(mut self, f: impl FnOnce(T) -> Result<T, Error>) {
+        self.model = self.model.take().and_then(|m| f(m).ok());
+    }
+}
+
+impl<T> Drop for Lent<T> {
+    fn drop(&mut self) {
+        (self.back)(&self.to, self.model.take());
+    }
+}
+
+/// The talk's two halves, not yet begun
+pub struct Halves {
+    ears: Box<dyn FnOnce() + Send>,
+    mouth: Box<dyn FnOnce() + Send>,
+}
+
+impl Halves {
+    /// Whether both began. One that did not gives its model back
+    pub fn begin(self, begin: Begin) -> bool {
+        begin(self.ears) && begin(self.mouth)
+    }
 }
 
 impl Running {
-    pub fn start(models: Models, talk: Talk) -> (Running, Receiver<Event>) {
+    pub fn new(models: Models, talk: Talk, shared: &Arc<Shared>) -> (Running, Halves, Receiver<Event>) {
         // the room for all of it from the start, so it never moves in memory and leaves a copy
         let held = Held { pcm: Vec::with_capacity(ROOM), since: None, lost: 0, muted: false, over: false };
         let sound = Arc::new(Sound { held: Mutex::new(held), more: Condvar::new() });
@@ -129,31 +159,33 @@ impl Running {
         let (events, receiver) = channel();
         let (s, p) = (sound.clone(), phrases.clone());
         let kept = phrases.clone();
-        let ears = std::thread::spawn(move || {
-            let heard = caught(|| listen(&s, &p, models.recogniser));
-            lock(&p).over = Some(heard.as_ref().map(|_| ()).map_err(Clone::clone));
-            p.1.notify_one();
-            heard
+        let lent = Lent { model: Some(models.recogniser), back: Shared::heard, to: shared.clone() };
+        let ears = Box::new(move || {
+            lent.work(|recogniser| {
+                let heard = caught(|| listen(&s, &p, recogniser));
+                lock(&p).over = Some(heard.as_ref().map(|_| ()).map_err(Clone::clone));
+                p.1.notify_one();
+                heard
+            });
         });
         let s = sound.clone();
         // only this thread sends events, so the order holds and `Failed` is the last
-        let mouth = std::thread::spawn(move || {
-            let said = caught(|| translate(&phrases, &events, models.translator, talk));
-            if let Err(error) = &said {
-                s.abandon();
-                say(&phrases, &events, Event::Failed { error: error.clone(), say: error.to_string() });
-            }
-            said
+        let lent = Lent { model: Some(models.translator), back: Shared::translated, to: shared.clone() };
+        let mouth = Box::new(move || {
+            lent.work(|translator| {
+                let said = caught(|| translate(&phrases, &events, translator, talk));
+                if let Err(error) = &said {
+                    s.abandon();
+                    say(&phrases, &events, Event::Failed { error: error.clone(), say: error.to_string() });
+                }
+                said
+            });
         });
-        (Running { sound, phrases: kept, ears, mouth }, receiver)
-    }
-
-    pub fn is_over(&self) -> bool {
-        self.ears.is_finished() && self.mouth.is_finished()
+        (Running { sound, phrases: kept }, Halves { ears, mouth }, receiver)
     }
 
     /// What waits to be heard or translated is dropped, and no event is sent
-    /// after this returns. Returns at once; `finish` still has to be called
+    /// after this returns. Returns at once
     pub fn abandon(&self) {
         {
             let mut w = lock(&self.phrases);
@@ -162,19 +194,6 @@ impl Running {
             self.phrases.1.notify_one();
         }
         self.sound.abandon();
-    }
-
-    /// `None`: a model broke, and none is worth keeping
-    pub fn finish(self) -> Option<Models> {
-        self.sound.close();
-        let (ears, mouth) = (self.ears.join(), self.mouth.join());
-        let (Ok(Ok(recogniser)), Ok(Ok(translator))) = (ears, mouth) else {
-            return None;
-        };
-        Some(Models {
-            recogniser,
-            translator,
-        })
     }
 }
 

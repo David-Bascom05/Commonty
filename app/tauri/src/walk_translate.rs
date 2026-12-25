@@ -10,9 +10,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 // the microphone opened this many times: a thread stops once another has
@@ -38,9 +38,6 @@ impl Host for Phone {
         std::thread::spawn(work);
         true
     }
-    fn sitting(&self) -> u64 {
-        0
-    }
     fn used(&self) {}
     // the folder a person picks holds the right files
     fn pick(&self, into: &Path, files: &[File]) -> Result<bool, String> {
@@ -53,7 +50,7 @@ impl Host for Phone {
         let mine = MIC.fetch_add(1, Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             while MIC.load(Ordering::SeqCst) == mine {
-                if let Some(t) = THE.get() {
+                if let Some(t) = now() {
                     t.hear(&[0; SOUND]);
                 }
                 std::thread::sleep(Duration::from_millis(60));
@@ -83,7 +80,7 @@ impl Voice for Phone {
     fn say(&self, u: &Utterance) {
         let id = u.id;
         std::thread::spawn(move || {
-            if let Some(t) = THE.get() {
+            if let Some(t) = now() {
                 t.said(id);
             }
         });
@@ -133,10 +130,16 @@ fn scripted() -> Result<Engine, commonty_translate::Error> {
     Err(commonty_translate::Error::Unsupported)
 }
 
-static THE: OnceLock<Arc<Translate>> = OnceLock::new();
+// the translator until the walk locks; the next one finds the files there
+static THE: Mutex<Option<Arc<Translate>>> = Mutex::new(None);
 
-fn translator() -> &'static Arc<Translate> {
-    THE.get_or_init(|| {
+fn now() -> Option<Arc<Translate>> {
+    THE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn translator() -> Arc<Translate> {
+    static HOME: OnceLock<(PathBuf, Manifest)> = OnceLock::new();
+    let (dir, manifest) = HOME.get_or_init(|| {
         // the walk's own folder, empty at the start
         #[cfg(target_os = "android")]
         let base = commonty_app_device::android::files_dir().unwrap_or_default();
@@ -146,10 +149,10 @@ fn translator() -> &'static Arc<Translate> {
         let _ = std::fs::remove_dir_all(&dir);
         let sha256 = |size| Sha256::digest(vec![0u8; size]).iter().map(|b| format!("{b:02x}")).collect();
         let files = FILES.iter().map(|&(name, size)| File { name: name.into(), size: size as u64, sha256: sha256(size), part: Part::Translate, model: String::new() }).collect();
-        let manifest = Manifest { address: serve(), files };
-        let load = Box::new(|_: &Path| scripted());
-        Arc::new(Translate::new(dir, manifest, load, Box::new(Phone)))
-    })
+        (dir, Manifest { address: serve(), files })
+    });
+    let new = || Arc::new(Translate::new(dir.clone(), manifest.clone(), Box::new(|_: &Path| scripted()), Box::new(Phone)));
+    THE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(new).clone()
 }
 
 pub fn translate(action: &Value) -> Result<Value, String> {
@@ -164,9 +167,10 @@ pub fn translate(action: &Value) -> Result<Value, String> {
     translator().handle(action)
 }
 
-/// The walk locked: as the device tells the real one (hooks.rs)
+/// The walk locked: its words gone, as the real one's (lib.rs, `Mine`)
 pub fn locked() {
-    if let Some(t) = THE.get() {
-        t.forget();
+    let t = THE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(t) = t {
+        t.over();
     }
 }

@@ -21,9 +21,18 @@ pub const BUILT: &[&str] = &[
 /// as 12 GB the engine's 1.9 GB and the voice beside it only just fit
 pub const TRANSLATE_MEMORY: u64 = 11_000_000_000;
 
-/// Whether a phone with this much memory, if it says, is offered `app`
+/// Where the translator's model files are downloaded from, each by its name:
+/// ends in a slash. Empty until they are published
+pub const TRANSLATE_FILES: &str = "";
+
+/// Whether a phone with this much memory, if it says, is offered `app`: the
+/// translator only once its files can be had
 pub fn fits(app: &str, memory: Option<u64>) -> bool {
-    app != "translate" || memory.is_none_or(|m| m >= TRANSLATE_MEMORY)
+    offered(app, memory, TRANSLATE_FILES)
+}
+
+fn offered(app: &str, memory: Option<u64>, files: &str) -> bool {
+    app != "translate" || (!files.is_empty() && memory.is_none_or(|m| m >= TRANSLATE_MEMORY))
 }
 
 /// Where the choice is kept in the account's storage (Files hides the folder)
@@ -280,8 +289,11 @@ mod tests {
 
     #[test]
     fn translate_is_offered_only_where_it_fits() {
-        assert!(fits("translate", Some(TRANSLATE_MEMORY)) && fits("translate", None));
-        assert!(!fits("translate", Some(8_000_000_000)));
+        let files = "https://files.invalid/";
+        assert!(offered("translate", Some(TRANSLATE_MEMORY), files) && offered("translate", None, files));
+        assert!(!offered("translate", Some(8_000_000_000), files));
+        // no files to be had: no tile
+        assert!(!offered("translate", Some(TRANSLATE_MEMORY), "") && offered("mail", None, ""));
         assert!(fits("mail", Some(1)));
     }
 }

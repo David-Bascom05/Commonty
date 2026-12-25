@@ -8,7 +8,8 @@ engine is `core/translate` (translator.md, translator-live.md); this is what
 
 Its own tile on Home, until Dictation is built and it becomes one of its
 modes. The tile is there only on a phone with 11 GB of reported memory or
-more; a computer has none until the translator works there.
+more; a computer has none until the translator works there. Until the model
+files are published (`apps::TRANSLATE_FILES` is empty) no phone has it.
 
 - **Before a talk.** Your language and theirs, with one button to swap them;
   Listen only; Speak; Start. The choices are remembered. The first time, a
@@ -26,9 +27,11 @@ more; a computer has none until the translator works there.
   (`a_saved_talk_waits_for_no_sync` in `app/device/src/device.rs`).
 - **The files.** Before the first download the screen says how much it is. A
   phone with under 11 GB of reported memory is told before it. Wi-Fi only unless mobile
-  data is chosen; a cut download goes on from where it stopped; each file is
+  data is chosen; a cut download goes on from where it stopped; a lock cuts it,
+  and it goes on by itself when Translate is next opened; each file is
   checked against the pack's sha256 before it is used. Settings, Translate,
-  deletes them. The address is one constant, `models::ADDRESS`, still empty.
+  deletes them. The address is one constant, `apps::TRANSLATE_FILES`
+  (app/core), still empty.
 - **The other way in.** Choose folder takes the files from a folder the person
   picks, and holds each to the same sha256. It needs no address.
 
@@ -73,8 +76,8 @@ our own voice can take its place. Off until the person turns Speak on.
 | Threat | Met by | Test |
 | --- | --- | --- |
 | Sound or words written to the phone | One sound buffer, wiped after use; words only in memory until Save | `contract::a_talk_shows_both_sides_and_nothing_is_written`; the emulator walk searches the app's folder |
-| Words outlive a lock | The device's lock stops the microphone, drops the engine and wipes the talk; work behind the window is the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
-| Work of an old unlock ending late wipes a new talk, or writes into it | The talk knows the sitting it began in | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
+| Words outlive a lock | The translator is kept in the device's memory of the sitting (`Sitting::memory`): a lock drops it, which stops the microphone and wipes the talk. The engine's two threads, and all other work, are the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
+| Work of an old unlock ending late wipes a new talk, or writes into it | Each sitting has a translator of its own; an old one starts nothing any more | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
 | A swapped or damaged model file, downloaded or picked | HTTPS only; size and sha256 before the file takes its name | `models` tests; `contract::files_picked_from_a_folder_are_checked_before_they_count` |
 | A locked app is asked to translate or save | The command refuses | `doortest` |
 | The phone listens without the person seeing | A foreground service with its notification; started only from the front | The emulator walk |

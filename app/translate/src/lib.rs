@@ -13,6 +13,7 @@ pub mod voice;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_storage::kept;
 use commonty_translate::{Engine, Error, Event, Lang, Talk};
 use models::{Fetch, Manifest, Stopped};
@@ -20,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use voice::{Out, Voice};
 use zeroize::Zeroize;
@@ -48,8 +49,6 @@ pub trait Host: Send + Sync {
     /// Work behind the window, begun only while unlocked (the device's
     /// `behind`). Whether it began
     fn behind(&self, work: Box<dyn FnOnce() + Send>) -> bool;
-    /// The number of the sitting now, later ones greater
-    fn sitting(&self) -> u64;
     /// The app is being used: the idle time before a lock starts again. Only
     /// counts while the app is on the screen (the device's `activity`)
     fn used(&self);
@@ -93,6 +92,15 @@ struct Download {
     problem: Mutex<Option<String>>,
 }
 
+/// The engine with its models read. Work behind the window holds it too, until
+/// `_wanted` goes: that gives the memory back, and whoever lets go of the
+/// engine waits for nothing
+struct Loaded {
+    engine: Arc<Engine>,
+    _wanted: Sender<()>,
+}
+
+/// One sitting's translator (`of`): a lock drops it, words and all
 pub struct Translate {
     dir: PathBuf,
     manifest: Manifest,
@@ -100,11 +108,9 @@ pub struct Translate {
     load: Load,
     /// kept after a stop, so the next start does not wait; given back when
     /// the screen is left, and on a lock
-    engine: Mutex<Option<Arc<Engine>>>,
+    engine: Mutex<Option<Loaded>>,
     /// ends when the running talk's events are all in `talk`
     drained: Mutex<Option<Receiver<()>>>,
-    /// the sitting the last talk began in
-    began: AtomicU64,
     /// one start at a time
     starting: Mutex<()>,
     talk: Mutex<talk::Talk>,
@@ -112,6 +118,8 @@ pub struct Translate {
     running: AtomicBool,
     /// moved on by every stop: a start overtaken by one gives up
     epoch: AtomicU64,
+    /// its sitting is over: nothing starts any more
+    over: AtomicBool,
     download: Arc<Download>,
     /// when the running talk last counted as use
     used: Mutex<Option<std::time::Instant>>,
@@ -134,19 +142,24 @@ impl Translate {
             load,
             engine: Mutex::default(),
             drained: Mutex::default(),
-            began: AtomicU64::new(0),
             starting: Mutex::default(),
             talk: Mutex::default(),
             speech: Mutex::default(),
             running: AtomicBool::new(false),
             used: Mutex::new(None),
             epoch: AtomicU64::new(0),
+            over: AtomicBool::new(false),
             download: Arc::default(),
         }
     }
 
     fn models(&self) -> PathBuf {
         self.dir.join("models")
+    }
+
+    // there while a download is wanted and not over
+    fn unfinished(&self) -> PathBuf {
+        self.models().join(".unfinished")
     }
 
     // the choices kept: the first ones where there are none, an error where
@@ -176,7 +189,25 @@ impl Translate {
     }
 
     fn engine(&self) -> Option<Arc<Engine>> {
-        lock(&self.engine).clone()
+        lock(&self.engine).as_ref().map(|l| l.engine.clone())
+    }
+
+    // the models read, which takes seconds, and kept
+    fn loaded(&self) -> Result<Arc<Engine>, String> {
+        if let Some(engine) = self.engine() {
+            return Ok(engine);
+        }
+        let engine = Arc::new((self.load)(&self.models()).map_err(|e| e.to_string())?);
+        let (wanted, let_go) = std::sync::mpsc::channel::<()>();
+        let held = engine.clone();
+        if !self.host.behind(Box::new(move || {
+            let _ = let_go.recv();
+            drop(held);
+        })) {
+            return Err("locked".into());
+        }
+        *lock(&self.engine) = Some(Loaded { engine: engine.clone(), _wanted: wanted });
+        Ok(engine)
     }
 
     /// The microphone's sound, 16 kHz mono
@@ -210,17 +241,21 @@ impl Translate {
             return Err("Download the translation files first.".into());
         }
         let _one = lock(&self.starting);
+        if self.over.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
         if self.running() {
             return Ok(());
         }
         let mine = self.epoch.load(Ordering::SeqCst);
         let c = self.choices();
-        let engine = match self.engine() {
-            Some(e) => e,
-            None => Arc::new((self.load)(&self.models()).map_err(|e| e.to_string())?),
-        };
+        let engine = self.loaded()?;
         let talk = Talk { theirs: other(c.yours), mine: c.yours, listen_only: c.listen_only };
-        let events = engine.start(talk).map_err(|e| e.to_string())?;
+        let events = engine.start(talk, &|work| self.host.behind(work)).map_err(|e| {
+            // the next start reads the models again
+            self.unload();
+            e.to_string()
+        })?;
         if let Err(e) = self.host.mic_start(c.speak) {
             // an engine kept from the last talk would stay in this one, and
             // refuse every later start
@@ -231,19 +266,20 @@ impl Translate {
             let mut talk = lock(&self.talk);
             // a stop or a lock while the models loaded or the person was
             // asked: this engine is dropped with its talk
-            if self.epoch.load(Ordering::SeqCst) != mine {
+            if self.epoch.load(Ordering::SeqCst) != mine || self.over.load(Ordering::SeqCst) {
                 drop(talk);
                 engine.abandon();
+                if self.over.load(Ordering::SeqCst) {
+                    self.unload();
+                }
                 self.host.mic_stop();
                 return Ok(());
             }
             talk.clear(Some(c.yours));
             lock(&self.speech).clear();
-            *lock(&self.engine) = Some(engine);
             self.running.store(true, Ordering::SeqCst);
             talk.id
         };
-        self.began.store(self.host.sitting(), Ordering::SeqCst);
         let (done, drained) = std::sync::mpsc::channel();
         *lock(&self.drained) = Some(drained);
         if !self.aside(move |me| {
@@ -385,15 +421,13 @@ impl Translate {
 
     // the models' memory given back, without keeping anyone waiting
     fn unload(&self) {
-        if let Some(engine) = lock(&self.engine).take() {
-            engine.abandon();
-            std::thread::spawn(move || drop(engine));
+        if let Some(loaded) = lock(&self.engine).take() {
+            loaded.engine.abandon();
         }
     }
 
-    /// Locked: the microphone closed and every word gone, at once. An engine
-    /// still loading is dropped by its start, which sees the lock
-    pub fn forget(&self) {
+    /// The microphone closed and every word gone, at once
+    fn forget(&self) {
         if self.halt() {
             self.host.mic_stop();
         }
@@ -402,13 +436,13 @@ impl Translate {
         self.unload();
     }
 
-    /// The device's word that sitting `ended` is over. Work of an old
-    /// sitting that finishes late says it again, which leaves a later
-    /// sitting's talk alone
-    pub fn ended(&self, ended: u64) {
-        if self.began.load(Ordering::SeqCst) <= ended {
-            self.forget();
-        }
+    /// Locked: `forget`, and nothing starts here again. An engine still
+    /// loading is dropped by its start, which sees it. A download stops, and
+    /// goes on in the next sitting
+    pub fn over(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        self.download.cancel.store(true, Ordering::SeqCst);
+        self.forget();
     }
 
     /// The conversation as text, to save; None when there is none
@@ -440,7 +474,9 @@ impl Translate {
         if self.download.running.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        self.download.cancel.store(false, Ordering::SeqCst);
+        self.download.cancel.store(self.over.load(Ordering::SeqCst), Ordering::SeqCst);
+        // a lock or the app's end cuts it off: the next sitting goes on
+        let _ = std::fs::create_dir_all(self.models()).and_then(|()| std::fs::write(self.unfinished(), b""));
         self.download.got.store(self.manifest.here(&self.models()), Ordering::SeqCst);
         *lock(&self.download.problem) = None;
         let began = self.aside(|me| {
@@ -449,6 +485,9 @@ impl Translate {
             let fetch = Fetch { manifest: &me.manifest, dir: &dir, cancel: &me.download.cancel, got: &me.download.got, metered: &metered };
             let ended = fetch.run();
             *lock(&me.download.problem) = ended.err().as_ref().and_then(Stopped::words);
+            if !me.over.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_file(me.unfinished());
+            }
             me.download.running.store(false, Ordering::SeqCst);
         });
         if !began {
@@ -541,7 +580,13 @@ impl Translate {
     pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String> {
         let number = |k: &str| action[k].as_u64().unwrap_or(0);
         match action["do"].as_str().unwrap_or_default() {
-            "state" => {}
+            "state" => {
+                if !self.download.running.load(Ordering::SeqCst) && self.unfinished().exists() {
+                    if let Err(e) = self.download() {
+                        eprintln!("translate: the download does not go on: {e}");
+                    }
+                }
+            }
             "set" => {
                 let mut c = self.chosen()?;
                 if let Ok(l) = serde_json::from_value(action["yours"].clone()) {
@@ -604,24 +649,37 @@ fn other(lang: Lang) -> Lang {
     }
 }
 
-/// The phone's own translator, once the window first asks for it
-static LIVE: OnceLock<Arc<Translate>> = OnceLock::new();
+/// The translator in the device's memory: gone with its sitting
+#[derive(Default)]
+struct Mine(Option<Arc<Translate>>);
 
-pub fn live(make: impl FnOnce() -> Translate) -> &'static Arc<Translate> {
-    LIVE.get_or_init(|| Arc::new(make()))
+impl OfSitting for Mine {
+    const APP: &'static str = "translate";
+}
+
+// what still holds it, work of its own at its last step, finds it over
+impl Drop for Mine {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            t.over();
+        }
+    }
+}
+
+/// This sitting's translator, made when it is first asked for; None once the
+/// sitting is over
+pub fn of(sitting: &Sitting, make: impl FnOnce() -> Arc<Translate>) -> Option<Arc<Translate>> {
+    sitting.memory(|m: &mut Mine| m.0.get_or_insert_with(make).clone())
 }
 
 struct Translator;
 
 impl Service for Translator {
-    fn forget(&self, _: &Device, sitting: u64) {
-        if let Some(t) = LIVE.get() {
-            t.ended(sitting);
-        }
-    }
+    // nothing is held outside the device's memory
+    fn forget(&self, _: &Device, _: u64) {}
 }
 
-/// The translator, told when the device locks (commonty_app_device::hooks)
+/// The translator's name for the device's `behind`
 pub fn register() {
     hooks::register("translate", &Translator);
 }
@@ -631,6 +689,7 @@ pub use selftest::run as phone_test;
 
 /// The translator as this phone runs it
 #[cfg(target_os = "android")]
-pub fn phone(dir: PathBuf, device: &Device) -> &'static Arc<Translate> {
-    live(|| mic::translator(dir, device.clone()))
+pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String> {
+    let sitting = device.this_sitting().ok_or("locked")?;
+    of(&sitting, || mic::translator(dir, device.clone())).ok_or_else(|| "locked".into())
 }

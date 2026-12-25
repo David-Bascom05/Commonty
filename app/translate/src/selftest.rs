@@ -3,7 +3,7 @@
 //! service and microphone with the engine's scripted words (`translate-test`,
 //! mic.rs), no account: the script grants the permission, presses the
 //! notification's Stop and reads what this prints
-use crate::{live, mic, Translate};
+use crate::{mic, Translate};
 use commonty_app_device::android;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,13 +36,11 @@ pub fn run(dir: PathBuf) {
         return;
     }
     std::thread::spawn(move || {
-        let t = live(|| {
-            let aside = |work: Box<dyn FnOnce() + Send>| {
-                std::thread::spawn(work);
-                true
-            };
-            mic::with(dir, Box::new(aside), Box::new(|| 0), Box::new(|| ()))
-        });
+        let aside = |work: Box<dyn FnOnce() + Send>| {
+            std::thread::spawn(work);
+            true
+        };
+        let t = &mic::with(dir, Box::new(aside), Box::new(|| ()));
         if !wait("on the screen", android::in_front) || !talk(t) {
             return;
         }
@@ -51,9 +49,9 @@ pub fn run(dir: PathBuf) {
             return;
         }
         eprintln!("translate test: heard again");
-        // the phone's lock, as the device tells every service
+        // the phone's lock, as the device's memory lets go of it
         if wait("locked", android::phone_locked) {
-            t.forget();
+            t.over();
             eprintln!("translate test: locked, running {} words {}", t.running(), t.text().is_some());
         }
     });

@@ -1,5 +1,5 @@
 # commonty-app-translate: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[cfg(target_os = "android")] pub fn phone(dir: PathBuf, device: &Device) -> &'static Arc<Translate>
+crate: #[cfg(target_os = "android")] pub fn phone(dir: PathBuf, device: &Device) -> Result<Arc<Translate>, String>
 crate: #[cfg(target_os = "android")] pub use selftest::run as phone_test
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub listen_only: bool
@@ -10,15 +10,16 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub told: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Choices :: pub yours: Lang
 crate: impl Default for Choices
+crate: impl Drop for Mine
+crate: impl OfSitting for Mine
 crate: impl Service for Translator
 crate: impl Translate
 crate: impl Translate :: pub fn choices(&self) -> Choices
 crate: impl Translate :: pub fn earbuds_gone(&self)
-crate: impl Translate :: pub fn ended(&self, ended: u64)
-crate: impl Translate :: pub fn forget(&self)
 crate: impl Translate :: pub fn handle(self: &Arc<Self>, action: &Value) -> Result<Value, String>
 crate: impl Translate :: pub fn hear(&self, sound: &[i16])
 crate: impl Translate :: pub fn new(dir: PathBuf, manifest: Manifest, load: Load, host: Box<dyn Host>) -> Translate
+crate: impl Translate :: pub fn over(&self)
 crate: impl Translate :: pub fn playing(&self, out: Out, on: bool)
 crate: impl Translate :: pub fn running(&self) -> bool
 crate: impl Translate :: pub fn said(&self, id: u64)
@@ -28,7 +29,7 @@ crate: impl Translate :: pub fn stop(&self)
 crate: impl Translate :: pub fn text(&self) -> Option<String>
 crate: pub const MEMORY: u64
 crate: pub const TEXT_SIZES: u8
-crate: pub fn live(make: impl FnOnce() -> Translate) -> &'static Arc<Translate>
+crate: pub fn of(sitting: &Sitting, make: impl FnOnce() -> Arc<Translate>) -> Option<Arc<Translate>>
 crate: pub fn register()
 crate: pub mod models
 crate: pub mod talk
@@ -41,18 +42,13 @@ crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
 crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_stop(&self)
 crate: pub trait Host: Send + Sync :: fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>
-crate: pub trait Host: Send + Sync :: fn sitting(&self) -> u64
 crate: pub trait Host: Send + Sync :: fn used(&self)
 crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>
 crate::mic: impl Host for Phone
+crate::mic: impl Told for Translate
 crate::mic: impl Voice for Phone
-crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>)
-crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint)
-crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>)
-crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean)
-crate::mic: pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong)
-crate::mic: pub fn translator(dir: PathBuf, device: Device) -> Translate
+crate::mic: pub fn translator(dir: PathBuf, device: Device) -> Arc<Translate>
 crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest
 crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub address: String
 crate::models: #[derive(Clone, Debug, Default)] pub struct Manifest :: pub files: Vec<File>

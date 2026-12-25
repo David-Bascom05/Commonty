@@ -41,15 +41,18 @@ crate::engine: impl Engine :: pub fn abandon(&self)
 crate::engine: impl Engine :: pub fn feed(&self, pcm: &[i16])
 crate::engine: impl Engine :: pub fn load(folder: &Path) -> Result<Engine, Error>
 crate::engine: impl Engine :: pub fn mute(&self, on: bool)
-crate::engine: impl Engine :: pub fn start(&self, talk: Talk) -> Result<Receiver<Event>, Error>
+crate::engine: impl Engine :: pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
 crate::engine: impl Shared
+crate::engine: impl Shared :: pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>)
+crate::engine: impl Shared :: pub fn translated(&self, translator: Option<Box<dyn Translator>>)
 crate::engine: impl std::error::Error for Error
 crate::engine: impl std::fmt::Display for Error
 crate::engine: pub struct Engine
 crate::engine: pub trait Translator: Send
 crate::engine: pub trait Translator: Send :: fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, Error>
+crate::engine: pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub lang: Lang
 crate::listen: #[derive(Debug, Clone, PartialEq)] pub struct Phrase :: pub last: bool
@@ -101,7 +104,7 @@ crate::pack: impl Pack
 crate::pack: impl Pack :: pub fn memory_mb(&self) -> u64
 crate::pack: impl Pack :: pub fn present(&self, folder: &Path) -> Result<(), Error>
 crate::pack: pub fn licence_text(licence: &str) -> Option<&'static str>
-crate::pack: pub fn pack() -> &'static Pack
+crate::pack: pub fn pack() -> Pack
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub break_after: Option<usize>
 crate::standin: #[derive(Debug, Clone, Default)] pub struct Plan :: pub refuse: Option<Error>
@@ -112,14 +115,18 @@ crate::standin: impl Recogniser for Script
 crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
 crate::talk: impl Drop for Held
+crate::talk: impl Halves
+crate::talk: impl Halves :: pub fn begin(self, begin: Begin) -> bool
 crate::talk: impl Running
 crate::talk: impl Running :: pub fn abandon(&self)
-crate::talk: impl Running :: pub fn finish(self) -> Option<Models>
-crate::talk: impl Running :: pub fn is_over(&self) -> bool
-crate::talk: impl Running :: pub fn start(models: Models, talk: Talk) -> (Running, Receiver<Event>)
+crate::talk: impl Running :: pub fn new(models: Models, talk: Talk, shared: &Arc<Shared>) -> (Running, Halves, Receiver<Event>)
 crate::talk: impl Sound
+crate::talk: impl Sound :: pub fn close(&self)
 crate::talk: impl Sound :: pub fn feed(&self, pcm: &[i16])
 crate::talk: impl Sound :: pub fn mute(&self, on: bool)
+crate::talk: impl<T> Drop for Lent<T>
+crate::talk: impl<T> Lent<T>
+crate::talk: pub struct Halves
 crate::talk: pub struct Running
 crate::talk: pub struct Running :: pub sound: Arc<Sound>
 crate::talk: pub struct Sound

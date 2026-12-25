@@ -11,13 +11,18 @@ use std::time::{Duration, Instant};
 const TALK: Talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false };
 const SECOND: usize = 16_000;
 
+fn thread(work: Box<dyn FnOnce() + Send>) -> bool {
+    std::thread::spawn(work);
+    true
+}
+
 fn engine() -> Engine {
     Engine::stand_in(Plan::default()).unwrap()
 }
 
 /// A talk of so many seconds, fed as fast as it goes
 fn talk(engine: &Engine, talk: Talk, seconds: usize) -> Vec<Event> {
-    let events = engine.start(talk).unwrap();
+    let events = engine.start(talk, &thread).unwrap();
     for _ in 0..seconds {
         engine.feed(&[0; SECOND]);
     }
@@ -55,7 +60,7 @@ fn both_sides_are_heard_and_translated_line_by_line() {
 #[test]
 fn solid_words_only_grow() {
     let engine = engine();
-    let from = engine.start(TALK).unwrap();
+    let from = engine.start(TALK, &thread).unwrap();
     // half a line, and its translation waited for: fed all at once, a slow
     // thread may only ever see finished lines, with nothing left to change
     engine.feed(&[0; 2 * SECOND]);
@@ -114,7 +119,7 @@ fn feeding_never_waits_and_never_grows_without_end() {
         ..Plan::default()
     })
     .unwrap();
-    let events = engine.start(TALK).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
     let from = Instant::now();
     for _ in 0..600 {
         engine.feed(&[0; SECOND]); // ten minutes at once: far more than may wait
@@ -133,7 +138,7 @@ fn feeding_does_not_wait_for_a_talk_that_is_ending() {
         })
         .unwrap(),
     );
-    let _events = engine.start(TALK).unwrap();
+    let _events = engine.start(TALK, &thread).unwrap();
     engine.feed(&[0; SECOND]);
     let stopping = std::thread::spawn({
         let engine = engine.clone();
@@ -151,7 +156,7 @@ fn feeding_does_not_wait_for_a_talk_that_is_ending() {
 #[test]
 fn what_is_fed_while_muted_is_not_heard() {
     let engine = engine();
-    let events = engine.start(TALK).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
     engine.mute(true);
     engine.feed(&[0; SECOND * 10]);
     engine.stop();
@@ -161,8 +166,8 @@ fn what_is_fed_while_muted_is_not_heard() {
 #[test]
 fn one_talk_at_a_time_and_another_after_it() {
     let engine = engine();
-    let first = engine.start(TALK).unwrap();
-    assert_eq!(engine.start(TALK).err(), Some(Error::Busy));
+    let first = engine.start(TALK, &thread).unwrap();
+    assert_eq!(engine.start(TALK, &thread).err(), Some(Error::Busy));
     engine.stop();
     drop(first);
     let events = talk(&engine, TALK, 8);
@@ -175,7 +180,7 @@ fn one_talk_at_a_time_and_another_after_it() {
 
 #[test]
 fn two_languages_must_differ() {
-    assert_eq!(engine().start(Talk { theirs: Lang::En, ..TALK }).err(), Some(Error::Languages));
+    assert_eq!(engine().start(Talk { theirs: Lang::En, ..TALK }, &thread).err(), Some(Error::Languages));
 }
 
 #[test]
@@ -186,7 +191,7 @@ fn a_model_that_breaks_ends_the_talk_with_a_sentence() {
     })
     .unwrap();
     let events: Vec<Event> = {
-        let receiver: Receiver<Event> = engine.start(TALK).unwrap();
+        let receiver: Receiver<Event> = engine.start(TALK, &thread).unwrap();
         for _ in 0..20 {
             engine.feed(&[0; SECOND]);
         }
@@ -197,23 +202,23 @@ fn a_model_that_breaks_ends_the_talk_with_a_sentence() {
     let Some(Event::Failed { say, .. }) = events.last() else { panic!("{:?}", events.last()) };
     assert_eq!(say, "The translator stopped working. Start it again.");
     engine.stop();
-    assert_eq!(engine.start(TALK).err(), Some(Error::NotLoaded));
+    assert_eq!(engine.start(TALK, &thread).err(), Some(Error::NotLoaded));
 }
 
 #[test]
 fn after_unload_nothing_runs() {
     let engine = engine();
-    let events = engine.start(TALK).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
     engine.unload();
     assert_eq!(events.iter().count(), 0, "the talk is over");
     engine.feed(&[0; SECOND]);
-    assert_eq!(engine.start(TALK).err(), Some(Error::NotLoaded));
+    assert_eq!(engine.start(TALK, &thread).err(), Some(Error::NotLoaded));
 }
 
 #[test]
 fn dropping_it_ends_the_talk() {
     let engine = engine();
-    let events = engine.start(TALK).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
     engine.feed(&[0; SECOND * 5]);
     drop(engine);
     assert!(matches!(events.iter().last(), Some(Event::Done { .. })), "and what was fed is still translated");
@@ -222,10 +227,10 @@ fn dropping_it_ends_the_talk() {
 #[test]
 fn nobody_reading_the_events_does_not_stop_it() {
     let engine = engine();
-    drop(engine.start(TALK).unwrap());
+    drop(engine.start(TALK, &thread).unwrap());
     engine.feed(&[0; SECOND * 5]);
     engine.stop();
-    assert!(engine.start(TALK).is_ok());
+    assert!(engine.start(TALK, &thread).is_ok());
 }
 
 #[test]
@@ -267,7 +272,7 @@ fn a_file_that_is_not_the_right_one_is_refused() {
 #[test]
 fn abandoning_returns_at_once_and_says_nothing_more() {
     let engine = Engine::stand_in(Plan { slow: Duration::from_millis(800), ..Plan::default() }).unwrap();
-    let events = engine.start(TALK).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
     for _ in 0..20 {
         engine.feed(&[0; SECOND]);
     }
@@ -278,7 +283,31 @@ fn abandoning_returns_at_once_and_says_nothing_more() {
     let _sent_before: Vec<_> = events.try_iter().collect();
     assert_eq!(events.iter().count(), 0, "nothing is sent after it");
     // the next talk waits for the line that was being worked on, and runs
-    let events = engine.start(TALK).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
     engine.feed(&[0; SECOND]);
     assert!(events.recv_timeout(Duration::from_secs(10)).is_ok());
+}
+
+#[test]
+fn a_talk_that_gets_no_thread_is_refused_and_the_models_stay() {
+    let engine = engine();
+    for first in [false, true] {
+        let given = std::cell::Cell::new(first);
+        // the second time the first half begins, and the other does not
+        let begin = |work: Box<dyn FnOnce() + Send>| given.replace(false) && thread(work);
+        assert!(matches!(engine.start(TALK, &begin), Err(Error::Broke { .. })));
+    }
+    assert!(!talk(&engine, TALK, 8).is_empty());
+}
+
+#[test]
+fn dropping_it_waits_for_nothing() {
+    let engine = Engine::stand_in(Plan { slow: Duration::from_millis(1500), ..Plan::default() }).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
+    engine.feed(&[0; SECOND * 5]);
+    events.recv().unwrap();
+    engine.abandon();
+    let from = Instant::now();
+    drop(engine);
+    assert!(from.elapsed() < Duration::from_millis(500), "{:?}", from.elapsed());
 }

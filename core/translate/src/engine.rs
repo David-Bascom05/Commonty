@@ -1,5 +1,5 @@
 //! The interface. An `Engine` holds the models in this process; one `Talk` at
-//! a time runs on it, on threads of its own. Every method may be called from
+//! a time runs on it, on two threads its caller begins. Every method may be called from
 //! any thread, and nothing here writes sound or words anywhere.
 
 use crate::listen::Recogniser;
@@ -96,18 +96,31 @@ pub(crate) struct Models {
     pub translator: Box<dyn Translator>,
 }
 
+/// Runs work on a thread of the caller's, which belongs to what the caller
+/// runs for (the app: a sitting). Whether it began; never on this thread
+pub type Begin<'a> = &'a dyn Fn(Box<dyn FnOnce() + Send>) -> bool;
+
 enum State {
     Unloaded,
     Idle(Models),
     Talking(Running),
-    /// one call waits for the talk to end, without holding the lock: `feed`
-    /// must never wait
+    /// the talk's threads finish what they are at, without the lock held:
+    /// `feed` must never wait
     Stopping,
 }
 
-/// Shared with the thread that waits for an abandoned talk's threads
-struct Shared {
+/// What a talk's threads gave back; both, and it is over
+#[derive(Default)]
+struct Back {
+    recogniser: Option<Option<Box<dyn Recogniser>>>,
+    translator: Option<Option<Box<dyn Translator>>>,
+}
+
+/// Shared with the talk's threads: the last of them to end puts the models
+/// back, or frees them where nobody has the engine any more
+pub(crate) struct Shared {
     state: Mutex<State>,
+    back: Mutex<Back>,
     stopped: Condvar,
 }
 
@@ -124,10 +137,29 @@ impl Shared {
         state
     }
 
-    // the talk's threads waited for, and the models taken back
-    fn finish(&self, running: Running) {
-        let models = running.finish();
-        *self.state() = models.map_or(State::Unloaded, State::Idle);
+    pub fn heard(&self, recogniser: Option<Box<dyn Recogniser>>) {
+        self.gave(|b| b.recogniser = Some(recogniser));
+    }
+
+    pub fn translated(&self, translator: Option<Box<dyn Translator>>) {
+        self.gave(|b| b.translator = Some(translator));
+    }
+
+    // one of the talk's threads is done; a model that broke leaves none worth
+    // keeping
+    fn gave(&self, put: impl FnOnce(&mut Back)) {
+        let mut back = self.back.lock().unwrap_or_else(PoisonError::into_inner);
+        put(&mut back);
+        let (recogniser, translator) = match std::mem::take(&mut *back) {
+            Back { recogniser: Some(r), translator: Some(t) } => (r, t),
+            one => return *back = one,
+        };
+        drop(back);
+        let idle = match (recogniser, translator) {
+            (Some(recogniser), Some(translator)) => State::Idle(Models { recogniser, translator }),
+            _ => State::Unloaded,
+        };
+        *self.state() = idle;
         self.stopped.notify_all();
     }
 }
@@ -152,7 +184,7 @@ impl Engine {
     }
 
     pub(crate) fn of(models: Models) -> Engine {
-        Engine { shared: Arc::new(Shared { state: Mutex::new(State::Idle(models)), stopped: Condvar::new() }), free_mb }
+        Engine { shared: Arc::new(Shared { state: Mutex::new(State::Idle(models)), back: Mutex::default(), stopped: Condvar::new() }), free_mb }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -161,13 +193,9 @@ impl Engine {
 
     /// Begins a talk. Its events end after `stop`, `abandon` or
     /// `Failed`. Waits for a talk that is ending.
-    pub fn start(&self, talk: Talk) -> Result<Receiver<Event>, Error> {
+    pub fn start(&self, talk: Talk, begin: Begin) -> Result<Receiver<Event>, Error> {
         if talk.theirs == talk.mine {
             return Err(Error::Languages);
-        }
-        // one that failed is over, though nobody called `stop`
-        if matches!(&*self.state(), State::Talking(r) if r.is_over()) {
-            self.stop();
         }
         let mut state = self.shared.ended(self.state());
         match &*state {
@@ -176,8 +204,13 @@ impl Engine {
             State::Idle(_) => fits(self.free_mb, 0)?,
         }
         let State::Idle(models) = std::mem::replace(&mut *state, State::Unloaded) else { return Err(Error::NotLoaded) };
-        let (running, events) = Running::start(models, talk);
+        let (running, halves, events) = Running::new(models, talk, &self.shared);
         *state = State::Talking(running);
+        drop(state);
+        if !halves.begin(begin) {
+            self.abandon();
+            return Err(Error::Broke { detail: "no thread to run on".into() });
+        }
         Ok(events)
     }
 
@@ -216,8 +249,6 @@ impl Engine {
         let State::Talking(running) = std::mem::replace(&mut *state, State::Stopping) else { return };
         drop(state);
         running.abandon();
-        let shared = self.shared.clone();
-        std::thread::spawn(move || shared.finish(running));
     }
 
     /// `stop`, then gives the models' memory back. `load` makes a new engine.
@@ -232,15 +263,18 @@ impl Engine {
             return state;
         }
         let State::Talking(running) = std::mem::replace(&mut *state, State::Stopping) else { return state };
-        drop(state);
-        self.shared.finish(running);
-        self.state()
+        running.sound.close();
+        self.shared.ended(state)
     }
 }
 
+/// A talk going on ends as by `stop`, and nobody waits for it: its threads
+/// give the memory back
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.unload();
+        if let State::Talking(running) = &*self.state() {
+            running.sound.close();
+        }
     }
 }
 

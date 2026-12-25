@@ -11,7 +11,7 @@ use std::time::Duration;
 
 /// Where the files are: each at this followed by its name. The one place it
 /// is named. Not decided yet: empty, and the screen says so
-pub const ADDRESS: &str = "";
+pub const ADDRESS: &str = commonty_app_core::apps::TRANSLATE_FILES;
 
 #[derive(Clone, Debug, Default)]
 pub struct Manifest {
@@ -178,6 +178,9 @@ impl Fetch<'_> {
             let mut looked = 0;
             while have < file.size {
                 let n = body.read(&mut chunk).map_err(|_| Stopped::Offline)?;
+                if self.cancel.load(Ordering::SeqCst) {
+                    return Err(Stopped::Asked);
+                }
                 if n == 0 {
                     return Err(Stopped::Offline);
                 }
@@ -190,9 +193,6 @@ impl Fetch<'_> {
                 have += n as u64;
                 self.got.fetch_add(n as u64, Ordering::SeqCst);
                 looked += n;
-                if self.cancel.load(Ordering::SeqCst) {
-                    return Err(Stopped::Asked);
-                }
                 if looked >= 4 << 20 {
                     looked = 0;
                     self.stop_here()?;
@@ -200,7 +200,12 @@ impl Fetch<'_> {
             }
             out.sync_all().map_err(|e| failed(&e))?;
         }
-        if file.check(&part).is_err() {
+        let right = file.check(&part).is_ok();
+        // cancelled by a lock: the files are the next sitting's now
+        if self.cancel.load(Ordering::SeqCst) {
+            return Err(Stopped::Asked);
+        }
+        if !right {
             let _ = fs::remove_file(&part);
             return Err(Stopped::Wrong);
         }

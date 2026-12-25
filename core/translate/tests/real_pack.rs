@@ -60,6 +60,11 @@ fn library(dir: &Path, name: &str, source: &str) {
     assert!(!unsafe { dlopen(path.as_ptr(), 2) }.is_null());
 }
 
+fn thread(work: Box<dyn FnOnce() + Send>) -> bool {
+    std::thread::spawn(work);
+    true
+}
+
 #[test]
 fn the_real_packs_load_runs_a_talk_and_gives_the_memory_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -76,7 +81,7 @@ fn the_real_packs_load_runs_a_talk_and_gives_the_memory_back() {
         Err(e) => panic!("{e:?}"),
     };
     let talk = Talk { theirs: Lang::Zh, mine: Lang::En, listen_only: false };
-    let events = engine.start(talk).unwrap();
+    let events = engine.start(talk, &thread).unwrap();
     for _ in 0..4 {
         engine.feed(&[1000; 16_000]);
     }
@@ -85,5 +90,5 @@ fn the_real_packs_load_runs_a_talk_and_gives_the_memory_back() {
     assert!(events.iter().any(|e| matches!(e, Event::Heard { solid, .. } if solid == "你好。")), "{events:?}");
     assert!(events.iter().any(|e| matches!(e, Event::Translated { solid, .. } if solid == "Hello.")), "{events:?}");
     engine.unload();
-    assert_eq!(engine.start(talk).err(), Some(Error::NotLoaded));
+    assert_eq!(engine.start(talk, &thread).err(), Some(Error::NotLoaded));
 }

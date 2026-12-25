@@ -39,6 +39,7 @@ crate::apps: pub const FILE: &str
 crate::apps: pub const FOLDER: &str
 crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
+crate::apps: pub const TRANSLATE_FILES: &str
 crate::apps: pub const TRANSLATE_MEMORY: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>

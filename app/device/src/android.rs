@@ -3,9 +3,12 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString, JValue};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use serde_json::Value;
+use std::sync::{Arc, Mutex, Weak};
+use zeroize::Zeroize;
 
 const PHONE: &str = "org.commonty.app.Phone";
 
@@ -263,6 +266,70 @@ pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
 /// permission the first time, and only with the app in front
 pub fn translate_mic(mode: &str) -> Result<(), String> {
     call("translateMic", mode).map(|_| ())
+}
+
+/// Told what the translator's microphone service and voice say. The words
+/// and the sound stay the app's: the device keeps only where to say it
+pub trait Told: Send + Sync {
+    /// the next of the microphone's sound, 16 kHz, one channel; wiped after
+    fn heard(&self, sound: &[i16]);
+    /// Stop in the notification, or the microphone lost
+    fn ended(self: Arc<Self>);
+    /// the voice starts or stops being heard, on the speaker or the earbuds
+    fn playing(&self, speaker: bool, on: bool);
+    /// utterance `id` is over, said or not
+    fn said(self: Arc<Self>, id: u64);
+    fn earbuds_gone(&self);
+}
+
+// nobody once the translator is gone, with its sitting
+static TELL: Mutex<Option<Weak<dyn Told>>> = Mutex::new(None);
+
+/// From now on `to` is told, and nobody before it
+pub fn translate_tell(to: &Arc<dyn Told>) {
+    *TELL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(to));
+}
+
+fn told() -> Option<Arc<dyn Told>> {
+    TELL.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.upgrade()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateService_heard<'a>(env: JNIEnv<'a>, _service: JObject<'a>, sound: JShortArray<'a>, length: jint) {
+    let Some(to) = told() else { return };
+    let mut copy = vec![0i16; usize::try_from(length).unwrap_or(0).min(16_000)];
+    if env.get_short_array_region(&sound, 0, &mut copy).is_ok() {
+        to.heard(&copy);
+    }
+    copy.zeroize();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateService_ended<'a>(_env: JNIEnv<'a>, _service: JObject<'a>) {
+    if let Some(to) = told() {
+        to.ended();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateVoice_playing<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, speaker: jboolean, on: jboolean) {
+    if let Some(to) = told() {
+        to.playing(speaker != 0, on != 0);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateVoice_said<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>, id: jlong) {
+    if let Some(to) = told() {
+        to.said(u64::try_from(id).unwrap_or(0));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_commonty_app_TranslateVoice_earbudsGone<'a>(_env: JNIEnv<'a>, _voice: JObject<'a>) {
+    if let Some(to) = told() {
+        to.earbuds_gone();
+    }
 }
 
 /// The person picks a folder; the files named in {"into", "files"} that it

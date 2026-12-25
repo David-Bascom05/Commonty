@@ -7817,11 +7817,6 @@ rec {
             packageId = "commonty-translate";
           }
           {
-            name = "jni";
-            packageId = "jni 0.21.1";
-            target = { target, features }: ("android" == target."os" or null);
-          }
-          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -7842,6 +7837,11 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
           {
             name = "commonty-translate";
             packageId = "commonty-translate";
