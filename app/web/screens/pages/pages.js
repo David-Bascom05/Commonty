@@ -7,7 +7,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { confirmPopup, popup } from "../../kit/popup.js";
+import { popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import "../../shared/kit/tick.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
@@ -19,7 +19,7 @@ import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
 import { ownImage, picture } from "../../shared/emoji/own.js";
 import { KINDS, LINES, found, shortcut } from "./kinds.js";
-import { carried, marked, runsOf, toTell, turned, typed } from "./marks.js";
+import { around, carried, cut, marked, under, runsOf, toTell, turned, typed } from "./marks.js";
 import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { menu as openMenu } from "./menus.js";
@@ -764,20 +764,21 @@ function menuOf(page, spaces) {
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     { label: "Copy link", icon: "clip", run: () => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy")) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
-    node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importPopup(PRIVATE_SECTION) },
+    node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
     { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);
 }
 
-// a page and what is under it, after asking
-function deletePage(page) {
+// a page and what is under it: no question, for it can be put back
+async function deletePage(page) {
   const n = tree.find((x) => x.id === page);
-  confirmPopup({ title: "Delete page", text: `Delete "${n?.title || "Untitled"}" and the pages inside it?`, yes: "Delete",
-    onyes: async () => {
-      try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
-      go("pages", { page: n?.parent ?? undefined });
-    } });
+  try { await flush(); await ask({ do: "delete_page", page }); } catch (e) { fail(e); return; }
+  go("pages", { page: n?.parent ?? undefined });
+  inDeleted(n?.title, page);
 }
+const inDeleted = (title, page) => toast(`${title || "Untitled"} is in Deleted`, "", async () => {
+  try { await ask({ do: "put_back", page }); go("pages", { page }); } catch (e) { fail(e); }
+});
 
 // what was deleted, each with its way back: { icon, title, more, back }
 function goneList(title, list) {
@@ -810,7 +811,7 @@ async function deletedInTable(page, redraw) {
 }
 
 // a Markdown file, a folder of them or an Evernote export made into new pages
-function importPopup(section) {
+function importMenu(section, anchor) {
   const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
     onchange: async () => {
       const f = pick.files[0];
@@ -845,12 +846,10 @@ function importPopup(section) {
       } catch (e) { fail(e); }
       enex.value = "";
     } });
-  const way = (input, name, label, what) => el("button", { type: "button", className: "pimportway", onclick: () => { input.click(); p.close(); } },
-    icon(name, 18), el("span", {}, el("b", { text: label }), el("span", { text: what })));
-  const p = popup({ title: "Import", className: "pages-pop small", body: el("div", { className: "pimport" }, pick, folder, enex,
-    way(pick, "file", "Markdown", "One file"),
-    way(folder, "folder", "A folder", "Obsidian, Logseq, or an unzipped Notion export"),
-    way(enex, "file", "Evernote", "An exported .enex file")) });
+  openMenu(anchor, [
+    { label: "Markdown file", icon: "file", onpick: () => pick.click() },
+    { label: "Folder", hint: "Obsidian, Logseq, Notion", icon: "folder", onpick: () => folder.click() },
+    { label: "Evernote export", hint: ".enex", icon: "file", onpick: () => enex.click() }], { label: "Import", align: "end" });
 }
 
 // ---- the page's blocks ----
@@ -945,7 +944,10 @@ async function removeLine(b, mirror) {
   send({ do: "delete_block", block: b.id });
   redrawBlocks(mirror, null, 0);
   await flush();
-  toast(`${b.title || "Untitled"} is in Deleted`);
+  toast(`${b.title || "Untitled"} is in Deleted`, "", async () => {
+    try { await ask({ do: "put_back", page: b.page }); } catch (e) { fail(e); return; }
+    if (here() === "pages") { pages.changed(["pages"]); if (shown === mirror.id) takeIn(); }
+  });
   if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
 }
 
@@ -1410,6 +1412,23 @@ function onInput(b, text, mirror) {
   // (a word an input method is still making keeps it: the word is typed anew with each key)
   if (!composing) next = null;
   sendText(b, value, spans);
+  // Markdown's marks around words, closed by the letter just typed
+  const made = b.type !== "code" && shortcuts && !composing && now.end === now.from + 1 && around(value, now.end);
+  if (made) {
+    // as typed, first: one undo gives that back
+    step.cut();
+    const { from, inner, key, to } = made, size = (value.length - made.end), lead = made.key === "link" ? 1 : (made.end - from - inner.length) / 2;
+    const runs = runsOf(b), at = from + inner.length;
+    const words = marked([...cut(runs, 0, from), ...cut(runs, from + lead, from + lead + inner.length), ...cut(runs, made.end, value.length)], from, at, key, to);
+    value = value.slice(0, from) + inner + (size ? value.slice(-size) : "");
+    sendText(b, value, words);
+    paintText(text, b);
+    select(text, { start: at, end: at });
+    // what is typed on is as it was before them
+    next = carried([{ marks: [], ...under(runsOf(b), at), text: "x" }], 0, 1, key) ? { block: b.id, at, set: { [key]: false } } : null;
+    closeSlash();
+    return;
+  }
   if (/^h[123]$/.test(b.type)) drawContents(mirror);
   if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
@@ -1587,6 +1606,12 @@ const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t
 const caretOnLastLine = (t) => caret(t) > t.textContent.lastIndexOf("\n");
 
 // the account's files, to choose one to embed
+// a choice beside the line it is for
+async function atLine(b, label, body) {
+  const { popover } = await import("../../kit/popover.js");
+  const row = document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(b.id)}"]`);
+  return popover(row?.querySelector("button") ?? row, { label, body, className: "pages-pop" });
+}
 async function pickFile(b, mirror) {
   let things;
   try { things = await invoke("list_things"); } catch (e) { fail(e); return; }
@@ -1605,8 +1630,8 @@ async function pickFile(b, mirror) {
     } }, icon("file", 16), el("span", { className: "fname", text: t.name, title: t.name }))) : [el("div", { className: "empty", text: "No file matches" })]));
   };
   find.oninput = draw;
-  const p = popup({ title: "Choose a file", className: "pages-pop", body: el("div", { className: "dbform" }, find, list) });
   draw();
+  const p = await atLine(b, "Choose a file", el("div", { className: "dbform" }, find, list));
 }
 
 // the person's photos, newest first, to choose one to embed
@@ -1620,7 +1645,7 @@ async function pickPhoto(b, mirror) {
     p.close();
     redrawBlocks(mirror, null, 0);
   } }, el("img", { src: tileUrl(e.id), alt: "", loading: "lazy" }))) : [el("div", { className: "empty", text: "No photos yet" })]));
-  const p = popup({ title: "Choose a photo", className: "pages-pop", body: grid });
+  const p = await atLine(b, "Choose a photo", grid);
 }
 
 const own = files({ ask, fail, el, icon, size, open: (b, page) => go("file", { name: b.name, page }),
@@ -1882,7 +1907,7 @@ export const pages = {
           : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
           : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
             el("c-button", { label: "New page", onclick: () => newPage(null, "private") }),
-            el("button", { type: "button", className: "plain-btn", onclick: () => importPopup(PRIVATE_SECTION) }, icon("upload", 14), "Import")));
+            el("button", { type: "button", className: "plain-btn", onclick: (e) => importMenu(PRIVATE_SECTION, e.currentTarget) }, icon("upload", 14), "Import")));
         return;
       }
       shown = page;

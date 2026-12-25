@@ -2166,9 +2166,9 @@ fn desktop() -> Vec<Step> {
         // a file of the account's, embedded from the slash menu
         s("PagesFile", "import('./app.js').then((m) => m.go('pages', {})).then(() => setTimeout(() => { __w.click('.pages-screen .tail'); const t = [...document.querySelectorAll('.pages-screen .blk .txt')].at(-1); t.focus(); t.textContent = '/embed'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }, 400))", "=document.querySelectorAll('.pages-pop .fcard').length >= 1"),
         s("PagesFilePicked", "__w.click('.pages-pop .fcard')", "=!!document.querySelector('.pages-screen .filecard .fcard') && !document.querySelector('.c-popup')"),
-        // Delete asks first
-        s("PagesDelete", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Delete')", "=!!document.querySelector('.c-popup') && document.querySelector('.c-popup-text')?.textContent.includes('Welcome')"),
-        s("PagesDeleteNo", "__w.click('.c-popup-foot button', 'Cancel')", "=!document.querySelector('.c-popup') && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome'"),
+        // Delete asks nothing, and says how to put it back
+        s("PagesDelete", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Delete')", "=!document.querySelector('.c-popup') && document.querySelector('.c-toast .words')?.textContent === 'Welcome is in Deleted' && ![...document.querySelectorAll('.pages-side .pt .label')].some((l) => l.textContent === 'Welcome')"),
+        s("PagesDeleteBack", "__w.click('.c-toast button', 'Undo')", "=!document.querySelector('.c-toast') && [...document.querySelectorAll('.pages-side .pt .label')].some((l) => l.textContent === 'Welcome') && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome'"),
         // Settings, Pages: one column, and the way back
         s("PagesSettings", "import('./app.js').then((m) => m.go('settings', { tab: 'pages' }))", "=!!document.querySelector('.pages-tab') && [...document.querySelectorAll('.pages-tab c-button button')].some((b) => b.textContent === 'Back to Pages') && document.querySelectorAll('.pages-tab c-toggle').length === 2"),
         s("PagesSettingsBack", "__w.click('.pages-tab c-button button', 'Back to Pages')", ".pages-screen .pages-side"),
