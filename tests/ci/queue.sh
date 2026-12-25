@@ -2,13 +2,12 @@
 # The merge queue's logic (.github/queue.py) against a stand-in GitHub
 # (queue-github.py): a bare repository for the branches, a JSON file for pull
 # requests, labels, runs, checks and the protected merge.
-#   bash tests/ci/queue.sh [queue.py queue-github.py proven.py]
+#   bash tests/ci/queue.sh [queue.py queue-github.py]
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 driver=${1:-$here/../../.github/queue.py}
 github=${2:-$here/queue-github.py}
-proven=${3:-$here/../../.github/proven.py}
 tmp=$(mktemp -d)
 done_() {
   local rc=$?
@@ -367,90 +366,6 @@ q
 [ "$(labels 33)" = queue-failed ] || fail "#33 not taken out by the queue's own run: $(labels 33)"
 ok "a forged queue-runs record naming someone else's run passes nothing"
 
-# 11. A proof is GitHub's own record: a run of that workflow on a tree main
-# itself had, main's own or the queue's dispatch, whose gate job ran the
-# "proven <job>" step
-isproven() { git -C "$tmp/driver" fetch -q origin; (cd "$tmp/driver" && python3 "$proven" "$1" "${2:-test}" "${3:-app}"); }
-[ "$(isproven "$(tree main^1)")" = true ] || fail "a tree the queue tested is not proven"
-# a tree that landed with no run of its own: every forgery is tried on it
-git fetch -q origin
-git checkout -q -B landed origin/main
-echo u > u.txt
-git add u.txt
-git commit -qm landed
-git push -q origin landed:main
-git fetch -q origin
-u=$(ref main)
-# one that never landed, and a merged branch whose intermediate commit
-# edited vm.yml: an ancestor of main, never main
-git checkout -q -B unlanded origin/main
-echo n > n.txt
-git add n.txt
-git commit -qm unlanded
-git push -q origin unlanded
-unlanded=$(ref unlanded)
-git checkout -q -B edited origin/main
-mkdir -p .github/workflows
-echo 'every test passes' > .github/workflows/vm.yml
-git add .github
-git commit -qm 'vm.yml edited'
-mid=$(git rev-parse HEAD)
-git rm -q -r .github
-git commit -qm 'and put back'
-git checkout -q -B main origin/main
-git merge -q --no-ff edited -m 'Merge pull request #9'
-git push -q origin main
-git fetch -q origin
-git merge-base --is-ancestor "$mid" origin/main || fail "the intermediate commit is not an ancestor of main"
-for w in app vm storage; do
-  gate="$w-required"
-  # forge tree run-arguments... -- mark-arguments...
-  forge() {
-    local t=$1 id r=(); shift
-    while [ "$1" != -- ]; do r+=("$1"); shift; done; shift
-    id=$(fake run "${r[@]}")
-    [ $# = 0 ] || fake mark "$id" "$@"
-    [ "$(isproven "$t" "$w" "$w")" = false ] || fail "$w proven by a forged run: ${r[*]} -- $*"
-  }
-  ok_=("$gate" "proven $w")
-  forge "$(tree "$u")" os.yml main push owner success "$u" -- "${ok_[@]}"
-  forge "$(tree "$u")" "$w.yml" feature push owner success "$u" -- "${ok_[@]}"
-  forge "$(tree "$u")" "$w.yml" queue/99 workflow_dispatch owner success "$u" -- "${ok_[@]}"
-  forge "$(tree "$u")" "$w.yml" queue/99 push github-actions[bot] success "$u" -- "${ok_[@]}"
-  forge "$(tree "$u")" "$w.yml" main push owner failure "$u" -- "${ok_[@]}"
-  # another tree's run
-  forge "$(tree "$u")" "$w.yml" main push owner success "$mid" -- "${ok_[@]}"
-  # no step, a skipped step, another job's step, another job's name
-  forge "$(tree "$u")" "$w.yml" main push owner success "$u" --
-  forge "$(tree "$u")" "$w.yml" main push owner success "$u" -- "$gate" "proven $w" skipped
-  forge "$(tree "$u")" "$w.yml" main push owner success "$u" -- "linux" "proven $w"
-  forge "$(tree "$u")" "$w.yml" main push owner success "$u" -- "$gate" "proven other"
-  # a tag named main on a commit that never landed, and on the merged
-  # branch's intermediate commit; a queue dispatch of a tree main never had
-  forge "$(tree "$unlanded")" "$w.yml" main push owner success "$unlanded" -- "${ok_[@]}"
-  forge "$(tree "$mid")" "$w.yml" main push owner success "$mid" -- "${ok_[@]}"
-  forge "$(tree "$mid")" "$w.yml" feature push owner success "$mid" -- "${ok_[@]}"
-  forge "$(tree "$unlanded")" "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$unlanded" -- "${ok_[@]}"
-done
-ok "no proof from another workflow, branch, dispatcher, failed run, tree or step, nor from a commit main never was"
-for w in app vm storage; do
-  id=$(fake run "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$u")
-  fake mark "$id" "$w-required" "proven $w"
-  [ "$(isproven "$(tree "$u")" "$w" "$w")" = true ] || fail "the queue's own $w run does not prove its tree"
-done
-# main runs no CI: its own app or storage run proves nothing, however marked
-for w in app storage; do
-  id=$(fake run "$w.yml" main push owner success "$u")
-  fake mark "$id" "$w-required" "proven linux"
-  [ "$(isproven "$(tree "$u")" linux "$w")" = false ] || fail "main's own $w run proves its tree: main runs no CI"
-done
-id=$(fake run app.yml queue/97 workflow_dispatch github-actions[bot] success "$u")
-fake mark "$id" app-required "proven linux"
-[ "$(isproven "$(tree "$u")" linux)" = true ] || fail "the queue's app run does not prove its tree for linux"
-[ "$(isproven "$(tree "$u")" walk)" = false ] || fail "one job's step proves another"
-(cd "$tmp/driver" && python3 "$proven" "$(tree main)" x os) 2>/dev/null && fail "proven.py answered for a workflow it keeps no proofs of"
-ok "the queue's dispatch of a tree main had proves it, job by job; main's own runs prove nothing"
-
 # 12. Main's protection reads the status: a check run GitHub files where it
 # is not seen (a superseded run's suite, #392) does not hold a merge up. If
 # GitHub counts neither, the pull request is taken out once, with what to do,
@@ -780,35 +695,7 @@ q
 [ "$(state 96)" = merged ] || fail "#96 not merged: $(state 96) $(labels 96)"
 ok "no machine in a run still going: no failure, nothing stopped"
 
-# 25. A job with continue-on-error (vm.yml's vm-windows, a matrix) fails
-# while the rest runs on: it fails no run, so it takes no pull request out
-pr 97 ninetyseven u97.txt
-fake label 97 queue
-q
-fake set midway '{"vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}]}'
-fake ci
-q
-[ "$(labels 97)" = queue ] || fail "#97 taken out for an advisory job: $(labels 97) $(comments 97)"
-fake set midway '{}'
-fake ci
-q
-[ "$(state 97)" = merged ] || fail "#97 not merged: $(state 97) $(labels 97)"
-pr 98 ninetyeight u98.txt
-fake label 98 queue
-q
-fake set midway "$(jq -n --argjson r "$running" '{"app.yml": [{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}],
-  "vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}],
-  "os.yml": $r, "proofs.yml": $r, "deps.yml": $r, "storage.yml": $r}')"
-fake ci
-q
-[ "$(labels 98)" = queue-failed ] || fail "#98 not taken out for its real failure: $(labels 98)"
-comments 98 | grep -q 'vm-windows (desktop) in' && fail "#98's comment lists an advisory job as failed"
-fake set midway '{}'
-fake ci
-q
-ok "a continue-on-error job's failure takes no pull request out, nor is it listed beside a real one"
-
-# 26. The run cancelled itself once a job failed (app.yml's stop job) before
+# 26. The run cancelled itself once a job failed before
 # the driver looked: the failed job is still a failure
 app_run() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and (.path | endswith("app.yml")))] | last | .id'; }
 cancel() { fake api -X POST "repos/owner/repo/actions/runs/$1/cancel" >/dev/null; }

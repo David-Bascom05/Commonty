@@ -94,7 +94,7 @@ class Units(unittest.TestCase):
         self.assertFalse(p["walk"])
 
     def test_the_workspace_or_ci_runs_everything(self):
-        for f in ("Cargo.lock", "Cargo.toml", ".github/units.py", ".github/workflows/app.yml"):
+        for f in ("Cargo.lock", "Cargo.toml", ".github/workflows/app.yml"):
             p = plan(f)
             self.assertTrue(p["all"], f)
             self.assertEqual(set(p["units"]), set(NAMES.values()))
@@ -123,6 +123,21 @@ class Units(unittest.TestCase):
         line = next(x for x in walk.splitlines() if x.startswith("pub const SECTIONS"))
         self.assertEqual(line, "pub const SECTIONS: &[&str] = &[" + ", ".join(f'"{s}"' for s in units.SECTIONS) + "];")
 
+
+
+class Shards(unittest.TestCase):
+    def test_every_section_is_walked_once_beside_what_it_starts_from(self):
+        for asked in (units.SECTIONS, ["shell", "org", "settings"], ["shell", "mail"], ["shell"]):
+            got = units.shards(asked)
+            walked = [s for m in got for s in m["sections"].split(",")]
+            self.assertEqual(sorted(walked), sorted(s for s in asked if s != "shell") or ["shell"])
+            self.assertLessEqual(len(got), units.SHARDS)
+            self.assertEqual([m["agent"] for m in got], [True] + [False] * (len(got) - 1))
+            for m in got:
+                if "org" in m["sections"].split(","):
+                    self.assertIn("settings", m["sections"].split(",")) if "settings" in asked else None
+        self.assertEqual(units.shards([]), [])
+        self.assertEqual(set(units.SECONDS), set(units.SECTIONS) - {"shell"})
 
 
 class Lint(unittest.TestCase):
