@@ -738,7 +738,10 @@ Titles are cleaned of the label's number and the maker's name.
 if no letter was typed since. Each search carries a number that grows; an
 answer a newer one overtook says so and carries nothing. The last word may
 be half typed, and a word of four letters or more may have one wrong. The
-order is how well a record matches, then how popular it is.
+order is how well a record matches, then how popular it is. With "Your
+music" chosen in place of "Everything" (on the search's page, and before a
+letter is typed) no source is asked and the words stay on the device; the
+choice is kept on the device.
 
 **Suggestions** come from the device alone: the library, playlists, recent
 searches, what was played and what the catalogues answered before. One

@@ -967,11 +967,25 @@ function songsView() {
 // What the words typed find: the person's own at once, then the catalogues'
 // records under them, as they answer. What stands stays until the new is here.
 const search = { turn: 0, sources: null, names: [] };
+// "Your music": the words stay on this device, no catalogue is asked. Kept on this device
+let ownNow = false;
+const OWN = "commonty.music.own";
+const ownOnly = () => { try { return localStorage.getItem(OWN) === "1"; } catch { return ownNow; } };
+function searchIn(own) {
+  ownNow = own;
+  try { if (own) localStorage.setItem(OWN, "1"); else localStorage.removeItem(OWN); } catch { /* this run only */ }
+  if (view.kind === "search" && page?.isConnected) drawMain(whole(lib), true);
+}
+function scope(then) {
+  const one = (text, own) => el("button", { type: "button", className: `mu-chip${ownOnly() === own ? " on" : ""}`, ariaPressed: String(ownOnly() === own), text, onclick: () => { searchIn(own); then?.(); } }); // one of two, lit
+  return el("div", { className: "mu-chips mu-scope", role: "group", ariaLabel: "Search in" }, one("Everything", false), one("Your music", true));
+}
 function searchView(l) {
   const body = el("div", { className: "mu-results" }, el("div", { className: "own" }), el("div", { className: "records", ariaLive: "polite" }));
   fillSearch(body, l);
-  body.__again = (now) => fillOwn(body, now);
-  return body;
+  const all = el("div", {}, scope(), body);
+  all.__again = (now) => fillOwn(body, now);
+  return all;
 }
 
 function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
@@ -980,6 +994,8 @@ function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
   const mine = search.turn = Math.max(search.turn + 1, Date.now());
   const here = () => mine === search.turn && view.kind === "search" && page?.isConnected;
   const list = body.lastChild;
+  const none = () => el("p", { className: "mu-empty", text: `Nothing found for “${words}”.` });
+  if (ownOnly()) { list.classList.remove("old"); list.replaceChildren(own() ? "" : none()); return; }
   const got = new Map();
   let drawn = "";
   list.classList.add("old");
@@ -988,7 +1004,7 @@ function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
     const now = JSON.stringify(items);
     if (items.length && now !== drawn) fill(list, [{ name: "title", draw: () => el("h2", { className: "mu-h2", text: "Albums and records" }) }, { name: "cards", draw: () => el("div", { className: "mu-cards all" }), again: (n) => fill(n, items.map(recordCard)) }]);
     else if (!items.length && last) list.replaceChildren([...got.values()].some((r) => r.late) ? el("p", { className: "mu-empty", text: "The free catalogue did not answer. Your own music is searched all the same." })
-      : own() ? "" : el("p", { className: "mu-empty", text: `Nothing found for “${words}”.` }));
+      : own() ? "" : none());
     if (items.length || last) { list.classList.remove("old"); drawn = now; }
   };
   const sources = search.sources ? Promise.resolve(search.sources)
@@ -1062,7 +1078,7 @@ function chooseName(n) {
   if (n.source) return show({ kind: "record", source: n.source, id: n.id, found: n });
   return show({ kind: n.kind, id: n.id });
 }
-const sugs = suggestions({ here: () => Boolean(page?.isConnected && lib), ask, cover, typed, choose: chooseName, play: playName, search: searchFor,
+const sugs = suggestions({ here: () => Boolean(page?.isConnected && lib), ask, cover, typed, ownOnly, scope, choose: chooseName, play: playName, search: searchFor,
   names: (words, found) => {
     if (words.trim() !== query) return;
     search.names = found;
