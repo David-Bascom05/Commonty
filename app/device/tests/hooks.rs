@@ -5,7 +5,7 @@
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::lock::Why;
-use commonty_app_device::signin::Config;
+use commonty_app_device::signin::{self, Config};
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, BoxSeen, Service};
 use commonty_app_device::sitting::Sitting;
@@ -98,9 +98,9 @@ fn alone(dir: &Path) -> Device {
         let _ = std::fs::remove_file(storage.join(f));
     }
     std::fs::write(storage.join("key"), keys.master()).unwrap();
-    let mut cfg = Config::from_fleet();
-    cfg.storage_url = None;
-    cfg.storage_key = None;
+    // the library is built as shipped for this file: refused by hand
+    signin::refuse_pinned();
+    let cfg = Config::from_fleet();
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
@@ -227,4 +227,49 @@ fn every_service_is_registered() {
         }
     }
     assert!(found >= 7, "only {found} services found");
+}
+
+/// No test build holds a live address: the built fleet file is read in one
+/// place, which refuses them to tests (signin.rs), every crate that uses this
+/// one is tested with that refusal on, and no source names a service's host
+#[test]
+fn no_test_build_holds_a_live_address() {
+    signin::refuse_pinned();
+    let c = Config::from_fleet();
+    assert!(c.users_url.is_none() && c.storage_url.is_none() && c.mail_url.is_none() && c.transport_relays.is_empty());
+    assert!(c.transport.call("GET", "/v1/log", b"").is_err());
+
+    let built: serde_json::Value = serde_json::from_str(signin::BUILT_IN).unwrap();
+    // (the Git site's address is also shown and written into links)
+    let hosts: Vec<&str> = built.as_object().unwrap().iter()
+        .filter(|(k, _)| k.ends_with("Url") && *k != "gitUrl")
+        .map(|(_, v)| v.as_str().unwrap().split('/').nth(2).unwrap())
+        .collect();
+    assert!(hosts.len() > 4, "{hosts:?}");
+    for (name, path, source) in sources() {
+        let at = path.display();
+        if path.ends_with("device/src/signin.rs") {
+            continue;
+        }
+        assert!(!source.contains("include_str!(\"../../../fleet/fleet.json\")"), "{at} reads the built fleet file itself: signin::fleet()");
+        assert!(!source.contains("BUILT_IN") || path.ends_with("tauri/src/smoke.rs"), "{at} reads the built fleet file unrefused");
+        // the app members run is refused nothing: only the test modes are
+        assert!(!source.contains("refuse_pinned()") || path.ends_with("tauri/src/lib.rs"), "{at} refuses the live addresses");
+        for h in &hosts {
+            assert!(!source.contains(&format!("https://{h}")), "{name}: {at} names {h}");
+        }
+    }
+    for entry in std::fs::read_dir(app()).unwrap() {
+        let file = entry.unwrap().path().join("Cargo.toml");
+        if !file.is_file() || file.ends_with("device/Cargo.toml") {
+            continue;
+        }
+        let toml = read(file.clone());
+        let (deps, dev) = toml.split_once("[dev-dependencies]").unwrap_or((&toml, ""));
+        let uses = deps.lines().any(|l| l.starts_with("commonty-app-device ="));
+        let refuses = dev.lines().any(|l| l.starts_with("commonty-app-device =") && l.contains("\"testing\""));
+        let shipped = deps.lines().any(|l| l.starts_with("commonty-app-device") && l.contains("testing"));
+        assert!(!shipped, "{}: the app members run would have no live address", file.display());
+        assert!(!uses || refuses, "{}: its tests reach live services without commonty-app-device's testing feature", file.display());
+    }
 }
