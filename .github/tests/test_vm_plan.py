@@ -60,6 +60,19 @@ class Plan(unittest.TestCase):
             with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
                 m.chosen(asked)
 
+    def test_the_full_image_is_built_by_its_own_test_alone(self):
+        m = load()
+        alone, made = "ci-vm-ubuntu-full", []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "chosen", lambda _: {alone: {"drv": "x"}}), \
+                mock.patch.object(m, "make", made.append), mock.patch.object(m, "flake", lambda: "new"), \
+                mock.patch.object(m, "evaluated", lambda *a: {"drv": "x", "driver": "/d", "container": False, "parts": []}), \
+                mock.patch.dict(os.environ, RUNNER_TEMP=d), mock.patch.object(m.os, "chdir"), mock.patch.object(m.os, "execvp") as ran:
+            m.build(f"{d}/vm", [])
+            self.assertEqual((made, os.listdir(f"{d}/vm")), ([], ["tests.json"]))
+            m.run(f"{d}/vm", alone)
+        self.assertEqual([t["drv"] for t in made[0]], ["x"])
+        self.assertIn("/d/bin/nixos-test-driver", ran.call_args.args[1])
+
     def test_every_path_is_handed_on_once_after_what_it_refers_to(self):
         m = load()
         # b and a's own paths refer to shared ones: those stand first

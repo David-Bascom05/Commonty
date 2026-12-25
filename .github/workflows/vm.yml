@@ -79,8 +79,6 @@ jobs:
         env:
           CHECKS: ${{ needs.changes.outputs.vm }}
         run: |
-          FROM=$(bash tests/prebuilt.sh take tests/prebuilt.json "$RUNNER_TEMP/prebuilt")
-          export FROM
           time python3 -P .github/vm-plan.py build "$RUNNER_TEMP/vm"
           du -sh "$RUNNER_TEMP/vm" || true; df -h /
       - if: steps.build.outputs.vm != '[]'

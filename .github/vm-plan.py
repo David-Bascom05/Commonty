@@ -2,7 +2,7 @@
 # The VM tests, built once for all their jobs (docs/design/ci.md, VM tests).
 # One job evaluates and builds every test the run needs and hands on what
 # nixpkgs' own cache does not have; a test's job takes its share and runs it,
-# and neither evaluates nor builds anything.
+# and neither evaluates nor builds anything (but ALONE's).
 #   vm-plan.py build <dir>   build $CHECKS ([{check, base}]) but those that are the
 #                            same at `base`, where they passed; <dir> is the run's artifact
 #   vm-plan.py run <dir> <check>   run one from it
@@ -18,6 +18,9 @@ import threading
 CACHE = "cache.nixos.org-1:"
 # the releases tests' machines take 6 GB each to evaluate: one at a time
 HEAVY = threading.Lock()
+# builds GitHub's whole Ubuntu image, 50 minutes and 50 GB for this one test:
+# its own job builds it, and no other test waits
+ALONE = {"ci-vm-ubuntu-full"}
 
 
 def sh(*args, **more):
@@ -90,15 +93,22 @@ def chosen(asked):
     return found
 
 
+def make(tests):
+    more = sh("bash", "tests/prebuilt.sh", "take", "tests/prebuilt.json", f"{os.environ['RUNNER_TEMP']}/prebuilt").strip()
+    subprocess.run(["nix", "build", "-L", "--no-link", "--fallback", *(["--option", "extra-substituters", more] if more else []),
+                    *(f"{t['drv']}^*" for t in tests)], check=True)
+
+
 def build(where, asked):
-    found = chosen(asked)
+    found = {c: t for c, t in chosen(asked).items() if c not in ALONE}
+    # also when nothing else runs: a test alone still asks for the artifact
+    os.makedirs(where, exist_ok=True)
+    with open(f"{where}/tests.json", "w") as f:
+        json.dump(sorted(found), f)
     if not found:
         return
-    more = os.environ.get("FROM", "")
-    subprocess.run(["nix", "build", "-L", "--no-link", "--fallback", *(["--option", "extra-substituters", more] if more else []),
-                    *(f"{t['drv']}^*" for t in found.values())], check=True)
+    make(found.values())
     all_of = {c: closure(t["driver"]) for c, t in found.items()}
-    os.makedirs(where, exist_ok=True)
     shares = groups({c: [p for p, cached in ps.items() if not cached] for c, ps in all_of.items()})
     for i, (_, paths) in enumerate(shares):
         with open(f"{where}/{i}.zst", "wb") as f:
@@ -115,10 +125,14 @@ def build(where, asked):
 
 
 def run(where, check):
-    with open(f"{where}/{check}.json") as f:
-        t = json.load(f)
+    if check in ALONE:
+        t = {**evaluated(flake(), check), "cached": [], "shares": []}
+        make([t])
+    else:
+        with open(f"{where}/{check}.json") as f:
+            t = json.load(f)
     # a lookup the cache drops is asked for again, not remembered as a miss
-    for left in (2, 1, 0):
+    for left in (2, 1, 0) if t["cached"] else ():
         got = subprocess.run(["nix", "copy", "--option", "narinfo-cache-negative-ttl", "0", "--from", "https://cache.nixos.org", "--stdin"],
                              input="\n".join(t["cached"]), text=True, check=not left)
         if not got.returncode:
