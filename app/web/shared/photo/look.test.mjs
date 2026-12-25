@@ -97,6 +97,23 @@ test("however fast a photo is moved, no more pieces are held than the limit", ()
   delete globalThis.document;
 });
 
+test("a pinch keeps what is under the fingers there, also from a photo narrower than the window", () => {
+  const stage = Object.assign(new EventTarget(), { clientWidth: 1280, clientHeight: 740, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const eye = look(stage, { drawn() {} });
+  eye.resize();
+  eye.show({ w: 987, h: 740 }, { w: 4000, h: 3000 });
+  const at = [146.5 + 987 * 0.4, 740 * 0.6];
+  const pinch = (scale, begins = false) => stage.dispatchEvent(Object.assign(new Event("commonty-pinch"), { detail: { begins, scale, clientX: at[0], clientY: at[1] } }));
+  pinch(1, true);
+  for (let i = 1; i <= 10; i++) pinch(1 + i / 10);
+  assert.equal(eye.view.s, 2);
+  assert.ok(Math.abs((at[0] - eye.view.x) / (987 * 2) - 0.4) < 1e-9);
+  assert.ok(Math.abs((at[1] - eye.view.y) / (740 * 2) - 0.6) < 1e-9);
+  // and back to all of it
+  for (let i = 9; i >= 0; i--) pinch(1 + i / 10);
+  assert.equal(eye.bigger(), "Fit");
+});
+
 test("the control says Fit for the fitted photo, whatever the original's size, then how much bigger it is", () => {
   assert.deepEqual([1, 1.5, 2, 9.96, 13.4].map(said), ["Fit", "1.5×", "2.0×", "10.0×", "13×"]);
 });

@@ -1053,6 +1053,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             c.0 = on;
             c.1.clear();
         }
+        #[cfg(target_os = "linux")]
+        if let (Some([x, y, scale]), Some(app)) = (value["pinch"].as_array().map(|p| [0, 1, 2].map(|i| p.get(i).and_then(|n| n.as_f64()).unwrap_or(1.0))), APP.get()) {
+            crate::pinch::made(app, x, y, scale);
+        }
         if value["agentAskPhotos"].as_bool() == Some(true) {
             AGENT_PHOTOS.lock().unwrap_or_else(|e| e.into_inner()).0 = true;
             if let Some(app) = APP.get() {
@@ -1143,6 +1147,17 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
 }
 
 // the longest a step's check waits to hold
+// The photo's zoom after a pinch over it and how far the point under the
+// pointer moved, its zoom after one over the header, and the app's own
+#[cfg(target_os = "linux")]
+const PINCH: &str = "(async () => { window.__pinched = null; const pause = (ms) => new Promise((r) => setTimeout(r, ms)); const pic = () => document.querySelector('.ph-pic').getBoundingClientRect(); const key = (k) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));\
+  key('0'); await pause(100); const was = pic(); const at = [was.left + was.width * 0.4, was.top + was.height * 0.6]; let app = 1; const see = () => { app = Math.max(app, visualViewport.scale, 1 / visualViewport.scale); };\
+  await __w.world({ pinch: [...at, 2] }); for (let i = 0; i < 30; i++) { await pause(20); see(); }\
+  const now = pic(); const photo = now.width / was.width; const off = Math.hypot(now.left + now.width * 0.4 - at[0], now.top + now.height * 0.6 - at[1]); key('0'); await pause(100);\
+  const head = document.querySelector('c-header').getBoundingClientRect(); await __w.world({ pinch: [head.left + head.width / 2, head.top + head.height / 2, 2] }); for (let i = 0; i < 30; i++) { await pause(20); see(); }\
+  const wheel = document.querySelector('.ph-stage').dispatchEvent(new WheelEvent('wheel', { clientX: at[0], clientY: at[1], deltaY: 40, bubbles: true, cancelable: true }));\
+  window.__pinched = { photo: Math.round(photo * 100) / 100, off: Math.round(off * 10) / 10, header: Math.round(100 * pic().width / was.width) / 100, app, wheel }; })()";
+
 // For each way out: whether it asked with nothing changed, asked with an
 // edit, kept the edit when stayed, and was still there after Discard
 const EDIT_OUT: &str = "(async () => { window.__out = ''; const m = await import('./app.js'); const until = async (f) => { for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); return Boolean(f()); };\
@@ -1423,6 +1438,10 @@ fn desktop() -> Vec<Step> {
         // zoomed where it was double-clicked: the original's own pixels, one
         // for one, in pieces, none larger than one; 0 fits it again
         s("PhotoZoom", "(async () => { window.__zoomed = ''; window.__fitWidth = parseFloat(document.querySelector('.ph-pic').style.width); window.__fitSays = document.querySelector('.ph-much').textContent; const b = document.querySelector('.ph-stage').getBoundingClientRect(); document.querySelector('.ph-stage').dispatchEvent(new MouseEvent('dblclick', { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, bubbles: true })); const pieces = () => [...document.querySelectorAll('.ph-deep img')]; for (let i = 0; i < 500 && !(Math.abs((parseFloat(document.querySelector('.ph-pic').style.width) * devicePixelRatio / 8192) - 1) < 0.01 && pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0)); i++) await new Promise((done) => setTimeout(done, 10)); const k = (parseFloat(document.querySelector('.ph-pic').style.width) * devicePixelRatio / 8192); const says = document.querySelector('.ph-much').textContent, fits = says.endsWith('×') && Math.abs(parseFloat(says) * window.__fitWidth / parseFloat(document.querySelector('.ph-pic').style.width) - 1) < 0.06; const rest = document.querySelector('.ph-left'); rest.classList.remove('awake'); await new Promise((done) => setTimeout(done, 300)); const stays = getComputedStyle(document.querySelector('.ph-zoom')).opacity === '1'; window.__zoomed = `${Math.abs(k - 1) < 0.01 ? 'its own pixels' : k}, ${fits ? 'times fitted' : says}, ${stays ? 'the control stays' : 'the control went'}, ${pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513) ? 'pieces' : 'no pieces'}`; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = `${window.__fitSays}, ${window.__zoomed}`) === 'Fit, its own pixels, times fitted, the control stays, pieces' && (() => { const p = document.querySelector('.ph-pic').getBoundingClientRect(), t = document.querySelector('.ph-stage').getBoundingClientRect(); return p.width <= t.width + 1 && p.height <= t.height + 1; })()"),
+        // a touchpad's pinch, as the window gets it: over the photo it zooms
+        // the photo around the pointer, over the header nothing, the app never
+        #[cfg(target_os = "linux")]
+        s("PhotoPinch", PINCH, "=(window.__note = JSON.stringify(window.__pinched)) && window.__pinched?.photo > 1.8 && window.__pinched.photo < 2.2 && window.__pinched.off < 3 && window.__pinched.header === 1 && window.__pinched.app === 1 && window.__pinched.wheel && !document.querySelector('.ph-stage.zoomed')"),
         // all the way in by Ctrl and the wheel, then dragged across: the
         // window holds the pieces in sight and no more, and never stands still
         s("PhotoZoomFar", "(async () => { window.__far = null; const st = document.querySelector('.ph-stage'), r = st.getBoundingClientRect(), at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }, much = () => Math.round(100 * (parseFloat(document.querySelector('.ph-pic').style.width) * devicePixelRatio / 8192)), frame = () => new Promise(requestAnimationFrame), pieces = () => [...document.querySelectorAll('.ph-deep img')]; let last = performance.now(), gap = 0, most = 0; const beat = async () => { await frame(); const n = performance.now(); gap = Math.max(gap, n - last); last = n; most = Math.max(most, pieces().length); }; for (let i = 0; i < 200 && much() < 400; i++) { st.dispatchEvent(new WheelEvent('wheel', { ...at, deltaY: -20, ctrlKey: true })); await beat(); } const far = much(); const touch = (type, x, y) => st.dispatchEvent(new PointerEvent(type, { ...at, clientX: at.clientX + x, clientY: at.clientY + y, pointerId: 1, pointerType: 'mouse', button: 0 })); for (let k = 0; k < 6; k++) { touch('pointerdown', 300, 0); for (let i = 1; i <= 30; i++) { touch('pointermove', 300 - 20 * i, 0); await beat(); } touch('pointerup', -300, 0); } for (let i = 0; i < 500 && !(pieces().length && pieces().every((p) => p.naturalWidth > 0)); i++) await beat(); window.__far = { far, most, gap: Math.round(gap), sharp: pieces().length > 0 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513), still: document.querySelector('.ph-stage').classList.contains('zoomed') }; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = JSON.stringify(window.__far)) && window.__far?.far >= 400 && window.__far.sharp && window.__far.still && window.__far.most <= 40 && window.__far.gap < 250 && !document.querySelector('.ph-stage.zoomed')"),

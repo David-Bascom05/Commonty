@@ -14,6 +14,7 @@ mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
+mod pinch;
 mod webprocess;
 mod smoke;
 mod tell;
@@ -451,6 +452,8 @@ pub fn run() {
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again
             webprocess::watch(app.handle());
+            // a pinch zooms what is under it, never the app
+            pinch::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in

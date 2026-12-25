@@ -97,10 +97,18 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
       if (e.shiftKey && !dx) api.pan(-dy, 0); else api.pan(-dx, -dy);
     }
   }, { passive: false });
-  // a Mac's touchpad pinch comes as WebKit's own gesture events
-  let pinched = 1;
-  stage.addEventListener("gesturestart", (e) => { e.preventDefault(); pinched = v.s; });
-  stage.addEventListener("gesturechange", (e) => { e.preventDefault(); api.by((pinched * e.scale) / v.s, point(e)); });
+  // a touchpad's pinch: from the window on Linux (app/tauri/src/pinch.rs),
+  // as WebKit's own gesture events on a Mac
+  // from the view it began with: a small picture is centred again at each
+  // step, and would leave the point under the fingers
+  let began = v;
+  const pinched = (scale, at) => say(zoomed(began, began.s * scale, ...at, box, pic, most()));
+  stage.addEventListener("commonty-pinch", ({ detail: d }) => {
+    if (d.begins) began = v;
+    else pinched(d.scale, point(d));
+  });
+  stage.addEventListener("gesturestart", (e) => { e.preventDefault(); began = v; });
+  stage.addEventListener("gesturechange", (e) => { e.preventDefault(); pinched(e.scale, point(e)); });
   const spread = () => {
     const [a, b] = [...downs.values()];
     return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
