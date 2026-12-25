@@ -966,3 +966,96 @@ fn reading_again_grows_with_the_photos_not_their_square() {
     });
     assert_eq!(asked[0], asked[1]);
 }
+
+// What the released app 0.14 does with an album: it lists "photos/a/" and
+// reads and writes a name, photos and a date, nothing else
+#[test]
+fn an_older_app_rewriting_an_album_leaves_its_details() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Old { name: String, items: Vec<String>, #[serde(default)] created: i64 }
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut new = device(d1.path());
+    let photos = ids(&new.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100)], T).unwrap());
+    let album = "a".repeat(32);
+    new.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos[..1]) }).unwrap();
+    new.album_details(&b, &album, |d| { d.about = "Cabin".into(); d.by_hand = true; d.cover = Some(hex::encode(photos[0])); }).unwrap();
+    let details = new.album_kept(&album).unwrap().1;
+    // 0.14 sees the one album, renames it and adds a photo
+    assert_eq!(b.list("photos/a/").unwrap().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [format!("photos/a/{album}")]);
+    let mut old: Old = serde_json::from_slice(&b.get(&format!("photos/a/{album}")).unwrap()).unwrap();
+    old.name = "Maine".into();
+    old.items.push(hex::encode(photos[1]));
+    b.put(&format!("photos/a/{album}"), &serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    let (was, kept) = two.album_kept(&album).unwrap();
+    assert_eq!((was.name.as_str(), was.items.len(), kept), ("Maine", 2, details));
+    // and deletes it: only its own file, so the details are left and no album comes back
+    b.delete(&format!("photos/a/{album}")).unwrap();
+    two.refresh(&b).unwrap();
+    assert!(two.albums_shown(false).is_empty() && two.unread() == 0);
+}
+
+#[test]
+fn a_cover_set_here_keeps_the_description_another_device_wrote_and_this_one_has_not_read() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let photos = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap());
+    let album = "e".repeat(32);
+    one.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos) }).unwrap();
+    two.refresh(&b).unwrap();
+    one.album_details(&b, &album, |d| d.about = "Cabin".into()).unwrap();
+    two.album_details(&b, &album, |d| d.cover = Some(hex::encode(photos[0]))).unwrap();
+    let kept = two.album_kept(&album).unwrap().1;
+    assert_eq!((kept.about.as_str(), kept.cover), ("Cabin", Some(hex::encode(photos[0]))));
+}
+
+#[test]
+fn a_deleted_album_comes_back_with_its_details_and_with_what_was_added_meanwhile() {
+    let b = Mem::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut one = device(dir.path());
+    let photos = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100)], T).unwrap());
+    let album = "f".repeat(32);
+    let name = format!("photos/a/{album}");
+    one.album(&b, &album, |l| { l.album_new(&album, "Acadia", T)?; l.album_add(&album, &photos[..1]) }).unwrap();
+    one.album_details(&b, &album, |d| { d.about = "Cabin".into(); d.by_hand = true; }).unwrap();
+    let details = one.album_kept(&album).unwrap().1;
+    let was = one.album_kept(&album).unwrap();
+    one.album(&b, &album, |l| { l.albums.remove(&album); Ok(()) }).unwrap();
+    // another device, which had not heard, added a photo: its album is stored
+    let mut theirs = was.0.clone();
+    theirs.items.push(photos[1]);
+    b.put(&name, &serde_json::to_vec(&theirs).unwrap()).unwrap();
+    one.refresh(&b).unwrap();
+    assert_eq!(one.album_kept(&album).unwrap().1, details, "back by itself, with its details");
+    // and Undo keeps the photo it added
+    one.album_restore(&b, &album, was).unwrap();
+    let (now, kept) = one.album_kept(&album).unwrap();
+    assert_eq!((now.items.len(), kept), (2, details));
+}
+
+// an album's details go into the short record of changes, as entries do
+#[test]
+fn an_albums_details_are_kept_here_without_writing_every_photo_again() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    ids(&one.add(&b, (0..70).map(|i| up(&format!("{i}.txt"), format!("note {i}").into_bytes(), T)).collect(), T).unwrap());
+    let album = "c".repeat(32);
+    one.album(&b, &album, |l| l.album_new(&album, "Trip", T)).unwrap();
+    one.refresh(&b).unwrap();
+    two.refresh(&b).unwrap();
+    let whole = p_file(d1.path(), STATE);
+    one.album_details(&b, &album, |d| d.about = "Here".into()).unwrap();
+    let about = |dir: &Path| device(dir).album_kept(&album).unwrap().1.about;
+    assert_eq!(about(d1.path()), "Here");
+    // and what a sync brings of them
+    two.refresh(&b).unwrap();
+    two.album_details(&b, &album, |d| d.about = "There".into()).unwrap();
+    one.refresh(&b).unwrap();
+    assert_eq!(about(d1.path()), "There");
+    assert!(p_file(d1.path(), STATE) == whole, "every photo was written again");
+}

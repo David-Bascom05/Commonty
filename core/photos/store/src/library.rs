@@ -122,6 +122,8 @@ struct Since {
     items: BTreeMap<String, Option<Item>>,
     albums: BTreeMap<String, Option<core::Album>>,
     #[serde(default)]
+    details: BTreeMap<String, Option<core::Details>>,
+    #[serde(default)]
     stamps: BTreeMap<String, Option<String>>,
     #[serde(default)]
     trash_days: Option<u32>,
@@ -143,6 +145,7 @@ impl Since {
         }
         lay(&mut l.lib.items, &self.items);
         lay(&mut l.lib.albums, &self.albums);
+        lay(&mut l.lib.details, &self.details);
         lay(&mut l.stamps, &self.stamps);
         if let Some(d) = self.trash_days { l.lib.trash_days = d; }
     }
@@ -185,7 +188,11 @@ fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
 const STATE: &str = "photos/state";
 const SINCE: &str = "photos/state-since";
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
-fn album_name(id: &str) -> String { format!("photos/a/{id}") }
+/// Where an album is kept, and where its details are (the app saves both
+/// through core's saves)
+pub const ALBUMS: &str = "photos/a/";
+pub const DETAILS: &str = "photos/ad/";
+fn album_name(id: &str) -> String { format!("{ALBUMS}{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 /// The file as it was added, from where `Photos::original_at` said.
 pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String> { kept::restore(&b.get(name)?, &CODECS) }
@@ -534,7 +541,7 @@ impl Photos {
     // one entry or album changed
     fn save_since(&mut self, f: impl FnOnce(&mut Since)) -> Result<(), String> {
         f(&mut self.since);
-        let noted = self.since.items.len() + self.since.albums.len() + self.since.stamps.len();
+        let noted = self.since.items.len() + self.since.albums.len() + self.since.details.len() + self.since.stamps.len();
         if self.since.write == 0 || noted > MOST_SINCE.min(self.lib.items.len() / PART_SINCE) { return self.save(); }
         self.disk.put(SINCE, &serde_json::to_vec(&self.since).map_err(|e| e.to_string())?)
     }
@@ -606,6 +613,20 @@ impl Photos {
         }
         let was = std::mem::replace(&mut self.lib.albums, albums);
         let albums: BTreeSet<String> = was.keys().chain(self.lib.albums.keys()).filter(|id| was.get(*id) != self.lib.albums.get(*id)).cloned().collect();
+        let mut details = BTreeMap::new();
+        for (name, _) in Self::folded(b, DETAILS, joined::details)? {
+            let id = name.trim_start_matches(DETAILS).to_string();
+            match read_json::<core::Details>(b, &name) {
+                Ok(d) => { details.insert(id, d); }
+                Err(e) => {
+                    eprintln!("photos: {name} not read: {e}");
+                    unread += 1;
+                    if let Some(d) = self.lib.details.remove(&id) { details.insert(id, d); }
+                }
+            }
+        }
+        let was = std::mem::replace(&mut self.lib.details, details);
+        let details: BTreeSet<String> = was.keys().chain(self.lib.details.keys()).filter(|id| was.get(*id) != self.lib.details.get(*id)).cloned().collect();
         let days = self.lib.trash_days;
         if let Ok(bytes) = b.get("photos/settings") {
             if let Ok(s) = serde_json::from_slice::<Settings>(&bytes) { self.lib.trash_days = s.trash_days; }
@@ -650,14 +671,15 @@ impl Photos {
         self.unread = unread;
         if repacked { return self.save(); }
         // nothing new: the record says it already
-        if self.since.write != 0 && items.is_empty() && stamps.is_empty() && albums.is_empty() && days == self.lib.trash_days { return Ok(()); }
+        if self.since.write != 0 && items.is_empty() && stamps.is_empty() && albums.is_empty() && details.is_empty() && days == self.lib.trash_days { return Ok(()); }
         fn now<V: Clone>(names: BTreeSet<String>, of: &BTreeMap<String, V>) -> BTreeMap<String, Option<V>> {
             names.into_iter().map(|n| (n.clone(), of.get(&n).cloned())).collect()
         }
-        let (items, albums, stamps, days) = (now(items, &self.lib.items), now(albums, &self.lib.albums), now(stamps, &self.stamps), self.lib.trash_days);
+        let (details, items, albums, stamps, days) = (now(details, &self.lib.details), now(items, &self.lib.items), now(albums, &self.lib.albums), now(stamps, &self.stamps), self.lib.trash_days);
         self.save_since(|s| {
             s.items.extend(items);
             s.albums.extend(albums);
+            s.details.extend(details);
             s.stamps.extend(stamps);
             s.trash_days = Some(days);
         })
@@ -1208,8 +1230,10 @@ impl Photos {
         self.save_since(|s| { s.items.insert(hex::encode(id), now); })
     }
 
+    /// An album made, changed or removed. Never refused while this device
+    /// catches up: two devices' changes to an album are joined, and nothing
+    /// of a photo's original is touched.
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
-        Self::writable(b)?;
         let before = self.lib.albums.get(album).cloned();
         f(&mut self.lib)?;
         let name = album_name(album);
@@ -1225,8 +1249,47 @@ impl Photos {
             None => { self.lib.albums.remove(album); }
         }
         if let Some(e) = failed { return Err(e); }
+        // its details stay: it comes back with them if another device's change
+        // keeps it, or by Undo
         let now = self.lib.albums.get(album).cloned();
         self.save_since(|s| { s.albums.insert(album.to_string(), now); })
+    }
+
+    /// An album and its details as they are, to be put back after a delete.
+    pub fn album_kept(&self, album: &str) -> Option<(core::Album, core::Details)> {
+        Some((self.lib.albums.get(album)?.clone(), self.lib.details.get(album).cloned().unwrap_or_default()))
+    }
+
+    /// An album deleted a moment ago, back as it was, with what another
+    /// device has done to it since. Its details were never removed.
+    pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, _): (core::Album, core::Details)) -> Result<(), String> {
+        let (name, was) = (album_name(album), serde_json::to_vec(&was).map_err(|e| e.to_string())?);
+        let wrote = b.update(&name, joined::album, &mut |now| match now {
+            Some(now) => joined::album(Some(&was), now, &was).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
+            None => Ok(Some(was.clone())),
+        })?;
+        let kept: core::Album = serde_json::from_slice(wrote.as_deref().unwrap_or(&was)).map_err(|e| e.to_string())?;
+        self.lib.albums.insert(album.to_string(), kept.clone());
+        self.save_since(|s| { s.albums.insert(album.to_string(), Some(kept)); })
+    }
+
+    /// An album's description, cover and kind of order.
+    pub fn album_details(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut core::Details)) -> Result<(), String> {
+        if !self.lib.albums.contains_key(album) { return Err("no such album".into()); }
+        let before = self.lib.details.get(album).cloned().unwrap_or_default();
+        let mut mine = before.clone();
+        f(&mut mine);
+        // joined with what is stored: a field another device wrote and this
+        // one has not read yet stays
+        let json = |d: &core::Details| serde_json::to_vec(d).map_err(|e| e.to_string());
+        let (name, before, mine) = (format!("{DETAILS}{album}"), json(&before)?, json(&mine)?);
+        let wrote = b.update(&name, joined::details, &mut |now| match now {
+            Some(now) => joined::details(Some(&before), now, &mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is")),
+            None => Ok(Some(mine.clone())),
+        })?;
+        let kept = serde_json::from_slice::<core::Details>(&wrote.unwrap_or(mine)).map_err(|e| e.to_string())?;
+        self.lib.details.insert(album.to_string(), kept.clone());
+        self.save_since(|s| { s.details.insert(album.to_string(), Some(kept)); })
     }
 
     /// The album of this name, made when there is none: an import's albums
