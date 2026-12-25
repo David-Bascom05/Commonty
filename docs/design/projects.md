@@ -325,7 +325,9 @@ links         Git links, page links, attachments (Integrations)
   shown fields; a view is personal until shared with the team.
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
-  column on the right, as Linear has them (David, 2026-12-20).
+  column on the right, as Linear has them (David, 2026-12-20). `J` and `K` or
+  two arrows go on to the next and previous issue of the list it was opened
+  from; those two are read ahead, so they are there at once.
 - A property is a symbol: an icon, an avatar or a coloured dot, with a word
   only where the symbol does not say it all (a project's name, a day). It has
   its name and value as tooltip and accessible name, and opens its own list
@@ -361,7 +363,7 @@ links         Git links, page links, attachments (Integrations)
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
   copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
-  `Enter` open, `Esc` back, `G` then `I` inbox, `G` then `M` my issues,
+  `Enter` open, `Esc` back (to the issue's row, the list where it was), `G` then `I` inbox, `G` then `M` my issues,
   `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
   a selection of many issues.
 - On Android the same views; a board scrolls sideways one column per swipe,

@@ -196,6 +196,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-prop .plain { color: var(--ink-4); padding: 4px 9px; }
 .pj-issue-head { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; font-size: 13px; color: var(--ink-4); }
 .pj-crumb { font-family: var(--mono); }
+.pj-walk { display: inline-flex; align-items: center; gap: 2px; font-size: var(--t-xs); white-space: nowrap; } .pj-walk .n { margin-left: 4px; } .pj-walk .before .icon { transform: rotate(180deg); }
 .pj-issue-title { font: 700 24px var(--sans); color: var(--navy); border: 0; outline: none; padding: 4px 0; border-bottom: 1px solid transparent;  display: block; width: 100%; box-sizing: border-box; resize: none; overflow: hidden; background: none; }
 .pj-issue-title:focus { border-bottom-color: var(--line); }
 .pj-fields { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }

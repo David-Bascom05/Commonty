@@ -221,6 +221,35 @@ async function picked(p, width) {
     no("Esc keeps the panel", !panel() && !document.querySelector(".pj-row.picked") && !document.querySelector(".pj-page.picking"));
     return found; })()`);
 }
+// From issue to issue on the page, and back to the row; the list's keys do
+// nothing where no list is
+async function reading(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const key = (k, more = {}, to = document) => { const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }); to.dispatchEvent(e); return e; };
+    const no = (what, ok) => { if (!ok) found.push("reading: " + what); };
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(250);
+    const rows = [...document.querySelectorAll(".pj-list:not(.away) .pj-row")].map((r) => r.dataset.id), main = $(".pj-main");
+    no("too few rows to go through", rows.length > 2);
+    const low = new CSSStyleSheet(); low.replaceSync(".pj-main { height: 500px !important; align-self: start; } .pj-main .pj-list { min-height: 1500px; }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, low];
+    main.scrollTop = 40; const top = main.scrollTop; no("the list does not scroll", top === 40);
+    document.querySelectorAll(".pj-list:not(.away) .pj-row")[0].click(); await wait(200);
+    const asked = () => window.__sent.filter((a) => a.do === "issue").at(-1)?.id, n = () => $(".pj-walk .n")?.textContent;
+    no("where it is in the list: " + n(), n() === "1 of " + rows.length && $(".pj-walk .before button").disabled);
+    no("the next one is not read ahead", asked() === rows[1]);
+    key("j"); no("J does not go on at once", n() === "2 of " + rows.length && !$(".pj-loading")); await wait(150);
+    no("an arrow key is taken from the page", !key("ArrowDown").defaultPrevented && !key("Enter").defaultPrevented && n() === "2 of " + rows.length);
+    key("k"); await wait(100); key("k"); await wait(100); no("K goes before the first", n() === "1 of " + rows.length);
+    $(".pj-walk .before + c-iconbutton button").click(); await wait(150);
+    key("Escape"); await wait(200);
+    no("back is not at its row", $(".pj-row.cursor")?.dataset.id === rows[1]);
+    no("the list is not where it was: " + $(".pj-main").scrollTop + " for " + top, Math.abs($(".pj-main").scrollTop - top) < 2);
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== low); m.go("projects", { place: { kind: "inbox" } }); await wait(200); window.__sent.length = 0;
+    for (const k of ["x", "i", "s", "Enter"]) key(k); await wait(80);
+    no("a key acts on a list that is not there", !window.__sent.some((a) => a.do === "set") && !$(".c-picker, .pj-picked") && !$(".pj-issue"));
+    return found; })()`);
+}
+
 // A project's page is a document: its name, summary and properties are changed
 // where they stand, a web page is opened by its title, an update written there
 async function document_(p) {
@@ -256,7 +285,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

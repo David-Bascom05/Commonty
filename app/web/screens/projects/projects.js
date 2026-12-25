@@ -45,6 +45,7 @@ let anchor = null;
 let shownRows = [];
 let keysOn = false;
 let pendingG = 0;
+let trail = []; // the list the open issue was opened from, to read on through it
 // each list's layout, grouping, order and filter, by place key
 const shapes = new Map();
 
@@ -52,7 +53,7 @@ const shapes = new Map();
 // how the person lays it out, and stays)
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
-  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
+  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = [];
   views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
@@ -135,6 +136,19 @@ async function refresh() {
     if (placeKey(place) !== k || !root?.querySelector(".pj-loading, .pj-empty, .pj-broken")) fail(e);
   }
   if (placeKey(place) === k && root?.isConnected) drawIdle(root, draw);
+  if (placeKey(place) === k && p.kind === "issue") readAhead();
+}
+
+// the issues beside the open one are asked for before they are gone to
+async function readAhead() {
+  const page = root;
+  for (const id of [beside(1), beside(-1)]) {
+    if (!id || issues.has(id)) continue;
+    const v = await ask({ do: "issue", id }).catch(() => null); // gone to, it says what is wrong itself
+    if (root !== page) return;
+    if (v && !issues.has(id)) issues.set(id, v);
+    await links.load({ kind: "issue", id }).catch(() => null); // as above
+  }
 }
 
 // what a page still waits for, once its answer was refused
@@ -177,10 +191,13 @@ export const screens = {
 // `saved`: a change still being saved, which the page's answer waits for (the
 // page itself is drawn now)
 function moveTo(p, saved = null) {
+  const was = place;
   place = p;
   selected = new Set();
   cursor = 0;
   draw();
+  // back from an issue: at its row, where the list was
+  if (was.kind === "issue" && shownRows.includes(was.id)) { cursor = shownRows.indexOf(was.id); markCursor(); }
   if (saved) behindPage(saved); else refresh();
 }
 
@@ -188,16 +205,19 @@ function moveTo(p, saved = null) {
 // (only what the page has: looking for one that is not there goes through every card)
 const scrolled = (at) => [".pj-nav", ".pj-main", ...(at.endsWith(" board") ? [".pj-board"] : at.endsWith("}") ? [".pj-tl-scroll"] : [])];
 let drawnAt = "";
+const ISSUE_PAGE = "{\"kind\":\"issue\"";
 const seenAt = new Map(); // the page as drawn -> where it was scrolled
 function draw() {
   if (!root) return;
   // each layout has its own place, and comes back to it
   const page = JSON.stringify(place), at = ["list", "project", "mine"].includes(place.kind) ? `${page} ${shape().layout}` : page;
   if (root.childElementCount) seenAt.set(drawnAt, scrolled(drawnAt).map((q) => { const e = root.querySelector(q); return [q, e?.scrollLeft, e?.scrollTop]; }).filter(([, x, y]) => x || y));
-  if (!drawnAt.startsWith(page)) seenAt.clear();
+  // an issue opened from a list leaves the list where it was, to go back to
+  if (!drawnAt.startsWith(page) && place.kind !== "issue" && !drawnAt.startsWith(ISSUE_PAGE)) seenAt.clear();
   const were = scrolled(at).map((q) => seenAt.get(at)?.find((s) => s[0] === q) ?? [q, 0, 0]);
   drawnAt = at;
   const down = root.querySelector(":scope > .pj-picked")?.scrollTop ?? 0;
+  shownRows = []; // a page with no list has none for the keys to act on
   const nav = drawNav();
   const main = el("section", { className: "pj-main", ariaLabel: "Issues" });
   if (!home) main.append(el("div", { className: "pj-empty", text: "" }));
@@ -1030,6 +1050,9 @@ function onKey(e) {
   if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
+  // the list's own keys: with no list they scroll, and Enter presses what it is on
+  if (["ArrowDown", "ArrowUp", "Enter", "x", "X"].includes(k) && !shownRows.length) return;
+  if (k === "Enter" && e.target.closest?.("button, a, summary")) return;
   if (pendingG && Date.now() - pendingG < 1200) {
     pendingG = 0;
     const to = { i: { kind: "inbox" }, m: { kind: "mine" }, t: firstTeamPlace("triage"), r: { kind: "roadmap" } }[k.toLowerCase()];
@@ -1037,7 +1060,7 @@ function onKey(e) {
     return;
   }
   const act = {
-    c: () => createIssue(), j: () => step(1), k: () => step(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
+    c: () => createIssue(), j: () => onward(1), k: () => onward(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
     x: () => shownRows[cursor] && toggle(shownRows[cursor], false), X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickSymbol("Assignee", targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickSymbol("Status", targets()),
@@ -1058,6 +1081,18 @@ function step(d) {
   if (!shownRows.length) return;
   cursor = Math.max(0, Math.min(shownRows.length - 1, cursor + d));
   markCursor();
+}
+
+// down or up: a row in a list, an issue on an issue's page
+function onward(d) {
+  if (place.kind !== "issue") { step(d); return; }
+  const id = beside(d);
+  if (id) moveTo({ ...place, id });
+}
+
+function beside(d) {
+  const at = trail.indexOf(place.id);
+  return at < 0 ? undefined : trail[at + d];
 }
 
 function back() {
@@ -1085,7 +1120,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Move down / up"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
@@ -1542,6 +1577,8 @@ function openIssue(id) {
   // made a moment ago: it has its own id when the app answers
   if (id.startsWith("new-")) return;
   const from = place.kind === "issue" ? place.from : place;
+  // an issue in two groups is read once
+  if (place.kind !== "issue") trail = [...new Set(shownRows)].filter((x) => !x.startsWith("new-"));
   moveTo({ kind: "issue", id, from });
 }
 
@@ -1573,8 +1610,11 @@ function drawIssue() {
     line("Project"), milestonesOf(ids).length ? line("Milestone") : null, line("Due date"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
+  const at = trail.indexOf(place.id);
+  const to = (d, label, key) => el("c-iconbutton", { icon: "down", className: d < 0 ? "before" : "", label: `${label} (${key})`, size: "small", disabled: !beside(d), onclick: () => onward(d) });
   const head = el("div", { className: "pj-issue-head" },
     backTo(),
+    at >= 0 && trail.length > 1 ? el("span", { className: "pj-walk", role: "group", ariaLabel: "Issues of the list" }, to(-1, "Previous issue", "K"), to(1, "Next issue", "J"), el("span", { className: "n", text: `${at + 1} of ${trail.length}` })) : null,
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
     starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
