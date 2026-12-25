@@ -89,6 +89,8 @@ let
     ./photos/map
     # used folders as releases left them, which a photos test opens
     ./photos/tests/data
+    # data folders of the last releases, which the app's upgrade test opens
+    ./device/tests/data
     ./web
     ./isolation
     ../fleet/fleet.json
