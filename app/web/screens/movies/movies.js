@@ -7,6 +7,9 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure, says } from "../../kit/failure.js";
+import "../../kit/button.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
 import { currentSpace } from "../../space.js";
@@ -123,6 +126,8 @@ function holdPlayer(id) {
   });
 }
 
+const button = (label, variant, onclick, more = {}) => el("c-button", { label, variant, size: "small", onclick, ...more });
+
 let tab = "all";
 // a title a place asked to open (`title` route parameter), opened once the library is
 let wantTitle = null;
@@ -137,18 +142,18 @@ function draw(page, l) {
     ...[["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([k, label]) =>
       el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
-    el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", dataset: { monty: "movies.downloads" }, onclick: () => downloadsDialog(l) }),
-    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", dataset: { monty: "movies.import" }, onclick: openImport }));
+    button("Downloads", "secondary", () => downloadsDialog(l), { dataset: { monty: "movies.downloads" } }),
+    l.space?.write === false ? null : button("Import", "primary", openImport, { dataset: { monty: "movies.import" } }));
   const parts = [head];
   // what the page is waiting on, or what went wrong, in a word: never a blank page
-  if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, el("span", { text: page.__note }),
-    page.__retry ? el("button", { type: "button", className: "mv-btn link", text: "Try again", onclick: page.__retry }) : null));
+  if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, typeof page.__note === "string" ? el("span", { text: page.__note }) : says(el("span"), page.__note),
+    page.__retry ? button("Try again", "quiet", page.__retry) : null));
   // a family library nobody has started: its keys are made once, by someone who may add to it
   if (l.space?.shared && !l.space.ready) {
-    const setUp = el("button", { type: "button", className: "mv-btn primary", text: "Start the library", onclick: () => {
+    const setUp = button("Start the library", "primary", () => {
       setUp.disabled = true;
       ask({ do: "setUp" }).then((n) => { lib = n; draw(page, n); }, (e) => { setUp.disabled = false; fail(e); });
-    } });
+    });
     parts.push(el("section", { className: "mv-start" },
       el("h2", { text: "A library for everyone here" }),
       l.space.canSetUp ? setUp : el("p", { text: "Someone who can add films starts it." })));
@@ -177,7 +182,10 @@ function draw(page, l) {
   }
   if (tab !== "films") parts.push(shelf("Shows", shows.map((t) => card(t, "poster")), "posters"));
   if (tab !== "shows") parts.push(shelf("Films", films.map((t) => card(t, "poster")), "posters"));
-  if (!films.length && !shows.length && l.space?.ready !== false && !l.pending) parts.push(el("p", { className: "mv-empty", text: l.space?.write === false ? "Nothing here yet." : "Nothing here yet. Import films and shows." }));
+  if (!films.length && !shows.length && l.space?.ready !== false && !l.pending) {
+    import("../../kit/empty.js");
+    parts.push(el("c-empty", { icon: "film", title: "Nothing here yet", line: l.space?.write === false ? "" : "Import films and shows." }));
+  }
   if (l.credit) parts.push(el("p", { className: "mv-tmdb" }, el("span", { className: "mv-tmdb-mark", text: "TMDB" }), "This product uses the TMDB API but is not endorsed or certified by TMDB."));
   page.querySelector(".mv-main").replaceChildren(...parts.filter(Boolean));
   drawAdding(page);
@@ -245,6 +253,8 @@ function refreshed(page, again, tries) {
     }
     if (!tries) ask({ do: "lookup" }).catch(() => {});
   }, (e) => {
+    // the app locked meanwhile: the lock screen is on its way (app.js)
+    if (String(e) === "locked") return;
     console.error(e);
     say(page, "Showing what is on this device. The library could not be refreshed just now.", again);
   });
@@ -272,7 +282,7 @@ function load(page, here) {
   }, (e) => {
     opened = true;
     clearTimeout(slow);
-    say(page, `The library did not open: ${e}`, again);
+    say(page, failure(`The library did not open: ${e}`), again);
   });
 }
 
@@ -404,15 +414,15 @@ function downloadButton(show, videos, season) {
 // What this device holds for offline, and whether a watched download goes
 // (and the next episodes come) by itself
 async function downloadsDialog(l) {
-  const r = await ask({ do: "downloads" }).catch(fail);
+  const [r] = await Promise.all([ask({ do: "downloads" }).catch(fail), import("../../kit/check.js")]);
   if (!r) return;
   const name = (vid) => {
     for (const t of Object.values(l.titles)) { const v = l.next?.[t.id]?.id === vid ? l.next[t.id] : l.film?.[t.id]?.id === vid ? l.film[t.id] : null; if (v) return t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name; }
     return "A video";
   };
   const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
-  const auto = el("input", { type: "checkbox", checked: Boolean(lib?.downloads?.autoRemove) });
-  const ahead = el("input", { type: "number", min: "1", max: "20", value: String(lib?.downloads?.ahead || 2), className: "mv-num" });
+  const auto = el("c-check", { label: "Remove a download once watched, and download the next episodes:", checked: Boolean(lib?.downloads?.autoRemove) });
+  const ahead = el("input", { type: "number", min: "1", max: "20", value: String(lib?.downloads?.ahead || 2), ariaLabel: "How many next episodes", className: "mv-num" });
   const keep = () => {
     if (lib?.downloads) Object.assign(lib.downloads, { autoRemove: auto.checked, ahead: Number(ahead.value) });
     ask({ do: "prefs", autoRemove: auto.checked, ahead: Number(ahead.value) }).catch(fail);
@@ -421,17 +431,12 @@ async function downloadsDialog(l) {
   ahead.onchange = keep;
   const rows = r.videos.map((d) => el("li", {}, el("span", { text: name(d.video) }), el("span", { className: "grow" }),
     el("span", { className: "mv-spec", text: d.done ? gb(d.size) : "Downloading…" }),
-    el("button", { type: "button", className: "mv-btn link", text: "Remove", onclick: (e) => ask({ do: "downloadRemove", video: d.video }).then(() => { e.target.closest("li").remove(); if (lib?.downloads) delete lib.downloads.videos[d.video]; }, fail) })));
-  const dlg = el("dialog", { className: "mv-dialog" },
-    el("h2", { text: "Downloads" }),
+    button("Remove", "quiet", (e) => { const li = e.target.closest("li"); ask({ do: "downloadRemove", video: d.video }).then(() => { li.remove(); if (lib?.downloads) delete lib.downloads.videos[d.video]; }, fail); })));
+  const p = popup({ title: "Downloads", body: [
     el("p", { className: "mv-spec", text: `${gb(r.bytes)} on this device` }),
     rows.length ? el("ul", { className: "mv-dl-list" }, ...rows) : el("p", { text: "Nothing downloaded." }),
-    el("label", { className: "mv-check" }, auto, el("span", { text: "Remove a download once watched, and download the next episodes:" }), ahead),
-    el("div", { className: "mv-actions" }, el("button", { type: "button", className: "mv-btn primary", text: "Done", onclick: () => dlg.close() })));
-  dlg.addEventListener("close", () => { dlg.remove(); under(false); });
-  document.body.append(dlg);
+    el("div", { className: "mv-check" }, auto, ahead)], foot: button("Done", "primary", () => p.close()), onclose: () => under(false) });
   under(true);
-  dlg.showModal();
 }
 
 function closeRibbon() { if (!ribbon) return; ribbon.remove(); ribbon = null; opened = null; document.removeEventListener("keydown", onTitleKey, true); under(false); }
@@ -1017,15 +1022,7 @@ const kindWord = (plan) => {
   if (shows === n) return `Add ${n} show${n === 1 ? "" : "s"}`;
   return `Add ${n} titles`;
 };
-function closeImport() {
-  if (!pop) return;
-  pop.remove();
-  pop = null;
-  window.removeEventListener("commonty-drop", onDrop);
-  document.removeEventListener("keydown", onImportKey, true);
-  under(false);
-}
-function onImportKey(e) { if (e.key === "Escape") { e.stopPropagation(); closeImport(); } }
+function closeImport() { pop?.close(); }
 let onDrop = () => {};
 function openImport() {
   closeRibbon();
@@ -1033,7 +1030,7 @@ function openImport() {
   const rows = new Map();
   let state = null;
   const list = el("ul", { className: "mv-import" });
-  const addBtn = el("button", { type: "button", className: "mv-btn primary", text: "Add", disabled: true });
+  const addBtn = button("Add", "primary", null, { disabled: true });
   const count = () => kindWord((state?.plan ?? []).filter((t) => rows.get(t.at)?.keep.checked));
   const show = (s) => {
     state = s;
@@ -1041,7 +1038,7 @@ function openImport() {
     list.replaceChildren(...s.plan.map((t) => {
       const name = el("input", { type: "text", value: t.name, ariaLabel: "Name" });
       const year = el("input", { type: "number", value: t.year ?? "", ariaLabel: "Year", className: "year", min: "1880", max: "2100" });
-      const keep = el("input", { type: "checkbox", checked: true, ariaLabel: `Add ${t.name}`, onchange: () => { addBtn.textContent = count(); addBtn.disabled = s.running || addBtn.textContent === "Add"; } });
+      const keep = el("input", { type: "checkbox", checked: true, ariaLabel: `Add ${t.name}`, onchange: () => { addBtn.label = count(); addBtn.disabled = s.running || addBtn.label === "Add"; } });
       rows.set(t.at, { name, year, keep });
       const bytes = t.files.reduce((n, f) => n + (f.size ?? 0), 0);
       const what = t.kind === "show"
@@ -1055,15 +1052,15 @@ function openImport() {
           el("span", { className: "file", text: [file, bytes ? size(bytes) : null, what].filter(Boolean).join(" · "), title: t.files.map((f) => f.name).join(", ") })));
     }));
     list.hidden = !s.plan.length;
-    addBtn.textContent = count();
+    addBtn.label = count();
     addBtn.disabled = !s.plan.length || s.running;
   };
   const pick = (folder) => ask({ do: "importPick", show: folder }).then(show, fail);
   const drop = el("div", { className: "mv-drop" },
     icon("upload", 22),
     el("span", { className: "grow", text: "Drop films or a show folder" }),
-    el("button", { type: "button", className: "mv-btn", text: "Choose files", onclick: () => pick(false) }),
-    el("button", { type: "button", className: "mv-btn quiet", text: "Choose a show folder", onclick: () => pick(true) }));
+    button("Choose files", "secondary", () => pick(false)),
+    button("Choose a show folder", "secondary", () => pick(true)));
   // the system's drop: the device keeps the paths, the page is told it came (lib.rs)
   onDrop = (e) => {
     if (e.detail === "dropped") { drop.classList.remove("over"); ask({ do: "importDropped" }).then(show, fail); }
@@ -1075,20 +1072,13 @@ function openImport() {
     addBtn.disabled = true;
     ask({ do: "importRun", titles }).then(() => { closeImport(); followAdding(); }, (e) => { addBtn.disabled = false; fail(e); });
   };
-  const close = el("button", { type: "button", className: "mv-pop-close", ariaLabel: "Close", onclick: closeImport }, icon("x"));
-  const dialog = el("section", { className: "mv-pop", role: "dialog", ariaModal: "true", ariaLabelledby: "mv-pop-title" },
-    el("div", { className: "mv-pop-head" }, el("h2", { id: "mv-pop-title", text: "Add to Movies" }), close),
-    drop, list,
-    el("div", { className: "mv-pop-foot" },
-      el("span", { className: "grow", text: "Uploads keep going if you close this" }),
-      el("button", { type: "button", className: "mv-btn quiet", text: "Cancel", onclick: closeImport }), addBtn));
-  pop = el("div", { className: "mv-layer" }, el("div", { className: "mv-veil", onclick: closeImport }), dialog);
-  document.querySelector(".mv-page")?.append(pop);
-  document.addEventListener("keydown", onImportKey, true);
+  const drops = onDrop;
+  const mine = pop = popup({ title: "Add to Movies", className: "mv-pop", body: [drop, list],
+    foot: [el("span", { className: "grow", text: "Uploads keep going if you close this" }), button("Cancel", "secondary", closeImport), addBtn],
+    onclose: () => { window.removeEventListener("commonty-drop", drops); if (pop === mine) pop = null; under(false); } });
   under(true);
   list.hidden = true;
-  ask({ do: "importState" }).then((s) => { if (pop && !s.running && s.plan?.length) show(s); }, () => {});
-  close.focus({ preventScroll: true });
+  ask({ do: "importState" }).then((s) => { if (pop === mine && !s.running && s.plan?.length) show(s); }, () => {});
 }
 
 // What is going up, on its title's cover in the library until it is in

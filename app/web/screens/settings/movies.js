@@ -19,10 +19,7 @@ function langName(code) {
 }
 
 function select(label, options, value, change) {
-  const s = el("select", { className: "lock-after", ariaLabel: label, onchange: () => change(s.value) },
-    ...options.map(([v, text]) => el("option", { value: v, text })));
-  s.value = value;
-  return s;
+  return el("c-select", { bare: true, size: "small", label, value, onchange: (e) => change(e.detail), options: options.map(([v, words]) => ({ value: v, label: words })) });
 }
 
 function toggle(label, on, change) {

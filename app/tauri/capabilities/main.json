@@ -43,6 +43,7 @@
     "allow-buckets",
     "allow-projects",
     "allow-dictation",
-    "allow-passwords"
+    "allow-passwords",
+    "allow-explain"
   ]
 }
