@@ -1,26 +1,31 @@
 ---
 title: Passwords
-description: Logins, cards and notes, in the app and in Bitwarden's apps and browser extensions.
+description: Your logins, cards and notes, behind your PIN, on every device you have added.
 ---
 
-![A login open in Passwords](item.png)
+![Passwords: your items on the left, the open one on the right](item.png)
 
-Passwords is on Home. You set it up on each device where you want it.
+Passwords keeps your logins and makes strong new ones. What you save is private to you. It is there on every device of yours, once you have set Passwords up on it.
 
 ## Set it up
 
-1. Open **Passwords**.
-2. Type your PIN and click **Set up**.
+Do this once on each device where you want your passwords.
 
-## Your first login
+1. Open **Passwords** from Home.
+2. Type your PIN.
+3. Click **Set up**.
 
-1. Open **Passwords**, and unlock it with your PIN if it asks.
-2. [Add a login](add-a-login.md).
+## Open it later
 
-## Tasks
+Passwords closes by itself an hour after you unlock it, and whenever Commonty locks. To open it again, type your PIN and click **Unlock**. You can [choose another time](settings.md#how-long-it-stays-open).
 
-- [Add a login](add-a-login.md)
-- [Find, copy and change](use.md)
-- [Fill in passwords in your browser](browser.md)
-- [Import and export](import-and-export.md)
-- [Settings](settings.md)
+## What to do next
+
+- To bring the passwords your browser has now: [import them](import-and-export.md).
+- To save a new one: [add a login](add-a-login.md).
+- To get at a password or a one-time code: [find and copy](use.md).
+- To correct or delete an item: [change and delete](change-and-delete.md).
+- To keep a file with an item: [attach a file](attachments.md).
+- To have your browser fill passwords in, on Linux: [connect Bitwarden's extension](browser.md).
+- To use Bitwarden's desktop app or command line, on Linux: [other Bitwarden apps](bitwarden-apps.md).
+- To choose how long it stays open, or turn it off: [settings](settings.md).
