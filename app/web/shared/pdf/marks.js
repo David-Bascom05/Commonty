@@ -35,7 +35,6 @@ const HOW = {
   text: `${click} where the text goes, or a text to change it. Drag to move it.`,
   sign: `${click} where your signature goes. Drag it to move it.`,
 };
-const path = (lines) => lines.map((l) => `M${l[0]}L${(l.length > 1 ? l.slice(1) : l).join(" ")}`).join("");
 const NONE = { gone: [], fresh: [] };
 
 export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
@@ -76,18 +75,39 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
 
   const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
 
+  // the points a line does not have yet put on its end
+  function longer(over, { points }, all) {
+    for (const [x, y] of all.slice(points.numberOfItems)) points.appendItem(Object.assign(over.createSVGPoint(), { x, y }));
+  }
+
   // a drawing's lines or a text's, over the page as large as it is
   function lines(m, { w, h }) {
-    const make = (name, attrs, ...inside) => {
+    // the page writes no attributes by hand (app/core's audit.rs): by each element's own properties
+    const make = (name, style) => {
       const e = document.createElementNS("http://www.w3.org/2000/svg", name);
-      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-      e.append(...inside);
+      Object.assign(e.style, style);
       return e;
     };
-    return make("svg", { viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" }, ...m.kind === "text"
-      ? m.rows.map(([text, wide], i) => make("text", { x: m.spot[0] + PAD, y: m.spot[1] + PAD + m.size * (RISE + i * PITCH), fill: m.color, "font-size": m.size,
-        ...(wide ? { textLength: wide, lengthAdjust: "spacingAndGlyphs" } : {}) }, text)) : [
-      make("path", { d: path(m.lines), fill: "none", stroke: m.color, "stroke-width": m.width, "stroke-linecap": "round", "stroke-linejoin": "round" })]);
+    const over = make("svg", {});
+    over.ariaHidden = "true";
+    Object.assign(over.viewBox.baseVal, { width: w, height: h });
+    const long = (value) => Object.assign(over.createSVGLength(), { value });
+    over.append(...m.kind === "text" ? m.rows.map(([text, wide], i) => {
+      const row = Object.assign(make("text", { fill: m.color, fontSize: `${m.size}px` }), { textContent: text });
+      row.x.baseVal.appendItem(long(m.spot[0] + PAD));
+      row.y.baseVal.appendItem(long(m.spot[1] + PAD + m.size * (RISE + i * PITCH)));
+      if (wide) {
+        row.textLength.baseVal.value = wide;
+        row.lengthAdjust.baseVal = SVGTextContentElement.LENGTHADJUST_SPACINGANDGLYPHS;
+      }
+      return row;
+    }) : m.lines.map((l) => {
+      const line = make("polyline", { fill: "none", stroke: m.color, strokeWidth: m.width, strokeLinecap: "round", strokeLinejoin: "round" });
+      // a single point is drawn as a line to itself: a dot
+      longer(over, line, l.length > 1 ? l : [l[0], l[0]]);
+      return line;
+    }));
+    return over;
   }
 
   function draw(page) {
@@ -402,7 +422,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
         if (down.line.length < 2) return;
         // the line alone is drawn as it grows
         if (!down.ink) layer.append(down.ink = lines(scribble(down.line), size));
-        down.ink.firstChild.setAttribute("d", path([down.line]));
+        longer(down.ink, down.ink.firstChild, down.line);
         return;
       }
       if (down.moves) {
