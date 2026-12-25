@@ -225,6 +225,8 @@ pub struct Parts {
     pub(crate) unkept: std::sync::atomic::AtomicU64,
     // how far the uploads were that a lock ended (uploads.rs): numbers alone
     pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
+    // whether Files may write what earlier versions never stored (files.rs, ARRANGES)
+    pub(crate) arranges: std::sync::atomic::AtomicBool,
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
@@ -465,11 +467,25 @@ pub fn persons_file(c: &Client, name: &str) -> Result<String, String> {
 
 /// Where a save under the shown `name` goes: the file shown so, wherever it
 /// lies, else a new one in the person's own place
-pub fn persons_place(c: &Client, name: &str) -> String {
+fn persons_place(c: &Client, name: &str) -> String {
     persons_file(c, name).unwrap_or_else(|_| names::place(name))
 }
 
 impl Device {
+    /// `persons_place`; refused where it would be a reserved name and this
+    /// device writes none (files.rs, ARRANGES)
+    pub fn place(&self, c: &Client, name: &str) -> Result<String, String> {
+        let at = persons_place(c, name);
+        if at != name && !self.arranges() && c.resolve(&at).is_err() {
+            return Err(format!("{name}: Commonty keeps files of its own under that name"));
+        }
+        Ok(at)
+    }
+
+    pub(crate) fn arranges(&self) -> bool {
+        self.arranges.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn open(dir: &Path) -> Device {
         Device::with_store(dir, keystore::open(dir))
     }
@@ -539,6 +555,7 @@ impl Device {
             locking: Default::default(),
             unkept: Default::default(),
             uploads_cut: Default::default(),
+            arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
             #[cfg(test)]
             in_step: Mutex::new(None),
             no_room: Default::default(),
@@ -2393,13 +2410,15 @@ pub(crate) mod tests {
         let mut cfg = Config::from_fleet();
         cfg.storage_url = None;
         cfg.storage_key = None;
-        Device::with_parts(
+        let d = Device::with_parts(
             dir,
             Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             cfg,
             commonty_app_authn::security_key(),
             commonty_app_authn::native_passkey(),
-        )
+        );
+        d.arranges.store(true, std::sync::atomic::Ordering::Relaxed);
+        d
     }
 
     #[test]

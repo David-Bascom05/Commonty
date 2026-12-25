@@ -254,6 +254,7 @@ crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core:
 crate::device: impl Device :: pub fn lock(&self, why: Why)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
+crate::device: impl Device :: pub fn place(&self, c: &Client, name: &str) -> Result<String, String>
 crate::device: impl Device :: pub fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>>
 crate::device: impl Device :: pub fn read_copy(&self) -> Result<Arc<Client>, String>
 crate::device: impl Device :: pub fn refused_for_room(&self) -> u64
@@ -309,7 +310,6 @@ crate::device: pub fn move_storage(dir: &Path)
 crate::device: pub fn now() -> u64
 crate::device: pub fn persons_file(c: &Client, name: &str) -> Result<String, String>
 crate::device: pub fn persons_files(c: &Client) -> Vec<commonty_storage::client::Listed>
-crate::device: pub fn persons_place(c: &Client, name: &str) -> String
 crate::device: pub struct By<'a>
 crate::device: pub struct Inner
 crate::device: pub struct Inner :: pub client: Option<Client>

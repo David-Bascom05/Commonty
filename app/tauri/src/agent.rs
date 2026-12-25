@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use crate::agent_kept;
-use commonty_app_device::device::{persons_file, persons_files, persons_place, Device};
+use commonty_app_device::device::{persons_file, persons_files, Device};
 use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
@@ -487,7 +487,7 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
         }
         Request::FilesPut { name, .. } => {
             let file = input.ok_or("no bytes came")?;
-            let at = device.with_client(|c| Ok(persons_place(c, &name)))?;
+            let at = device.with_client(|c| device.place(c, &name))?;
             let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
             device.take_file(&at, &mut f)?;
             Ok(Reply::Json(Value::Null))

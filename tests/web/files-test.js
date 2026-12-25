@@ -40,7 +40,7 @@ function relocate(pairs) {
 }
 const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "/" : "");
 const doing = {
-  list: () => ({ things: device.things.map((t) => ({ ...t })), folders: [...device.folders], apps: [], stars: [] }),
+  list: () => ({ things: device.things.map((t) => ({ ...t })), folders: [...device.folders], arranges: true, apps: [], stars: [] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
@@ -108,6 +108,31 @@ async function fresh(things, folders = []) {
 }
 
 const tests = {
+  "where the device stores no folders or new names, none are offered, and files still come in and go": async () => {
+    await fresh(["In/a.txt", "b.txt"]);
+    const list = doing.list;
+    doing.list = () => ({ ...list(), arranges: false });
+    const menu = () => [...(all(".c-menu").pop()?.querySelectorAll("button") ?? [])].map((b) => b.textContent); // the newest
+    try {
+      window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+      await frame(); await frame();
+      click("b.txt"); key("F2");
+      await frame();
+      const there = [".fs-name", ".fs-top [aria-label=Move]", ".fs-top [aria-label=Delete]"].map((q) => Boolean(document.querySelector(q)));
+      check("a name's field, Move and Delete", there.join() === "false,false,true", there);
+      check("the top's words", !document.querySelector(".fs-top").textContent.includes("null"), document.querySelector(".fs-top").textContent);
+      await carry("b.txt", "In");
+      check("nothing is asked of the device", !device.asked.length, device.asked);
+      row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+      await until("the menu", () => menu().length);
+      check("a file's menu", menu().join() === "Open,Delete", menu());
+      document.querySelector(".fs c-sidebar c-button button").click();
+      await until("the New menu", () => menu().includes("Upload files"));
+      check("the New menu", menu().join() === "Upload files,Upload a folder", menu());
+      window.dispatchEvent(new CustomEvent("commonty-drop", { detail: "dropped" }));
+      await until("the drop", () => device.asked.some((a) => a.do === "dropped"));
+    } finally { doing.list = list; }
+  },
   async "a file renamed to a taken name is picked under the name it got"() {
     await fresh(["a.txt", "b.txt"]);
     const go = hold();

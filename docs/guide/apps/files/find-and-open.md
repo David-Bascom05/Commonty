@@ -24,5 +24,5 @@ A text file shows its words. Any other file shows its name and kind. To use it o
 
 ## Related
 
-- [Put files in order](arrange.md)
+- [Delete files and put them back](arrange.md)
 - [Add, fetch and delete files](command-line.md)

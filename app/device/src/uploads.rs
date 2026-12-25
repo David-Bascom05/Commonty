@@ -270,7 +270,8 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
                     continue;
                 }
             };
-            if inside.is_empty() {
+            // a folder that holds nothing is an entry of its own (files.rs, ARRANGES)
+            if inside.is_empty() && s.device().arranges() {
                 let made = s.device().by("files").with_client_mut_bg(|c| make(c, &format!("{name}/")));
                 made.unwrap_or_else(|e| fail(std::io::Error::other(e)));
             }
@@ -307,7 +308,7 @@ fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, tak
         Source::Bytes(b) => Box::new(std::io::Cursor::new(ArcBytes(b.clone()))),
     };
     // at the place it has, or the one it is given
-    let at = crate::device::persons_place(&*d.read_copy()?, &to);
+    let at = d.place(&*d.read_copy()?, &to)?;
     let (by, from) = (d.by("files"), &mut Counted { from, file, sitting: s, id });
     let refused = d.refused_for_room();
     // the names were read before the sync this may wait for: one that comes

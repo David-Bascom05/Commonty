@@ -34,7 +34,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
     let text = |k: &str| action[k].as_str().unwrap_or_default().to_string();
     let texts = |k: &str| action[k].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect::<Vec<_>>();
     let act = text("do");
-    if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "apps": [] }) }); }
+    if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "arranges": true, "apps": [] }) }); }
     if matches!(act.as_str(), "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
@@ -47,7 +47,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
                 [("photos/state", 900_000u64), ("movies/state", 84_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
-            Ok(json!({ "things": said(&k.files), "folders": k.folders, "apps": apps }))
+            Ok(json!({ "things": said(&k.files), "folders": k.folders, "arranges": true, "apps": apps }))
         }
         "trash" => Ok(json!(said(&k.trash))),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }

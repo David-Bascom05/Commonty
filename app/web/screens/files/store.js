@@ -86,7 +86,7 @@ function after(l, a) {
   const to = goes(a.pairs);
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
   // a folder that was emptied stays
-  const kept = a.do === "rename" ? [] : [...new Set(a.pairs.map(([from]) => parent(from.replace(/\/$/, ""))))].filter((f) => f && to(f, true) === f);
+  const kept = a.do === "rename" || !l.arranges ? [] : [...new Set(a.pairs.map(([from]) => parent(from.replace(/\/$/, ""))))].filter((f) => f && to(f, true) === f);
   return { ...l, things, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
 }
 
@@ -96,7 +96,7 @@ export async function read(bySent) {
     const r = await ask({ do: "list" });
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
-    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), apps: r.apps ?? [] };
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), arranges: r.arranges === true, apps: r.apps ?? [] };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
     unread.delete(key);

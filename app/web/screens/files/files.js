@@ -76,6 +76,8 @@ export const files = {
     const key = store.spaceKey();
     // a shared space's files and the apps' own are looked at, not changed
     const mine = !key && view !== "apps";
+    // made, renamed and moved only where the device stores it
+    const arranges = () => mine && Boolean(store.list()?.arranges);
     // two in Trash may have one name
     const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
@@ -178,9 +180,8 @@ export const files = {
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
-        l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
-        { label: "Move", icon: "folder", onpick: move },
-        "-",
+        ...(arranges() ? [l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
+          { label: "Move", icon: "folder", onpick: move }, "-"] : []),
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
     ].filter(Boolean);
     const contextMenu = (e, t) => {
@@ -291,7 +292,7 @@ export const files = {
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: x, title: x }) : up(x, parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Move", "folder", move), act("Delete", "trash", remove)] : []),
+        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [...(arranges() ? [act("Move", "folder", move)] : []), act("Delete", "trash", remove)] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -409,7 +410,7 @@ export const files = {
     };
     const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB, [{ label: "Folder", icon: "folder", onpick: newFolder }, "-",
+      const newB = el("c-button", { label: "New", icon: "plus", full: true, onclick: () => parts().then(([m]) => m.menu(newB, [...(arranges() ? [{ label: "Folder", icon: "folder", onpick: newFolder }, "-"] : []),
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       Object.assign(bar, { top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
@@ -482,7 +483,7 @@ export const files = {
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
-      if (e.button || touch(e) || !mine || view === "trash" || e.target.closest("button, input")) return;
+      if (e.button || touch(e) || !arranges() || view === "trash" || e.target.closest("button, input")) return;
       const x0 = e.clientX, y0 = e.clientY;
       let ghost = null, over = null, going = [];
       const end = () => { removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); removeEventListener("keydown", onkey, true); over?.classList.remove("into"); ghost?.remove(); page.classList.remove("carrying"); busy = false; };
@@ -556,7 +557,7 @@ export const files = {
       } else if (e.key === "Enter" && !e.target.closest("button") && l[0]) open(l[0]);
       else if (e.key === "Backspace" && folder) this.backNow();
       else if (e.key === "Delete" && l.length) remove();
-      else if (e.key === "F2" && l.length === 1 && mine && view !== "trash" && !l[0].app) rename(l[0]);
+      else if (e.key === "F2" && l.length === 1 && arranges() && view !== "trash" && !l[0].app) rename(l[0]);
       else if (ctrl && e.key === "a") { for (const t of shown) picked.add(idOf(t)); mark(); }
       else if (ctrl && e.key === "z" && mine && store.undoable()) store.undo();
       else if (e.key === "Escape") { picked.clear(); moving = null; mark(); }
