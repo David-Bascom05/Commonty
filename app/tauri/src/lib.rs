@@ -13,6 +13,7 @@ mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
+mod webprocess;
 mod smoke;
 mod tell;
 mod testexit;
@@ -22,11 +23,16 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
+mod projects;
 mod walk_movies;
+mod walk_music;
+#[cfg(all(test, target_os = "linux"))]
+mod nsstest;
 
 // the device and the services, each a crate of its own (services.rs), by
 // the names the shell has always used for them
@@ -48,7 +54,6 @@ pub(crate) use commonty_app_updater::updater;
 use services::prelude::*;
 
 use commonty_app_core::lock::Why;
-use commonty_app_device::buckets;
 use device::Device;
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,6 +100,7 @@ fn handler() -> Handler {
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::music,
         commands::pages,
         commands::apps,
         commands::agent,
@@ -102,6 +108,7 @@ fn handler() -> Handler {
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::projects,
         commands::passwords,
     ]);
     let real = gated(real);
@@ -358,11 +365,13 @@ pub fn run() {
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers (commonty-app-music)
+                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
-                // The grid's tiles too: a worker reads them (photos/tiles.js)
+                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
                 let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
@@ -410,6 +419,8 @@ pub fn run() {
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // the page's process ending: reported, and the page loaded again
+            webprocess::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
@@ -560,6 +571,7 @@ pub fn run() {
                 #[cfg(desktop)]
                 if serves_s3 {
                     // locked, offline or the port taken: the screen says which
+                    use commonty_app_device::buckets;
                     let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
                 }
                 // the uploader, after a sign-in too (one runs at a time)

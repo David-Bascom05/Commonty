@@ -30,6 +30,15 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             }
             Ok(view())
         }
+        // the first use, in the app itself: the PIN, then it is on and open
+        "start" => {
+            if action["pin"].as_str().is_some_and(|p| p.is_empty()) {
+                return Err("enter your PIN".into());
+            }
+            ON.store(true, Ordering::SeqCst);
+            OPEN.store(true, Ordering::SeqCst);
+            Ok(view())
+        }
         "unlock" if on() => {
             // the device's own check: a PIN, as the walk's other unlocks take
             if action["pin"].as_str().is_some_and(|p| p.is_empty()) {

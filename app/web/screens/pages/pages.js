@@ -55,7 +55,10 @@ export const sendNow = async () => {
   await flush();
   cells.refused = (await cell) === false;
 };
-window.addEventListener("commonty-locked", () => { edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); });
+window.addEventListener("commonty-locked", () => {
+  edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget();
+  tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = redrawTable = null; came.length = 0;
+});
 
 function send(edit, was) {
   edits.push(shown, edit, mirrors.get(shown)?.drawn, was);

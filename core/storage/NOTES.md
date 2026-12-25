@@ -224,7 +224,7 @@
   `storage-speed-net` VM test, not checked: what a box's upload allows needs
   real links, and the VMs' relay is a local Node process.
 - Reading from boxes in the house on real hardware: one transfer measured
-  (250 MB/s up, 680 MB/s down, docs/internal/status.md); the VM check holds
+  (250 MB/s up, 680 MB/s down); the VM check holds
   reads against plain TCP between the VMs.
 
 ## Done since the first night (2026-12-03, second list)

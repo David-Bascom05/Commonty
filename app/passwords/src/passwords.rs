@@ -263,17 +263,8 @@ impl Store for DeviceStore {
         }
         self.with(|d| {
             d.by("passwords").with_client_lent(|c| {
-                for (path, bytes) in &todo {
-                    match bytes {
-                        Some(b) => {
-                            c.put(path, b).map_err(|e| e.to_string())?;
-                        }
-                        None => {
-                            c.delete(path).map_err(|e| e.to_string())?;
-                        }
-                    }
-                }
-                c.save().map_err(|e| e.to_string())
+                let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+                c.put_all(&all).map_err(|e| e.to_string())
             })
         })
     }
@@ -369,7 +360,26 @@ impl PasswordsExt for Device {
                 follow(p);
                 view(p, on)
             }
-            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("turn Passwords on first".into()),
+            // the first use of Passwords on this device, in the app itself: the PIN step as ever, and only
+            // when it passes is Passwords on here and open. A wrong PIN leaves it as it was, off, with
+            // nothing running
+            Some("start") => {
+                if self.settings().passwords {
+                    self.passwords_unlock(action["pin"].as_str())?;
+                    return view(p, true);
+                }
+                self.change_settings(|s| s.passwords = true)?;
+                p.start_if_set_up();
+                follow(p);
+                if let Err(e) = self.passwords_unlock(action["pin"].as_str()) {
+                    let _ = self.change_settings(|s| s.passwords = false);
+                    p.stop();
+                    follow(p);
+                    return Err(e);
+                }
+                view(p, true)
+            }
+            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
                 p.set_up()?;
                 follow(p);
@@ -468,7 +478,7 @@ mod tests {
     #[test]
     fn first_use_checks_the_pin() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
         assert!(store.needs_pin());
         store.put(DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
         assert!(super::check_in(&store, DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
@@ -477,7 +487,7 @@ mod tests {
         store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
         assert_eq!(super::check_in(&store, DEVICE_KEY, Some("123456")).unwrap().as_deref(), Some(&b"keys"[..]));
         // a device whose own key is gone is never taken as a first use
-        let empty = FileStore::new(dir.path().join("none"));
+        let empty = FileStore::with_cost(dir.path().join("none"), 8 * 1024, 1);
         assert!(super::check_in(&empty, DEVICE_KEY, Some("123456")).is_err());
     }
 

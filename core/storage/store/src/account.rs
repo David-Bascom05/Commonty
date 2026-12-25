@@ -579,6 +579,18 @@ impl Account {
         }
     }
 
+    /// Every key that was ever a root or a device of the account: who may
+    /// have signed a record that boxes still hold
+    pub fn signers_ever(&self) -> Signers {
+        let mut devices = Vec::new();
+        for l in &self.links {
+            devices.extend(l.devices.iter().map(|d| d.sign));
+            devices.extend(l.hand_over.iter().map(|h| h.root));
+            devices.extend(l.checkpoint.iter().flat_map(|c| c.roots.iter().chain(&c.devices)));
+        }
+        Signers { owner: self.owner, root: Some(self.owner), devices: sorted(devices) }
+    }
+
     pub fn member(&self, sign: &Key) -> Option<&Member> {
         self.devices().iter().find(|d| d.sign == *sign)
     }
@@ -1652,7 +1664,9 @@ mod tests {
                 let rec = a.last().unwrap().recovery;
                 a.append(root.signer(), g, rec, devices, &prev, None, &[]).unwrap();
             }
-            if round % 40 == 0 {
+            // one long run of links, then shorter ones: every link added checks
+            // the whole chain again
+            if round >= 40 && round % 5 == 0 {
                 a.checkpoint(root.signer(), &ring).unwrap();
                 let c = a.compacted();
                 assert!(c.valid(), "the chain from its checkpoint checks");

@@ -7,15 +7,6 @@
 let
   rust = import ../../rust.nix { inherit pkgs lib; };
   members =
-    (rust.workspace {
-      commonty-provenance = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./src
-          ./tests
-        ];
-      };
-    }).workspaceMembers;
+    (rust.workspace { }).workspaceMembers;
 in
 (rust.tested members.commonty-provenance).test

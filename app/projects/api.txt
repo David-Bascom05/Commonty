@@ -1,0 +1,31 @@
+# commonty-app-projects: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Access for Mine
+crate: impl OfSitting for Open
+crate: impl Service for Hooks
+crate: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
+crate: pub fn import_api(device: &Device, a: &Value) -> Result<Value, String>
+crate: pub fn now() -> i64
+crate: pub fn register()
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub money: bool
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub n: u64
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub peer: u64
+crate::log: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)] pub struct Name :: pub team: String
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub changes: Vec<Change>
+crate::log: #[derive(Serialize, Deserialize)] pub struct Part :: pub space: String
+crate::log: impl Log for SavedLog
+crate::log: impl Name
+crate::log: impl Name :: pub fn parse(name: &str) -> Option<Name>
+crate::log: impl Part
+crate::log: impl Part :: pub fn read(name: &Name, bytes: &[u8]) -> Result<Part, String>
+crate::log: impl SavedLog
+crate::log: impl SavedLog :: pub fn new(saves: Saves, space: &str, at: Name) -> SavedLog
+crate::log: impl SavedLog :: pub fn take(&mut self, name: &Name, part: Part, on: Option<SaveStamp>)
+crate::log: impl std::fmt::Display for Name
+crate::log: pub struct SavedLog
+crate::you: impl PersonalFile for You
+crate::you: impl You
+crate::you: impl You :: pub fn read(saves: Saves) -> You
+crate::you: pub const YOU: &str
+crate::you: pub struct You
