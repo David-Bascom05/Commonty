@@ -202,11 +202,14 @@ The users Worker orders each list's head and signs its answers to a fresh
 nonce (`/v1/ordered`, `accounts/worker/src/ordered.rs`); the client reads and
 verifies them. Public buckets are ordered the same way.
 
-Not yet, each needed before any service is served: queued asks; sealing secrets to checkers; making and cancelling
-in Settings and the CLI; the Programs list; last use; moving the agent's
-Allow and Deny state itself into the shared crate. Only `Bucket` has
-`served` true, for the S3 handler in `core/buckets`, which nothing runs
-outside its tests: no key opens anything yet.
+Buckets are served (docs/design/buckets.md): their keys are made and cancelled
+in Files, Buckets and listed in Settings, Programs, with last use and the
+queued asks. They open the S3 address on the device that made them, and nothing
+else.
+
+Not yet: any other service served (`served` is false for it); sealing secrets
+to checkers; making and cancelling keys in the CLI; moving the agent's Allow
+and Deny state itself into the shared crate.
 
 Open for David: compute.md allows a secret "on other hardware" for attested
 boxes. A granted Files folder there would put its key set on a box the member
