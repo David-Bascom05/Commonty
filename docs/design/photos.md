@@ -465,7 +465,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   strip (I) and in the colour menu; a press takes that pixel's colour for the
   marks and copies its HEX.
 - Markup's tools are icons in one slim strip over the photo, each with a key:
-  select, pen, highlighter, arrow, rectangle, ellipse and text. A mark is
+  select, pen, highlighter, arrow, line, rectangle, ellipse, text, blur and
+  eraser. A line is a pen's stroke of two points. The eraser cuts a pen's
+  stroke where it goes and takes any other mark whole. A mark is
   picked, moved, resized and deleted after it is drawn, and its width (a
   text's size), colour and opacity changed. Text is typed where it will
   stand. Words being typed count as a change, for Save and for the question
@@ -473,6 +475,22 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   until a new drawing is here the last is shown in its place and size, and
   very large letters are one drawn smaller, so all of them together take
   64 MB at most. A mark without an opacity is solid, a highlighter 45 %.
+- A blur is a mark on the photo itself, under every other. The render
+  averages the photo in squares about as large as the blur and draws only
+  those, so the pixels cannot be worked back; the editor shows the page's own
+  blur of the same size. Threats, each with a test:
+  - An older version shows what was blurred: the entry keeps a solid cover in
+    its place, which every version draws; the blur itself is in the record
+    beside it.
+  - Straightening or turning moves the blur off what it hid: it grows to hold
+    its turned corners, and is cut at the picture's edge, never moved.
+  - A blurred photo is shared whole: an album refers to the original and
+    edits are not in it yet, so adding one is refused until the person says
+    to add it without the blur. A photo whose edits cannot be read counts as
+    blurred.
+  - Someone takes the blur for being everywhere: until the viewer, the grid
+    and Download draw edits, saving one says where it is not.
+  - Not covered: a photo blurred after it was shared stays whole in the album.
 - A colour is picked in a menu of the kit's (kit/colour.js): a field of
   saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
   HSL. The twelve used last and the ones the person saved and named are one

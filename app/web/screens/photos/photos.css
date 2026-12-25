@@ -63,6 +63,14 @@
 .ph-ed-grid { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8); /* lines on a photo of any colour */
   background: linear-gradient(90deg, rgba(255, 255, 255, .55) 1px, transparent 1px) -1px 0 / 12.5% 100%, linear-gradient(rgba(255, 255, 255, .55) 1px, transparent 1px) 0 -1px / 100% 12.5%; } /* the same */
 .turning .ph-ed-grid { opacity: 1; }
+.ph-ed-blurs { position: absolute; inset: 0; }
+.ph-whole { flex: 1 1 100%; margin: 0; }
+/* the ground: at the photo's edge the blurred picture is half clear, and what is blurred must not show through */
+.ph-blur { position: absolute; overflow: hidden; background: var(--ground); }
+.ph-blur > div { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.ph-blur img { width: 100%; height: 100%; display: block; }
+.ph-chip:disabled { opacity: .35; cursor: default; }
+.ph-ed-stage.marking[data-tool="eraser"] { cursor: none; }
 .ph-mark { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .ph-ed-waits { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r); background: var(--navy-deep); font-size: var(--t-sm); }
 .ph-ed-waits:empty { display: none; }

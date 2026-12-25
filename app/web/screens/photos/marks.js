@@ -10,6 +10,8 @@ const box = (points) => {
   const x = Math.min(...xs), y = Math.min(...ys);
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 };
+// a line is a pen's stroke of two points, as is an arrow with its ends to hold
+export const isLine = (m) => m.kind === "pen" && m.points.length === 2;
 export function bounds(m, size, wide) {
   if (m.kind === "pen") return box(m.points);
   if (m.kind === "arrow") return box([m.from, m.to]);
@@ -30,6 +32,7 @@ export function on(m, p, size, near, wide) {
   if (m.kind === "arrow") return apart(at, s(m.from), s(m.to)) <= reach;
   const b = bounds(m, size, wide), a = s(b), h = (b.h * size.h) / size.w;
   if (m.kind === "text") return at.x >= a.x - near && at.x <= a.x + b.w + near && at.y >= a.y - near && at.y <= a.y + h + near;
+  if (m.kind === "blur") return at.x >= a.x - near && at.x <= a.x + b.w + near && at.y >= a.y - near && at.y <= a.y + h + near;
   if (m.kind === "rect") {
     const c = [[a.x, a.y], [a.x + b.w, a.y], [a.x + b.w, a.y + h], [a.x, a.y + h]].map(([x, y]) => ({ x, y }));
     return c.some((q, i) => apart(at, q, c[(i + 1) % 4]) <= reach);
@@ -62,6 +65,7 @@ export function moved(m, dx, dy, size, wide) {
 // the handles a selected mark has, by name
 export function handles(m, size, wide) {
   if (m.kind === "arrow") return { from: m.from, to: m.to };
+  if (isLine(m)) return { from: m.points[0], to: m.points[1] };
   const b = bounds(m, size, wide), [r, u] = [b.x + b.w, b.y + b.h];
   const corners = { nw: { x: b.x, y: b.y }, ne: { x: r, y: b.y }, se: { x: r, y: u }, sw: { x: b.x, y: u } };
   if (m.kind === "text") return { se: corners.se };
@@ -69,7 +73,10 @@ export function handles(m, size, wide) {
 }
 // its handle `name` taken to `p`; `even` keeps a shape's proportions
 export function resized(m, name, p, size, wide, even = false) {
-  if (m.kind === "arrow") return { ...m, [name]: { x: unit(p.x), y: unit(p.y) } };
+  if (m.kind === "arrow" || isLine(m)) {
+    const ends = handles(m, size, wide), to = even ? level(ends[name === "to" ? "from" : "to"], p, size) : { x: unit(p.x), y: unit(p.y) };
+    return m.kind === "arrow" ? { ...m, [name]: to } : { ...m, points: name === "from" ? [to, ends.to] : [ends.from, to] };
+  }
   const b = bounds(m, size, wide);
   if (m.kind === "text") return { ...m, size: Math.min(0.5, Math.max(0.01, m.size * Math.max(0.05, (p.x - b.x) / b.w))) };
   const fixed = { x: name.includes("w") ? b.x + b.w : b.x, y: name.includes("n") ? b.y + b.h : b.y };
@@ -86,4 +93,56 @@ export function evenly(s, p, size) {
   const d = Math.min(Math.max(Math.abs(dx) * size.w, Math.abs(dy) * size.h), (dx < 0 ? s.x : 1 - s.x) * size.w, (dy < 0 ? s.y : 1 - s.y) * size.h);
   const [w, h] = [d / size.w, d / size.h];
   return { x: dx < 0 ? s.x - w : s.x, y: dy < 0 ? s.y - h : s.y, w, h };
+}
+// the end of a line from `s` towards `p`, turned to the nearest eighth of a
+// turn, on the picture
+export function level(s, p, size) {
+  const [dx, dy] = [(p.x - s.x) * size.w, (p.y - s.y) * size.h];
+  const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), [c, d] = [Math.cos(a), Math.sin(a)];
+  // as far as the hand went that way, and no farther than the picture's edge
+  const room = (v, from, most) => (Math.abs(v) < 1e-9 ? Infinity : ((v > 0 ? 1 - from : from) * most) / Math.abs(v));
+  const far = Math.min(Math.max(0, dx * c + dy * d), room(c, s.x, size.w), room(d, s.y, size.h));
+  return { x: unit(s.x + (far * c) / size.w), y: unit(s.y + (far * d) / size.h) };
+}
+// what an eraser as wide as `wide_` (a fraction of the picture's width) leaves
+// of the marks, gone over from `p` to `q`: a pen's stroke is cut where it was,
+// anything else it touches goes whole. The same list when it touched nothing
+export function erased(marks, p, q, wide_, size, wide) {
+  const s = (v) => ({ x: v.x, y: (v.y * size.h) / size.w }), back = (v) => ({ x: v.x, y: (v.y * size.w) / size.h });
+  const [a, b] = [s(p), s(q)], r = wide_ / 2;
+  let touched = false;
+  const out = marks.flatMap((m) => {
+    if (m.kind !== "pen") {
+      // every place the eraser was, no farther apart than half of it
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(r / 2, 1e-3)));
+      for (let i = 0; i <= n; i++) if (on(m, { x: p.x + ((q.x - p.x) * i) / n, y: p.y + ((q.y - p.y) * i) / n }, size, r, wide)) { touched = true; return []; }
+      return [m];
+    }
+    const reach = r + m.width / 2, inside = (v) => apart(v, a, b) < reach, points = m.points.map(s);
+    if (points.length === 1) { if (!inside(points[0])) return [m]; touched = true; return []; }
+    // walked in steps finer than the eraser; where it goes in or out is found
+    // between two of them
+    const runs = [];
+    let run = null, hit_ = false;
+    const mix = (u, v, t) => ({ x: u.x + (v.x - u.x) * t, y: u.y + (v.y - u.y) * t });
+    const crossing = (u, v) => { let [lo, hi] = [0, 1]; const was = inside(u); for (let i = 0; i < 40; i++) { const t = (lo + hi) / 2; if (inside(mix(u, v, t)) === was) lo = t; else hi = t; } return mix(u, v, (lo + hi) / 2); };
+    let last = points[0];
+    if (inside(last)) hit_ = true; else run = [last];
+    for (const next of points.slice(1)) {
+      const n = Math.max(1, Math.ceil(Math.hypot(next.x - last.x, next.y - last.y) / (reach / 2))), from = last;
+      for (let i = 1; i <= n; i++) {
+        const v = i === n ? next : mix(from, next, i / n);
+        if (inside(v)) { hit_ = true; if (run) { run.push(crossing(last, v)); runs.push(run); run = null; } } else {
+          if (!run) run = [crossing(last, v)];
+          if (i === n) run.push(v);
+        }
+        last = v;
+      }
+    }
+    if (run) runs.push(run);
+    if (!hit_) return [m];
+    touched = true;
+    return runs.map((one) => ({ ...m, points: one.map(back) }));
+  });
+  return touched ? out : marks;
 }

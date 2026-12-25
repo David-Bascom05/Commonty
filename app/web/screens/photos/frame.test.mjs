@@ -66,3 +66,17 @@ test("marks near an edge come back as they were from an angle they stood outside
   assert.ok(rect.rect.x + rect.rect.w <= 1 + 1e-9 && arrow.width <= 0.5 && text.size <= 0.5);
   assert.deepEqual(inside(marks), marks);
 });
+
+test("a blur still hides all it hid, at any angle and at the picture's edge", () => {
+  const marks = [{ kind: "blur", rect: { x: 0.3, y: 0.3, w: 0.3, h: 0.2 }, size: 0.02 }, { kind: "blur", rect: { x: 0, y: 0.8, w: 0.2, h: 0.2 }, size: 0.02 }];
+  for (const to of [{ ...plain, straighten: 12 }, { ...plain, turns: 1 }, { ...plain, turns: 3, straighten: -30 }]) {
+    const there = inside(carried(marks, src, plain, to));
+    marks.forEach((m, i) => { for (const u of [0.01, 0.5, 0.99]) for (const v of [0.01, 0.5, 0.99]) {
+      // the photo's own point under the blur, and where it is after
+      const at = fromSource(toSource({ x: m.rect.x + u * m.rect.w, y: m.rect.y + v * m.rect.h }, src, plain), src, to), r = there[i].rect;
+      if (at.x < 0 || at.y < 0 || at.x > 1 || at.y > 1) continue; // off the picture
+      assert.ok(at.x >= r.x - 1e-9 && at.x <= r.x + r.w + 1e-9 && at.y >= r.y - 1e-9 && at.y <= r.y + r.h + 1e-9, JSON.stringify([to, i, at, r]));
+    } });
+    assert.ok(there.every((m) => m.size >= 0.005 && m.size <= 0.5));
+  }
+});

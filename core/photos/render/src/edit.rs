@@ -2,7 +2,8 @@
 //! editor shows it, for an export. The editor's own order: flipped, then
 //! turned and straightened (CSS `rotate(turns·90 + straighten) scaleX(flip)`),
 //! then cropped; the four adjustments as CSS filters in their order
-//! (brightness, contrast, saturate, sepia for warmth); then the markup drawn
+//! (brightness, contrast, saturate, sepia for warmth); then what is blurred;
+//! then the rest of the markup drawn
 //! in fractions of what that leaves, its line width a fraction of its width.
 use commonty_photos_core::recipe::{Mark, Point, Recipe};
 use image::{imageops, Rgb, RgbImage};
@@ -48,6 +49,10 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     }
     adjust(&mut img, recipe);
     let w = img.width() as f32;
+    // the photo is blurred, never the marks on it: under them all
+    for m in &recipe.markup {
+        if let Mark::Blur { rect, size } = m { blur(&mut img, (rect.x, rect.y, rect.w, rect.h), size * w); }
+    }
     for m in &recipe.markup {
         draw(&mut img, m, w)?;
     }
@@ -126,6 +131,58 @@ pub(crate) fn adjust(img: &mut RgbImage, r: &Recipe) {
     }
 }
 
+// a part of the picture as the editor's `blur(sigma)` shows it, and past
+// bringing back: its pixels are averaged in squares nearly as large as sigma,
+// and only those, smoothed among themselves, are drawn again
+fn blur(img: &mut RgbImage, (x, y, w, h): (f32, f32, f32, f32), sigma: f32) {
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let edge = |v: f32, most: f32| v.clamp(0.0, most) as u32;
+    // every pixel the part touches
+    let (x0, x1) = (edge((x * iw).floor(), iw), edge(((x + w) * iw).ceil(), iw));
+    let (y0, y1) = (edge((y * ih).floor(), ih), edge(((y + h) * ih).ceil(), ih));
+    if x0 >= x1 || y0 >= y1 { return; }
+    // squares, two smoothings of 1-2-1 and the drawing between them: together
+    // a spread of 1.12 squares
+    let cell = ((sigma / 1.12).ceil() as u32).max(2);
+    const AROUND: u32 = 3;
+    let (cx0, cy0) = ((x0 / cell).saturating_sub(AROUND), (y0 / cell).saturating_sub(AROUND));
+    let (cx1, cy1) = ((x1.div_ceil(cell) + AROUND).min(img.width().div_ceil(cell)), (y1.div_ceil(cell) + AROUND).min(img.height().div_ceil(cell)));
+    let (cw, ch) = ((cx1 - cx0) as usize, (cy1 - cy0) as usize);
+    let mut cells = vec![[0f32; 3]; cw * ch];
+    for (i, c) in cells.iter_mut().enumerate() {
+        let (px, py) = ((cx0 + (i % cw) as u32) * cell, (cy0 + (i / cw) as u32) * cell);
+        let (qx, qy) = ((px + cell).min(img.width()), (py + cell).min(img.height()));
+        for v in py..qy { for u in px..qx { let p = img.get_pixel(u, v).0; for k in 0..3 { c[k] += f32::from(p[k]); } } }
+        let n = ((qx - px) * (qy - py)) as f32;
+        for v in c.iter_mut() { *v /= n; }
+    }
+    for _ in 0..2 {
+        for (step, count) in [(1, cw), (cw, ch)] {
+            let was = cells.clone();
+            for (i, c) in cells.iter_mut().enumerate() {
+                let at = if step == 1 { i % cw } else { i / cw };
+                let before = if at == 0 { i } else { i - step };
+                let after = if at + 1 == count { i } else { i + step };
+                for k in 0..3 { c[k] = (was[before][k] + 2.0 * was[i][k] + was[after][k]) / 4.0; }
+            }
+        }
+    }
+    let one = |v: f32, n: usize| { let a = v.floor(); let i = a.max(0.0) as usize; (i.min(n - 1), ((a + 1.0).max(0.0) as usize).min(n - 1), v - a) };
+    for py in y0..y1 {
+        let (r0, r1, fy) = one((py as f32 + 0.5) / cell as f32 - 0.5 - cy0 as f32, ch);
+        for px in x0..x1 {
+            let (c0, c1, fx) = one((px as f32 + 0.5) / cell as f32 - 0.5 - cx0 as f32, cw);
+            let mut out = [0u8; 3];
+            for (k, o) in out.iter_mut().enumerate() {
+                let top = cells[r0 * cw + c0][k] * (1.0 - fx) + cells[r0 * cw + c1][k] * fx;
+                let foot = cells[r1 * cw + c0][k] * (1.0 - fx) + cells[r1 * cw + c1][k] * fx;
+                *o = (top * (1.0 - fy) + foot * fy).round().clamp(0.0, 255.0) as u8;
+            }
+            img.put_pixel(px, py, Rgb(out));
+        }
+    }
+}
+
 fn colour(c: &str) -> [f32; 3] {
     let h = |i: usize| u8::from_str_radix(c.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f32;
     [h(1), h(3), h(5)]
@@ -165,6 +222,7 @@ fn draw(img: &mut RgbImage, m: &Mark, w: f32) -> Result<(), String> {
             };
             ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w)
         }
+        Mark::Blur { .. } => return Ok(()), // done, under them all
         Mark::Text { at: p, text, color, size, .. } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color), alpha),
     };
     stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);
@@ -294,6 +352,29 @@ mod tests {
     fn the_font_is_the_pinned_copy() {
         use sha2::{Digest, Sha256};
         assert_eq!(hex::encode(Sha256::digest(crate::text::FONT)), "bff1cde2f25f1e4a546de45b8842803be3fb714f22a57a3aae3fc13596db16b0");
+    }
+
+    #[test]
+    fn a_blur_leaves_nothing_to_read_and_the_rest_alone() {
+        // stripes as fine as small print, the photo's right half
+        let img = RgbImage::from_fn(400, 200, |x, _| Rgb(if x >= 200 && x % 8 < 4 { [0; 3] } else { [255; 3] }));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let with = |markup| open(&edited(&png, &Recipe { markup, ..Default::default() }).unwrap());
+        let part = Mark::Blur { rect: Rect { x: 0.6, y: 0.25, w: 0.3, h: 0.5 }, size: 0.02 };
+        let line = Mark::Pen { points: vec![Point { x: 0.0, y: 0.5 }, Point { x: 1.0, y: 0.5 }], color: "#ff0000".into(), width: 0.02, highlighter: false, opacity: None };
+        // drawn before the blur, the line is still over it
+        let (plain, out) = (with(vec![line.clone()]), with(vec![line, part]));
+        let spread = |i: &RgbImage, y: u32| { let v: Vec<u8> = (244..356).map(|x| i.get_pixel(x, y).0[0]).collect(); v.iter().max().unwrap() - v.iter().min().unwrap() };
+        for y in [52, 80, 145] { assert!(spread(&plain, y) > 200 && spread(&out, y) < 12, "row {y}: {}", spread(&out, y)); }
+        assert!(out.get_pixel(300, 80).0[0].abs_diff(128) < 12, "its middle grey");
+        assert!((0..400).all(|x| out.get_pixel(x, 100).0[0] > 200 && out.get_pixel(x, 100).0[1] < 60), "the mark on it is not blurred");
+        for (x, y) in [(100, 80), (210, 80), (380, 80), (300, 30), (300, 170)] { assert!(out.get_pixel(x, y).0[0].abs_diff(plain.get_pixel(x, y).0[0]) < 12, "{x} {y}"); }
+        // at the edges, and one of no size
+        with(vec![Mark::Blur { rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, size: 0.5 }, Mark::Blur { rect: Rect { x: 1.0, y: 1.0, w: 0.0, h: 0.0 }, size: 0.01 }]);
+        // as an older version draws what the entry keeps: covered whole
+        let old = with(Recipe { markup: vec![Mark::Blur { rect: Rect { x: 0.6, y: 0.25, w: 0.3, h: 0.5 }, size: 0.02 }], ..Default::default() }.solid().markup);
+        for y in 50..150 { for x in 240..360 { assert!(old.get_pixel(x, y).0[0].abs_diff(0x5A) < 12, "{x} {y}: {:?}", old.get_pixel(x, y)); } }
     }
 
     #[test]

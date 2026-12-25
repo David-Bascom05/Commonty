@@ -904,7 +904,14 @@ export const photoShared = {
     };
     const send = async (what, extra) => {
       try {
-        v = await invoke("photos", { action: { do: what, album, ...extra } });
+        const said = await invoke("photos", { action: { do: what, album, ...extra } });
+        // nothing was added: the members would see what is blurred here
+        if (said.blurred) {
+          tools.replaceChildren(el("p", { className: "ph-whole", role: "alert", text: said.blurred === 1 ? "One of these photos has a blur. The album would show the whole photo, without the blur." : `${said.blurred} of these photos have a blur. The album would show the whole photos, without the blur.` }),
+            act("Add without the blur", () => send(what, { ...extra, whole: true })), act("Cancel", () => { mode = "grid"; draw(); }, true));
+          return;
+        }
+        v = said;
         saidUnkept(v);
         sharedViews.set(album, v);
         sharedList = null;

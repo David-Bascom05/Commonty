@@ -49,7 +49,8 @@ export const photoEdit = {
     const act = (label, ic, f, key) => iconButton(label, ic, f, { key });
     const pieces = el("div", { className: "ph-deep" });
     const picture = el("div", { className: "ph-ed-src" });
-    const frame = el("div", { className: "ph-ed-frame" }, picture, el("div", { className: "ph-ed-grid" }));
+    const blurred = el("div", { className: "ph-ed-blurs" });
+    const frame = el("div", { className: "ph-ed-frame" }, picture, blurred, el("div", { className: "ph-ed-grid" }));
     const canvas = el("canvas", { className: "ph-mark" });
     const waits = el("div", { className: "ph-ed-waits", role: "status" });
     const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits);
@@ -103,7 +104,9 @@ export const photoEdit = {
       picture.style.width = `${src.w * k}px`;
       picture.style.height = `${src.h * k}px`;
       picture.style.transform = css(src, recipe, k);
-      picture.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
+      const filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
+      picture.style.filter = filter;
+      marks.blurs(blurred, picture.firstChild, src, k, eye.view.s, filter);
       picture.classList.toggle("pixels", k * devicePixelRatio >= 2);
       closer(b, k);
       const [w, h] = [stage.clientWidth, stage.clientHeight];
@@ -304,7 +307,9 @@ export const photoEdit = {
       spare = false;
       buttons();
       forgetMonths();
-      toast("Saved");
+      // until edits are drawn wherever a photo is: hidden here is not hidden there
+      if (sent.markup.some((m) => m.kind === "blur")) toast("Saved. The blur is in this editor and in edited exports. The viewer, Download and shared albums still show the whole photo.", "long");
+      else toast("Saved");
       return true;
     }
     const done = async () => { if (await keep()) back(); };

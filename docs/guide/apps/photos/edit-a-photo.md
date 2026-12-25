@@ -13,6 +13,9 @@ Your original is never changed, so you can always go back to it.
 2. Under **Rotate**, click **Turn left**, **Turn right** or **Flip**. To straighten the photo, drag the dial beside **Angle** or type the degrees.
 3. Under **Adjust**, pick **Brightness**, **Contrast**, **Warmth** or **Saturation**, then move its slider.
 4. Under **Markup**, pick a tool, then **Colour**, and draw on the picture. For text, click where it goes and type. With **Select** you can click something you drew to move it, resize it, change its look or **Delete** it.
+   - **Pick a colour from the photo** is the dropper beside **Colour**.
+   - **Eraser** cuts lines you drew and takes shapes, text and blurs away whole.
+   - **Blur** makes a part unreadable. Drag over it.
 5. Click **Save**.
 
 Point at a symbol to see its name.
@@ -24,6 +27,10 @@ To leave without saving, click **Cancel** and then **Discard**.
 To go back, open the editor, click **Reset**, then **Save**.
 
 Saving replaces an edit you made before.
+
+## A blur does not hide the original
+
+The blur is in the editor and in photos you export with their edits. Looking through your photos, **Download** and shared albums still show the whole photo. Photos asks before it adds a photo with a blur to a shared album. If you blur a photo that is already in one, take it out of the album.
 
 ## Related
 

@@ -75,6 +75,14 @@ export function carried(marks, src, from, to) {
       const [pw, ph] = [m.rect.w * a.w * grow, m.rect.h * a.h * grow];
       const w = (across ? ph : pw) / b.w, h = (across ? pw : ph) / b.h;
       n.rect = { x: o.x - w / 2, y: o.y - h / 2, w, h };
+      if (m.kind === "blur") {
+        n.size = wide(m.size);
+        // over all it hid, whatever the angle: as large as its turned corners reach
+        if (to.straighten !== from.straighten) {
+          const c = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => p({ x: m.rect.x + x * m.rect.w, y: m.rect.y + y * m.rect.h })), xs = c.map((q) => q.x), ys = c.map((q) => q.y);
+          n.rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+        }
+      }
     }
     return n;
   });
@@ -90,7 +98,12 @@ export function inside(marks) {
     if (m.points) n.points = m.points.map(p);
     if (m.from) { n.from = p(m.from); n.to = p(m.to); }
     if (m.at) { n.at = p(m.at); n.size = Math.min(0.5, m.size); }
-    if (m.rect) {
+    if (m.kind === "blur") {
+      // cut at the picture's edge, never moved off what it hides
+      const [x, y] = [unit(m.rect.x), unit(m.rect.y)];
+      n.size = Math.min(0.5, Math.max(0.005, m.size));
+      n.rect = { x, y, w: Math.max(0, unit(m.rect.x + m.rect.w) - x), h: Math.max(0, unit(m.rect.y + m.rect.h) - y) };
+    } else if (m.rect) {
       const w = Math.min(1, m.rect.w), h = Math.min(1, m.rect.h);
       n.rect = { x: Math.min(1 - w, unit(m.rect.x)), y: Math.min(1 - h, unit(m.rect.y)), w, h };
     }
