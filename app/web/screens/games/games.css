@@ -1,6 +1,6 @@
 /* Games: the old Games page's look (a library of covers, the ribbon) in the
    kit's palette. A cover is the game's name on a colour of the palette (by
-   its id) until the picture fades in over it. An opened game is a card
+   its id) until the picture is over it. An opened game is a card
    over the library, its settings scrolling inside it */
 
 .games-page { padding: var(--s8) var(--s6) var(--s14); width: 100%; }
@@ -15,8 +15,10 @@
 /* the library: a cover per game */
 .ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
 .ggrid .tile { display: block; width: 100%; padding: 0; border: 0; text-align: left; cursor: pointer; border-radius: var(--r-md);
-  overflow: hidden; background: var(--paper); box-shadow: var(--shadow-card); transition: transform .15s, box-shadow .15s; }
-.ggrid .tile:hover, .ggrid .tile:focus-visible { transform: translateY(-3px); box-shadow: var(--shadow-pop); }
+  overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+/* no lift and no soft shadow: without compositing both are painted again as
+   the grid scrolls under a resting pointer */
+.ggrid .tile:hover, .ggrid .tile:focus-visible { box-shadow: 0 0 0 3px var(--navy-2); }
 .games-page .cover { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; padding: 14px;
   background: var(--navy-2); color: #fff; font-weight: 700; font-size: 15px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
 .games-page .cover[data-hue="1"] { background: var(--navy); }
@@ -27,15 +29,13 @@
 .games-page .cover[data-hue="6"] { background: var(--wait-ink); }
 .games-page .cover[data-hue="7"] { background: var(--del-ink); }
 .games-page .cover::before { content: attr(data-name); }
-.games-page .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+.games-page .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .games-page .cover img.in { opacity: 1; }
-.games-page .cover img.now { transition: none; }
 .ggrid .t { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 10px 10px; font-size: 13px; font-weight: 600; }
 .ggrid .t .n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ggrid .t .tag { flex: none; margin-left: 0; }
 .games-page .tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: var(--r-sm); background: var(--panel);
   color: var(--ink-4); font-size: 11px; font-weight: 600; vertical-align: 1px; }
-@media (prefers-reduced-motion: reduce) { .ggrid .tile, .games-page .cover img { transition: none; } }
 
 /* My servers */
 .games-page .servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s4); }
@@ -75,6 +75,7 @@
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .games-page .open .fields.end { mask-image: none; }
 .games-page .open .actions { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; text-align: right; min-width: 190px; }
+.games-page .open .refusal { margin: 0; color: var(--del-ink); font-weight: 600; }
 .games-page .spec { font-size: 13px; color: var(--ink-4); margin: 0; max-width: 260px; }
 .games-page .spec.fit.free { color: var(--ok-ink); }
 @media (max-width: 900px) {
@@ -122,9 +123,14 @@
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
 .games-page .row.known { margin-top: 0; }
-.games-page pre.log { margin: 0; padding: 14px 16px; background: var(--navy-deep); color: #d7e3ea; border-radius: var(--r-sm); font-family: var(--mono);
-  font-size: 12.5px; line-height: 1.45; height: 420px; overflow: auto; white-space: pre-wrap; }
+/* a terminal: black, mono, the command line inside it, its text the person's
+   to select */
+.games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */
+.games-page pre.log { margin: 0; padding: 10px 14px; height: clamp(200px, 45vh, 420px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: inherit; user-select: text; -webkit-user-select: text; cursor: text; }
+.games-page .term-note { margin: 0; padding: 4px 14px; color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
+.games-page .cmdline c-field { flex: 1; min-width: 0; }
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } }
 .games-page .check .mins { width: 84px; flex: none; }
 .games-page .secrets .copy c-field { width: 260px; }
