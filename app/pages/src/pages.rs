@@ -201,6 +201,11 @@ impl Pages {
             Some("undo") => self.back(action, true),
             Some("redo") => self.back(action, false),
             Some("export") => self.export(action),
+            // what the file is called: asked before it is made
+            Some("export_place") => {
+                let title = self.read(action["page"].as_str().ok_or("no page")?)?["title"].as_str().unwrap_or_default().to_string();
+                Ok(json!({ "name": export_name(&title, action["format"].as_str())? }))
+            }
             Some("import") => self.import(action),
             Some("history") => self.history(action),
             Some("history_view") => self.history_view(action, false),
@@ -527,20 +532,16 @@ impl Pages {
         for b in blocks.iter_mut() {
             if let Some(name) = b["name"].as_str().filter(|n| file_parts(n).is_some()).map(|n| file_name(n).to_string()) { b["name"] = json!(name); }
         }
-        // a PDF is bytes: it goes as base64, the name saying so
-        if a["format"].as_str() == Some("pdf") {
-            use base64::Engine;
-            let pdf = crate::pages_pdf::export_pdf(&title, &blocks);
-            let stem = file_stem(&title);
-            return Ok(json!({ "name": format!("{stem}.pdf"), "base64": base64::engine::general_purpose::STANDARD.encode(pdf) }));
-        }
-        let (ext, text) = match a["format"].as_str() {
-            Some("html") => ("html", crate::pages_md::export_html(&title, &blocks)),
-            Some("markdown") | None => ("md", crate::pages_md::export_markdown(&title, &blocks)),
-            Some(_) => return Err("export as markdown or html".into()),
-        };
-        // a file name made of letters, digits, dashes and spaces only
-        Ok(json!({ "name": format!("{}.{ext}", file_stem(&title)), "text": text }))
+        let name = export_name(&title, a["format"].as_str())?;
+        Ok(match a["format"].as_str() {
+            // a PDF is bytes: it goes as base64, the name saying so
+            Some("pdf") => {
+                use base64::Engine;
+                json!({ "name": name, "base64": base64::engine::general_purpose::STANDARD.encode(crate::pages_pdf::export_pdf(&title, &blocks)) })
+            }
+            Some("html") => json!({ "name": name, "text": crate::pages_md::export_html(&title, &blocks) }),
+            _ => json!({ "name": name, "text": crate::pages_md::export_markdown(&title, &blocks) }),
+        })
     }
 
     fn inside(&mut self, node: &PageNode, out: &mut Vec<Value>) -> Result<(), String> {
@@ -1088,6 +1089,11 @@ impl Pages {
         self.alias.insert((id, block.to_string()), new.clone());
         Ok(new)
     }
+}
+
+fn export_name(title: &str, format: Option<&str>) -> Result<String, String> {
+    let ending = match format { Some("pdf") => "pdf", Some("html") => "html", Some("markdown") | None => "md", Some(_) => return Err("export as pdf, markdown or html".into()) };
+    Ok(format!("{}.{ending}", file_stem(title)))
 }
 
 // a file name made of letters, digits, dashes and spaces only

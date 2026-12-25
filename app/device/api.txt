@@ -106,6 +106,7 @@ crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(count: usize)
 crate::android: pub fn notify_read() -> Value
 crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
+crate::android: pub fn open_saved() -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>

@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod page_export;
 mod doortest;
 mod explain;
 mod frametest;
@@ -29,6 +30,8 @@ mod walk_computers;
 mod walk_passwords;
 mod walk_emoji;
 mod walk_pages;
+#[cfg(target_os = "linux")]
+mod walk_dialog;
 mod walk_crash;
 mod projects;
 mod walk_movies;

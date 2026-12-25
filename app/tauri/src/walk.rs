@@ -480,7 +480,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
-        "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
+        "pages" => {
+            let spaces = || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null);
+            match (args["action"]["do"].as_str(), APP.get()) {
+                (Some("export_place" | "export"), Some(app)) => crate::walk_pages::export(app, &args["action"], spaces),
+                _ => crate::walk_pages::pages(&args["action"], spaces),
+            }
+        }
         "emoji" => crate::walk_emoji::emoji(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
@@ -1182,6 +1188,10 @@ const HELPERS: &str = "window.__w = {\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
   filter(text) { document.querySelector('.pj-chips-clear button')?.click(); const f = document.querySelector('.pj-filter'); f.value = text; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); document.activeElement?.blur(); },\
   chain(...acts) { document.querySelector('.c-veil .c-popup-x')?.click(); acts.forEach((a, i) => setTimeout(() => (typeof a === 'string' ? document.dispatchEvent(new KeyboardEvent('keydown', { key: a, bubbles: true })) : typeof a === 'function' ? a() : this.click(...a)), 100 + i * 400)); },\
+  exported(name, press, before) { window.__saved = window.__opened = window.__acts = null; const ask = (what) => window.__TAURI__.core.invoke('pages', { action: { do: what } });\
+    const poll = setInterval(async () => { const t = [...document.querySelectorAll('.c-toast')].at(-1); if (t?.querySelector('.words').textContent !== 'Saved ' + name) return;\
+      clearInterval(poll); window.__acts = t.textContent; window.__toasts = document.querySelectorAll('.c-toast.acts').length; [...t.querySelectorAll('button')].find((b) => b.textContent === press)?.click(); window.__saved = await ask('walk_saved'); setTimeout(async () => { window.__opened = await ask('walk_opened'); }, 300); }, 100);\
+    if (before) { document.querySelector('.pages-screen .pmenu-open').click(); this.click('.pmenu button', 'Export'); document.querySelector('.pexport input[value=' + before + ']').click(); } },\
   popped(title) { return document.querySelector('.c-veil .c-popup h2')?.textContent === title; },\
   homeWithout(...off) { return window.__home.filter((n) => !off.includes(n)).join(); },\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
@@ -2093,7 +2103,15 @@ fn desktop() -> Vec<Step> {
         s("PagesMenuKeys", "for (const key of ['ArrowDown', 'End', 'ArrowDown', 'ArrowUp']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); window.__at = document.activeElement.textContent; document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))", "=window.__at === 'Delete' && document.querySelector('.pages-screen .pmenu').hidden && document.activeElement?.className === 'pmenu-open'"),
         // Export is one entry: a window asks for the format, and whether the pages inside go along
         s("PagesExport", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Export')", "=[...document.querySelectorAll('.pexport c-choice .label')].map((x) => x.textContent).join() === 'PDF,HTML,Markdown' && document.querySelector('.pexport c-row')?.textContent.includes('1 page') && [...document.querySelectorAll('.c-popup-foot button')].map((b) => b.textContent).join() === 'Cancel,Export'"),
-        s("PagesExported", "document.querySelector('.pexport input[value=markdown]').click(); document.querySelector('.pexport c-toggle button').click(); __w.click('.c-popup-foot button', 'Export'); setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_saved' } }).then((r) => { window.__saved = r; }), 500)", "=!document.querySelector('.c-popup') && window.__saved?.name === 'Welcome.md' && window.__saved.text.includes('# Reno plan')"),
+        // each goes where the person says in the system's own dialog (walk_dialog.rs is the
+        // hand in it), is on the disk there, and says so. PDF is chosen when the window opens
+        s("PagesExported", "__w.exported('Welcome.pdf', 'Open'); __w.click('.c-popup-foot button', 'Export')", "=!document.querySelector('.c-popup') && window.__acts.includes('OpenShow in folder') === !/Android/.test(navigator.userAgent) && window.__saved?.text.startsWith('%PDF-') && window.__saved.size > 500 && window.__opened?.how === 'export_open' && window.__opened.name === 'Welcome.pdf'"),
+        s("PagesExportHtml", "__w.exported('Welcome.html', 'Show in folder', 'html'); __w.click('.c-popup-foot button', 'Export')", "=!document.querySelector('.c-popup') && window.__toasts === 1 && window.__acts.includes('OpenShow in folder') === !/Android/.test(navigator.userAgent) && /^<!doctype html>/i.test(window.__saved?.text) && window.__saved.text.includes('First line') && (/Android/.test(navigator.userAgent) || window.__opened?.how === 'export_show' && window.__opened.name === 'Welcome.html')"),
+        s("PagesExportMarkdown", "__w.exported('Welcome.md', 'Open', 'markdown'); document.querySelector('.pexport c-toggle button').click(); __w.click('.c-popup-foot button', 'Export')", "=!document.querySelector('.c-popup') && window.__toasts === 1 && window.__acts.includes('OpenShow in folder') === !/Android/.test(navigator.userAgent) && window.__saved?.text.includes('# Reno plan') && window.__opened?.name === 'Welcome.md'"),
+        // the dialog closed: nothing is said and the choice is still there. Then one that takes a while, and one that fails
+        s("PagesExportNowhere", "document.querySelectorAll('.c-toast [aria-label=Dismiss]').forEach((b) => b.click()); document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Export'); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_export', to: 'cancel' } }).then(() => __w.click('.c-popup-foot button', 'Export'))", "=!!document.querySelector('.pexport') && document.querySelector('.c-popup-foot c-button:last-child').disabled === false && !document.querySelector('.c-toast') && document.querySelector('.pexport c-notice').hidden"),
+        s("PagesExportFails", "window.__busy = false; window.__seen = setInterval(() => { if (document.querySelector('.c-popup-foot .c-spin')) { window.__busy = true; clearInterval(window.__seen); } }, 50); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_export', to: 'gone', wait: 1500 } }).then(() => __w.click('.c-popup-foot button', 'Export'))", "=window.__busy && document.querySelector('.pexport c-notice')?.textContent.trim() === 'Welcome.pdf was not saved: the folder is not there any more' && !document.querySelector('.c-popup-foot .c-spin') && !document.querySelector('.c-toast')"),
+        s("PagesExportAgain", "__w.exported('Welcome.pdf', 'Open'); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_export' } }).then(() => __w.click('.c-popup-foot button', 'Export'))", "=!document.querySelector('.c-popup') && window.__acts.includes('OpenShow in folder') === !/Android/.test(navigator.userAgent) && window.__saved?.text.startsWith('%PDF-')"),
         // the page's icon: the picker opens whole on the screen, finds by a word, sets the icon and takes it away
         s("PagesIcon", "document.querySelector('.pages-screen .picon').click()", "=(() => { const p = document.querySelector('.pages-screen .icopick'); if (!p) return false; const r = p.getBoundingClientRect(); return r.left >= 0 && r.right <= document.documentElement.clientWidth && p.querySelectorAll('.icotabs button').length === 9 && p.querySelectorAll('.ico').length > 1000 && p.querySelector('h3').textContent === 'Suggested' && p.querySelector('.icotabs').getBoundingClientRect().top >= p.querySelector('.icolist').getBoundingClientRect().bottom - 1 && getComputedStyle(p.querySelector('.icotabs button')).filter.includes('grayscale'); })()"),
         s("PagesIconFind", "(() => { const i = document.querySelector('.pages-screen .icofind'); i.focus(); i.value = 'rocket'; i.dispatchEvent(new Event('input', { bubbles: true })); })()", "=document.querySelector('.pages-screen .ico')?.textContent === '\u{1F680}'"),
@@ -2535,7 +2553,7 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
     }
 }
 
-fn shot(name: &str) {
+pub(crate) fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
     }
