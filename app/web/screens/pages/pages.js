@@ -20,7 +20,7 @@ import { fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
 import { ownImage, picture } from "../../shared/emoji/own.js";
-import { KINDS, LINES, found, shortcut } from "./kinds.js";
+import { COLOURS, KINDS, LINES, TURNS, found, inCell, shortcut } from "./kinds.js";
 import { around, carried, cut, marked, under, runsOf, toTell, turned, typed } from "./marks.js";
 import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
@@ -735,9 +735,10 @@ async function commentsPanel(page) {
           icon("check", 14), t.resolved ? "Reopen" : "Resolve"))));
   };
   document.querySelector(".pages-screen").append(panel);
-  draw();
+  return draw();
 }
 
+const copyAddress = (page) => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy"));
 // what can be done with a page, and who has it
 function menuOf(page, spaces) {
   const node = tree.find((n) => n.id === page);
@@ -750,7 +751,7 @@ function menuOf(page, spaces) {
     words && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
     words && { label: "History", icon: "clock", run: () => historyPopup(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
-    { label: "Copy link", icon: "clip", run: () => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy")) },
+    { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
     node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importMenu(PRIVATE_SECTION, document.querySelector(".pmenu-open")) },
     "-",
@@ -1232,12 +1233,13 @@ function toggleMark(key, b, text) {
 }
 
 // what a line can become, for a menu; nothing for one that is not words
-const becomes = (b) => (b.type === "cell" || CARDS.includes(b.type) || b.type === "page" ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => {
+const becomes = (b) => (b.type === "cell" || CARDS.includes(b.type) || b.type === "page" ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => become(b, k.type) })));
+function become(b, type) {
   const row = rowOf(b.id), at = row?.contains(document.activeElement) && selection(row);
-  b.type = k.type;
-  send({ do: "set_type", block: b.id, type: k.type });
+  b.type = type;
+  send({ do: "set_type", block: b.id, type });
   redrawBlocks(view.mirror, b.id, at || "end");
-} })));
+}
 
 // (its parts of the kit are not read before a page is drawn)
 let shownBar = null;
@@ -1423,13 +1425,12 @@ function onInput(b, text, mirror) {
   }
   if (/^h[123]$/.test(b.type)) drawContents(mirror);
   if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
-  if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
+  const part = b.type === "code" ? null : commandAsked(value, caret(text));
+  if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/") && (!part || part.to === value.length)) slash(text, b, mirror, value.slice(1));
   else if (at) offerPages(text, b, mirror, at, value.startsWith("[[", at.from) ? 2 : 1);
-  else if (b.type !== "code" && commandAsked(value, caret(text))) {
-    const part = commandAsked(value, caret(text));
-    // (a table's cell takes words, no lines)
-    offer(text, b, mirror, found(part.query).filter((k) => b.type !== "cell" || k.writes).map((k) => ({ ...k, part })));
-  } else if (b.type !== "code" && emojiAsked(value, caret(text))) offerEmoji(text, b, mirror, emojiAsked(value, caret(text)));
+  // (a table's cell takes words, no lines, and what is no text becomes none)
+  else if (part) offer(text, b, mirror, found(part.query).filter((k) => (b.type !== "cell" || inCell(k)) && (becomes(b).length || !["turn", "become"].includes(k.does))).map((k) => ({ ...k, part })), part.query);
+  else if (b.type !== "code" && emojiAsked(value, caret(text))) offerEmoji(text, b, mirror, emojiAsked(value, caret(text)));
   else closeSlash();
 }
 
@@ -1682,19 +1683,24 @@ let menu = null;
 let menuAt = 0;
 let menuState = null;
 function closeSlash() { menu?.remove(); menu = null; menuState = null; }
-function slash(text, b, mirror, query) { offer(text, b, mirror, found(query)); }
+function slash(text, b, mirror, query) { offer(text, b, mirror, found(query), query); }
 function offerPages(text, b, mirror, at, sign = 1) {
-  offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + sign })));
+  offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + sign })), at.query);
 }
-function offer(text, b, mirror, hits) {
+// `query`: what they were found by; another word begins at the first again
+function offer(text, b, mirror, hits, query) {
   if (!hits.length) { closeSlash(); return; }
-  menuAt = Math.min(menuAt, hits.length - 1);
-  menuState = { hits, b, mirror };
+  menuAt = menuState && menuState.query === query ? Math.min(menuAt, hits.length - 1) : 0;
+  menuState = { hits, b, mirror, query };
   menu?.remove();
-  menu = el("div", { className: "slash", role: "listbox", ariaLabel: "Block types" },
-    ...hits.map((k, i) => el("button", { type: "button", role: "option", ariaSelected: String(i === menuAt),
-      onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", {}, k.own ? ownImage(k.own) : null, k.own ? " " : null, k.label), el("kbd", { text: k.hint }))));
+  menu = el("div", { className: "slash", role: "listbox", ariaLabel: "Commands" },
+    ...hits.flatMap((k, i) => [k.group && !query ? el("span", { className: "group", role: "presentation", text: k.group }) : null, el("button", { type: "button", role: "option", ariaSelected: String(i === menuAt),
+      onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", {}, k.own ? ownImage(k.own) : null, k.own ? " " : null, k.label),
+      el("kbd", { text: k.keys ?? k.hint ?? "" }), k.icon ? icon(k.icon, 16) : k.sign ? el("i", { className: k.does === "tone" && k.tone ? `${k.key === "color" ? "t" : "bg"}-${k.tone}` : "", dataset: { sign: k.sign }, ariaHidden: "true" }) : null)]).filter(Boolean));
   text.closest(".blk").append(menu);
+  // over the line where there is no room under it
+  const r = menu.getBoundingClientRect(), line = text.closest(".blk").getBoundingClientRect(), high = visualViewport?.height ?? innerHeight;
+  menu.classList.toggle("over", r.bottom > high && line.top - r.height > 0);
 }
 function menuKey(e) {
   e.preventDefault();
@@ -1702,11 +1708,51 @@ function menuKey(e) {
   if (e.key === "Escape") { closeSlash(); return; }
   if (e.key === "Enter") { pick(hits[menuAt]); return; }
   menuAt = (menuAt + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
-  [...menu.children].forEach((c, i) => { c.ariaSelected = String(i === menuAt); });
+  const all = [...menu.querySelectorAll("button")];
+  all.forEach((c, i) => { c.ariaSelected = String(i === menuAt); });
+  // (its group's name with the first)
+  if (menuAt) all[menuAt].scrollIntoView({ block: "nearest" }); else menu.scrollTop = 0;
+}
+// what is done with the line, or the page, once the command's own words are gone
+const ACTS = {
+  become: (b, mirror, k) => become(b, k.type),
+  turn: (b, mirror) => offer(rowOf(b.id), b, mirror, TURNS.map((k) => ({ ...k, bare: true })), "turn"),
+  colour: (b, mirror) => offer(rowOf(b.id), b, mirror, COLOURS.map((k) => ({ ...k, bare: true })), "colour"),
+  // all its words, or those still to be typed
+  tone(b, mirror, { key, tone }) {
+    const text = rowOf(b.id), at = caret(text), end = (b.text ?? "").length;
+    if (!end) { lastTone = tone ? [key, tone] : lastTone; next = { block: b.id, at: 0, set: { [key]: tone } }; return; }
+    putMark(b, { start: 0, end }, key, tone);
+    select(text, { start: at, end: at });
+  },
+  web(b) {
+    const at = caret(rowOf(b.id));
+    import("./bar.js").then((m) => m.askLink(rowOf(b.id), { done: (to) => {
+      const words = to.replace(/^https?:\/\//, "").replace(/\/$/, ""), end = at + words.length;
+      putWords(b, at, at, words);
+      putMark(b, { start: at, end }, "link", to);
+      select(rowOf(b.id), { start: end, end });
+      next = { block: b.id, at: end, set: { link: "" } };
+    } })).catch(fail);
+  },
+  copy: (b, mirror) => copyLine(b, mirror),
+  up: (b, mirror) => moveBeside(b, mirror, -1),
+  down: (b, mirror) => moveBeside(b, mirror, 1),
+  delete: (b, mirror) => dropLine(b, mirror),
+  comment: async () => { await commentsPanel(shown); document.querySelector(".cpanel .cnew textarea")?.focus(); },
+  history: () => historyPopup(shown),
+  export: () => exportPopup(shown),
+  address: () => copyAddress(shown),
+};
+function act(k, b, mirror) {
+  if (!k.bare) putWords(b, k.part?.from ?? 0, k.part?.to ?? b.text.length, "");
+  ACTS[k.does](b, mirror, k);
 }
 // a command within a line: what it writes goes where it was typed, what it
 // makes goes below the line
 function command({ part: { from, to }, ...k }, b, mirror) {
+  // before the words of a line it is about that line
+  if (!from && LINES.some((l) => l.type === k.type) && becomes(b).length) { putWords(b, from, to, ""); become(b, k.type); return; }
   if (k.writes) {
     putWords(b, from, to, k.writes());
     if (k.type === "emoji") askEmoji(b, from);
@@ -1728,6 +1774,7 @@ function pick(k) {
   closeSlash();
   menuAt = 0;
   if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
+  if (k.does) { act(k, b, mirror); return; }
   if (k.part) { command(k, b, mirror); return; }
   if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
   if (k.emoji) { putEmoji(b, k.from, k.to, k.emoji); return; }

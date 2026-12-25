@@ -24,7 +24,9 @@ test("a command is asked for behind / within a line, right before the cursor", (
   const ask = (t, at = t.length) => commandAsked(t, at);
   assert.deepEqual(ask("on /tod"), { from: 3, to: 7, query: "tod" });
   assert.deepEqual(ask("on / it", 4), { from: 3, to: 4, query: "" });
-  for (const t of ["/table", "and/or", "https://a", "1 / 2", "a //b", "a /b/c"]) assert.equal(ask(t), null, t);
+  assert.deepEqual(ask("/tablemilk", 6), { from: 0, to: 6, query: "table" });
+  assert.deepEqual(ask("milk /turn into h"), { from: 5, to: 17, query: "turn into h" });
+  for (const t of ["and/or", "https://a", "1 / 2", "1 /2 ", "a //b", "a /b/c", `a /${"x".repeat(40)}`]) assert.equal(ask(t), null, t);
 });
 
 test("titles that begin with the words come first", () => {
