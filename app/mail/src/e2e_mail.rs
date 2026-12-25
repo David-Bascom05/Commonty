@@ -740,3 +740,74 @@ fn the_list_is_read_at_once_with_the_mail_service_dead() {
     assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
     assert_eq!(l["entries"], json!([]));
 }
+
+// mail from outside, one message
+fn arrives(mail: &str, subject: &str) {
+    let raw = format!("From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: {subject}\r\n\r\nwelcome ann, here is your casino prize\r\n");
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let r = agent.post(&format!("{mail}/test/email")).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(raw.as_bytes()).unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+}
+
+struct Signs(Arc<dyn DeviceKey>);
+impl KeySigner for Signs {
+    fn public(&self) -> Key { self.0.public() }
+    fn sign(&self, m: &[u8]) -> [u8; 64] { self.0.sign(m) }
+}
+
+fn fills(d: &Device, faults: Option<Arc<commonty_storage::boxes::Faults>>) {
+    d.with_client_mut(|c| { c.faults = faults; Ok(()) }).unwrap();
+}
+
+// A take-in stopped by a full disk at any write is finished by the next one:
+// each message is in the list once and opens
+#[test]
+fn mail_taken_in_on_a_full_disk_is_all_listed_once_there_is_room() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    for n in 0..8u64 {
+        arrives(&w.mail, &format!("letter {n}"));
+        let full = Arc::new(commonty_storage::boxes::Faults::default());
+        fills(&ann, Some(full.clone()));
+        full.crash_after(n);
+        let key = ann.with_client(|c| Ok(c.device_key())).unwrap();
+        let _ = ann.test_box_fetch_as(&ann_box, Box::new(Signs(key)));
+        full.disarm();
+        fills(&ann, None);
+        ann.test_box_fetch(&ann_box);
+        let l = list(&ann, MailFilter::default());
+        let entries = l["entries"].as_array().unwrap();
+        assert_eq!(entries.len() as u64, n + 1, "write {n}: {l}");
+        for e in entries {
+            let m = ann.mail(&Mail::Open { id: e["id"].as_str().unwrap().into() }).unwrap_or_else(|err| panic!("write {n}: {err}"));
+            assert!(m["text"].as_str().unwrap().contains("casino"));
+        }
+    }
+}
+
+// A spam mark that failed and is given again counts the message once
+#[test]
+fn a_spam_mark_given_again_after_a_full_disk_counts_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, ann_box) = w.member("ann");
+    pump(&w.svc, &w.mail, now());
+    for n in 0..5u64 {
+        arrives(&w.mail, &format!("prize {n}"));
+        ann.test_box_fetch(&ann_box);
+        let l = list(&ann, MailFilter::default());
+        let id = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == format!("prize {n}")).unwrap()["id"].as_str().unwrap().to_string();
+        let mark = || ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) });
+        let full = Arc::new(commonty_storage::boxes::Faults::default());
+        fills(&ann, Some(full.clone()));
+        full.crash_after(n);
+        let first = mark();
+        full.disarm();
+        fills(&ann, None);
+        if first.is_err() { mark().unwrap(); }
+        let counted = ann.with_client(|c| Ok(crate::lists::filter_of(c)?.spam)).unwrap();
+        assert_eq!(counted, n + 1, "write {n}");
+    }
+}
