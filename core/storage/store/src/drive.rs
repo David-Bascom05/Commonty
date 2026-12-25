@@ -128,7 +128,10 @@ impl Client {
         }
     }
 
-    fn move_all(&mut self, moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+    fn move_all(&mut self, mut moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+        // all get one time, and of two at one time the later added has the
+        // name: the copies first, so each file keeps its name from them
+        moving.sort_by_key(|(_, _, conflict)| !conflict);
         let mut plan = Vec::with_capacity(moving.len());
         for (new, v, conflict) in moving {
             let over = if conflict { None } else { self.live_head(&String::from_utf8_lossy(&new)) };

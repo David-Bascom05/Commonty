@@ -288,6 +288,50 @@ fn an_empty_folder_syncs_and_deletes_on_every_device() {
     assert_eq!(c.folders(), w.c.folders());
 }
 
+// a file saved apart on two devices moves with its conflict copy: the name
+// keeps the bytes it had, whichever of the two is named first
+#[test]
+fn a_moved_file_keeps_its_name_from_its_conflict_copy() {
+    for file in ["report.txt", "report"] {
+        for how in ["folder", "file first", "copy first"] {
+            let mut w = world();
+            w.c.sync().unwrap();
+            let (_d, mut phone) = other_device(&w, "phone");
+            phone.sync().unwrap();
+            let old = format!("old/{file}");
+            w.c.put(&old, b"laptop's").unwrap();
+            phone.clock = Some(1_000_005);
+            phone.put(&old, b"phone's").unwrap();
+            phone.sync().unwrap();
+            w.c.sync().unwrap();
+            let listed = w.c.list();
+            assert_eq!(listed.iter().filter(|l| l.conflict).count(), 1);
+            let copy = listed.iter().find(|l| l.conflict).unwrap().name.clone();
+            let (had, beside) = (w.c.get(&old).unwrap(), w.c.get(&copy).unwrap());
+            w.c.clock = Some(1_000_010);
+            let new = format!("new/{file}");
+            if how == "folder" {
+                w.c.rename_folder("old", "new").unwrap();
+            } else {
+                let mut moves = vec![(old.clone(), new.clone()), (copy, new.clone())];
+                if how == "copy first" {
+                    moves.reverse();
+                }
+                w.c.rename_all(&moves).unwrap();
+            }
+            w.c.sync().unwrap();
+            phone.sync().unwrap();
+            for c in [&w.c, &phone] {
+                assert_eq!(c.get(&new).unwrap(), had, "{file}, {how}");
+                let listed = c.list();
+                assert_eq!(listed.len(), 2, "{file}, {how}");
+                let copy = listed.iter().find(|l| l.conflict).unwrap();
+                assert_eq!((copy.path.as_str(), c.get(&copy.name).unwrap()), (new.as_str(), beside.clone()), "{file}, {how}");
+            }
+        }
+    }
+}
+
 // files and folder entries moved or deleted by name leave their neighbours,
 // in one record; one name that is not there and nothing is done
 #[test]
