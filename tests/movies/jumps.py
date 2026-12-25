@@ -19,6 +19,9 @@ converted (encoded again). With none named, all of CASES.
   --jobs 2      windows at once
   --gpu         decoded and drawn by this computer's graphics chip where its
                 drivers do it, as in a person's window; else all in software
+  --hand        by the display's own keyboard and mouse (xdotool), as a person
+                skips about: arrows tapped and held, the bar dragged and
+                clicked, half of it while the film is paused
   --keep DIR    keeps the logs and a picture of each wrong moment there
 """
 import argparse
@@ -143,6 +146,23 @@ def judge(jump, readings):
     return out, stood
 
 
+def press(d, said, what):
+    """One thing done with the hidden display's own keyboard or mouse."""
+    display = re.search(rb"on Xvfb (:\d+)", said)[1].decode()
+    env = {**os.environ, "DISPLAY": display, "XAUTHORITY": str(next((d / "tmp").glob("xvfb-run.*/Xauthority")))}
+    if "keys" in what:
+        # held, a key comes again about 30 times a second
+        do = [x for k in what["keys"] for x in ("key", k, "sleep", "0.033" if len(what["keys"]) > 2 else "0.06")]
+    else:
+        at = what.get("drag") or [what["click"]]
+        do = ["mousemove", *map(str, at[0]), "sleep", "0.05", "mousedown", "1"]
+        for (x0, y0), (x1, y1) in zip(at, at[1:]):
+            for k in range(1, 16):
+                do += ["mousemove", str(round(x0 + (x1 - x0) * k / 15)), str(round(y0 + (y1 - y0) * k / 15)), "sleep", "0.03"]
+        do += ["sleep", "0.04", "mouseup", "1"]
+    subprocess.run(["xdotool", *do], env=env, check=True)
+
+
 def one(app, case, a, root, logs):
     kind, way = case.rsplit(".", 1)
     d = root / case
@@ -159,10 +179,13 @@ def one(app, case, a, root, logs):
                WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
     if way == "converted":
         env["WALK_MOVIE_CONVERT"] = "1"
+    if a.hand:
+        env["WALK_JUMPS_HAND"] = "1"
     if not a.gpu:
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
     log = logs / f"{case}.log"
     bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
+    hands = concurrent.futures.ThreadPoolExecutor(1)
     try:
         with open(log, "wb") as out, open(log, "rb") as said:
             # a display of its own, which the walk checks is a hidden one
@@ -186,6 +209,10 @@ def one(app, case, a, root, logs):
                 rest += said.read()
                 *lines, rest = rest.split(b"\n")
                 for line in lines:
+                    h = re.search(rb"hand (\{.*\})", line)
+                    if h:
+                        hands.submit(press, d, log.read_bytes()[:4000], json.loads(h[1])).add_done_callback(
+                            lambda f: f.exception() and print(f"      {case}: {f.exception()}", flush=True))
                     m = re.search(rb"jump (\{.*\})", line)
                     if not m:
                         continue
@@ -238,6 +265,7 @@ def main():
     ap.add_argument("--jumps", type=int, default=200)
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--gpu", action="store_true")
+    ap.add_argument("--hand", action="store_true")
     ap.add_argument("--keep")
     ap.add_argument("--limit", type=int, default=1200)
     a = ap.parse_args()

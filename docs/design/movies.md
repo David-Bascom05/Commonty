@@ -402,8 +402,9 @@ that made them).
 - `tests/movies/jumps.py` makes 200 jumps in each of thirteen films made for it
   (H.264, HEVC, 10 bit, AV1; open and closed groups; played as they are,
   rewrapped and converted) and reads the window's screen about 60 times a second:
-  no black, green, half or foreign picture. By hand, not in CI: it takes up to
-  an hour. `--gpu` is for a computer whose graphics chip decodes.
+  no black, green, half or foreign picture. Run by a person, not in CI: it takes
+  up to an hour. `--hand` skips about with the display's own keyboard and mouse:
+  arrows tapped and held, the bar dragged and clicked, playing and paused. `--gpu` is for a computer whose graphics chip decodes.
 - Tried and not kept: keeping the ranges of what was played when a jump begins
   another stream (a jump back is then inside what is loaded). A jump into the
   end of an earlier stream's range stalled, and the ranges fragmented over a

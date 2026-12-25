@@ -1186,10 +1186,11 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
 }
 
 /// `WALK_JUMPS=n`: n jumps of the film WALK_MOVIE names (walk_jumps.js), for
-/// tests/movies/jumps.py, which reads the screen meanwhile. Ends the walk: 0
+/// tests/movies/jumps.py, which reads the screen meanwhile (WALK_JUMPS_HAND:
+/// and presses the keys and the mouse). Ends the walk: 0
 /// when they were made, 3 when the page stopped answering.
 fn jumps(win: &tauri::WebviewWindow, n: u32) {
-    let _ = win.eval(include_str!("walk_jumps.js").replace("JUMPS", &n.to_string()));
+    let _ = win.eval(include_str!("walk_jumps.js").replace("HAND", if std::env::var_os("WALK_JUMPS_HAND").is_some() { "true" } else { "false" }).replace("JUMPS", &n.to_string()));
     let start = std::time::Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(2));

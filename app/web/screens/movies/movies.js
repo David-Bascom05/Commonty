@@ -844,6 +844,9 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   });
   seek.addEventListener("pointerleave", () => { clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
   seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else seekTo(Number(seek.value)); });
+  // the bar let go by a mouse or a finger: the arrows are the player's ten
+  // seconds again, not the bar's own one (reached by Tab, it keeps them)
+  seek.addEventListener("pointerup", () => overlay.focus());
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     awake();
