@@ -180,7 +180,7 @@ From app.md, accounts.md, agent.md, ai.md and AGENTS.md:
   The decision is always validated again in Rust against the registry before
   anything happens; the grammar makes bad output rare, the validation makes
   it harmless.
-- One conversation store. Monty's chat is an AI chat (`.commonty/ai/chats/<id>`,
+- One conversation store. Monty's chat is an AI chat (`ai/chats/<id>`,
   ai.md, History) with an extra record naming the app and page it started on.
   The panel continues the newest Monty chat if the member used it in the last
   30 minutes (a setting), else starts one. "Expand" opens that chat id in the

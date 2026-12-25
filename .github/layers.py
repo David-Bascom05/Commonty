@@ -68,6 +68,8 @@ LAYERS = {
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",

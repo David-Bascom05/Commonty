@@ -132,6 +132,8 @@ KEEPS = {
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
     "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
+    "app/ai/src/lib.rs": (["AI", "ONE"], "ONE no: a turn; AI: the answers being written, saved as a lock ends them, and the endpoint"),
+    "app/ai/src/local.rs": (["L"], "no: the engine's process, ended at a lock with the words in it, this computer's graphics card and the model being downloaded"),
     # what stays after a lock
     "core/git/remote/src/app.rs": (["LISTED", "LOCKS", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
                                    "yes: PUSHES and MOVED, the names of repositories pushed to; LOCKS, turns by a number made anew at each start; the others are emptied or hold no name"),

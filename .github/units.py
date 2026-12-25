@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "ai", "games", "projects", "computers", "pages", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -35,12 +35,14 @@ WALKED = {
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    "commonty-app-ai": ["ai"],
     "commonty-app-updater": ["shell"],
 }
 
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
+    "app/web/screens/ai": ["ai"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -68,6 +70,7 @@ PAGES = ["app/web", "app/isolation"]
 
 # the walk's own files: its fixtures of one service, else every section
 WALK_FILES = {
+    "app/tauri/src/walk_ai.rs": ["ai"],
     "app/tauri/src/walk_movies.rs": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
@@ -250,8 +253,8 @@ def plan(files, names, deps):
 # in one whole walk, to share them out evenly; only the balance depends on these
 SHARDS = 3
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
-# projects and music: guesses from their steps (47 and 15, about 1.7 s each as
+           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30, "ai": 15}
+# projects, music and ai: guesses from their steps (47, 15 and 5, about 1.7 s each as
 # Passwords' were), not measured yet
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}

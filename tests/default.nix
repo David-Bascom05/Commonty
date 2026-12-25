@@ -839,6 +839,10 @@ in
   # triage, numbers from blocks, timer rules, the filter language
   # (docs/design/projects.md, Threats and tests)
   projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
+  # Commonty AI: the runtime and its model store, the engine and its process
+  # with small models, routing, providers, chat and the endpoint's shapes
+  # (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (

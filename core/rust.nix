@@ -38,6 +38,15 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # what a member's build needs beside its source: crate name -> attributes
+  needs = {
+    # the ggml engine builds its vendored source with CMake, which configures
+    # nothing by itself (core/ai/engine/build.rs)
+    commonty-ai-engine = {
+      nativeBuildInputs = [ pkgs.cmake ];
+      dontUseCmakeConfigure = true;
+    };
+  };
   # a package set for the tests of home-loss protection itself
   # (tests/default.nix, protected): every member that knows the feature
   rootFeatures = [
@@ -80,14 +89,18 @@ in
         // {
           tokio = attrs: { features = lib.filter (f: !(lib.elem f testOnly.tokio)) (attrs.features or [ ]); };
         }
-        // lib.mapAttrs (name: dir: _: {
-          src =
-            sources.${name} or (source dir [
-              "tests"
-              "benches"
-              "examples"
-            ]);
-        }) dirs;
+        // lib.mapAttrs (
+          name: dir: _:
+          {
+            src =
+              sources.${name} or (source dir [
+                "tests"
+                "benches"
+                "examples"
+              ]);
+          }
+          // needs.${name} or { }
+        ) dirs;
       shipped = import ../Cargo.nix {
         inherit pkgs rootFeatures;
         defaultCrateOverrides = overrides;

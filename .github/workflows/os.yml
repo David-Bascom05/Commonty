@@ -122,6 +122,7 @@ jobs:
           .#checks.x86_64-linux.monty-ui
           .#checks.x86_64-linux.monty-corner
           .#checks.x86_64-linux.projects
+          .#checks.x86_64-linux.ai
           .#checks.x86_64-linux.monty-window
           .#checks.x86_64-linux.monty-w9-ui
           .#checks.x86_64-linux.ci-windows-lean-capability
