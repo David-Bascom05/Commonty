@@ -33,7 +33,12 @@ impl You {
         for o in &first.others {
             all.merge(&Personal::from_bytes(&self.saves.read_other(YOU, o.stamp)?)?);
         }
-        self.others = first.others.iter().map(|o| o.stamp).collect();
+        // saved on this device's own text while that waits for storage: on
+        // another's newer one the save would be refused
+        let mut stamps: Vec<Stamp> = std::iter::once(first.stamp).chain(first.others.iter().map(|o| o.stamp)).collect();
+        let on = stamps.iter().position(Stamp::waits).unwrap_or(0);
+        self.stamp = Some(stamps.remove(on));
+        self.others = stamps;
         Ok(Some(all.to_bytes()))
     }
 }

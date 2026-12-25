@@ -650,6 +650,8 @@ crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Res
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
+crate::saves: impl Stamp
+crate::saves: impl Stamp :: pub fn waits(&self) -> bool
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
 crate::saves: impl std::str::FromStr for Stamp
@@ -680,6 +682,7 @@ crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), Str
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
 crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
+crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>

@@ -46,7 +46,7 @@ jobs:
         run: python3 -B .github/changes.py os
 
   os-required:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, checks, builds, ci-windows, engine, translate]
     runs-on: ubuntu-24.04
     steps:
@@ -124,6 +124,8 @@ jobs:
           .#checks.x86_64-linux.vm-builds
           .#checks.x86_64-linux.monty-ui
           .#checks.x86_64-linux.monty-corner
+          .#checks.x86_64-linux.photos-window
+          .#checks.x86_64-linux.tips-window
           .#checks.x86_64-linux.projects
           .#checks.x86_64-linux.monty-window
           .#checks.x86_64-linux.monty-w9-ui

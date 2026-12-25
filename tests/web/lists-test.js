@@ -2,11 +2,12 @@
 // with 20,000 messages. What it finds goes back as `results`; counts, no clock
 "use strict";
 const FILES = 10_000, MAILS = 20_000;
+const TODAY = 20; // mails of today, whatever the time: where the second heading stands
 const now = Math.floor(Date.now() / 1000);
 const pad = (n) => String(n).padStart(5, "0");
 let files = Array.from({ length: FILES }, (_, i) => ({ namespace: null, name: `Work/Report ${pad(i)}.txt`, size: 1000 + i, time: now - i * 60 }));
 let mails = Array.from({ length: MAILS }, (_, i) => ({ id: `m${pad(i)}`, from: `Person ${i % 700}`, fromAddress: `p${i % 700}@example.com`, to: "sam", subject: `Letter ${pad(i)}`,
-  received: now - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
+  received: i < TODAY ? now : now - 2 * 86400 - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
 const mail = {
   list: () => ({ protectionWarning: null, entries: mails.map((m) => ({ ...m })), unread: 1, addresses: ["sam"] }),
   open: ({ id }) => ({ entry: { ...mails.find((m) => m.id === id), read: true }, text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
@@ -30,6 +31,18 @@ async function until(what, ready) {
     await frame();
   }
 }
+// how many rows a list was made with at once. Counted as it is made: the page
+// adds the others from its next frame on, and may do so before `until` looks
+function madeAtOnce(row, ready = () => true) {
+  let made;
+  const seen = new MutationObserver(() => {
+    if (!all(row).length || !ready()) return;
+    made = all(row).length;
+    seen.disconnect();
+  });
+  seen.observe(document.body, { childList: true, subtree: true });
+  return () => made;
+}
 const drawnNow = (e) => e.checkVisibility({ contentVisibilityAuto: true });
 const inView = (e, box) => { const r = e.getBoundingClientRect(), b = box.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; };
 const changed = (service) => window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: [service] } }));
@@ -37,10 +50,11 @@ const changed = (service) => window.dispatchEvent(new CustomEvent("commonty-chan
 async function list(name, { row, scroller, count, open, last, change }) {
   const { phone } = await import("/app.js");
   name = phone.matches ? `${name} on a phone` : name;
+  const made = madeAtOnce(row);
   open();
-  await until(`${name}: its first rows`, () => all(row).length);
-  said[`${name}, rows made before the first draw`] = all(row).length;
-  check(`${name}: ${all(row).length} rows made before the page drew any`, all(row).length <= 200);
+  await until(`${name}: its first rows`, made);
+  said[`${name}, rows made before the first draw`] = made();
+  check(`${name}: ${made()} rows made before the page drew any`, made() <= 200);
   const box = document.querySelector(scroller);
   const room = box.scrollHeight;
   await until(`${name}: every row`, () => all(row).length === count);
@@ -131,9 +145,10 @@ async function run() {
     changed("mail");
     for (let i = 0; i < 10; i++) await frame();
     check("Mail on a phone: a list not shown was drawn", row.isConnected);
+    const made = madeAtOnce(".msg", () => !row.isConnected);
     document.getElementById("header").dispatchEvent(new CustomEvent("home"));
-    await until("Mail on a phone: drawn again once shown", () => !row.isConnected);
-    check(`Mail on a phone: ${all(".msg").length} rows made at once when shown`, all(".msg").length <= 400);
+    await until("Mail on a phone: drawn again once shown", made);
+    check(`Mail on a phone: ${made()} rows made at once when shown`, made() <= 400);
     check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
     return;
   }
@@ -141,4 +156,44 @@ async function run() {
   await until("Mail: drawn again under an open message", () => !row.isConnected);
   check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
 }
-addEventListener("load", () => run().catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+// a list drawn before its screen's styles came (a slow start): its rows are
+// measured too low, then grow. A far row focused and the list changed: the
+// focused row and every row in view are there in the frame the change is
+// drawn in, whatever the first guess was
+async function lateStyles() {
+  const { go } = await import("/app.js");
+  go("files", { folder: "Work" });
+  await until("away from Mail", () => !document.querySelector(".items"));
+  const late = Object.assign(document.createElement("style"), {
+    textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
+  document.head.append(late);
+  go("mail");
+  await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
+  const box = document.querySelector(".items");
+  const short = all(".msg")[1].getBoundingClientRect().height;
+  // someone scrolled down when the styles come: the row at the top of the view stays
+  box.scrollTop = box.scrollHeight / 3;
+  await frame(); await frame();
+  const pinned = all(".msg").find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 1);
+  const stood = pinned.getBoundingClientRect().top;
+  late.remove();
+  await frame(); await frame();
+  check(`Mail: the row at the top of the view moved by ${Math.round(pinned.getBoundingClientRect().top - stood)} when the styles came`,
+    pinned.isConnected && Math.abs(pinned.getBoundingClientRect().top - stood) < 2);
+  const tall = all(".msg")[1].getBoundingClientRect().height;
+  said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
+  check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  await until("Mail: every row after the styles came", () => all(".msg").length >= MAILS);
+  const far = all(".msg")[Math.floor(MAILS / 2)];
+  far.focus();
+  await frame(); await frame();
+  const id = far.dataset.id;
+  mails = [{ ...mails[1], id: `late${mails.length}`, subject: "Late" }, ...mails];
+  changed("mail");
+  await until("Mail: drawn again after the styles came", () => !far.isConnected);
+  const now = document.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+  check(`Mail: the focused row ${id} is not there in the frame the change is drawn in`, Boolean(now));
+  check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
+  check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
+}
+addEventListener("load", () => run().then(lateStyles).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
