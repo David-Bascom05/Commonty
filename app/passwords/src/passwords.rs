@@ -9,7 +9,9 @@ use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{Store, Stored};
 use commonty_passwords::Passwords;
-use commonty_storage::client::{parse_version, show_version, Client};
+use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_BYTES};
+use commonty_storage::client::Client;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -144,10 +146,33 @@ impl DeviceStore {
         });
         out
     }
+
+    fn saves<R>(&self, f: impl FnOnce(&Saves) -> Result<R, String>) -> Result<R, String> {
+        self.with(|d| f(&d.saves("passwords")))
+    }
 }
 
-// The records in the member's storage, every one told by its version: a
-// conflict copy's listed name can pass to another copy
+// The records, every one told by its stamp (saves.rs): a conflict copy's
+// listed name can pass to another copy
+
+fn load(d: &Device) -> Result<Vec<Stored>, String> {
+    let s = d.saves("passwords");
+    // what is not in storage yet is read as it is there and here
+    let here = s.here(FOLDER)?;
+    let (mut out, devices): (_, HashMap<u64, String>) = d.with_client(|c| Ok((read_all(c)?, c.devices().into_iter().map(|(id, name, ..)| (id, name)).collect())))?;
+    out.retain(|r| !here.contains(&format!("{FOLDER}{}", r.name)));
+    for name in here {
+        let Some(rest) = name.strip_prefix(FOLDER).filter(|r| !r.starts_with("files/")) else { continue };
+        let Some(t) = s.read(&name)? else { continue };
+        let stored = |bytes, stamp: Stamp, conflict| Stored { name: rest.to_string(), bytes, conflict, version: Some(stamp.to_string()) };
+        out.push(stored(t.bytes, t.stamp, None));
+        for o in t.others {
+            let device = o.stamp.version().and_then(|v| devices.get(&v.device)).cloned().unwrap_or_else(|| "another device".into());
+            out.push(stored(s.read_other(&name, o.stamp)?, o.stamp, Some(device)));
+        }
+    }
+    Ok(out)
+}
 
 fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
     let mut out = Vec::new();
@@ -159,7 +184,7 @@ fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
         }
         let v = c.heads_of(&l.path).into_iter().find(|v| v.id == l.version).ok_or("a record changed while it was read")?;
         let bytes = c.read_version(&v).map_err(|e| e.to_string())?;
-        out.push(Stored { name: rest.to_string(), bytes, conflict: l.conflict.then(|| written_by(&l.name)), version: Some(show_version(&l.version)) });
+        out.push(Stored { name: rest.to_string(), bytes, conflict: l.conflict.then(|| written_by(&l.name)), version: Some(Stamp::stored(l.version).to_string()) });
     }
     Ok(out)
 }
@@ -168,19 +193,6 @@ fn read_all(c: &Client) -> Result<Vec<Stored>, String> {
 fn written_by(listed: &str) -> String {
     let from = listed.rsplit_once(" (conflict from ").map_or(listed, |(_, f)| f);
     from.rsplit_once(')').map_or(from, |(d, _)| d).to_string()
-}
-
-fn write_on(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<String, String> {
-    let on = made_from.map(|v| parse_version(v).ok_or("not a version")).transpose()?;
-    let v = c.put_on(&path(name)?, bytes, on).map_err(|e| e.to_string())?;
-    c.save().map_err(|e| e.to_string())?;
-    Ok(show_version(&v))
-}
-
-fn delete_one(c: &mut Client, name: &str, version: &str) -> Result<bool, String> {
-    let gone = c.delete_version(&path(name)?, parse_version(version).ok_or("not a version")?).map_err(|e| e.to_string())?;
-    c.save().map_err(|e| e.to_string())?;
-    Ok(gone)
 }
 
 fn write_from(c: &mut Client, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
@@ -214,44 +226,56 @@ fn path(name: &str) -> Result<String, String> {
 
 impl Store for DeviceStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        self.with(|d| d.with_client(read_all))
+        self.with(load)
     }
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
-        self.with(|d| d.by("passwords").with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
+        let (p, on) = (path(name)?, made_from.map(str::parse).transpose()?);
+        self.saves(|s| s.save(&p, bytes, on).map_err(|e| e.to_string())).map(|stamp| Some(stamp.to_string()))
     }
 
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
-        self.with(|d| d.by("passwords").with_client_lent(|c| delete_one(c, name, version)))
+        let (p, stamp) = (path(name)?, version.parse()?);
+        self.saves(|s| {
+            let there = || s.read(&p).map(|t| t.map_or(0, |t| 1 + t.others.len()));
+            let before = there()?;
+            match s.remove(&p, stamp) {
+                Ok(()) => Ok(there()? < before),
+                Err(NotSaved::Changed) => Ok(false),
+                Err(e) => Err(e.to_string()),
+            }
+        })
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > MOST_BYTES {
+            // a large attachment: whoever adds it has the file until this answers
+            return self.put_from(name, &mut &bytes[..]);
+        }
         let p = path(name)?;
-        self.with(|d| {
-            d.by("passwords").with_client_lent(|c| {
-                c.put(&p, bytes).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())
-            })
-        })
+        self.saves(|s| s.save(&p, bytes, s.stamp(&p)?).map(|_| ()).map_err(|e| e.to_string()))
     }
 
     fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         let p = path(name)?;
-        self.with(|d| {
-            d.with_client(|c| {
-                let l = c.list().into_iter().find(|l| l.path == p && !l.conflict).ok_or("no such file")?;
-                c.get(&l.name).map_err(|e| e.to_string())
-            })
-        })
+        self.saves(|s| s.read(&p)?.map(|t| t.bytes).ok_or_else(|| "no such file".into()))
     }
 
     // an attachment as it arrives: the member's storage takes it a piece at a time, one save at the end
     fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.with(|d| d.with_client_lent(|c| write_from(c, name, reader)))
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_from(c, name, reader)))
     }
 
     // a piece of a file: the storage is taken for that piece only, so a slow reader holds nothing up
     fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+        let p = path(name)?;
+        let stamp = self.saves(|s| s.stamp(&p))?.ok_or("no such file")?;
+        if stamp.waits() {
+            // not in storage yet: a small one, read whole
+            let all = self.get(name)?;
+            let from = (from as usize).min(all.len());
+            return Ok(all[from..from.saturating_add(len).min(all.len())].to_vec());
+        }
         self.with(|d| d.with_client(|c| read_range(c, name, from, len)))
     }
 
@@ -261,21 +285,34 @@ impl Store for DeviceStore {
         for (name, bytes) in changes {
             todo.push((path(name)?, bytes.as_deref()));
         }
-        self.with(|d| {
-            d.by("passwords").with_client_lent(|c| {
-                let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
-                c.put_all(&all).map_err(|e| e.to_string())
-            })
-        })
+        // while a sync has the client a large attachment waits for it, the
+        // rest is kept one record at a time
+        let large = changes.iter().any(|(_, b)| b.as_ref().is_some_and(|b| b.len() > MOST_BYTES));
+        if large || !self.with(|d| Ok(d.away()))? {
+            return self.with(|d| {
+                d.by("passwords").with_client_lent(|c| {
+                    let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+                    c.put_all(&all).map_err(|e| e.to_string())
+                })
+            });
+        }
+        for (name, bytes) in changes {
+            match bytes {
+                Some(b) => self.put(name, b)?,
+                None => {
+                    let p = path(name)?;
+                    self.saves(|s| s.delete(&p))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn delete(&self, name: &str) -> Result<(), String> {
-        let target = path(name)?;
-        self.with(|d| {
-            d.by("passwords").with_client_lent(|c| {
-                c.delete(&target).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())
-            })
+        let p = path(name)?;
+        self.saves(|s| {
+            let stamp = s.stamp(&p)?.ok_or("no such file")?;
+            s.remove(&p, stamp).map_err(|e| e.to_string())
         })
     }
 }
@@ -533,68 +570,199 @@ mod tests {
     use serde_json::{json, Value};
     use std::sync::Mutex;
 
-    // a device's own storage, as DeviceStore reaches it
-    struct Mine(Mutex<Client>);
+    // The laptop is the app's own device, reached as the server reaches it;
+    // the phone writes straight into its storage, as versions before did
+    enum Mine {
+        Laptop(DeviceStore, Device),
+        Phone(Box<Mutex<Client>>),
+    }
+    use Mine::{Laptop, Phone};
+
+    struct OneDevice(Device);
+    impl Shell for OneDevice {
+        fn device(&self, f: &mut dyn FnMut(&Device)) {
+            f(&self.0)
+        }
+        fn tell(&self, _: &str) {}
+        fn show(&self) {}
+    }
 
     impl Mine {
-        fn c(&self) -> std::sync::MutexGuard<'_, Client> {
-            self.0.lock().unwrap()
-        }
         fn sync(&self) {
-            self.c().sync().unwrap();
+            match self {
+                Laptop(_, d) => d
+                    .with_client_mut(|c| {
+                        commonty_app_device::saves::folder(&d.storage_dir()).give(c, true);
+                        c.sync().map(|_| ()).map_err(|e| e.to_string())
+                    })
+                    .unwrap(),
+                Phone(c) => drop(c.lock().unwrap().sync().unwrap()),
+            }
         }
+    }
+
+    fn put_as_before(c: &mut Client, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<String, String> {
+        let on = made_from.map(|v| v.parse::<Stamp>().unwrap().version().unwrap());
+        let v = c.put_on(&path(name)?, bytes, on).map_err(|e| e.to_string())?;
+        c.save().map_err(|e| e.to_string())?;
+        Ok(Stamp::stored(v).to_string())
+    }
+
+    #[test]
+    fn an_import_and_a_large_attachment_are_not_refused_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let store = DeviceStore(Arc::new(OneDevice(d.clone())));
+        store.put("items/old", b"old").unwrap();
+
+        let sync = commonty_app_device::testing::hold_client(&d);
+        store.apply(&[("items/new".into(), Some(b"imported".to_vec())), ("items/old".into(), None)]).unwrap();
+        assert_eq!(store.get("items/new").unwrap(), b"imported");
+        assert!(store.get("items/old").is_err(), "let go at once");
+        // one too large to keep waits the sync out
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            drop(sync);
+        });
+        let large = vec![7u8; MOST_BYTES + 1];
+        store.put("files/large", &large).unwrap();
+        let_go.join().unwrap();
+        assert_eq!(store.get("files/large").unwrap().len(), large.len());
+        assert_eq!(store.get("items/new").unwrap(), b"imported");
     }
 
     impl Store for Mine {
         fn load(&self) -> Result<Vec<Stored>, String> {
-            read_all(&self.c())
+            match self {
+                Laptop(s, _) => s.load(),
+                Phone(c) => read_all(&c.lock().unwrap()),
+            }
         }
         fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-            let mut c = self.c();
-            c.put(&path(name)?, bytes).map_err(|e| e.to_string())?;
-            c.save().map_err(|e| e.to_string())
+            match self {
+                Laptop(s, _) => s.put(name, bytes),
+                Phone(c) => c.lock().unwrap().put(&path(name)?, bytes).map(|_| ()).map_err(|e| e.to_string()),
+            }
         }
         fn delete(&self, name: &str) -> Result<(), String> {
-            let mut c = self.c();
-            c.delete(&path(name)?).map_err(|e| e.to_string())?;
-            c.save().map_err(|e| e.to_string())
+            match self {
+                Laptop(s, _) => s.delete(name),
+                Phone(c) => c.lock().unwrap().delete(&path(name)?).map(|_| ()).map_err(|e| e.to_string()),
+            }
         }
         fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
-            write_on(&mut self.c(), name, bytes, made_from).map(Some)
+            match self {
+                Laptop(s, _) => s.put_on(name, bytes, made_from),
+                Phone(c) => put_as_before(&mut c.lock().unwrap(), name, bytes, made_from).map(Some),
+            }
         }
         fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
-            delete_one(&mut self.c(), name, version)
+            match self {
+                Laptop(s, _) => s.delete_version(name, version),
+                Phone(c) => c.lock().unwrap().delete_version(&path(name)?, version.parse::<Stamp>()?.version().unwrap()).map_err(|e| e.to_string()),
+            }
         }
         fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-            self.c().get(&path(name)?).map_err(|e| e.to_string())
+            match self {
+                Laptop(s, _) => s.get(name),
+                Phone(c) => c.lock().unwrap().get(&path(name)?).map_err(|e| e.to_string()),
+            }
         }
         fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-            write_from(&mut self.c(), name, reader)
+            match self {
+                Laptop(s, _) => s.put_from(name, reader),
+                Phone(c) => write_from(&mut c.lock().unwrap(), name, reader),
+            }
         }
         fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
-            read_range(&self.c(), name, from, len)
+            match self {
+                Laptop(s, _) => s.get_range(name, from, len),
+                Phone(c) => read_range(&c.lock().unwrap(), name, from, len),
+            }
         }
     }
 
-    // a file written from a reader and read back by pieces, through the member's own storage client:
-    // across the storage's own segments (a file past 4 MiB), from any place, and to its end
+    // the two functions a large attachment goes by, on a storage client alone
+    mod by_client {
+        use super::*;
+
+        struct Mine(Mutex<Client>);
+
+        impl Store for Mine {
+            fn load(&self) -> Result<Vec<Stored>, String> {
+                read_all(&self.0.lock().unwrap())
+            }
+            fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+                put_as_before(&mut self.0.lock().unwrap(), name, bytes, None).map(|_| ())
+            }
+            fn delete(&self, name: &str) -> Result<(), String> {
+                self.0.lock().unwrap().delete(&path(name)?).map(|_| ()).map_err(|e| e.to_string())
+            }
+            fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+                self.0.lock().unwrap().get(&path(name)?).map_err(|e| e.to_string())
+            }
+            fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+                write_from(&mut self.0.lock().unwrap(), name, reader)
+            }
+            fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+                read_range(&self.0.lock().unwrap(), name, from, len)
+            }
+        }
+
+        fn two_devices(dir: &Path) -> (Mine, ()) {
+            (Mine(Mutex::new(Client::init(&dir.join("laptop"), "laptop").unwrap().0)), ())
+        }
+
+        // a file written from a reader and read back by pieces, through the member's own storage client:
+        // across the storage's own segments (a file past 4 MiB), from any place, and to its end
+        #[test]
+        fn a_big_file_goes_into_the_storage_and_comes_out_by_pieces() {
+            use commonty_passwords::vault::StoredFile;
+            use std::io::Read;
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, _) = two_devices(tmp.path());
+            let plain: Vec<u8> = (0..9 * 1024 * 1024u64 + 17).map(|i| (i * 31 % 251) as u8).collect();
+            a.put_from("files/x/y", &mut std::io::Cursor::new(plain.clone())).unwrap();
+            // what a person's storage holds is the file, whole
+            assert!(a.get("files/x/y").unwrap() == plain);
+            let mut back = Vec::new();
+            StoredFile::new(Arc::new(a), "files/x/y".into(), plain.len() as u64).read_to_end(&mut back).unwrap();
+            assert!(back == plain, "read by pieces");
+            let a = Mine(Mutex::new(Client::open(&tmp.path().join("laptop")).unwrap()));
+            assert_eq!(a.get_range("files/x/y", 4 * 1024 * 1024 - 3, 10).unwrap(), &plain[4 * 1024 * 1024 - 3..4 * 1024 * 1024 + 7]);
+            assert_eq!(a.get_range("files/x/y", plain.len() as u64 - 4, 100).unwrap(), &plain[plain.len() - 4..], "to its end, no further");
+            assert!(a.get_range("files/x/none", 0, 10).is_err());
+        }
+    }
+
+    // a small attachment waits in core's saves for a moment: a download in that
+    // moment has it, by pieces too, and one replaced or deleted is not the old one
     #[test]
-    fn a_big_file_goes_into_the_storage_and_comes_out_by_pieces() {
-        use commonty_passwords::vault::StoredFile;
-        use std::io::Read;
+    fn an_attachment_not_yet_in_storage_is_read_by_pieces_too() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, _) = two_devices(tmp.path());
-        let plain: Vec<u8> = (0..9 * 1024 * 1024u64 + 17).map(|i| (i * 31 % 251) as u8).collect();
-        a.put_from("files/x/y", &mut std::io::Cursor::new(plain.clone())).unwrap();
-        // what a person's storage holds is the file, whole
-        assert!(a.get("files/x/y").unwrap() == plain);
-        let mut back = Vec::new();
-        StoredFile::new(Arc::new(a), "files/x/y".into(), plain.len() as u64).read_to_end(&mut back).unwrap();
-        assert!(back == plain, "read by pieces");
-        let a = Mine(Mutex::new(Client::open(&tmp.path().join("laptop")).unwrap()));
-        assert_eq!(a.get_range("files/x/y", 4 * 1024 * 1024 - 3, 10).unwrap(), &plain[4 * 1024 * 1024 - 3..4 * 1024 * 1024 + 7]);
-        assert_eq!(a.get_range("files/x/y", plain.len() as u64 - 4, 100).unwrap(), &plain[plain.len() - 4..], "to its end, no further");
-        assert!(a.get_range("files/x/none", 0, 10).is_err());
+        a.put("files/x/y", b"0123456789").unwrap();
+        assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"3456");
+        assert_eq!(a.get_range("files/x/y", 8, 100).unwrap(), b"89", "to its end, no further");
+        a.sync();
+        assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"3456");
+        a.put("files/x/y", b"abcdefghij").unwrap();
+        assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"defg");
+        // one that arrives while an older one waits is the one there is
+        a.put_from("files/x/y", &mut &b"streamed"[..]).unwrap();
+        assert_eq!(a.get_range("files/x/y", 0, 100).unwrap(), b"streamed");
+        a.delete("files/x/y").unwrap();
+        assert!(a.get_range("files/x/y", 0, 10).is_err());
+        // a large one: in storage at once, nothing of it waits in the saves
+        let plain: Vec<u8> = (0..9u32 << 20).map(|i| (i * 31 % 251) as u8).collect();
+        a.put_from("files/x/big", &mut &plain[..]).unwrap();
+        let Laptop(_, d) = &a else { unreachable!() };
+        assert!(!d.saves("passwords").here(FOLDER).unwrap().contains(&path("files/x/big").unwrap()));
+        let at = (4 << 20) - 3;
+        assert_eq!(a.get_range("files/x/big", at as u64, 10).unwrap(), &plain[at..at + 10]);
+        assert_eq!(a.get_range("files/x/big", plain.len() as u64 - 4, 100).unwrap(), &plain[plain.len() - 4..]);
     }
 
     // a laptop and a phone of one account, over the same boxes
@@ -605,18 +773,26 @@ mod tests {
                 c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), b.clone());
             }
         };
-        let (mut a, _) = Client::init(&dir.join("laptop"), "laptop").unwrap();
-        attach(&mut a);
-        a.sync().unwrap();
+        crate::register();
+        let a = commonty_app_device::testing::alone(&dir.join("laptop"));
+        a.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let on_laptop = |f: &dyn Fn(&mut Client)| a.with_client_mut(|c| {
+            f(c);
+            Ok(())
+        }).unwrap();
+        on_laptop(&|c| {
+            attach(c);
+            c.sync().unwrap();
+        });
         let phone = dir.join("phone");
         let rec = BoxRec { place: 1, path: "mem:1".into(), region: "r0".into(), home: "h0".into(), name: "b0".into() };
         let code = request_join(&phone, "phone", boxes[0].clone(), &rec).unwrap();
-        a.approve(&code.to_lowercase()).unwrap();
+        on_laptop(&|c| drop(c.approve(&code.to_lowercase()).unwrap()));
         let (mut b, _) = finish_join(&phone, boxes[0].clone()).unwrap();
         attach(&mut b);
         b.sync().unwrap();
-        a.sync().unwrap();
-        (Mine(Mutex::new(a)), Mine(Mutex::new(b)))
+        on_laptop(&|c| drop(c.sync().unwrap()));
+        (Laptop(DeviceStore(Arc::new(OneDevice(a.clone()))), a), Phone(Box::new(Mutex::new(b))))
     }
 
     fn login(password: &str) -> Value {
@@ -648,7 +824,7 @@ mod tests {
         for p in ["phone one", "phone two"] {
             let mut r = made.clone();
             r["login"]["password"] = p.into();
-            write_on(&mut b.c(), &name, r.to_string().as_bytes(), Some(&on)).unwrap();
+            b.put_on(&name, r.to_string().as_bytes(), Some(&on)).unwrap();
         }
         Vault::load(a).unwrap().update(a, &id, login("laptop"), None).unwrap();
         b.sync();
@@ -736,6 +912,48 @@ mod tests {
         // the next one goes on top of its own, not beside it
         screen.update(&a, &id, login("laptop again"), None).unwrap();
         assert_eq!(shown(&a), ["laptop again", "phone"]);
+    }
+
+    // Added, changed and deleted while a sync has the client: at once, shown
+    // so, and so on the phone after; what the phone wrote meanwhile stays beside
+    #[test]
+    fn a_save_waits_for_no_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let mut v = Vault::load(&a).unwrap();
+        let id = |r: Value| r["id"].as_str().unwrap().to_string();
+        let old = id(v.create(&a, login("old")).unwrap());
+        let changed = id(v.create(&a, login("first")).unwrap());
+        a.sync();
+        b.sync();
+        let Laptop(_, d) = &a else { unreachable!() };
+        let att = "cd".repeat(16);
+        commonty_app_device::testing::with_a_sync_out(d, || {
+            let new = id(v.create(&a, login("new")).unwrap());
+            v.add_attachment(&a, &new, &att, "deed.pdf", b"the deed").unwrap();
+            v.update(&a, &changed, login("laptop"), None).unwrap();
+            v.purge(&a, &old).unwrap();
+            assert_eq!(shown(&a), ["laptop", "new"]);
+            assert_eq!(v.attachment(&a, &new, &att).unwrap().1, b"the deed");
+            // deleted again before storage ever had it
+            let gone = id(v.create(&a, login("gone")).unwrap());
+            v.purge(&a, &gone).unwrap();
+            assert_eq!(shown(&a), ["laptop", "new"]);
+        });
+        Vault::load(&b).unwrap().update(&b, &changed, login("phone"), None).unwrap();
+        b.sync();
+        d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        // the phone's is in storage here, the laptop's still waits: both are there
+        assert_eq!(shown(&a), ["laptop", "new", "phone"]);
+        // stamped before storage had it, changed and deleted after
+        a.sync();
+        v.update(&a, &changed, login("laptop again"), None).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!((shown(&a), shown(&b)), (vec!["laptop again".to_string(), "new".into(), "phone".into()], vec!["laptop again".to_string(), "new".into(), "phone".into()]));
+        v.purge(&a, &changed).unwrap();
+        a.sync();
+        assert_eq!(shown(&a), ["new", "phone"]);
     }
 
     // An item deleted while a copy of it stays: the copy's files stay too
