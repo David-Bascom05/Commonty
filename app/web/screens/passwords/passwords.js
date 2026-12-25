@@ -335,7 +335,7 @@ async function load(page) {
   const d = await ask({ do: "items" });
   data = d;
   // Shared links are in the sidebar only where the link page exists
-  sends = await ask({ do: "sends" }).catch(() => null);
+  sends = await ask({ do: "sends" }).catch(() => null); // Shared links are not there yet: the view shows none
   if (!picked && !editing) picked = [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   redraw(page);
 }
