@@ -89,7 +89,8 @@ async function list(name, { row, scroller, count, open, last, change }) {
   const moved = () => Math.round(place(document.querySelector(`[data-id="${CSS.escape(focused)}"]`)) - stood);
   check(`${name}: not scrolled`, at > 1000);
   change();
-  await until(`${name}: drawn again`, () => !far.isConnected);
+  // its rows made again, or the new one put among those that are there
+  await until(`${name}: drawn again`, () => !far.isConnected || all(row).length === count + 1);
   check(`${name}: the rows in view moved by ${moved()} at a change`, Math.abs(moved()) < 2);
   check(`${name}: nothing in view after a change`, all(row).some((r) => inView(r, box)));
   count++; // one came before them all
@@ -102,7 +103,7 @@ async function list(name, { row, scroller, count, open, last, change }) {
   box.scrollTop = 0;
   await frame();
   change();
-  await until(`${name}: drawn a third time`, () => !before.isConnected && all(row).length === count + 1);
+  await until(`${name}: drawn a third time`, () => all(row).length === count + 1);
   await frame();
   check(`${name}: the focus out of view was lost, or scrolled to`, document.activeElement?.dataset.id === focused && box.scrollTop === 0);
 }

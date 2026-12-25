@@ -8,7 +8,7 @@ You keep your own files in folders, and nothing you delete is gone at once. A sh
 ## Make a folder
 
 1. Open **Files** and go to where the folder should be.
-2. Click **New folder**, type its name and press Enter.
+2. Click **New**, then **Folder**, type its name and press Enter.
 
 ## Rename a file or folder
 

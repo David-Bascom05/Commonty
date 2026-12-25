@@ -82,3 +82,42 @@ file. A new viewer is one line in `kinds.js`.
 | a list read during a change shows the old names again | changes not answered yet are laid over each read | the walk's `FilesNewFolder` to `FilesSynced`, under a sync that does not end |
 | a change is made to an app's file | it is not offered, and the device refuses it | `the_apps_files_are_listed_on_the_switch_alone_and_never_changed` |
 | a locked app answers | every action is refused | `doortest.rs`, rows `files` |
+
+## Uploads
+
+`app/device/src/uploads.rs` keeps the queue; the files go in one after another
+behind the window, each step by step (storage.md, Taking in a large file).
+
+- The paths come from the system's own dialog or a drop. The page names none.
+- A folder goes in whole, its empty ones too. A link inside it is left out.
+- A name already there asks in its own row: keep both, a new version, or skip.
+  The others go on.
+- One that fails says why in its row, and can be tried again. So does one
+  that changed while it was read.
+- With no room, on this computer or in the account, the queue pauses and says
+  it once. A file of 64 MB or more is held against the room left first; the
+  person may go on with it all the same, as some of it may be here already.
+- A sync holds nothing up: what is dropped shows at once, and goes in when the
+  storage is free.
+- A lock ends the queue and forgets its names. What was in stays, and Files
+  says after the unlock how many came in: numbers, no names. Before a
+  person locks, closes or quits with files still to come in, they are asked;
+  the app locks by itself all the same.
+- The page looks at the queue by itself, and that counts as nobody's doing.
+  A look changes the uploads' own rows and the line below, no other.
+- A phone's picker gives whole files in memory: 500 MB at once.
+
+| What could go wrong | What holds it | Test (`uploads.rs`) |
+|---|---|---|
+| a page reads a file of the computer by naming it | no action takes a path | `Action` in `files.rs` has none |
+| a link in a dropped folder brings in a file from elsewhere | links in it are left out | `a_folder_goes_in_whole_with_its_empty_ones_and_without_links` |
+| a dropped folder called `photos` lands among an app's files | it is kept at the person's place | the same |
+| a file is written over | it asks first; a new version keeps the one before | `a_name_that_is_taken_asks_and_holds_up_nothing` |
+| a sync that an upload waits for brings in a file of its name | it is saved as a new file, beside that, unless a new version was asked for | `a_name_that_comes_in_with_the_sync_it_waits_for_is_not_written_over` |
+| a step that waited past a lock saves in the next sitting | the sitting is compared again once it has the storage | `a_step_that_waited_past_a_lock_does_nothing_in_the_next_sitting` (`e2e_take.rs`) |
+| some of the old and some of the new of a file is saved | its size and time are compared before it is saved | `a_file_that_changes_while_it_is_read_does_not_go_in` |
+| every file left fails one by one on a full disk | the queue waits at the first | `with_no_room_the_queue_waits_and_goes_on_when_there_is_some` |
+| Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
+| the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
+| a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
+| names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |

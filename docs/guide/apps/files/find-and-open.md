@@ -18,7 +18,7 @@ A text file shows its words. Any other file shows its name and kind. To use it o
 
 ## If something goes wrong
 
-- **No files yet**: nothing has been added. [Add a file](command-line.md). If you added it on another device, make sure that device is online and unlocked, then open Files again.
+- **No files yet**: nothing has been added. [Add a file](upload.md). If you added it on another device, make sure that device is online and unlocked, then open Files again.
 - **This could not be shown**: the files could not be read, and the line under it says why. Click **Try again**.
 - **Nothing found**: search matches names only, not what is inside a file.
 

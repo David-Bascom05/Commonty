@@ -1,6 +1,9 @@
 #[path = "upload.rs"]
 mod upload;
 pub use upload::{Prepared, Upload};
+#[path = "take.rs"]
+mod take;
+pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -90,6 +93,8 @@ static REBUILD_LOCKS:[Mutex<()>;2]=[Mutex::new(()),Mutex::new(())];
 pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
+/// What a save is refused with when the account may keep no more
+pub const ALLOWANCE_FULL: &str = "this account's storage allowance is full";
 // the log is folded into a fresh catalog once it grows past this
 pub const LOG_LIMIT: u64 = 32 * 1024 * 1024;
 // Each save logs its open bundle's whole record, so a bundle takes so many
@@ -3895,12 +3900,10 @@ impl Client {
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
         self.pin(&ids);
-        let prepared = {
-            let known = |id: &Hash| self.has_chunk(id);
-            pipeline::prepare(data, &cuts, &ids, &known)?
-        };
-        let refs = self.append_chunks(prepared)?;
-        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
+        let known = |id: &Hash| self.has_chunk(id);
+        let v = pipeline::prepare(data, &cuts, &ids, &known)
+            .and_then(|prepared| self.append_chunks(prepared))
+            .and_then(|refs| self.commit_on(&path, refs, data.len() as u64, false, base));
         self.unpin(&ids);
         v
     }
@@ -3960,41 +3963,8 @@ impl Client {
         self.put_reader_at(clean_path(path)?, reader, Base::Head)
     }
 
-    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
-        let mut refs = Vec::new();
-        let mut size = 0u64;
-        let mut pinned = Vec::new();
-        let mut buf = vec![0u8; pipeline::SEGMENT];
-        loop {
-            let mut filled = 0;
-            while filled < buf.len() {
-                let n = reader.read(&mut buf[filled..])?;
-                if n == 0 {
-                    break;
-                }
-                filled += n;
-            }
-            if filled == 0 {
-                break;
-            }
-            let data = &buf[..filled];
-            let cuts = pipeline::cut(data);
-            let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
-            self.pin(&ids);
-            pinned.extend_from_slice(&ids);
-            let prepared = {
-                let known = |id: &Hash| self.has_chunk(id);
-                pipeline::prepare(data, &cuts, &ids, &known)?
-            };
-            refs.extend(self.append_chunks(prepared)?);
-            size += filled as u64;
-            if filled < buf.len() {
-                break;
-            }
-        }
-        let v = self.commit_on(&path, refs, size, false, base);
-        self.unpin(&pinned);
-        v
+    fn put_reader_at(&mut self, path: String, reader: impl Read, base: Base) -> Result<VersionId, Error> {
+        take::take_at(path, reader, base, &mut |step| step(self))
     }
 
     // Pins: chunks a save in progress uses. Cleanup treats them as used, so a
@@ -4101,7 +4071,7 @@ impl Client {
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
             if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
-                return Err(Error::Refused("this account's storage allowance is full".into()));
+                return Err(Error::Refused(ALLOWANCE_FULL.into()));
             }
         }
         let refs = prepared.iter().map(|p| ChunkRef { id: p.id, len: p.len as u64 }).collect();
