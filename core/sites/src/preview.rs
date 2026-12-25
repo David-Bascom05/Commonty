@@ -31,7 +31,7 @@ pub fn open(d: Deployment, chunks: Arc<dyn Chunks>, secret: &[u8; 32], unused: D
     let site = d.site.clone();
     let deployment = d.sign(&key);
     let live = Live { site: site.clone(), number: 1, production: Some(deployment.id()), recent: vec![deployment.id()], ..Live::default() };
-    let sites = Sites::new(&domain, vec![]);
+    let sites = Sites::new(&domain);
     sites.add(&site, by, vec![by]);
     if sites.switch(&site, &live.sign(&key), &mut |_| Some(deployment.clone())) != Taken::Yes {
         return Err(Error::other("not a deployment that can be shown"));

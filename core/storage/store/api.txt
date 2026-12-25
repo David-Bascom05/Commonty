@@ -1451,6 +1451,10 @@ crate::pipeline: pub struct Prepared :: pub len: usize
 crate::pipeline: pub struct Prepared :: pub sealed: Option<Vec<u8>>
 crate::protection: pub const ON: bool
 crate::protection: pub fn refuse() -> std::io::Error
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended :: pub files: BTreeSet<String>
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended :: pub sites: BTreeSet<String>
+crate::public: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Suspended :: pub version: u64
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub at: Vec<String>
 crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub hash: String
@@ -1498,6 +1502,8 @@ crate::public: impl Signed :: pub fn open(&self, admins: &[String]) -> Result<Re
 crate::public: impl Staged
 crate::public: impl Staged :: pub fn new(record: Record, signer: &dyn crate::keys::KeySigner) -> Result<Staged, String>
 crate::public: impl Staged :: pub fn open(&self, stagers: &Stagers) -> Result<&Record, String>
+crate::public: impl Suspended
+crate::public: impl Suspended :: pub fn set(&mut self, what: &str, on: bool) -> bool
 crate::public: pub const CHUNK: u64
 crate::public: pub const INDEX: &str
 crate::public: pub const INDEX_NAMESPACE: &str
@@ -1510,6 +1516,7 @@ crate::public: pub const MOST_STAGED: u64
 crate::public: pub const MOST_STAGED_A_BOX: u64
 crate::public: pub const MOST_STAGERS_LIFE: u64
 crate::public: pub const MOST_STAGING_RECORD: usize
+crate::public: pub const MOST_SUSPENDED: usize
 crate::public: pub const MOST_UPSTREAM: u64
 crate::public: pub const NAMESPACE: &str
 crate::public: pub const PACK_MAGIC: &[u8; 8]
@@ -1518,6 +1525,8 @@ crate::public: pub const STAGERS: &str
 crate::public: pub const STAGERS_LIFE: u64
 crate::public: pub const STAGERS_NAMESPACE: &str
 crate::public: pub const STAGING_KEPT: u64
+crate::public: pub const SUSPENDED: &str
+crate::public: pub const SUSPENDED_NAMESPACE: &str
 crate::public: pub const UPSTREAM: &str
 crate::public: pub fn beside(index_url: &str, file: &str) -> String
 crate::public: pub fn check_and_sign(record: &Record, boxes: &Boxes, builds: &[u8], progress: &(dyn Fn(u64, u64) + Sync), sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String>
@@ -1529,6 +1538,7 @@ crate::public: pub fn name_ok(name: &str) -> bool
 crate::public: pub fn newest(name: &str, admins: &[String], boxes: &Boxes) -> Result<(Signed, Record), String>
 crate::public: pub fn open_index(s: &Signed, admins: &[String]) -> Result<Index, String>
 crate::public: pub fn open_stagers(s: &Signed, admins: &[String], now: u64) -> Result<Stagers, String>
+crate::public: pub fn open_suspended(s: &Signed, admins: &[String]) -> Result<Suspended, String>
 crate::public: pub fn pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String>
 crate::public: pub fn piece_len(r: &Record, i: usize) -> Option<u64>
 crate::public: pub fn piece_name(hash: &str) -> String
@@ -1538,6 +1548,7 @@ crate::public: pub fn plan_of(from: impl Read, name: &str, version: u64, boxes: 
 crate::public: pub fn plausible(name: &str, version: u64, signed: Option<u64>, now: u64) -> bool
 crate::public: pub fn publish(path: &Path, name: &str, version: u64, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<Signed, String>
 crate::public: pub fn put_stagers(keys: &[[u8; 32]], version: u64, expires: u64, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String>
+crate::public: pub fn put_suspended(signed: &Signed, boxes: &Boxes) -> Result<Vec<String>, String>
 crate::public: pub fn recheck(signed: &Signed, full: bool, boxes: &Boxes, progress: &(dyn Fn(usize) + Sync)) -> (usize, usize)
 crate::public: pub fn record_name(name: &str) -> String
 crate::public: pub fn split(chunk: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String>
@@ -1546,6 +1557,9 @@ crate::public: pub fn staged_name(name: &str) -> String
 crate::public: pub fn stagers(admins: &[String], boxes: &Boxes, now: u64) -> Option<Stagers>
 crate::public: pub fn staging(name: &str, admins: &[String], boxes: &Boxes, now: u64) -> Vec<Staged>
 crate::public: pub fn staging_name(name: &str, by: &str) -> String
+crate::public: pub fn suspendable(what: &str) -> bool
+crate::public: pub fn suspended(admins: &[String], boxes: &Boxes) -> (Option<(Signed, Suspended)>, Vec<String>)
+crate::public: pub fn suspended_at(store: &dyn PieceStore, admins: &[String]) -> Result<Option<(Signed, Suspended)>, String>
 crate::public: pub fn trim(dir: &Path, cap: u64)
 crate::public: pub fn upload(path: &Path, signed: &Signed, boxes: &Boxes, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String>
 crate::public: pub fn upstream_matches(record: &Record, builds: &[u8]) -> Result<(), String>

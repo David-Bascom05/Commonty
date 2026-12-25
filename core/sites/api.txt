@@ -154,9 +154,6 @@ crate::rules: pub const MOST_REDIRECTS: usize
 crate::rules: pub const REDIRECTS: &str
 crate::rules: pub fn name_of(path: &str) -> Option<(String, bool)>
 crate::rules: pub fn name_ok(name: &str) -> bool
-crate::serve: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Takedown
-crate::serve: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Takedown :: Chunk(String)
-crate::serve: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Takedown :: Site(String)
 crate::serve: #[derive(Debug, PartialEq, Eq)] pub enum Taken
 crate::serve: #[derive(Debug, PartialEq, Eq)] pub enum Taken :: Missing(String)
 crate::serve: #[derive(Debug, PartialEq, Eq)] pub enum Taken :: No
@@ -164,13 +161,11 @@ crate::serve: #[derive(Debug, PartialEq, Eq)] pub enum Taken :: Yes
 crate::serve: impl Sites
 crate::serve: impl Sites :: pub fn add(&self, label: &str, owner: [u8; 32], keys: Vec<[u8; 32]>)
 crate::serve: impl Sites :: pub fn keep_only(&self, labels: &HashSet<String>)
-crate::serve: impl Sites :: pub fn new(domain: &str, admins: Vec<[u8; 32]>) -> Sites
+crate::serve: impl Sites :: pub fn new(domain: &str) -> Sites
 crate::serve: impl Sites :: pub fn serve(&self, req: &Request) -> Answer
+crate::serve: impl Sites :: pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>)
 crate::serve: impl Sites :: pub fn switch(&self, label: &str, signed: &Signed, fetch: &mut dyn FnMut(&str) -> Option<Signed>) -> Taken
-crate::serve: impl Sites :: pub fn take_down(&self, signed: &Signed) -> bool
 crate::serve: impl Sites :: pub fn withdraw(&self, label: &str, number: u64)
-crate::serve: impl Takedown
-crate::serve: impl Takedown :: pub fn sign(&self, admin: &SigningKey) -> Signed
 crate::serve: pub fn router(sites: Arc<Sites>, chunks: Arc<dyn Chunks>) -> axum::Router
 crate::serve: pub struct Sites
 crate::way: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Way

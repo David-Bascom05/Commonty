@@ -7,7 +7,9 @@ use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_git::sites;
 use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
-use commonty_storage_net::remote::parse_spec;
+use commonty_storage::boxes::PieceStore;
+use commonty_storage::public;
+use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use commonty_sites::preview;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -108,12 +110,31 @@ pub fn show_all(device: &Device, repos: &[String]) {
     }
 }
 
+/// Whether the admins suspended a site, kept for its Site tab: their list, as
+/// any box has it. With no word from a box, what was known stands.
+fn tell_suspended(device: &Device, local: &commonty_git::app::Local, repos: &[String]) -> Result<(), String> {
+    let mut c = device.read_copy()?.read_copy();
+    let signer = c.access().signer;
+    let boxes: Vec<(String, Arc<dyn PieceStore>)> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path))
+        .map(|(k, routes)| (hex::encode(k), Arc::new(RemoteStore::new(k, signer.clone(), routes)) as Arc<dyn PieceStore>))
+        .collect();
+    let (list, silent) = public::suspended(&device.cfg.admins, &boxes);
+    if list.is_none() && !silent.is_empty() {
+        return Err(silent.join("; "));
+    }
+    let sites = list.map(|l| l.1.sites).unwrap_or_default();
+    repos.iter().try_for_each(|repo| commonty_git::siteapp::note_suspended(&mut c, local, repo, &sites))
+}
+
 /// Each live site held against what was signed, as a visitor gets it
 /// (docs/design/sites.md, A box is not trusted). What is wrong is kept for the
 /// Site tab.
 pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[String]) {
     if local.sites.is_none() {
         return;
+    }
+    if let Err(e) = tell_suspended(device, local, repos) {
+        eprintln!("which sites are suspended: {e}");
     }
     for repo in repos {
         let mut pick = [0; 8];

@@ -13,7 +13,7 @@ use commonty_sites::pack::Pack;
 use commonty_sites::preview;
 use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Signed, RECENT};
 use commonty_sites::rules::{Header, Redirect, Rules};
-use commonty_sites::serve::{router, Sites, Taken, Takedown};
+use commonty_sites::serve::{router, Sites, Taken};
 use commonty_sites::way::TUNNEL;
 use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
@@ -77,7 +77,7 @@ struct World {
 
 impl World {
     fn new() -> World {
-        let sites = Sites::new("sites.example", vec![key(9).verifying_key().to_bytes()]);
+        let sites = Sites::new("sites.example");
         sites.add(SITE, ANN, vec![public(1)]);
         World { sites, stored: Stored::default(), live: Live::default(), builds: Vec::new(), choice: Choice::default(), given: HashMap::new() }
     }
@@ -550,16 +550,16 @@ fn a_redirect_leads_only_where_the_member_wrote() {
 }
 
 #[test]
-fn an_admin_suspends_a_site_or_a_file_and_nobody_else_does() {
+fn a_suspended_site_or_file_is_not_served_and_is_again_once_it_no_longer_is() {
     let mut w = World::new();
     w.deploy(1, &[("index.html", "x"), ("kit.js", "phish")], Rules::default());
     let Body::Chunks(c) = w.ask(HOST, "/kit.js", &[]).body else { panic!() };
-    let file = Takedown::Chunk(c[0].0.hash.clone());
-    assert!(!w.sites.take_down(&file.sign(&key(1))));
-    assert!(w.sites.take_down(&file.sign(&key(9))));
+    w.sites.suspend([].into(), [c[0].0.hash.clone()].into());
     assert_eq!((w.get("/kit.js").0, w.get("/").0), (451, 200));
-    assert!(w.sites.take_down(&Takedown::Site(SITE.into()).sign(&key(9))));
+    w.sites.suspend([SITE.to_string()].into(), [].into());
     assert_eq!(w.get("/").0, 451);
+    w.sites.suspend([].into(), [].into());
+    assert_eq!((w.get("/kit.js").0, w.get("/").0), (200, 200));
 }
 
 #[test]
