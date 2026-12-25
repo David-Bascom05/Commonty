@@ -9,7 +9,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
-import { invoke, go, fail } from "../../app.js";
+import { invoke, go, fail, $, phone } from "../../app.js";
 import { currentSpace } from "../../space.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -28,6 +28,9 @@ export const KINDS = [
   { type: "divider", label: "Divider", hint: "---" },
   { type: "file", label: "File from Files", hint: "" },
   { type: "photo", label: "Photo from Photos", hint: "" },
+  { type: "pagelink", label: "Link to page", hint: "" },
+  { type: "toc", label: "Table of contents", hint: "" },
+  { type: "callout", label: "Callout", hint: "" },
 ];
 
 // "## title" typed at the start of a block: its kind and what is left
@@ -41,29 +44,64 @@ export function shortcut(text) {
   return null;
 }
 
-// edits waiting to go: one command per animation frame, each batch for the
-// page it was made on
+// Edits wait here until the command has kept them: one leaves the queue only when its call
+// answered, so a call that fails (locked, a full disk) loses none. What is typed meanwhile
+// joins the end, and the order is the order typed. The screen says "not saved" until they are
 let queue = [];
-let flushing = false;
+let running = null;
+let retryTimer = null;
+let notSaved = null;
 let shown = null;
-async function flush() {
-  const batch = queue;
-  queue = [];
-  flushing = false;
-  // consecutive edits on one page go together, in the order made
-  const runs = [];
-  for (const { page, edit } of batch) {
-    if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
-    else runs.push({ page, edits: [edit] });
-  }
-  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); }
-}
+// edits not yet kept: waiting in the queue, on their way, or waiting to be tried again
+function waiting() { return queue.length > 0 || running !== null || retryTimer !== null || notSaved !== null; }
 
 function send(edit) {
   queue.push({ page: shown, edit });
-  if (flushing) return;
-  flushing = true;
-  requestAnimationFrame(flush);
+  if (!running && !retryTimer) requestAnimationFrame(flush);
+}
+
+// the window of "not saved yet", while edits wait on a failed call
+function showUnsaved() {
+  for (const x of document.querySelectorAll(".punsaved")) x.remove();
+  const root = document.querySelector(".pages-screen");
+  if (notSaved === null || !root) return;
+  root.append(el("div", { className: "punsaved", role: "alert", text: `These changes are not saved yet (${notSaved}). Trying again…` }));
+}
+
+// Sends what waits, one page's edits at a time, and resolves when the queue is empty or a call failed (retried in a moment)
+function flush() {
+  if (running) return running;
+  const mine = (async () => {
+    while (queue.length) {
+      const page = queue[0].page;
+      let n = 0;
+      while (n < queue.length && queue[n].page === page) n++;
+      const edits = queue.slice(0, n).map((q) => q.edit);
+      try { await ask({ do: "edit", page, edits }); } catch (e) {
+        // an edit the command refuses (a block that is not there, a type it does not know) is not kept by
+        // trying again: it is dropped, said, and the page drawn again from what the command holds, so that
+        // the edits typed after it are not stuck behind it. What waits and tries again is what could not
+        // be kept (locked, the disk)
+        if (!/^(locked|Pages is busy|could not keep the change)/.test(String(e))) {
+          queue.splice(0, n);
+          fail(e);
+          if (!queue.length && notSaved === null && shown === page) go("pages", { page });
+          continue;
+        }
+        notSaved = String(e);
+        showUnsaved();
+        retryTimer ??= setTimeout(() => { retryTimer = null; flush(); }, 2000);
+        return;
+      }
+      // kept: these leave the queue, and what came after them stays
+      queue.splice(0, n);
+    }
+    if (notSaved !== null) { notSaved = null; showUnsaved(); }
+  })();
+  running = mine;
+  // cleared once it has settled, never before `running` is set (an empty queue settles at once)
+  mine.finally(() => { if (running === mine) running = null; });
+  return mine;
 }
 
 // ---- databases: the table view ----
@@ -150,7 +188,9 @@ async function databaseView(page, spaces) {
   const node = tree.find((n) => n.id === page);
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   return el("article", { className: "pbody pwide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
-    el("span", { className: "crumb-acts" }, el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
+    el("span", { className: "crumb-acts" },
+      el("button", { type: "button", className: "plain-btn", onclick: () => movePage(page) }, icon("folder", 14), "Move"),
+      el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
   iconPicker(page, d.icon ?? ""), title, holder);
 }
 
@@ -165,7 +205,7 @@ function listView(page, d, redraw) {
   const rest = d.columns.filter((c) => c.id !== "name");
   const show = (c, v) => (v == null || v === "" ? "" : c.type === "checkbox" ? (v ? "✓" : "") : c.type === "date" ? dayOf(v) : String(v));
   return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, d, r, redraw) },
-    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest", text: rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · ") }))));
+    el("b", { text: r.cells.name || "Untitled" }), (() => { const t = rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · "); return el("span", { className: "rest", text: t, title: t }); })())));
 }
 
 // the gallery: a card a row, its first few cells on it
@@ -188,6 +228,8 @@ function calendarView(page, d, state, redraw) {
   const step = (n) => { const x = new Date(Date.UTC(yr, mo - 1 + n, 1)); state.month = x.toISOString().slice(0, 7); redraw(); };
   const on = (day) => d.rows.filter((r) => dayOf(r.cells[col.id]) === `${state.month}-${String(day).padStart(2, "0")}`);
   const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  // whole weeks: the last one is filled out, or the grid's lines show through where days are missing
+  while (cells.length % 7) cells.push(null);
   return el("div", { className: "cal" },
     el("div", { className: "calbar" },
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
@@ -195,14 +237,14 @@ function calendarView(page, d, state, redraw) {
       el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
     el("div", { className: "calgrid" },
       ...["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n) => el("div", { className: "calh", text: n })),
-      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
+      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: `calday${on(day).length ? " has" : ""}` },
         el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
           onclick: async () => {
             const id = newId();
             await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
             redraw();
           } }),
-        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
+        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", title: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
 }
 
 // the timeline: a bar a row, from its first Date column to its second (or a day)
@@ -227,7 +269,9 @@ function timelineView(page, d, redraw) {
     ...dated.map(({ r, a, b }) => el("div", { className: "tlrow", style: `width:${days * PX}px` },
       el("button", { type: "button", className: "tlbar", title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
         style: `left:${Math.round((a - lo) / DAY) * PX}px;width:${(Math.round((b - a) / DAY) + 1) * PX}px`, onclick: () => openRow(page, d, r, redraw) },
-      el("span", { text: r.cells.name || "Untitled" })))),
+      ),
+      // the name beside its bar: a one-day bar is too small to hold it
+      el("span", { className: "tllabel", style: `left:${(Math.round((b - lo) / DAY) + 1) * PX + 6}px`, text: r.cells.name || "Untitled" }))),
     ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
 
@@ -289,6 +333,8 @@ const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
 
 let tree = [];
+// the pages deleted and not yet deleted for good (each with what is under it): they can come back
+let trash = [];
 // what the app could not take from another device's objects, said under the tree
 let problems = [];
 let shortcuts = true;
@@ -361,10 +407,24 @@ function sidebar(page, spaces) {
             ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : "No pages yet" })]))));
       }
     }
+    // deleted pages: back where they were, or deleted for good
+    const bin = trash.length ? [el("details", { className: "ptrash" },
+      el("summary", { text: `Trash (${trash.length})` }),
+      ...trash.map((t) => el("div", { className: "ptrashrow" },
+        el("span", { className: "label", text: t.title || "Untitled", title: t.title || "Untitled" }),
+        el("button", { type: "button", className: "plain-btn", ariaLabel: `Restore ${t.title || "Untitled"}`, onclick: async () => {
+          try { await ask({ do: "restore_page", page: t.id }); go("pages", { page: t.id }); } catch (e) { fail(e); }
+        } }, "Restore"),
+        el("button", { type: "button", className: "plain-btn", ariaLabel: `Delete ${t.title || "Untitled"} for good`, onclick: () => confirmPopup({
+          title: "Delete for good", text: `Delete "${t.title || "Untitled"}" and the pages inside it for good? This cannot be undone.`, yes: "Delete for good",
+          onyes: async () => { try { await ask({ do: "purge_page", page: t.id }); } catch (e) { fail(e); throw e; } go("pages", { page }); } }) }, "Delete for good"))),
+      el("button", { type: "button", className: "plain-btn", onclick: () => confirmPopup({
+        title: "Empty the trash", text: "Delete everything in the trash for good? This cannot be undone.", yes: "Empty the trash",
+        onyes: async () => { try { await ask({ do: "empty_trash" }); } catch (e) { fail(e); throw e; } go("pages", { page }); } }) }, "Empty the trash"))] : [];
     const said = problems.length ? [el("details", { className: "psaid" },
       el("summary", { text: `${problems.length} change${problems.length === 1 ? "" : "s"} from another device could not be taken` }),
       ...problems.map((t) => el("p", { text: t })))] : [];
-    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...said);
+    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...bin, ...said);
   };
   draw();
   return nav;
@@ -469,11 +529,39 @@ async function commentsPanel(page) {
 // a page and what is under it, after asking
 function deletePage(page) {
   const n = tree.find((x) => x.id === page);
-  confirmPopup({ title: "Delete page", text: `Delete "${n?.title || "Untitled"}" and the pages inside it?`, yes: "Delete",
+  confirmPopup({ title: "Delete page", text: `Move "${n?.title || "Untitled"}" and the pages inside it to the trash? It can be brought back from there.`, yes: "Move to trash",
     onyes: async () => {
       try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
       go("pages", { page: n?.parent ?? undefined });
     } });
+}
+
+// where a page can go: the top of its section, or inside any page of that section but itself and what is
+// under it (as a drag does, where there is no drag: a phone). A list in a popup, each place with its depth
+function movePage(page) {
+  const n = tree.find((x) => x.id === page);
+  if (!n) return;
+  const under = new Set([page]);
+  for (let grew = true; grew;) { grew = false; for (const x of tree) if (!under.has(x.id) && under.has(x.parent)) { under.add(x.id); grew = true; } }
+  const rows = [];
+  const walk = (parent, depth) => {
+    for (const x of tree.filter((t) => t.section === n.section && (t.parent ?? null) === parent && !under.has(t.id))) {
+      rows.push([x, depth]);
+      walk(x.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  const choose = async (parent) => {
+    try { await ask({ do: "move_page", page, ...(parent ? { parent } : {}) }); } catch (e) { fail(e); return; }
+    if (parent) open.add(parent);
+    p.close();
+    go("pages", { page });
+  };
+  const here = (n.parent ?? null);
+  const item = (label, parent, depth, icon_) => el("button", { type: "button", className: "hitem mvto", style: `--depth:${depth}`, disabled: parent === here,
+    ariaLabel: `Move to ${label}`, onclick: () => choose(parent) }, el("b", { text: label, title: label }), parent === here ? el("span", { text: "Where it is now" }) : null);
+  const body = el("div", { className: "hlist mvlist" }, item("Top level", null, 0), ...rows.map(([x, d]) => item(x.title || "Untitled", x.id, d + 1)));
+  const p = popup({ title: `Move "${n.title || "Untitled"}"`, className: "pages-pop", body });
 }
 
 // a Markdown file made into a new page
@@ -535,6 +623,29 @@ function blockEl(b, mirror, index, focusAt) {
         redrawBlocks(mirror, null, 0);
       } }, icon("x", 12)));
   }
+  if (b.type === "toc") {
+    // the page's headings, each a way to it; kept up to date as they are typed (`refreshToc`)
+    const nav = el("nav", { className: "ptoc", ariaLabel: "Table of contents" });
+    fillToc(nav, mirror);
+    return el("div", { className: "blk tocblk", dataset: { id: b.id } }, nav,
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }, icon("x", 12)));
+  }
+  if (b.type === "pagelink") {
+    // a link to another page: its title as it is now, or that it is gone
+    return el("div", { className: "blk filecard linkcard", dataset: { id: b.id } },
+      el("button", { type: "button", className: "fcard", disabled: !b.page || b.gone, onclick: () => go("pages", { page: b.page }) },
+        icon("file", 18), el("span", { className: "fname", text: !b.page ? "No page chosen" : b.gone ? "This page is gone" : b.text || "Untitled", title: b.text ?? "" })),
+      el("button", { type: "button", className: "plain-btn", onclick: () => pickPage(b, mirror) }, b.page ? "Change" : "Choose page"),
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }, icon("x", 12)));
+  }
   if (b.type === "file") {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
       el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
@@ -556,7 +667,11 @@ function blockEl(b, mirror, index, focusAt) {
       : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
         onchange: (e) => { b.checked = e.target.checked; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } })
         : null;
-  const row = el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, text);
+  // where there is no keyboard shortcut (a touch screen), two buttons move the block
+  const moves = el("span", { className: "bmv" },
+    ...[[-1, "Move block up", "↑"], [1, "Move block down", "↓"]].map(([dir, label, glyph]) => el("button", { type: "button", className: "bmvb", ariaLabel: label, title: label, text: glyph,
+      onmousedown: (e) => e.preventDefault(), onclick: () => moveBlock(mirror, b, dir, selection(text)) })));
+  const row = el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, text, moves);
   text.addEventListener("input", () => onInput(b, text, mirror, row));
   text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
   return row;
@@ -641,6 +756,7 @@ function onInput(b, text, mirror, row) {
   b.text = value;
   b.spans = undefined;
   send({ do: "set_text", block: b.id, text: value });
+  if (/^h[123]$/.test(b.type)) refreshToc(mirror);
   if (b.type !== "code" && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
 }
@@ -654,8 +770,35 @@ function caret(text) {
   return r.toString().length;
 }
 
+// the headings of a page as a list, each one a button that takes the caret to it
+function fillToc(nav, mirror) {
+  const heads = mirror.blocks.filter((x) => /^h[123]$/.test(x.type) && (x.text ?? "").trim());
+  nav.replaceChildren(...(heads.length ? heads.map((h) => el("button", { type: "button", className: `ptocitem ${h.type}`, text: h.text, title: h.text,
+    onclick: () => { const t = document.querySelector(`.pages-screen [data-id="${CSS.escape(h.id)}"] .txt`); t?.focus(); t?.scrollIntoView({ block: "center" }); } }))
+    : [el("span", { className: "empty", text: "Headings will be listed here" })]));
+}
+function refreshToc(mirror) {
+  for (const nav of document.querySelectorAll(".pages-screen .ptoc")) fillToc(nav, mirror);
+}
+
+// a block one place up or down: the page here and in the command, the caret where it was
+function moveBlock(mirror, b, dir, sel) {
+  const i = mirror.blocks.indexOf(b);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= mirror.blocks.length) return;
+  mirror.blocks.splice(i, 1);
+  mirror.blocks.splice(j, 0, b);
+  send({ do: "move_block", block: b.id, after: mirror.blocks[j - 1]?.id ?? null });
+  redrawBlocks(mirror, b.id, sel ?? 0);
+}
+
 function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
+  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    e.preventDefault();
+    moveBlock(mirror, b, e.key === "ArrowUp" ? -1 : 1, selection(text));
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -704,6 +847,27 @@ const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t
 const caretOnLastLine = (t) => caret(t) > t.textContent.lastIndexOf("\n");
 
 // the account's files, to choose one to embed
+// the pages there are, to link one: a search over their titles
+function pickPage(b, mirror) {
+  const find = el("input", { type: "search", ariaLabel: "Search pages", placeholder: "Search pages", autofocus: true });
+  const list = el("div", { className: "fpick" });
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    const hits = tree.filter((t) => (t.title || "Untitled").toLowerCase().includes(q) && t.id !== mirror.id).slice(0, 100);
+    list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", ariaLabel: `Link to ${t.title || "Untitled"}`, onclick: () => {
+      b.page = t.id;
+      b.text = t.title || "";
+      b.gone = false;
+      send({ do: "set_prop", block: b.id, key: "page", value: t.id });
+      p.close();
+      redrawBlocks(mirror, null, 0);
+    } }, icon("file", 16), el("span", { className: "fname", text: t.title || "Untitled", title: t.title || "Untitled" }))) : [el("div", { className: "empty", text: "No page matches" })]));
+  };
+  find.oninput = draw;
+  const p = popup({ title: "Link to a page", className: "pages-pop", body: el("div", { className: "dbform" }, find, list) });
+  draw();
+}
+
 async function pickFile(b, mirror) {
   let things;
   try { things = await invoke("list_things"); } catch (e) { fail(e); return; }
@@ -784,10 +948,115 @@ function pick(k) {
   send({ do: "set_type", block: b.id, type: k.type });
   if (k.type === "file") pickFile(b, mirror);
   if (k.type === "photo") pickPhoto(b, mirror);
+  if (k.type === "pagelink") pickPage(b, mirror);
   redrawBlocks(mirror, b.id, 0);
 }
 
 // ---- drawing ----
+
+// where a place in `was` is in `now`, when another person's typing changed it: a change before the place moves it, one
+// after leaves it, and one around it puts it at the change
+function shift(was, now, at) {
+  let pre = 0;
+  while (pre < was.length && pre < now.length && was[pre] === now[pre]) pre++;
+  let suf = 0;
+  while (suf < was.length - pre && suf < now.length - pre && was[was.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
+  if (at <= pre) return at;
+  if (at >= was.length - suf) return at + (now.length - was.length);
+  return pre + Math.min(at - pre, now.length - pre - suf);
+}
+
+// Another person typing on the page (their changes come in with the app's sync, which the live change feed
+// starts): the open page asks the app every few seconds for one number, how many objects from other devices
+// it has taken in (a counter in memory: no box, no disk, no page is read), and only when that moved reads the
+// page and takes the change in without moving the caret, the selection or what this person typed and has not
+// yet been kept. It asks nothing while the window is hidden (and at once when it is shown again), while edits
+// wait to be kept, or a word is being composed: the answer would be about a page that is about to change
+function watchOthers(page, mirror, rev, count, title, body, focusAt) {
+  let composing = false;
+  body.addEventListener("compositionstart", () => { composing = true; });
+  body.addEventListener("compositionend", () => { composing = false; });
+  // what the app had taken in when this page was read
+  let seen = count;
+  let checking = false;
+  // Is there something new from another device? One number from the app, and only when it moved is the page
+  // (and the list of pages) read again
+  const check = async () => {
+    if (!body.isConnected || shown !== page) { stop(); return; }
+    if (document.hidden || composing || waiting() || checking) return;
+    checking = true;
+    let fresh;
+    try {
+      const n = (await ask({ do: "remote" })).n;
+      if (seen === null) { seen = n; return; }
+      if (n === seen) return;
+      await refreshTree(page);
+      fresh = await ask({ do: "read", page, since: rev });
+      seen = n;
+    } catch { return; } finally { checking = false; }
+    // what was typed while the answer came is not in it: look again next time
+    if (fresh.same || waiting() || !body.isConnected || shown !== page) return;
+    rev = fresh.rev;
+    const at = document.activeElement;
+    const mine = at?.closest?.("[data-id]");
+    const focusId = at && body.contains(at) ? mine?.dataset.id : null;
+    const sel = focusId ? selection(mine.querySelector(".txt")) : null;
+    const was = focusId ? mirror.blocks.find((b) => b.id === focusId)?.text ?? "" : "";
+    if (fresh.title !== mirror.title) {
+      const hadTitle = at === title;
+      const c = hadTitle ? selection(title) : null;
+      const old = mirror.title;
+      mirror.title = fresh.title ?? "";
+      title.textContent = mirror.title;
+      const n = tree.find((x) => x.id === page);
+      if (n) { n.title = mirror.title; const l = document.querySelector(".pt.on .label"); if (l) l.textContent = mirror.title || "Untitled"; }
+      if (hadTitle && c) {
+        const r = document.createRange();
+        const p = Math.min(shift(old, mirror.title, c.end), mirror.title.length);
+        if (title.firstChild) { r.setStart(title.firstChild, p); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+      }
+    }
+    mirror.blocks = fresh.blocks.map((b) => ({ ...b }));
+    const now = focusId ? mirror.blocks.find((b) => b.id === focusId)?.text : undefined;
+    drawBlocks(mirror);
+    if (focusId && now !== undefined) {
+      focusAt(focusId, sel ? { start: Math.min(shift(was, now, sel.start), now.length), end: Math.min(shift(was, now, sel.end), now.length) } : "end");
+    } else if (focusId) {
+      // the block the caret was in is gone: the one before it, or the first
+      const i = Math.max(0, mirror.blocks.findIndex((b) => b.id === focusId) - 1);
+      if (mirror.blocks[i]) focusAt(mirror.blocks[i].id, "end");
+    }
+  };
+  // Told by the app when a sync took something in (`commonty-changed`, naming "pages"): look at once. A slow
+  // check besides, for a signal that did not come; none while the window is hidden, and a look when it is shown
+  const SLOW = 30_000;
+  let timer = null;
+  const loop = () => { timer = document.hidden ? null : setTimeout(async () => { await check(); loop(); }, SLOW); };
+  const shownAgain = () => { if (!document.hidden) { check(); if (timer === null) loop(); } };
+  const stop = () => {
+    clearTimeout(timer);
+    timer = null;
+    document.removeEventListener("visibilitychange", shownAgain);
+    if (checkNow === check) checkNow = null;
+  };
+  checkNow = check;
+  document.addEventListener("visibilitychange", shownAgain);
+  loop();
+}
+
+// the open page's look at what other devices wrote, for the app's word that something came in
+let checkNow = null;
+
+// the list of pages read again when another device changed it: drawn anew only when it is not what is shown
+async function refreshTree(page) {
+  const o = await ask({ do: "open" });
+  const inSpace = Boolean(currentSpace()?.id);
+  const next = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
+  if (JSON.stringify(next) === JSON.stringify(tree)) return;
+  tree = next;
+  trash = (o.trash ?? []).filter((t) => !inSpace || t.section === currentSpace().id);
+  document.querySelector(".pages-screen > .pages-side")?.replaceWith(sidebar(page, o.spaces ?? []));
+}
 
 let drawBlocks = () => {};
 function redrawBlocks(mirror, focus, at) { drawBlocks(mirror, focus, at); }
@@ -828,6 +1097,7 @@ function pageView(page, data, spaces) {
     if (focus) focusAt(focus, at);
   };
   drawBlocks(mirror);
+  watchOthers(page, mirror, data.rev, data.remote ?? null, title, body, focusAt);
   // clicking the empty space under the last block adds one
   const tail = el("button", { type: "button", className: "tail", ariaLabel: "Add a block",
     onclick: () => {
@@ -852,23 +1122,36 @@ function pageView(page, data, spaces) {
         el("button", { type: "button", className: "plain-btn", onclick: () => historyPopup(page) }, icon("clock", 14), "History"),
         el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => movePage(page) }, icon("folder", 14), "Move"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
     iconPicker(page, data.icon ?? ""), title, body, tail);
 }
+
+// the screen drawn now, for the header's back arrow
+let root = null;
 
 export const pages = {
   frame: "app",
   service: "Pages",
   placeholder: "Search pages",
   render(p) {
-    const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
+    // on a phone the page tree and a page are two screens: the tree when no page is asked for, the page
+    // (with the header's back arrow to the tree) when one is
+    const reading = Boolean(p.page || p.query);
+    const wrap = el("div", { className: `pages-screen${reading ? " reading" : ""}` }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" })));
+    if (phone.matches) $("header").update({ sub: reading });
+    const main_ = wrap.querySelector(".pmain");
+    root = wrap;
+    // edits still waiting on a failed call: the notice is there again on a screen drawn anew
+    setTimeout(showUnsaved, 0);
     ask({ do: "open" }).then(async (o) => {
       const inSpace = Boolean(currentSpace()?.id);
       // a shared space shows only its own pages; the person's own are not in it
       tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
       problems = o.problems ?? [];
       if (o.said) fail(o.said);
+      trash = (o.trash ?? []).filter((t) => !inSpace || t.section === currentSpace().id);
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
       if (p.query) {
@@ -879,8 +1162,14 @@ export const pages = {
         wrap.querySelector(".pmain").replaceChildren(el("div", { className: "psearch" },
           el("h1", { text: `Pages matching "${p.query}"` }),
           ...(r.hits.length ? r.hits.map((h) => el("button", { type: "button", className: "phit", onclick: () => go("pages", { page: h.id }) },
-            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet }))))
+            icon("file", 16), el("span", { className: "what" }, el("b", { text: h.title || "Untitled" }), el("span", { text: h.snippet, title: h.snippet }))))
             : [el("div", { className: "empty", text: "No page matches" })])));
+        return;
+      }
+      // a phone's list of pages is only the list
+      if (phone.matches && !reading) {
+        wrap.firstChild.replaceWith(sidebar(null, spaces));
+        main_.replaceChildren();
         return;
       }
       const page = (inSpace ? tree.find((n) => n.id === p.page)?.id ?? null : p.page) ?? (inSpace ? null : o.last) ?? tree.find((n) => !n.parent)?.id ?? null;
@@ -908,7 +1197,17 @@ export const pages = {
     });
     return wrap;
   },
-  leave() { closeSlash(); },
+  // the app's word that a sync took something in (app.js, `commonty-changed`): the open page looks at once
+  changed(services) {
+    if (services.includes("pages")) checkNow?.();
+  },
+  leave() { closeSlash(); root = null; $("header").update({ sub: false }); },
+  // on a phone, from a page back to the list of pages
+  back() {
+    if (!root?.classList.contains("reading")) return false;
+    go("pages");
+    return true;
+  },
   // the header's search: the pages that hold the words
   onSearch(text) { go("pages", { query: text }); },
 };

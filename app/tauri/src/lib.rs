@@ -47,6 +47,7 @@ pub(crate) use commonty_app_updater::updater;
 use services::prelude::*;
 
 use commonty_app_core::lock::Why;
+use commonty_app_device::buckets;
 use device::Device;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,6 +99,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::buckets,
         commands::passwords,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -499,6 +501,8 @@ pub fn run() {
                     }
                 }
             });
+            #[cfg(desktop)]
+            let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
@@ -508,6 +512,13 @@ pub fn run() {
                 }
                 let device = handle.state::<Device>();
                 device.tick();
+                // buckets' S3 address (buckets.rs): up while unlocked, so a
+                // program's key works with no screen open
+                #[cfg(desktop)]
+                if serves_s3 {
+                    // locked, offline or the port taken: the screen says which
+                    let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
+                }
                 // the uploader, after a sign-in too (one runs at a time)
                 if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {
                     let h = handle.clone();

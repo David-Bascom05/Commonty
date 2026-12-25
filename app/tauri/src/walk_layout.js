@@ -175,6 +175,8 @@ window.__layoutCheck = () => {
   for (const e of document.body.querySelectorAll("*")) {
     const p = css(e).position;
     if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    // inside a box that scrolls, past the window's side is where its scrolling takes it
+    if (p === "absolute" && view(e).sc && view(e).sc !== e) continue;
     const r = e.getBoundingClientRect();
     if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
   }

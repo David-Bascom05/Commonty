@@ -56,6 +56,9 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["mail"]
     } else if name.starts_with("git/") {
         vec!["git"]
+    } else if name.starts_with(".commonty/pages") {
+        // Pages' objects (what other devices wrote in a page, the list of pages): the open page looks at once
+        vec!["pages"]
     } else if name.starts_with(commonty_app_core::apps::FOLDER) {
         vec!["home", "settings"]
     } else {
@@ -166,5 +169,19 @@ pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<
         Ok(r) => r,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!("the boxes did not answer within {} seconds", deadline.as_secs())),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("the read stopped".into()),
+    }
+}
+
+#[cfg(test)]
+mod services_tests {
+    use super::services_of;
+
+    #[test]
+    fn pages_objects_name_pages_alone() {
+        assert_eq!(services_of(".commonty/pages/0123/u/abcd/0000000000000001"), vec!["pages"]);
+        assert_eq!(services_of(".commonty/pages-prefs"), vec!["pages"]);
+        // and the others as before
+        assert_eq!(services_of("mail/inbox/1"), vec!["mail"]);
+        assert_eq!(services_of("notes/a.txt"), vec!["files", "home"]);
     }
 }

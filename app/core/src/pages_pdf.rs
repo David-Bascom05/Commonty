@@ -88,7 +88,7 @@ pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8> {
             "bullet" => add(11.0, false, 14.0, 2.0, format!("\u{2022} {text}")),
             "number" => add(11.0, false, 14.0, 2.0, format!("{n}. {text}")),
             "todo" => add(11.0, false, 14.0, 2.0, format!("[{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " })),
-            "quote" => add(11.0, false, 18.0, 4.0, text.into()),
+            "quote" | "callout" => add(11.0, false, 18.0, 4.0, text.into()),
             "code" => add(10.0, false, 14.0, 4.0, text.into()),
             "divider" => add(11.0, false, 0.0, 4.0, "-----".into()),
             "file" => add(11.0, false, 0.0, 4.0, format!("File: {}", b["name"].as_str().unwrap_or_default())),

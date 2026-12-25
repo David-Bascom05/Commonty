@@ -78,6 +78,14 @@ impl Drop for Off<'_> {
     }
 }
 
+// `why`: the boxes that do not answer or refuse, with what each said
+fn waits_for(what: &str, why: Option<String>) -> String {
+    match why {
+        Some(why) => format!("saved here, waiting for {what} ({why})"),
+        None => format!("saved here, waiting for {what}"),
+    }
+}
+
 impl Device {
     /// Whether the uploader runs
     pub fn uploading(&self) -> bool {
@@ -292,7 +300,15 @@ impl Device {
         // `count` is of the client this round began with: the next sitting's
         // counts anew, and is told by a round of its own
         let same = |c: &Client| Arc::ptr_eq(writes, &c.writes());
-        self.with_client_mut_bg(|c| c.seal_open().map_err(|e| e.to_string()))?;
+        let held = self.with_client_mut_bg(|c| {
+            c.seal_open().map_err(|e| e.to_string())?;
+            Ok(c.take_in_first.then(|| c.left_out()))
+        })?;
+        // nothing goes up before the sitting's first sync. Asked once, at the
+        // start: a sync that ends during this round must not make it a send
+        if let Some(why) = held {
+            return Err(waits_for("the first sync", why));
+        }
         let mut uploaded = false;
         let mut told_at = Instant::now();
         while let Some(job) = self.with_client_mut_bg(|c| Ok(c.take_upload_after(failed.as_ref())))? {
@@ -322,6 +338,13 @@ impl Device {
             if told_at.elapsed() >= TELL_EVERY {
                 let _ = self.with_client_away(|c| if same(c) { c.send_catalog(count).map_err(|e| e.to_string()) } else { Ok(false) });
                 told_at = Instant::now();
+            }
+        }
+        #[cfg(test)]
+        {
+            let step = self.before_tell.lock().unwrap().take();
+            if let Some(step) = step {
+                step();
             }
         }
         let told = self.with_client_away(|c| {
@@ -354,10 +377,7 @@ impl Device {
             Some(Ok(true)) => Ok(true),
             // flush closed what was written meanwhile: the next round's
             Some(Ok(false)) if self.with_client_mut_bg(|c| Ok(c.writes().now().count != count))? => Ok(false),
-            Some(Ok(false)) => Err(match self.with_client_mut_bg(|c| Ok(c.left_out()))? {
-                Some(why) => format!("saved here, waiting for a box ({why})"),
-                None => "saved here, waiting for a box".into(),
-            }),
+            Some(Ok(false)) => Err(waits_for("a box", self.with_client_mut_bg(|c| Ok(c.left_out()))?)),
             Some(Err(e)) => Err(e),
         }
     }

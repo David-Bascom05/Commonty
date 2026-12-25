@@ -200,6 +200,8 @@ pub struct Syncing {
     // see `read_own_first`
     behind: bool,
     pub(super) said: Option<String>,
+    // see `Pages::remote`
+    remote: u64,
     flusher: Flusher,
     // what has been taken from the boxes' objects, and refused
     ledgers: HashMap<DocId, Ledger>,
@@ -573,6 +575,11 @@ impl Pages {
     /// fresh start), each checked before it is taken; one that fails is left
     /// out, counted in `refused`, and never read again. Returns how many
     /// were taken
+    /// How many objects from other devices have been taken in since this opened: a counter, nothing is read
+    pub fn remote(&self) -> u64 {
+        self.sync.remote
+    }
+
     pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String> {
         let chain = o.chain();
         let side = sidebar_id(PRIVATE);
@@ -655,7 +662,9 @@ impl Pages {
                     continue;
                 }
                 given.insert(id);
+                // one more thing from another device taken in (or waiting for what it builds on): the window asks only this
                 let (waiting, at) = (doc.waiting(), doc.version());
+                self.sync.remote += 1;
                 if !self.sync.waits.contains_key(&path) {
                     let (entry, size) = ((id, body), signed.header.body_len as usize);
                     if self.sync.journal.contains(&entry) {

@@ -29,7 +29,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "bullet" => format!("- {text}"),
             "number" => format!("{number}. {text}"),
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
-            "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
+            "quote" | "callout" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
             "divider" => "---".to_string(),
             _ => text.to_string(),
@@ -82,7 +82,7 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "h3" => format!("<h4>{text}</h4>\n"),
             "bullet" | "number" => format!("<li>{text}</li>\n"),
             "todo" => format!("<li>{} {text}</li>\n", if b["checked"].as_bool().unwrap_or(false) { "&#9745;" } else { "&#9744;" }),
-            "quote" => format!("<blockquote>{text}</blockquote>\n"),
+            "quote" | "callout" => format!("<blockquote>{text}</blockquote>\n"),
             "code" => format!("<pre>{text}</pre>\n"),
             "divider" => "<hr>\n".to_string(),
             _ => format!("<p>{text}</p>\n"),
@@ -296,6 +296,13 @@ mod tests {
     use super::*;
 
     fn b(kind: &str, text: &str) -> Value { json!({ "type": kind, "text": text }) }
+
+    #[test]
+    fn a_callout_is_a_quote_to_the_formats_that_have_no_callout() {
+        let blocks = vec![b("callout", "Mind the step"), b("toc", ""), b("pagelink", "Reno plan")];
+        assert!(export_markdown("T", &blocks).contains("> Mind the step"));
+        assert!(export_html("T", &blocks).contains("<blockquote>Mind the step</blockquote>"));
+    }
 
     #[test]
     fn markdown_round_trips() {

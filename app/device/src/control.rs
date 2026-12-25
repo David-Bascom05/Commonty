@@ -140,6 +140,9 @@ pub struct JoinedBox {
     pub seen: u64,
     pub release: u64,
     pub placed: u64,
+    /// it has a battery and no mains, and what the battery had left
+    pub on_battery: bool,
+    pub battery_percent: Option<u8>,
     /// "joined from your stick": a box added by a stick's ticket whose key
     /// nobody saw before; the member keeps it or retires it
     pub notice: Option<String>,
@@ -505,6 +508,8 @@ impl Device {
             seen: v["seen"].as_u64().unwrap_or(0),
             release: v["release"].as_u64().unwrap_or(0),
             placed: v["placed"].as_u64().unwrap_or(0),
+            on_battery: v["on_battery"].as_bool().unwrap_or(false),
+            battery_percent: v["battery_percent"].as_u64().and_then(|p| u8::try_from(p).ok()),
             notice: a.from_stick.then(|| format!("Joined from your stick: box {}… (its key). Retire it if it is not yours.", &a.box_key[..16])),
         })
     }
@@ -552,7 +557,7 @@ impl Device {
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;
         Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
-            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, notice: None,
+            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, on_battery: false, battery_percent: None, notice: None,
         })).collect())
     }
 
@@ -812,6 +817,25 @@ impl Device {
             workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
         })?;
         Ok(job)
+    }
+
+    /// Stops a job sent by hand: its box ends it and nothing it made is
+    /// collected. A queued job stops with its run
+    pub fn stop_private_job(&self, job: &str) -> Result<(), String> {
+        let control = Control::from_fleet()?;
+        let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut list = self.pending()?;
+        let at = list.iter().position(|p| p.kept.job == job).ok_or("no such job waiting")?;
+        if list[at].spec.is_some() {
+            return Err("a queued job stops with its run".into());
+        }
+        // a box taken out since runs nothing for this account
+        if let Some(a) = self.added()?.into_iter().find(|a| a.box_key == list[at].box_key) {
+            let body = serde_json::to_string(&(&a.box_key, job)).map_err(|e| e.to_string())?;
+            self.owner_call(&control, &a, "job-stop", body)?;
+        }
+        list.remove(at);
+        self.save_pending(&list)
     }
 
     fn remember(&self, pending: Pending) -> Result<(), String> {

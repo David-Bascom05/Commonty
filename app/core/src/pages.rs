@@ -148,6 +148,20 @@ impl Pages {
         out
     }
 
+    /// The pages in the trash, and every page under one: out of the list, the search and the links
+    fn hidden(&self) -> std::collections::HashSet<String> {
+        fn walk(nodes: &[PageNode], under: bool, out: &mut std::collections::HashSet<String>) {
+            for n in nodes {
+                let gone = under || !n.trashed.is_empty();
+                if gone { out.insert(n.page.clone()); }
+                walk(&n.children, gone, out);
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        for d in self.sidebars.values() { walk(&d.pages(), false, &mut out); }
+        out
+    }
+
     fn find(&self, page: &str) -> Option<(String, PageNode)> {
         self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).map(|(s, n, _)| (s, n))
     }
@@ -171,7 +185,9 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => Ok(self.open()),
-            Some("read") => self.read(action["page"].as_str().ok_or("no page")?),
+            // a counter only: no document is read, nothing is hashed, no box is asked
+            Some("remote") => Ok(json!({ "n": self.remote() })),
+            Some("read") => self.read(action["page"].as_str().ok_or("no page")?, action["since"].as_str()),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
@@ -189,6 +205,13 @@ impl Pages {
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
+            Some("restore_page") => self.restore_page(action["page"].as_str().ok_or("no page")?),
+            Some("purge_page") => self.purge_page(action["page"].as_str().ok_or("no page")?),
+            Some("empty_trash") => {
+                let tops: Vec<String> = self.open()["trash"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_str().map(str::to_string)).collect();
+                for t in tops { self.purge_page(&t)?; }
+                Ok(json!({ "ok": true }))
+            }
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
             Some("prefs") => {
                 if let Some(b) = action["resume"].as_bool() { self.prefs.resume = Some(b); }
@@ -200,28 +223,51 @@ impl Pages {
     }
 
     fn open(&mut self) -> Value {
-        let tree: Vec<Value> = self.all_nodes().into_iter()
+        let hidden = self.hidden();
+        let tree: Vec<Value> = self.all_nodes().into_iter().filter(|(_, n, _)| !hidden.contains(&n.page))
             .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
+        // what was deleted and can come back: the pages put in the trash (each with what is under it)
+        let trash: Vec<Value> = self.all_nodes().into_iter().filter(|(_, n, _)| !n.trashed.is_empty() && hidden.contains(&n.page))
+            .filter(|(_, _, parent)| parent.as_ref().is_none_or(|p| !hidden.contains(p)))
+            .map(|(section, n, _)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "section": section }))
+            .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
-        json!({ "tree": tree, "last": last, "said": self.sync.said.take(),
+        json!({ "tree": tree, "trash": trash, "last": last, "said": self.sync.said.take(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
     }
 
-    fn read(&mut self, page: &str) -> Result<Value, String> {
-        let (_, node) = self.find(page).ok_or("no such page")?;
+    fn read(&mut self, page: &str, since: Option<&str>) -> Result<Value, String> {
+        let (_, node) = self.find(page).filter(|_| !self.hidden().contains(page)).ok_or("no such page")?;
         let id = unhex(page).ok_or("not a page")?;
         let blocks: Vec<Value> = self.page_doc(page)?.blocks().iter().map(block_json).collect();
         // the window's own ids stay what it knows them by
         let back: HashMap<&String, &String> = self.alias.iter().filter(|((p, _), _)| *p == id).map(|((_, k), v)| (v, k)).collect();
-        let blocks = blocks.into_iter().map(|mut b| {
+        let mut blocks = blocks.into_iter().map(|mut b| {
             if let Some(k) = back.get(&b["id"].as_str().unwrap_or_default().to_string()) { b["id"] = json!(k); }
             b
         }).collect::<Vec<_>>();
+        // a link to a page says that page's title (as text, so an export reads it too), or that it is gone
+        let hidden = self.hidden();
+        for b in blocks.iter_mut().filter(|b| b["type"] == "pagelink") {
+            let title = b["page"].as_str().filter(|p| !hidden.contains(*p)).and_then(|p| self.find(p)).map(|(_, n)| n.title.clone());
+            b["gone"] = json!(title.is_none());
+            b["text"] = json!(title.unwrap_or_default());
+        }
         self.last = Some(page.to_string());
-        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks }))
+        // what the page holds now, as one short word: a window that has it asks "since" this and is told
+        // "same" when nothing of the page changed (another device's typing, once synced, changes it)
+        let rev = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&node.title, &node.icon).hash(&mut h);
+            serde_json::to_string(&blocks).unwrap_or_default().hash(&mut h);
+            format!("{:016x}", h.finish())
+        };
+        if since.is_some_and(|s| s == rev) { return Ok(json!({ "same": true, "rev": rev })); }
+        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks, "rev": rev, "remote": self.remote() }))
     }
 
     fn add_page(&mut self, a: &Value) -> Result<Value, String> {
@@ -256,7 +302,7 @@ impl Pages {
 
     fn export(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
-        let read = self.read(page)?;
+        let read = self.read(page, None)?;
         let title = read["title"].as_str().unwrap_or_default().to_string();
         let blocks = read["blocks"].as_array().cloned().unwrap_or_default();
         // a PDF is bytes: it goes as base64, the name saying so
@@ -438,7 +484,7 @@ impl Pages {
             let bid = d.add_block(None, usize::MAX, kind).map_err(err)?;
             d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
             if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
-            for k in ["name", "namespace", "photo"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
+            for k in ["name", "namespace", "photo", "page"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
         }
         self.touched.push(unhex(&page).ok_or("not a page")?);
         // the window's block ids no longer mean anything here
@@ -449,7 +495,7 @@ impl Pages {
     /// A copy of a page beside it (a template is a page that is copied)
     fn duplicate(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
-        let read = self.read(page)?;
+        let read = self.read(page, None)?;
         let (section, node) = self.find(page).ok_or("no such page")?;
         let parent = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).and_then(|(_, _, p)| p);
         let made = self.add_page(&json!({ "section": section, "parent": parent }))?;
@@ -484,7 +530,9 @@ impl Pages {
         let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
         if words.is_empty() { return Ok(json!({ "hits": [] })); }
         let mut hits: Vec<(bool, Value)> = vec![];
+        let hidden = self.hidden();
         for (section, n, _) in self.all_nodes() {
+            if hidden.contains(&n.page) { continue; }
             let in_title = { let t = n.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
             let body: Vec<String> = match unhex(&n.page).and_then(|id| self.pages.get(&id)) {
                 Some(d) => d.blocks().iter().map(plain).collect(),
@@ -523,8 +571,30 @@ impl Pages {
         Ok(json!({ "ok": true }))
     }
 
+    /// A page into the trash, with what is under it: out of the list, the search and the links, kept, and back
+    /// with `restore_page` until it is deleted for good
     fn delete_page(&mut self, page: &str) -> Result<Value, String> {
-        let (section, node) = self.find(page).ok_or("no such page")?;
+        let (section, node) = self.find(page).filter(|_| !self.hidden().contains(page)).ok_or("no such page")?;
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&node.id, "trashed", "1").map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    /// A page out of the trash, where it was
+    fn restore_page(&mut self, page: &str) -> Result<Value, String> {
+        let (section, node) = self.find(page).filter(|(_, n)| !n.trashed.is_empty()).ok_or("not in the trash")?;
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&node.id, "trashed", "").map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    /// A page in the trash deleted for good, with what is under it
+    fn purge_page(&mut self, page: &str) -> Result<Value, String> {
+        let (section, node) = self.find(page).filter(|(_, n)| !n.trashed.is_empty()).ok_or("not in the trash")?;
         let sb = self.sidebar(&section)?;
         sb.delete_page(&node.id).map_err(err)?;
         let sid = sb.id();
@@ -534,11 +604,18 @@ impl Pages {
 
     fn edit(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
+        if self.hidden().contains(&page) { return Err("no such page".into()); }
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
-        for e in edits { self.one(&page, id, e)?; }
+        // what was applied before an edit that is refused stays applied: it is kept like the rest
+        let mut done = Ok(());
+        for e in edits {
+            done = self.one(&page, id, e);
+            if done.is_err() { break; }
+        }
         self.touched.push(id);
+        done?;
         Ok(json!({ "ok": true }))
     }
 
@@ -570,7 +647,8 @@ impl Pages {
                 text_ok(t)?;
                 let b = self.real(id, s("block")?);
                 let d = self.page_doc(page)?;
-                let old = d.blocks().iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
+                // the block's own text: not every block of the page made for each key
+                let old = d.text_of(&b).map_err(|_| "no such block".to_string())?;
                 let (at, del, ins) = diff(&old, t);
                 d.splice(&b, at, del, &ins).map_err(err)?;
             }
@@ -592,7 +670,9 @@ impl Pages {
             Some("set_prop") => {
                 let b = self.real(id, s("block")?);
                 let key = s("key")?;
-                if !["checked", "language", "name", "namespace", "photo"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "page"].contains(&key) { return Err("unknown property".into()); }
+                // a link to a page: that page's id, nothing else (the page may be gone later: the window says so)
+                if key == "page" && !e["value"].is_null() && e["value"].as_str().and_then(unhex).is_none() { return Err("a link is to a page".into()); }
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
@@ -606,7 +686,7 @@ impl Pages {
                 let kind = s("type")?;
                 if !KINDS.contains(&kind) { return Err("unknown block type".into()); }
                 let d = self.page_doc(page)?;
-                let at = after.and_then(|a| d.blocks().iter().position(|x| x.id == a)).map_or(0, |i| i + 1);
+                let at = after.and_then(|a| d.position_of(&a)).map_or(0, |i| i + 1);
                 let new = d.add_block(None, at, kind).map_err(err)?;
                 self.alias.insert((id, s("new")?.to_string()), new);
             }
@@ -616,9 +696,8 @@ impl Pages {
                 if !KINDS.contains(&kind) { return Err("unknown block type".into()); }
                 let at = e["at"].as_u64().ok_or("no at")? as usize;
                 let d = self.page_doc(page)?;
-                let blocks = d.blocks();
-                let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
-                let text = plain(&blocks[i]);
+                let i = d.position_of(&b).ok_or("no such block")?;
+                let text = d.text_of(&b).map_err(err)?;
                 let len = utf16(&text);
                 let at = at.min(len);
                 let tail: String = String::from_utf16_lossy(&text.encode_utf16().skip(at).collect::<Vec<_>>());
@@ -631,11 +710,27 @@ impl Pages {
                 let b = self.real(id, s("block")?);
                 let into = self.real(id, s("into")?);
                 let d = self.page_doc(page)?;
-                let blocks = d.blocks();
-                let text = blocks.iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
-                let end = blocks.iter().find(|x| x.id == into).map(|x| utf16(&plain(x))).ok_or("no such block")?;
+                let text = d.text_of(&b).map_err(|_| "no such block".to_string())?;
+                let end = d.text_of(&into).map(|t| utf16(&t)).map_err(|_| "no such block".to_string())?;
                 d.splice(&into, end, 0, &text).map_err(err)?;
                 d.delete_block(&b).map_err(err)?;
+            }
+            Some("move_block") => {
+                // the block goes right after `after` (the top when there is none): where the person put it
+                let b = self.real(id, s("block")?);
+                let after = e["after"].as_str().map(|x| self.real(id, x));
+                let d = self.page_doc(page)?;
+                let cur = d.position_of(&b).ok_or("no such block")?;
+                let to = match after {
+                    None => 0,
+                    Some(a) => {
+                        if a == b { return Ok(()); }
+                        let ap = d.position_of(&a).ok_or("no such block")?;
+                        // counted without the block itself: moving down passes one place less
+                        if cur < ap { ap } else { ap + 1 }
+                    }
+                };
+                d.move_block(&b, None, to).map_err(err)?;
             }
             Some("delete_block") => {
                 let b = self.real(id, s("block")?);
@@ -689,7 +784,7 @@ pub(crate) use sync_::{JOURNAL, STATE};
 use sync_::Syncing;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo", "pagelink", "toc", "callout"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
@@ -707,7 +802,7 @@ fn block_json(b: &Block) -> Value {
     })).collect();
     if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
-    for k in ["name", "namespace", "photo"] {
+    for k in ["name", "namespace", "photo", "page"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
     }
     v
@@ -917,6 +1012,266 @@ pub(crate) mod tests {
         edit(&mut again, &page, json!([{ "do": "set_text", "block": b2, "text": "kept!" }]));
         assert_eq!(again.push(&mut ma).unwrap(), 1);
         assert_eq!(files.borrow().len(), before + 1);
+    }
+
+    // two people on one page at once: each types in the same block, in different places, while the other's
+    // changes arrive; both end with both, and a window asking "since" what it has is told when that is not so
+    #[test]
+    fn two_people_typing_in_one_block_at_once_both_keep_what_they_typed() {
+        let (mut ma, mut mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "Book the train" }]));
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        let read = |p: &mut Pages, since: Option<&str>| {
+            let mut act = json!({ "do": "read", "page": page });
+            if let Some(s) = since { act["since"] = json!(s); }
+            p.handle(&act).unwrap()
+        };
+        let (ra, rb) = (read(&mut a, None), read(&mut b, None));
+        let blk_b = rb["blocks"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(ra["rev"], rb["rev"]);
+        // nothing changed: "same", and no page sent again
+        assert_eq!(read(&mut a, ra["rev"].as_str())["same"], true);
+        // both type at once, before either has the other's: A at the front, B at the end
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "Please book the train" }]));
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": blk_b, "text": "Book the train early" }]));
+        a.push(&mut ma).unwrap();
+        b.push(&mut mb).unwrap();
+        a.pull(&ma).unwrap();
+        b.pull(&mb).unwrap();
+        let (na, nb) = (read(&mut a, ra["rev"].as_str()), read(&mut b, rb["rev"].as_str()));
+        assert!(na.get("same").is_none() && nb.get("same").is_none(), "what the other typed changes the page");
+        assert_eq!(na["blocks"][0]["text"], "Please book the train early");
+        assert_eq!(nb["blocks"][0]["text"], "Please book the train early");
+        assert_eq!(na["rev"], nb["rev"]);
+        // and the same afterwards
+        assert_eq!(read(&mut a, na["rev"].as_str())["same"], true);
+    }
+
+    #[test]
+    fn the_window_asks_a_counter_whether_another_device_wrote() {
+        let (mut ma, mut mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "x" }]));
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        let n0 = b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap();
+        // typing here is not another device
+        b.pull(&mb).unwrap();
+        let n1 = b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap();
+        assert!(n1 > n0, "what a pull took in moves the counter");
+        assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "asking moves nothing");
+        b.pull(&mb).unwrap();
+        assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "a pull that took nothing in moves nothing");
+        let blk_b = b.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": blk_b, "text": "y" }]));
+        b.push(&mut mb).unwrap();
+        assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "an edit here is not another device's");
+        a.pull(&ma).unwrap();
+        assert!(a.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap() > 0);
+    }
+
+    // ---- typing in a long page while a sync runs: counts, not times ----
+
+    // this device's disk and nothing else, for the typing: a key's call must never reach for storage, so every
+    // storage method is a failure of the test; it counts what is kept on the disk and how much
+    #[derive(Default)]
+    struct KeyPath { keeps: usize, biggest: usize, full_saves: usize }
+    impl Objects for KeyPath {
+        fn list(&self, _: &str) -> Vec<String> { panic!("a key asked storage for a list") }
+        fn get(&self, _: &str) -> Result<Vec<u8>, String> { panic!("a key read an object from storage") }
+        fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { panic!("a key wrote an object to storage") }
+        fn delete(&mut self, _: &str) -> Result<(), String> { panic!("a key deleted an object in storage") }
+        fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
+        fn device(&self) -> DeviceKey { [1; 32] }
+        fn chain(&self) -> Chain { Chain::default() }
+        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.keeps += 1;
+            self.biggest = self.biggest.max(bytes.len());
+            if name == "state" { self.full_saves += 1; }
+            Ok(())
+        }
+        fn kept(&self, _: &str) -> Result<Option<Vec<u8>>, String> { Ok(None) }
+    }
+
+    // a page of `n` blocks, made in the document itself (a window cannot add ten thousand blocks in a test's time)
+    fn long_page(p: &mut Pages, n: usize) -> (String, Vec<String>) {
+        let (page, first_block) = first(p);
+        let id = unhex(&page).unwrap();
+        let d = p.pages.get_mut(&id).unwrap();
+        let mut ids = vec![first_block];
+        for i in 1..n {
+            let b = d.add_block(None, i, "text").unwrap();
+            d.splice(&b, 0, 0, &format!("Block number {i}, with some words in it to make it a line")).unwrap();
+            ids.push(b);
+        }
+        p.touched.push(id);
+        (page, ids)
+    }
+
+    // a key in a page of ten thousand blocks: counted. It reads the one block it changes (no list of every block
+    // of the page is made), it asks storage for nothing (the key's disk panics on a call to it), and it is one
+    // write of the journal, never the page whole again
+    #[test]
+    fn a_key_in_a_page_of_ten_thousand_blocks_reads_one_block_and_asks_storage_for_nothing() {
+        let (mut ma, _mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, ids) = long_page(&mut a, 10_000);
+        a.push(&mut ma).unwrap();
+        let state_size = { let mut m = KeyPath::default(); a.save(&mut m, true).unwrap(); m.biggest };
+        let id = unhex(&page).unwrap();
+        let reads_before = a.pages[&id].block_reads();
+        let mut disk = KeyPath::default();
+        for n in 0..50usize {
+            a.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": ids[5_000 + n % 100], "text": format!("typed {n}") }] })).unwrap();
+            a.after_edit(&mut disk, 1_000 + n as u64).unwrap();
+        }
+        assert_eq!(a.pages[&id].block_reads() - reads_before, 0, "a key made every block of the page");
+        assert_eq!(disk.keeps, 50, "{} writes for 50 keys", disk.keeps);
+        assert_eq!(disk.full_saves, 0);
+        assert!(disk.biggest * 20 < state_size, "a key wrote {} bytes of a page of {state_size}", disk.biggest);
+    }
+
+    #[test]
+    fn the_count_of_block_reads_counts_a_read_of_the_page() {
+        let (ma, _mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, _) = long_page(&mut a, 50);
+        let id = unhex(&page).unwrap();
+        let r = a.pages[&id].block_reads();
+        a.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(a.pages[&id].block_reads(), r + 1);
+    }
+
+    #[test]
+    fn a_link_to_a_page_says_that_pages_title_and_when_it_is_gone() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let other = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &other, json!([{ "do": "set_title", "title": "Reno plan" }]));
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "pagelink" }, { "do": "set_prop", "block": b, "key": "page", "value": other }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["blocks"][0]["type"].as_str(), r["blocks"][0]["page"].as_str(), r["blocks"][0]["text"].as_str(), r["blocks"][0]["gone"].as_bool()), (Some("pagelink"), Some(other.as_str()), Some("Reno plan"), Some(false)));
+        // the title follows the page
+        edit(&mut p, &other, json!([{ "do": "set_title", "title": "Kitchen" }]));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "Kitchen");
+        // only a page's id is a link; anything else is refused
+        for bad in [json!(7), json!("not an id"), json!({ "x": 1 })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_prop", "block": b, "key": "page", "value": bad }] })).is_err());
+        }
+        // it survives history, and is gone with its page
+        let hist = p.handle(&json!({ "do": "history", "page": page })).unwrap();
+        let last = hist["versions"].as_array().unwrap().last().unwrap().clone();
+        p.handle(&json!({ "do": "history_restore", "page": page, "peer": last["peer"], "counter": last["counter"] })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["page"].as_str(), Some(other.as_str()));
+        p.handle(&json!({ "do": "delete_page", "page": other })).unwrap();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["blocks"][0]["gone"].as_bool(), r["blocks"][0]["text"].as_str()), (Some(true), Some("")));
+    }
+
+    #[test]
+    fn what_a_batch_applied_before_an_edit_it_refuses_is_kept() {
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, b) = first(&mut a);
+        let r = a.handle(&json!({ "do": "edit", "page": page, "edits": [
+            { "do": "set_text", "block": b, "text": "kept" }, { "do": "set_text", "block": "nope", "text": "x" }, { "do": "set_text", "block": b, "text": "never" }] }));
+        assert!(r.is_err());
+        // the first edit is in the page and goes out with the next push, as one that was not refused
+        assert_eq!(a.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "kept");
+        a.push(&mut ma).unwrap();
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        assert_eq!(other.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "kept");
+    }
+
+    #[test]
+    fn a_block_moves_to_right_after_another_or_to_the_top() {
+        let mut p = pages();
+        let (page, b0) = first(&mut p);
+        let mk = |p: &mut Pages, after: &str, new: &str, text: &str| edit(p, &page, json!([{ "do": "add_block", "after": after, "new": new, "type": "text" }, { "do": "set_text", "block": new, "text": text }]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b0, "text": "one" }]));
+        mk(&mut p, &b0, "b1", "two");
+        mk(&mut p, "b1", "b2", "three");
+        mk(&mut p, "b2", "b3", "four");
+        let order = |p: &mut Pages| p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(",");
+        assert_eq!(order(&mut p), "one,two,three,four");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b1", "after": "b3" }]));
+        assert_eq!(order(&mut p), "one,three,four,two");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b3", "after": null }]));
+        assert_eq!(order(&mut p), "four,one,three,two");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b3", "after": b0 }]));
+        assert_eq!(order(&mut p), "one,four,three,two");
+        // already right after it, or after itself: nothing moves
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": "b2", "after": "b3" }, { "do": "move_block", "block": "b2", "after": "b2" }]));
+        assert_eq!(order(&mut p), "one,four,three,two");
+        edit(&mut p, &page, json!([{ "do": "move_block", "block": b0, "after": "b2" }]));
+        assert_eq!(order(&mut p), "four,three,one,two");
+        for bad in [json!({ "do": "move_block", "block": "nope" }), json!({ "do": "move_block", "block": b0, "after": "nope" })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad] })).is_err());
+        }
+    }
+
+    #[test]
+    fn a_deleted_page_waits_in_the_trash_and_comes_back_whole() {
+        let mut p = pages();
+        let (a, ab) = first(&mut p);
+        let child = p.handle(&json!({ "do": "add_page", "section": "private", "parent": a })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &a, json!([{ "do": "set_title", "title": "Reno" }, { "do": "set_text", "block": ab, "text": "tiles" }]));
+        edit(&mut p, &child, json!([{ "do": "set_title", "title": "Kitchen" }]));
+        let ids = |p: &mut Pages, k: &str| p.handle(&json!({ "do": "open" })).unwrap()[k].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        p.handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+        // out of the list, the search, the reads and the links; in the trash once, its child under it
+        assert!(ids(&mut p, "tree").is_empty());
+        assert_eq!(ids(&mut p, "trash"), vec![a.clone()]);
+        assert!(p.handle(&json!({ "do": "read", "page": child })).is_err());
+        assert!(p.handle(&json!({ "do": "edit", "page": a, "edits": [] })).is_err());
+        assert!(p.handle(&json!({ "do": "search", "query": "tiles" })).unwrap()["hits"].as_array().unwrap().is_empty());
+        assert!(p.handle(&json!({ "do": "delete_page", "page": a })).is_err(), "not twice");
+        // back, with its page and its child
+        p.handle(&json!({ "do": "restore_page", "page": a })).unwrap();
+        assert_eq!(ids(&mut p, "tree"), vec![a.clone(), child.clone()]);
+        assert!(ids(&mut p, "trash").is_empty());
+        assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["blocks"][0]["text"], "tiles");
+        assert!(p.handle(&json!({ "do": "restore_page", "page": a })).is_err(), "not in the trash");
+        // for good: gone, and what is under it
+        p.handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+        p.handle(&json!({ "do": "purge_page", "page": a })).unwrap();
+        assert!(ids(&mut p, "tree").is_empty() && ids(&mut p, "trash").is_empty());
+        assert!(p.handle(&json!({ "do": "restore_page", "page": a })).is_err());
+        // a live page cannot be purged
+        let (b, _) = first(&mut p);
+        assert!(p.handle(&json!({ "do": "purge_page", "page": b })).is_err());
+        // emptying the trash takes only what is in it
+        p.handle(&json!({ "do": "delete_page", "page": b })).unwrap();
+        let (c, _) = first(&mut p);
+        p.handle(&json!({ "do": "empty_trash" })).unwrap();
+        assert_eq!(ids(&mut p, "tree"), vec![c]);
+        assert!(ids(&mut p, "trash").is_empty());
+    }
+
+    #[test]
+    fn the_trash_goes_to_the_other_device_and_so_does_the_restore() {
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, _) = first(&mut a);
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        let shown = |p: &mut Pages| p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().len();
+        assert_eq!(shown(&mut b), 1);
+        a.handle(&json!({ "do": "delete_page", "page": page })).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!(shown(&mut b), 0);
+        a.handle(&json!({ "do": "restore_page", "page": page })).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!(shown(&mut b), 1);
     }
 
     #[test]
