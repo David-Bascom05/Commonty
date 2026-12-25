@@ -2,7 +2,7 @@
 // was. Words go with their marks, blocks with all they carry
 use super::*;
 
-const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size", "icon", "tone", "depth"];
+const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size", "icon", "tone", "depth", "inline"];
 
 // Adds blocks at the end, the first in the place of `first`. `to`: the page a
 // line stands for here, or None where there is none
@@ -59,11 +59,16 @@ impl Pages {
         let mut all: Vec<(&PageNode, Option<usize>)> = vec![(&node, None)];
         let mut i = 0;
         while i < all.len() { let n = all[i].0; all.extend(n.children.iter().map(|c| (c, Some(i)))); i += 1; }
-        let mut to = HashMap::new();
+        let mut to: HashMap<String, String> = HashMap::new();
         let mut ids: Vec<DocId> = vec![];
-        for (n, _) in &all {
+        for (n, up) in &all {
             let mut id = [0u8; 16];
             getrandom::getrandom(&mut id).map_err(err)?;
+            // a row's page is the page of the copy's row
+            if let (rows::ROW, Some(db)) = (n.kind.as_str(), up.map(|i| &all[i].0.page)) {
+                let row = self.page_doc(db)?.order().into_iter().find(|r| rows::page_of(db, r) == n.page);
+                if let Some(new) = row.and_then(|r| unhex(&rows::page_of(&to[db], &r))) { id = new; }
+            }
             to.insert(n.page.clone(), hex(&id));
             ids.push(id);
         }

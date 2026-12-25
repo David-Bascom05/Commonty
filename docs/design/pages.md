@@ -501,6 +501,25 @@ keeps Owner.
 - Templates are pages or rows marked as templates in their database or
   section; using one copies its blocks and properties as a new page.
 
+### Rows as pages
+
+- A row is a page: opened, its fields stand under its title, and below them
+  is whatever is written in it, as in any page. It opens from the table, the
+  list, the gallery, the board, the calendar and the timeline.
+- The page is made when the row is first opened. It stands under its
+  database in the sidebar document, with the kind `row`, and its name is the
+  hash of the database's and the row's. So two devices that open one row at
+  once write in one page; it may then stand there twice, and is shown once.
+- The row's name and the page's title are one: a change of either is a change
+  of both, and the name in the table is what is shown. Its fields are the
+  row's cells, kept nowhere else.
+- A row and its page go and come back together. The sidebar does not list
+  rows; search, links and "Linked from" find them.
+- An older app shows such a page inside the database in its sidebar, as a
+  page with its title and its text. Deleting the row there leaves the page,
+  which then stands under the table here too; deleting the page there leaves
+  the row, and opening it brings the page back.
+
 ## Editor
 
 We write our own (David's rule: UI is ours; and the alternatives would own
@@ -610,9 +629,16 @@ the document model in JavaScript).
 ### Pages inside a page
 
 - `/page` makes a page inside the open one, puts a line for it where the
-  cursor is and opens it with the cursor in its title. `/database` does the
-  same with a database. The line shows the page's icon and title as they
+  cursor is and opens it with the cursor in its title. The line shows the page's icon and title as they
   are now, and a click opens it. Back returns to the same place.
+- A database is a page whose content is a table. The sidebar has one "+",
+  for a page. `/database` puts one where the cursor is, inside the open page:
+  its title, its views and its first hundred rows, with the rest a click away.
+  Its menu opens it as a page of its own, shows it as a line, or deletes it.
+- That it stands open is the property `inline` of its line, true or not, and
+  only a database's line has it. Nothing else about a database changed, so
+  every one made before is as it was. An older app shows the line it knows,
+  and the database is in its sidebar. An export has the table in its place.
 - The line is a block of the kind `page`, whose property `page` names the
   page. It says only where the page stands: which pages are inside is said
   by the sidebar document alone. What follows from that, on every device

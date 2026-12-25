@@ -127,7 +127,8 @@ impl Pages {
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
-        self.last = Some(page.clone());
+        // (one that stands in a page is not the page looked at)
+        if a["inside"] != true { self.last = Some(page.clone()); }
         let (schema, order, rows, deleted) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len()) };
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
         // relations: what each points at, for the cells' choices and the rollups
@@ -192,7 +193,7 @@ impl Pages {
             groups.iter().map(|g| json!({ "key": from_cell(&g.key), "rows": g.rows })).collect()
         } else { vec![] };
         let ids: Vec<&String> = groups.iter().flat_map(|g| g.rows.iter()).collect();
-        let rows: Vec<Value> = ids.iter().map(|id| json!({
+        let rows: Vec<Value> = ids.iter().filter(|id| a["row"].as_str().is_none_or(|r| r == id.as_str())).map(|id| json!({
             "id": id,
             "cells": values[*id].iter().map(|(k, c)| (k.clone(), from_cell(c))).collect::<serde_json::Map<_, _>>(),
         })).collect();
@@ -286,6 +287,7 @@ impl Pages {
             }
         }
         self.touched.push(id);
+        self.rows_changed(&page, edits)?;
         Ok(json!({ "ok": true }))
     }
 }

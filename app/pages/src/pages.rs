@@ -166,7 +166,7 @@ impl Pages {
         }
         let mut out = vec![];
         for (section, d) in &self.sidebars {
-            walk(section, &d.pages(), None, &mut out);
+            walk(section, &rows::once(d.pages()), None, &mut out);
         }
         out
     }
@@ -210,6 +210,7 @@ impl Pages {
             Some("duplicate") => self.duplicate(action),
             Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
+            Some("open_row") => self.open_row(action),
             Some("db_read") => self.db_read(action),
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
@@ -240,13 +241,14 @@ impl Pages {
     }
 
     fn open(&mut self) -> Value {
+        let rows = self.row_names();
         let tree: Vec<Value> = self.all_nodes().into_iter()
-            .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
+            .map(|(section, n, parent)| json!({ "id": n.page, "row": rows.contains_key(&n.page), "title": rows.get(&n.page).unwrap_or(&n.title), "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
-            "deleted": self.sidebars.iter().map(|(s, d)| (s.clone(), json!(d.deleted_pages().len()))).collect::<serde_json::Map<_, _>>(),
+            "deleted": self.sidebars.keys().map(|s| (s.clone(), json!(self.deleted(s).len()))).collect::<serde_json::Map<_, _>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true), "icons": self.prefs.icons } })
     }
@@ -424,6 +426,7 @@ impl Pages {
                 sb.set_page(&node.id, what, was).map_err(err)?;
                 let sid = sb.id();
                 self.touched.push(sid);
+                if what == "title" { self.name_row(page, was)?; }
                 did = true;
             }
             // nothing left of that one: the one before it
@@ -455,7 +458,12 @@ impl Pages {
             b
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
-        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks }))
+        let mut out = json!({ "title": node.title, "icon": node.icon, "blocks": blocks });
+        if let Some((db, row)) = self.row_of(page) {
+            out["title"] = json!(self.row_names().get(page));
+            out["row"] = json!({ "db": db, "id": row });
+        }
+        Ok(out)
     }
 
     fn add_page(&mut self, a: &Value) -> Result<Value, String> {
@@ -500,6 +508,15 @@ impl Pages {
             // reading those is not looking at them
             self.last = Some(page.to_string());
         }
+        // a table that stands in the page is one there too
+        let mut at = 0;
+        while at < blocks.len() {
+            let Some(p) = blocks[at]["page"].as_str().filter(|_| blocks[at]["inline"] == true).map(str::to_string) else { at += 1; continue };
+            let shown = self.rows_as_table(&p)?;
+            at += shown.len();
+            blocks.splice(at - shown.len()..at - shown.len() + 1, shown);
+        }
+        self.last = Some(page.to_string());
         // a page inside it goes by its name
         for b in blocks.iter_mut().filter(|b| b["type"] == LINE) {
             let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Untitled");
@@ -528,6 +545,8 @@ impl Pages {
 
     fn inside(&mut self, node: &PageNode, out: &mut Vec<Value>) -> Result<(), String> {
         for n in &node.children {
+            // a table that stands in its page is there already
+            if out.iter().any(|b| b["inline"] == true && b["page"] == n.page) { self.inside(n, out)?; continue; }
             let title = if n.title.is_empty() { "Untitled" } else { &n.title };
             out.push(json!({ "type": "divider", "text": "" }));
             out.push(json!({ "type": "h1", "text": title }));
@@ -540,6 +559,21 @@ impl Pages {
     }
 
     // a table in a document that has none: a line for each row, what is in it named
+    // a database as a table of words, below its title
+    fn rows_as_table(&mut self, page: &str) -> Result<Vec<Value>, String> {
+        let t = self.handle(&json!({ "do": "db_read", "page": page }))?;
+        let columns = t["columns"].as_array().cloned().unwrap_or_default();
+        let row = |of: &dyn Fn(&Value) -> String| json!({ "cells": columns.iter().map(|c| json!({ "text": of(c) })).collect::<Vec<_>>() });
+        let mut rows = vec![row(&|c| c["name"].as_str().unwrap_or_default().to_string())];
+        rows.extend(t["rows"].as_array().into_iter().flatten().map(|r| row(&|c| {
+            let id = c["id"].as_str().unwrap_or_default();
+            db::said(&r["cells"][id], &t["options"][id]).unwrap_or_default()
+        })));
+        let cols: Vec<&Value> = columns.iter().map(|c| &c["id"]).collect();
+        let title = t["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Untitled");
+        Ok(vec![json!({ "type": "h3", "text": title }), json!({ "type": "table", "text": "", "table": { "header": true, "side": false, "cols": cols, "rows": rows } })])
+    }
+
     fn rows_as_lines(&mut self, page: &str, out: &mut Vec<Value>) -> Result<(), String> {
         let t = self.handle(&json!({ "do": "db_read", "page": page }))?;
         let columns = t["columns"].as_array().cloned().unwrap_or_default();
@@ -779,26 +813,48 @@ impl Pages {
     fn deleted(&self, section: &str) -> Vec<Value> {
         let mut gone = self.sidebars.get(section).map(|d| d.deleted_pages()).unwrap_or_default();
         gone.sort_by_key(|g| std::cmp::Reverse(g.at));
+        // (a row's page may stand there twice, and one of the two be deleted)
+        let on: std::collections::HashSet<String> = if gone.iter().any(|g| g.kind == rows::ROW) { self.all_nodes().into_iter().map(|(_, n, _)| n.page).collect() } else { Default::default() };
+        let mut seen = std::collections::HashSet::new();
+        gone.retain(|g| g.kind != rows::ROW || (!on.contains(&g.page) && seen.insert(g.page.clone())));
         gone.iter().map(|g| json!({ "id": g.page, "title": g.title, "icon": g.icon, "kind": g.kind, "at": g.at, "inside": g.inside })).collect()
     }
 
     fn put_back(&mut self, page: &str) -> Result<Value, String> {
+        self.restore_page(page)?;
+        self.row_back(page)?;
+        Ok(json!({ "ok": true }))
+    }
+
+    fn restore_page(&mut self, page: &str) -> Result<(), String> {
         // back already, and pressed again as the disk had refused it: kept now
-        if self.find(page).is_some() { return Ok(json!({ "ok": true })); }
+        if self.find(page).is_some() { return Ok(()); }
         let sb = self.sidebars.values_mut().find(|d| d.deleted_pages().iter().any(|g| g.page == page)).ok_or("no such page")?;
         sb.put_back(page).map_err(err)?;
         let sid = sb.id();
         self.touched.push(sid);
-        Ok(json!({ "ok": true }))
+        Ok(())
     }
 
     fn delete_page(&mut self, page: &str) -> Result<Value, String> {
-        let (section, node) = self.find(page).ok_or("no such page")?;
-        let sb = self.sidebar(&section)?;
-        sb.delete_page(&node.id).map_err(err)?;
-        let sid = sb.id();
-        self.touched.push(sid);
+        // a row's page goes with its row
+        if let Some((db, row)) = self.row_of(page) {
+            return self.db_edit(&json!({ "page": db, "edits": [{ "do": "delete_row", "row": row }] }));
+        }
+        if self.find(page).is_none() { return Err("no such page".into()); }
+        self.remove_page(page)?;
         Ok(json!({ "ok": true }))
+    }
+
+    // (a row's page may stand there twice)
+    fn remove_page(&mut self, page: &str) -> Result<(), String> {
+        while let Some((section, node)) = self.find(page) {
+            let sb = self.sidebar(&section)?;
+            sb.delete_page(&node.id).map_err(err)?;
+            let sid = sb.id();
+            self.touched.push(sid);
+        }
+        Ok(())
     }
 
     // Text the app has no place for goes into a block of its own, where its
@@ -877,6 +933,7 @@ impl Pages {
                 let sid = sb.id();
                 self.touched.push(sid);
                 self.page_doc(page)?.track_other("title", &node.title, t);
+                self.name_row(page, t)?;
             }
             Some("set_icon") => {
                 // one emoji or a few characters, never markup-sized
@@ -928,10 +985,11 @@ impl Pages {
             Some("set_prop") => {
                 let key = s("key")?;
                 // (a page's line can stand deeper too)
-                let b = if key == "depth" { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
+                if key == "inline" && (!e["value"].is_boolean() || Self::line_of(s("block")?).is_none()) { return Err("only a page's line stands open".into()); }
+                let b = if matches!(key, "depth" | "inline") { self.block(page, id, s("block")?)? } else { text_of(self, s("block")?)? };
                 if key == "depth" && e["value"].as_u64().is_none_or(|d| d > DEEPEST) { return Err("not a depth".into()); }
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone", "depth", "inline"].contains(&key) { return Err("unknown property".into()); }
                 let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
                 if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 // one value goes in one object
@@ -1053,6 +1111,8 @@ mod files;
 mod links;
 #[path = "pages_words.rs"]
 mod words;
+#[path = "pages_rows.rs"]
+mod rows;
 #[path = "pages_table.rs"]
 mod table;
 pub use files::{file_name, file_parts, file_path};
@@ -3658,6 +3718,38 @@ pub(crate) mod tests {
         assert!(export(&mut p, true, "pdf")["base64"].as_str().unwrap().len() > export(&mut p, false, "pdf")["base64"].as_str().unwrap().len());
         // the last page looked at stays the one the person exported from, not a table inside it
         assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["last"], json!(page));
+    }
+
+    #[test]
+    fn a_table_that_stands_in_a_page_is_kept_copied_and_exported_there() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_title", "title": "Trip" }, { "do": "set_text", "block": b, "text": "hello" }]));
+        let mut child = |kind: &str| p.handle(&json!({ "do": "add_page", "parent": page, "section": "private", "kind": kind })).unwrap()["id"].as_str().unwrap().to_string();
+        let (costs, plain) = (child("database"), child("page"));
+        edit(&mut p, &costs, json!([{ "do": "set_title", "title": "Costs" }]));
+        p.handle(&json!({ "do": "db_edit", "page": costs, "edits": [{ "do": "add_column", "column": "c1", "def": { "name": "Price", "type": "number" } }, { "do": "add_row", "row": "r1" },
+            { "do": "set_cell", "row": "r1", "prop": "name", "value": "Hotel" }, { "do": "set_cell", "row": "r1", "prop": "c1", "value": 120 }] })).unwrap();
+        let inline = |of: &str, v: Value| json!([{ "do": "set_prop", "block": of, "key": "inline", "value": v }]);
+        edit(&mut p, &page, inline(&format!("page:{costs}"), json!(true)));
+        edit(&mut p, &page, inline(&format!("page:{plain}"), json!(true)));
+        for (of, v) in [(b.clone(), json!(true)), (format!("page:{costs}"), json!("x"))] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": inline(&of, v) })).is_err());
+        }
+        p.handle(&json!({ "do": "open", "page": page })).unwrap();
+        p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        p.handle(&json!({ "do": "db_read", "page": costs, "inside": true })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["last"], json!(page), "a table in the page is not the page looked at");
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        for id in [&page, &copy] {
+            let r = p.handle(&json!({ "do": "read", "page": id })).unwrap()["blocks"].clone();
+            assert_eq!(r.as_array().unwrap().iter().map(|b| b["inline"] == true).collect::<Vec<_>>(), [false, true, false], "only a database stands open");
+        }
+        for inside in [false, true] {
+            let md = p.handle(&json!({ "do": "export", "page": page, "format": "markdown", "inside": inside })).unwrap()["text"].as_str().unwrap().to_string();
+            assert!(md.contains("### Costs\n\n| Name | Price |\n| --- | --- |\n| Hotel | 120 |\n"), "{md}");
+            assert_eq!(md.matches("Hotel").count(), 1, "{md}");
+        }
     }
 
     #[test]
