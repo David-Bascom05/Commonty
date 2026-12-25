@@ -4,10 +4,11 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast, when } from "../../app.js";
+import { invoke, go, fail, toast, when, size as bytes } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "./video.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
+import { exposure, lens, measure, place } from "./facts.js";
 import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
@@ -87,6 +88,7 @@ export const photo = {
     let list = [], at = 0;
     // the stop of the video playing now, if one is
     let stopVideo = null;
+    let looked = null; // waits for the details to be looked at
     nowIn(view === "hidden");
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
@@ -109,7 +111,7 @@ export const photo = {
     });
     const { root, stage, info } = eye;
     const noBar = () => root.querySelector(".ph-controls")?.remove();
-    photo.leave = () => { stopVideo?.(); eye.leave(); leftHidden(); };
+    photo.leave = () => { looked?.disconnect(); stopVideo?.(); eye.leave(); leftHidden(); };
     // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
@@ -143,10 +145,25 @@ export const photo = {
       if (list[at] !== e) return;
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
       const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      const camera = row("Camera", d.camera), file = row("File", d.name);
+      const facts = el("div", { className: "ph-facts" }, ...[row("Taken", when(d.taken)), camera, row("Size", measure(d, bytes)), row("Place", place(d)), file].filter(Boolean));
+      // read from the original, so only once the details are looked at
+      looked?.disconnect();
+      looked = null;
+      if (e.media !== 1) {
+        looked = new IntersectionObserver((seen) => {
+          if (!seen.some((x) => x.isIntersecting)) return;
+          looked?.disconnect();
+          invoke("photos", { action: { do: "shot", id: e.id } }).then((s) => {
+            if (list[at] !== e) return;
+            const more = [row("Lens", lens(s)), row("Exposure", exposure(s))].filter(Boolean);
+            if (camera) camera.after(...more); else facts.children[0].after(...more);
+          }, () => { /* the original is out of reach: the rest of the details stand */ });
+        });
+        looked.observe(facts);
+      }
       info.replaceChildren(el("div", { className: "ph-info-in" }, el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        el("div", { className: "ph-facts" }, ...[
-          row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
-          row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from)].filter(Boolean))));
+        facts));
     }
     // the picture first, from what was decoded on the way here
     const first = { id: p.id, media: p.media ?? 0 };

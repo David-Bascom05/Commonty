@@ -276,7 +276,12 @@ at the size it is shown. It is met by making loading and drawing fast:
   of one goes as Hidden closes and at a lock; a piece of any photo but the
   one zoomed into is refused; a piece outside the photo is an error; no
   piece is kept by the window's cache.
-- Details: date, place, camera, size, albums.
+- Details: when, the camera, its lens and exposure, the size in pixels and
+  bytes, the place and the file's name. The lens and the exposure are read
+  from the original as the details are looked at (`exif::shot`) and kept
+  nowhere. The town near a place comes from the world built into the app
+  (`map::near`), so no place is asked of a box; with none within 50 km the
+  place stands as its coordinates.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
   fingerprint.

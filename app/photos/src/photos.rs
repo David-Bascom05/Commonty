@@ -668,6 +668,13 @@ impl PhotosExt for Device {
             photos_draft::keep(&lib, &i, recipe(&action["recipe"])?.map(|r| Ok::<_, String>((r, recipe(&action["over"])?))).transpose()?)?;
             return Ok(json!({ "ok": true }));
         }
+        if what == "shot" {
+            // how it was taken, as its details are looked at: read from the
+            // original, on this device or the boxes, the library let go
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            return Ok(json!(commonty_photos_core::exif::shot(&commonty_photos_store::library::read_original(&b, &at)?)));
+        }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
@@ -699,7 +706,9 @@ impl PhotosExt for Device {
                 }
                 "details" => {
                     let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
-                    Ok(json!(i))
+                    let mut d = json!(i);
+                    d["near"] = json!(i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)));
+                    Ok(d)
                 }
                 // [id, lat, lon, taken] each, for the map's clusters
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
