@@ -45,7 +45,7 @@ jobs:
         run: python3 -B .github/changes.py os
 
   os-required:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, checks, builds, ci-windows, engine]
     runs-on: ubuntu-24.04
     steps:
