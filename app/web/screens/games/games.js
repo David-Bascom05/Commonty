@@ -123,21 +123,24 @@ function ribbon(g, close) {
   const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
     options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
   const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
+  // why it was not made stays by the button, not in a passing word
+  const refusal = el("p", { className: "spec refusal", role: "alert", hidden: true });
   const form = el("form", { className: "open", onsubmit: async (e) => {
     e.preventDefault();
     start.disabled = true;
+    refusal.hidden = true;
     try {
       const s = await ask({ do: "create", game: g.id, settings: formValues(fields), placement: where.value });
       servers = null;
       go("gameServer", { id: s.id });
-    } catch (err) { fail(err); start.disabled = false; }
+    } catch (err) { refusal.textContent = String(err?.message ?? err); refusal.hidden = false; start.disabled = false; }
   } },
     cover(g, "big"),
     el("div", { className: "body" },
       el("h2", { id: "game-name" }, g.name, g.wine ? el("span", { className: "tag", text: "Windows server, via Wine" }) : null),
       el("p", { className: "desc", tabIndex: 0, text: g.description }),
       fields),
-    el("div", { className: "actions" }, start, where,
+    el("div", { className: "actions" }, start, refusal, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
       el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
   // no fade over the last setting once it is in view
