@@ -415,6 +415,52 @@ All three in version one:
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
+### A person's own albums
+
+An album has a name and its photos (`photos/a/<id>`), and beside them, in a
+file of its own (`photos/ad/<id>`), a description, the chosen cover and
+whether the person ordered it by hand: an app that does not know these
+rewrites the album and leaves them. Both are saved through core's saves:
+on the device when the change is made, with a sync running or no box in
+reach, and sent later. Two devices' changes are joined: a photo either added
+is in, one either took out is out. An album past a save's 1 MiB (about
+15,000 photos) is written as other files are, and waits for a sync.
+
+In the app (screens/photos): the plus in Albums makes one at once and opens
+its page; photos are picked by click, shift-click, drag, a day's circle or a
+held finger. In the timeline, selected photos go to an album from "Add to
+album", and a photo dragged with the mouse can be dropped on one. An album
+is ordered by date or by dragging. Delete can be undone. Sharing one from
+its page moves its photos into a new shared album of the family or
+organisation picked, and only then removes the person's own; its
+description, cover and order do not go with it.
+
+Threats, each with its test:
+
+- A change lost because storage was busy or out of reach: made, named,
+  filled, ordered and deleted with the client away, then read again from a
+  closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
+- A deleted album coming back from what storage still lists: the same test.
+- An album page deleting on what it last read: the device deletes a new
+  album left alone only if it is empty and untouched, and one that was shared
+  only if nothing would stay behind
+  (`photos_an_album_is_discarded_only_empty_and_untouched`,
+  `photos_an_album_is_given_up_only_if_nothing_would_stay_behind`; the page,
+  tests/web/albums.test.mjs).
+- A change refused because another device's newer one is beside this
+  device's unsent one: both are taken in
+  (`photos_an_album_changed_on_two_devices_is_never_refused`).
+- An older app rewriting an album dropping its description, cover or order
+  (`an_older_app_rewriting_an_album_leaves_its_details`, core/photos/store).
+- A box that does not answer holding up the library while originals are
+  downloaded: the library is held only to look each one up; what was not
+  saved is named, and a download can be stopped
+  (`photos_a_download_holds_nothing_up_and_says_what_it_did_not_save`).
+- A photo's name writing outside the folder an album is downloaded to, or
+  over a file there (names come from imports and other devices): only the
+  name's last part, always a new file, Windows' device names marked
+  (`a_saved_original_stays_in_the_folder_and_writes_over_nothing`).
+
 ## Programs and services (the Photos API)
 
 Approved by David 2026-12-10. Photos is a service of Developer settings

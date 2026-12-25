@@ -84,6 +84,9 @@ export const photo = {
     const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
     const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
+    // opened from an album: the ways on and back are that album's
+    const from = p.from;
+    const back = (else_) => (from ? go("photoAlbum", from) : go("photos", else_));
     let list = [], at = 0;
     // the stop of the video playing now, if one is
     let stopVideo = null;
@@ -93,14 +96,14 @@ export const photo = {
     };
     const eye = viewer({
       actions: [
-        act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
+        act("Back", "back", () => back({ view, at: photos.lastScroll })),
         el("span", { className: "grow" }),
         "details",
         act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
-        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
-        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
-        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-          : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: from ? list[at].month : p.month, from, list: p.list })),
+        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => back({ view }))),
+        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => back({ view })))
+          : act("Move to Trash", "trash", () => change("trash").then(() => back({ view }))),
       ],
       step: (way) => { if (list[at + way]) show(at + way); },
       again: picture,
@@ -154,7 +157,7 @@ export const photo = {
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
     // added) stays what is shown, alone, never replaced by another
-    ready().then(() => month(view, p.month)).then((entries) => {
+    ready().then(() => (p.list ? p.list.slice() : month(view, p.month))).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));
