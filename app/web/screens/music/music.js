@@ -50,6 +50,26 @@ const minutes = (ms) => {
 };
 // a button that is a picture alone
 const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, size: "small", className, disabled, onclick });
+// The children of `box` made what `parts` say: { name, of, draw, again }. One drawn from the same
+// `of` as before stays the element it is, with its picture, its place and the focus in it; `again`
+// puts right what is inside it. Only what is new is made, and only what is gone is put away
+function fill(box, parts) {
+  const was = new Map([...box.children].map((c) => [c.__name, c]));
+  const now = parts.filter(Boolean).map((p) => {
+    const of = JSON.stringify(p.of ?? null);
+    const kept = was.get(p.name);
+    if (kept?.__of === of) { p.again?.(kept); return kept; }
+    const n = p.draw();
+    n.__name = p.name;
+    n.__of = of;
+    p.again?.(n);
+    return n;
+  });
+  const stay = new Set(now);
+  for (const c of [...box.children]) if (!stay.has(c)) c.remove();
+  now.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] ?? null); });
+  return box;
+}
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // An item without a picture of its own: a gradient of its own colour,
@@ -180,11 +200,9 @@ export const music = {
   changed(services) {
     if (!services.includes("music") || !page?.isConnected) return;
     readShelves(true);
-    ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((l) => { if (differs(l)) { lib = l; draw(whole(l)); } }, () => {}); // what is here stays; under Recent errors
+    ask({ do: "refresh" }).then(() => reread()).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); }, () => {}); // what is here stays; under Recent errors
   },
 };
-
-const differs = (n) => JSON.stringify({ ...n, player: 0, import: 0 }) !== JSON.stringify({ ...lib, player: 0, import: 0 });
 
 // Home's rows from this device; the app asks the catalogues behind it, and
 // tells (`changed`) as each row comes. `kept`: only read what came
@@ -200,7 +218,7 @@ function load() {
   ask({ do: "open" }).then((l) => {
     base = `${scheme}${l.token}/`;
     lib = l;
-    status = l.player;
+    if (!starting) status = l.player;
     ask({ do: "podcasts" }).then((p) => { podcasts = p.feeds; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the rest of the library stands; it is under Recent errors
     ask({ do: "servers" }).then((p) => { servers = p.servers; if (page?.isConnected) drawSide(whole(lib)); }, () => {}); // the same
     // drawn even if the page is not on the document yet: an answer from this device can come first
@@ -210,8 +228,9 @@ function load() {
     // lyrics and covers for what has none (when the person has look-ups on), behind the first screen
     ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
     // what other devices added, behind the first screen
-    ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((n) => {
-      if (differs(n)) { lib = n; if (page?.isConnected) draw(whole(n)); }
+    ask({ do: "refresh" }).then(() => reread()).then((n) => {
+      lib = n;
+      if (page?.isConnected) draw(whole(n));
     }, () => {}); // what was drawn stays; under Recent errors
   }, (e) => {
     page.querySelector(".mu-main").replaceChildren(says(el("p", { className: "mu-empty" }), `The library did not open: ${e}`));
@@ -267,12 +286,25 @@ function menu(button, items) {
 
 // A change to the playlists: on the page at once where its outcome is known, then kept. Refused,
 // the page goes back to what is kept and says why. `here(library, id)`: the library with it done.
+let edits = 0;
+const keeping = new Set();
+function keep(going) { edits++; keeping.add(going); going.catch(() => {}).then(() => keeping.delete(going)); return going; } // the caller has the error
+// The library as the app has it now. An answer from before a change made here is asked for again:
+// what the person just did never goes back on the page
+async function reread() {
+  for (;;) {
+    const at = edits;
+    await Promise.allSettled([...keeping]);
+    const l = await ask({ do: "open" });
+    if (at === edits) return l;
+  }
+}
 function change(op, here) {
-  const redraw = () => { if (!page?.isConnected) return; const top = page.querySelector(".mu-main").scrollTop; drawSide(whole(lib)); drawMain(); page.querySelector(".mu-main").scrollTop = top; };
+  const redraw = () => { if (!page?.isConnected) return; drawSide(whole(lib)); drawMain(); };
   const made = op.op === "new" || op.op === "newFolder";
   if (!made) { lib = here(whole(lib)); redraw(); }
-  return ask({ do: "playlist", ...op }).then((r) => { if (made) { lib = here(whole(lib), r.id); redraw(); } return r; },
-    (e) => { fail(e); ask({ do: "open" }).then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
+  return keep(ask({ do: "playlist", ...op })).then((r) => { if (made) { lib = here(whole(lib), r.id); redraw(); } return r; },
+    (e) => { fail(e); reread().then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
 }
 const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v) });
 
@@ -295,7 +327,7 @@ function followLookup(s) {
   const step = () => ask({ do: "lookupState" }).then((n) => {
     if (n.running) return setTimeout(step, 3000);
     looking = false;
-    if (n.lyrics || n.covers) return ask({ do: "open" }).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
+    if (n.lyrics || n.covers) return reread().then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
   }).catch(() => { looking = false; }); // what it found is drawn at the next opening
   setTimeout(step, 3000);
 }
@@ -310,7 +342,7 @@ function followImport() {
     if (s.running) return setTimeout(step, 700);
     following = false;
     ask({ do: "lookup" }).then(followLookup, () => {}); // no look-up runs that can be followed
-    return ask({ do: "open" }).then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
+    return reread().then((l) => { lib = l; if (page?.isConnected) draw(whole(l)); });
   }).catch((e) => { following = false; fail(e); });
   step();
 }
@@ -340,48 +372,57 @@ function savedItems(l) {
 // the folders the person opened or closed, on this device while the app runs
 const shut = new Set();
 // playlists as they stand in the sidebar: each folder with its own under it, then those in none
-function inFolders(l, draw) {
+function inFolders(l) {
   const own = [...l.playlists].sort(lists.byName);
   const items = new Map(savedItems(l).map((i) => [i.to.id, i]));
+  const of = (p, inside) => sideItem({ ...items.get(p.id), inside });
   return [...[...l.folders].sort(lists.byName).flatMap((f) => {
     const open = !shut.has(f.id);
-    const row = el("div", { className: "mu-folder" },
-      el("button", { type: "button", className: "mu-item", ariaExpanded: String(open), onclick: () => { if (open) shut.add(f.id); else shut.delete(f.id); drawSide(whole(lib)); } },
+    return [{ name: `f:${f.id}`, of: f.name, draw: () => el("div", { className: "mu-folder" },
+      el("button", { type: "button", className: "mu-item", onclick: () => { if (!shut.delete(f.id)) shut.add(f.id); drawSide(whole(lib)); } },
         icon("folder"), el("b", { text: f.name })),
-      round(`More for ${f.name}`, "more", (e) => lists.ofFolder(e.currentTarget, f)));
-    return [row, ...(open ? own.filter((p) => p.folder === f.id).map((p) => { const n = draw(items.get(p.id)); n.classList.add("in"); return n; }) : [])];
-  }), ...own.filter((p) => !p.folder).map((p) => draw(items.get(p.id)))];
+      round(`More for ${f.name}`, "more", (e) => lists.ofFolder(e.currentTarget, f))), again: (n) => { n.firstChild.ariaExpanded = String(open); } },
+    ...(open ? own.filter((p) => p.folder === f.id).map((p) => of(p, true)) : [])];
+  }), ...own.filter((p) => !p.folder).map((p) => of(p, false))];
+}
+const sideItem = (i) => ({ name: i.key, of: [i.name, i.sub, i.art], draw: () => el("button", { type: "button", className: "mu-item", onclick: () => show(i.to) },
+  cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub }))),
+again: (n) => { n.classList.toggle("in", Boolean(i.inside)); n.classList.toggle("on", view.kind === i.to.kind && view.id === i.to.id); } });
+
+// "Your library", in the sidebar and on a phone as a page
+function libraryPanel() {
+  const chips = ["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: "mu-chip", dataset: { chip: c }, text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : nothing()); } }));
+  const items = el("div", { className: "mu-items" });
+  const box = el("div", { className: "mu-panel mu-lib" },
+    el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
+      round("New playlist or folder", "plus", (e) => lists.plus(e.currentTarget), "mu-plus")),
+    el("div", { className: "mu-chips" }, ...chips), items,
+    el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
+    el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings"));
+  let shown = null;
+  box.__again = (l) => {
+    for (const c of chips) { const on = c.dataset.chip === chip; c.classList.toggle("on", on); c.ariaPressed = String(on); }
+    const list = chip === "playlists" ? inFolders(l) : savedItems(l).map(sideItem);
+    fill(items, list.length ? list : [{ name: "none", draw: () => el("p", { className: "mu-empty small", text: "Nothing saved here yet." }) }]);
+    if (shown !== chip) items.scrollTop = 0;
+    shown = chip;
+  };
+  return box;
 }
 
 function drawSide(l) {
   const side = page.querySelector(".mu-side");
-  const nav = (name, on, text, onclick) => el("button", { type: "button", className: `mu-nav${on ? " on" : ""}`, onclick },
-    icon(name), el("span", { text }));
-  const draw = (i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
-    cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub })));
-  const library = () => {
-    const items = chip === "playlists" ? inFolders(l, draw) : savedItems(l).map(draw);
-    return el("div", { className: "mu-panel mu-lib" },
-        el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
-          round("New playlist or folder", "plus", (e) => lists.plus(e.currentTarget), "mu-plus")),
-        el("div", { className: "mu-chips" }, ...["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
-          text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }))),
-        el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
-        el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
-        el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings"));
-  };
-  side.replaceChildren(
-    el("div", { className: "mu-panel" },
-      nav("all", view.kind === "home", "Home", () => show({ kind: "home" }))),
-    library());
-  // on a phone the sidebar is a page of its own, and tabs at the foot go between them
-  const own = page.querySelector(".mu-main > .mu-lib");
-  if (own) own.replaceWith(library());
-  const tab = (name, on, text, onclick) => el("button", { type: "button", className: on ? "on" : "", ariaCurrent: on ? "page" : null, onclick }, icon(name, 20), el("span", { text }));
-  page.querySelector(".mu-tabs").replaceChildren(
-    tab("all", view.kind === "home", "Home", () => show({ kind: "home" })),
-    tab("search", view.kind === "search", "Search", () => document.querySelector("c-header .search-open")?.click()),
-    tab("music", !["home", "search"].includes(view.kind), "Library", () => show({ kind: "library" })));
+  const tabs = page.querySelector(".mu-tabs");
+  if (!side.firstChild) {
+    side.append(el("div", { className: "mu-panel" }, el("button", { type: "button", className: "mu-nav", onclick: () => show({ kind: "home" }) }, icon("all"), el("span", { text: "Home" }))), libraryPanel());
+    // on a phone the sidebar is a page of its own, and tabs at the foot go between them
+    const tab = (name, text, onclick) => el("button", { type: "button", onclick }, icon(name, 20), el("span", { text }));
+    tabs.append(tab("all", "Home", () => show({ kind: "home" })), tab("search", "Search", () => document.querySelector("c-header .search-open")?.click()),
+      tab("music", "Library", () => show({ kind: "library" })));
+  }
+  side.querySelector(".mu-nav").classList.toggle("on", view.kind === "home");
+  [view.kind === "home", view.kind === "search", !["home", "search"].includes(view.kind)].forEach((on, i) => { tabs.children[i].classList.toggle("on", on); tabs.children[i].ariaCurrent = on ? "page" : null; });
+  for (const own of page.querySelectorAll(".mu-lib")) own.__again(l);
 }
 
 function show(v) {
@@ -432,9 +473,12 @@ function tile(item, onclick, round, onplay) {
     el("button", { type: "button", className: "mu-go", ariaLabel: `Play ${item.name}`, onclick: onplay }, icon("play")));
 }
 
+// a card of a row, as `fill` takes it; `more`: what else its buttons go by
+const card = (key, item, onclick, round, onplay, more) => ({ name: key, of: [item.name, item.sub, item.art, more], draw: () => tile(item, onclick, round, onplay) });
+
 function shelf(title, cards, more) {
   if (!cards.length) return null;
-  const row = el("div", { className: "mu-cards" }, ...cards);
+  const row = fill(el("div", { className: "mu-cards" }), cards);
   const by = (way) => () => row.scrollBy({ left: way * row.clientWidth * 0.8, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   return el("section", { className: "mu-shelf" },
     el("div", { className: "mu-shelfhead" }, el("h2", { text: title }), more ? el("button", { type: "button", className: "mu-link", text: "Show all", onclick: more }) : null,
@@ -443,16 +487,25 @@ function shelf(title, cards, more) {
     row);
 }
 
+// a row as a part of a page: its cards change in place, scrolled where the person left them
+const shelfPart = (title, cards, more, name = title) => cards.length > 0 && { name: `shelf:${name}`, of: [title, Boolean(more), cards.length > 4],
+  draw: () => shelf(title, cards, more), again: (n) => fill(n.querySelector(".mu-cards"), cards) };
+
 const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].filter(Boolean).join(" · ") || "Album", art: a.art });
 
-function drawMain(l = lib ? whole(lib) : nothing()) {
+// The page of `view`. One that stands already is only put right by what the library is now
+// (`body.__again`); `fresh` makes it anew
+function drawMain(l = lib ? whole(lib) : nothing(), fresh = false) {
   const main = page.querySelector(".mu-main");
-  const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView, library: libraryView }[view.kind] ?? homeView;
-  main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
+  if (fresh || main.__view !== view || !main.__body?.isConnected) {
+    main.__view = view;
+    main.__body = ({ home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView, library: libraryView }[view.kind] ?? homeView)(l);
+    main.replaceChildren(el("p", { className: "mu-note", role: "status" }), main.__body);
+    main.scrollTop = 0;
+  }
+  main.__body.__again?.(l);
   if (lib?.import) drawNote();
   markNow();
-  main.scrollTop = 0;
 }
 
 // asked where the first songs are added, off until the person turns it on;
@@ -466,30 +519,27 @@ function lookupChoice() {
   return el("div", { className: "mu-ask" }, t, el("span", {}, el("b", { text: label }), el("small", { text: "MusicBrainz, Cover Art Archive, LRCLIB" })));
 }
 
-// Home is a list of parts, each with its name and what it was drawn from: one
-// that did not change stays as it stands, scrolled where the person left it
+// Home is a list of parts (`fill`): what did not change stays as it stands, scrolled where the person left it
 function homeParts(l) {
   const recent = [...l.albums].sort((a, b) => (b.added ?? 0) - (a.added ?? 0));
   const quick = [...recent.slice(0, 4).map((a) => ({ name: a.title, art: a.art, to: { kind: "album", id: a.id } })),
     ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, to: { kind: "playlist", id: p.id } }))].slice(0, 6);
   const { rows = [], played = [], asking = true } = shelves ?? {};
-  const row = (r) => ({ name: `row:${r.source}:${r.key}`, of: r, draw: () => shelf(r.title, r.items.map(recordTile), () => show({ kind: "row", source: r.source, key: r.key, title: r.title })) });
-  const parts = [];
-  // nothing of one's own and no row either: the songs of this computer are what there is
-  if (!l.songs.length && !rows.length && !asking && !l.pending) parts.push({ name: "start", of: lookups, draw: startCard });
-  if (quick.length) parts.push({ name: "quick", of: quick, draw: () => el("div", { className: "mu-quick" }, ...quick.map((q) => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })))) });
-  if (played.length) parts.push({ name: "played", of: played, draw: () => shelf("Played lately", played.slice(0, 20).map(recordTile)) });
-  if (l.saved.length) parts.push({ name: "saved", of: l.saved.slice(0, 20), draw: () => shelf("Saved", l.saved.slice(0, 20).map(recordTile)) });
-  parts.push(...rows.slice(0, 2).map(row));
-  // the first time: the places of the rows that are on their way
-  if (!rows.length && asking) parts.push({ name: "coming", of: 0, draw: () => el("div", { ariaHidden: "true", className: "mu-coming" }, ...[0, 1].map(() => el("div", { className: "mu-cards" }, ...Array.from({ length: 8 }, () => el("span", { className: "mu-card" }, el("i", { className: "mu-art" }), el("i")))))) });
-  const own = [
-    { name: "recent", of: recent.slice(0, 13), draw: () => shelf("Recently added", recent.slice(0, 12).map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0))), recent.length > 12 ? () => show({ kind: "songs" }) : null) },
-    { name: "artists", of: l.artists.slice(0, 12), draw: () => shelf("Artists", l.artists.slice(0, 12).map((a) => tile({ name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))) },
-    { name: "playlists", of: l.playlists, draw: () => shelf("Playlists", l.playlists.map((p) => tile({ name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))) },
-    { name: "songs", of: l.songs.slice(0, 12), draw: () => shelf("Songs", l.songs.slice(0, 12).map((x) => tile({ name: x.title, sub: x.artist || "Unknown artist", art: x.art }, () => play(lib.songs.map((y) => y.id), lib.songs.findIndex((y) => y.id === x.id)))), () => show({ kind: "songs" })) },
-  ];
-  return [...parts, ...own.filter((o) => o.of.length), ...rows.slice(2).map(row)];
+  const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);
+  return [
+    // nothing of one's own and no row either: the songs of this computer are what there is
+    !l.songs.length && !rows.length && !asking && !l.pending && { name: "start", of: lookups, draw: startCard },
+    quick.length > 0 && { name: "quick", draw: () => el("div", { className: "mu-quick" }), again: (n) => fill(n, quick.map((q) => ({ name: `${q.to.kind}:${q.to.id}`, of: [q.name, q.art], draw: () => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })) }))) },
+    shelfPart("Played lately", played.slice(0, 20).map(recordCard)),
+    shelfPart("Saved", l.saved.slice(0, 20).map(recordCard)),
+    ...rows.slice(0, 2).map(row),
+    // the first time: the places of the rows that are on their way
+    !rows.length && asking && { name: "coming", draw: () => el("div", { ariaHidden: "true", className: "mu-coming" }, ...[0, 1].map(() => el("div", { className: "mu-cards" }, ...Array.from({ length: 8 }, () => el("span", { className: "mu-card" }, el("i", { className: "mu-art" }), el("i")))))) },
+    shelfPart("Recently added", recent.slice(0, 12).map((a) => card(a.id, albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0), a.tracks)), recent.length > 12 ? () => show({ kind: "songs" }) : null),
+    shelfPart("Artists", l.artists.slice(0, 12).map((a) => card(a.id, { name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
+    shelfPart("Playlists", l.playlists.map((p) => card(p.id, { name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
+    shelfPart("Songs", l.songs.slice(0, 12).map((x) => card(x.id, { name: x.title, sub: x.artist || "Unknown artist", art: x.art }, () => play(lib.songs.map((y) => y.id), lib.songs.findIndex((y) => y.id === x.id)))), () => show({ kind: "songs" })),
+    ...rows.slice(2).map(row)];
 }
 
 function startCard() {
@@ -499,32 +549,18 @@ function startCard() {
     lookups === null ? null : lookupChoice());
 }
 
-function homeView(l) {
+function homeView() {
   const home = el("div", { className: "mu-home" });
-  fillHome(home, l);
+  home.__again = (l) => fill(home, homeParts(l));
   return home;
 }
-function drawHome() {
-  const home = page.querySelector(".mu-home");
-  if (home) fillHome(home, whole(lib));
-}
-function fillHome(home, l) {
-  const was = new Map([...home.children].map((c) => [c.__name, c]));
-  const now = homeParts(l).map((p) => {
-    const of = JSON.stringify(p.of);
-    const kept = was.get(p.name);
-    if (kept?.__of === of) return kept;
-    const n = p.draw();
-    if (n) { n.__name = p.name; n.__of = of; }
-    return n;
-  }).filter(Boolean);
-  for (const c of [...home.children]) if (!now.includes(c)) c.remove();
-  now.forEach((n, i) => { if (home.children[i] !== n) home.insertBefore(n, home.children[i] ?? null); });
-}
+function drawHome() { page.querySelector(".mu-home")?.__again(whole(lib)); }
 
 // ---- records of the catalogues
 
 const recordTile = (r) => tile({ name: r.title, sub: r.by, art: r.art }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r));
+
+const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.art], draw: () => recordTile(r) });
 
 // from its first song, or from `song` of it
 function playRecord(r, song) {
@@ -537,13 +573,14 @@ function save(r, on) {
   const same = (x) => x.source === r.source && x.id === r.id;
   const put = (yes) => { const l = whole(lib); lib = { ...l, saved: [...(yes ? [r] : []), ...l.saved.filter((x) => !same(x))] }; if (page?.isConnected) drawSide(whole(lib)); };
   put(on);
-  return ask({ do: "catalogueSave", source: r.source, id: r.id, on }).then(() => true, (e) => { put(!on); fail(e); return false; });
+  return keep(ask({ do: "catalogueSave", source: r.source, id: r.id, on })).then(() => true, (e) => { put(!on); fail(e); return false; });
 }
 const isSaved = (r) => whole(lib).saved.some((x) => x.source === r.source && x.id === r.id);
 function saveButton(r) {
   const b = el("button", { type: "button", className: "mu-btn", onclick: () => { save(r, !isSaved(r)).then(say); say(); } }); // c-button has no on and off, and loses the focus when its words change
-  const say = () => { b.textContent = isSaved(r) ? "Saved" : "Save"; b.ariaPressed = String(isSaved(r)); };
+  const say = () => { const on = isSaved(r); if (b.ariaPressed === String(on)) return; b.textContent = on ? "Saved" : "Save"; b.ariaPressed = String(on); };
   say();
+  b.__say = say;
   return b;
 }
 
@@ -568,22 +605,27 @@ function recordView() {
     kept({ do: "catalogueArtist", source, name: r.by }, (a) => {
       if (!a.items) return false;
       const rest = a.items.filter((x) => x.id !== id);
-      more.replaceChildren(shelf(`More by ${r.by}`, rest.slice(0, 12).map(recordTile), rest.length > 6 ? () => show({ kind: "maker", source, name: r.by }) : null) ?? "");
+      fill(more, [shelfPart(`More by ${r.by}`, rest.slice(0, 12).map(recordCard), rest.length > 6 ? () => show({ kind: "maker", source, name: r.by }) : null)]);
       return true;
     }, () => {}); // the record is here without them; under Recent errors
   };
   const draw = (r, songs) => {
     const time = songs?.reduce((t, x) => t + (x.seconds ?? 0), 0);
-    const head = el("div", { className: "mu-hero" }, cover(r.title, r.art), el("div", {}, el("span", { className: "kind", text: "Album" }), el("h1", { text: r.title }),
-      el("span", { className: "by" }, r.by ? el("button", { type: "button", className: "mu-link", text: r.by, onclick: () => show({ kind: "maker", source, name: r.by }) }) : null,
-        songs ? `${r.by ? " · " : ""}${plural(songs.length, "song")}${time ? ` · ${minutes(time * 1000)}` : ""}` : "")));
-    head.style.setProperty("--h", hue(r.title));
-    body.replaceChildren(head,
-      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r)),
-      songs ? table(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x) }))) : "",
-      songs && r.licence ? el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) : "", more);
+    const facts = songs ? `${r.by ? " · " : ""}${plural(songs.length, "song")}${time ? ` · ${minutes(time * 1000)}` : ""}` : "";
+    fill(body, [
+      { name: "head", of: [r.title, r.by, r.art], draw: () => {
+        const head = el("div", { className: "mu-hero" }, cover(r.title, r.art), el("div", {}, el("span", { className: "kind", text: "Album" }), el("h1", { text: r.title }),
+          el("span", { className: "by" }, r.by ? el("button", { type: "button", className: "mu-link", text: r.by, onclick: () => show({ kind: "maker", source, name: r.by }) }) : null, el("span"))));
+        head.style.setProperty("--h", hue(r.title));
+        return head;
+      }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
+      { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r)) },
+      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x) }))),
+      songs && r.licence && { name: "from", of: [r.licence, r.link], draw: () => el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) },
+      { name: "more", draw: () => more }]);
     markNow();
   };
+  body.__again = () => body.querySelector(".mu-actions .mu-btn")?.__say();
   if (view.found) draw(view.found, null);
   kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); others(a.found); return true; },
     (e) => body.append(says(el("p", { className: "mu-empty" }), e)));
@@ -594,39 +636,71 @@ function grid(title, action, none) {
   const body = el("div", { className: "mu-podcast" });
   const list = el("div", { className: "mu-cards" });
   body.append(el("h1", { className: "mu-h1", text: title }), list);
-  kept(action, (r) => { if (!r.items) return false; list.replaceChildren(...(r.items.length ? r.items.map(recordTile) : [el("p", { className: "mu-empty", text: none })])); return true; },
+  kept(action, (r) => { if (!r.items) return false; fill(list, r.items.length ? r.items.map(recordCard) : [{ name: "none", draw: () => el("p", { className: "mu-empty", text: none }) }]); return true; },
     (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), e)));
   return body;
 }
 const rowView = () => grid(view.title, { do: "catalogueRow", source: view.source, key: view.key }, "Nothing here just now.");
 const makerView = () => grid(view.name, { do: "catalogueArtist", source: view.source, name: view.name }, "Nothing else by them.");
 
-// songs in a table: { key, title, sub, ms, play, more }
+// songs in a table: { key, title, sub, ms, play, more }. A row stays while its song does; what it
+// does and its number are the newest given
+const tablePart = (rows) => ({ name: "table", draw: () => table(rows), again: (n) => fillRows(n, rows) });
 function table(rows) {
-  return el("table", { className: "mu-table" },
-    el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))),
-    el("tbody", {}, ...rows.map((s, i) => el("tr", { dataset: { id: s.key }, tabIndex: 0, onclick: s.play, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) s.play(); } },
-      numCell(i + 1, s.title, s.play),
-      el("td", {}, el("b", { text: s.title }), el("small", { text: s.sub || "Unknown artist" })),
-      el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
-        s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); s.more(e.currentTarget); }, "mu-more") : null)))));
+  return fillRows(el("table", { className: "mu-table" },
+    el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody")), rows);
+}
+function fillRows(t, rows) {
+  const times = new Map(); // a song may stand twice in a playlist
+  const body = fill(t.tBodies[0], rows.map((s) => {
+    times.set(s.key, (times.get(s.key) ?? 0) + 1);
+    return { name: `${s.key}\n${times.get(s.key)}`, of: [s.title, s.sub, s.ms, Boolean(s.more)], draw: () => {
+      const does = (what, ...x) => tr.__song[what](...x);
+      const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
+        numCell("", s.title, () => does("play")),
+        el("td", {}, el("b", { text: s.title }), el("small", { text: s.sub || "Unknown artist" })),
+        el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
+          s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); does("more", e.currentTarget); }, "mu-more") : null));
+      return tr;
+    } };
+  }));
+  rows.forEach((s, i) => {
+    const tr = body.children[i], num = tr.querySelector(".num");
+    tr.__song = s;
+    if (num.textContent !== String(i + 1)) num.textContent = String(i + 1);
+  });
+  return t;
 }
 
-// a gradient header, a play button and a track table, for an album, a playlist or an artist
-function listing({ kind, title, byline, art_, ids, hueOf, list }) {
+// a gradient header, a play button and a track table, for an album, a playlist or an artist, as
+// `of(library)` says it is; what it says when the thing is gone is `gone`
+function listing(of, gone) {
+  const body = el("div");
+  body.__again = (l) => { const x = of(l); fill(body, x ? listed(x) : [{ name: "gone", draw: () => el("p", { className: "mu-empty", text: gone }) }]); };
+  return body;
+}
+function listed({ kind, title, by, facts, art_, ids, list }) {
   const all = songs();
   // each with its place in a playlist, where a song may stand twice or be gone
   const rows = ids.map((id, at) => ({ ...all.get(id), at })).filter((r) => r.id);
-  const head = el("div", { className: "mu-hero" }, cover(hueOf ?? title, art_, ""),
-    el("div", {}, el("span", { className: "kind", text: kind }), el("h1", { text: title }), el("span", { className: "by" }, ...byline)));
-  head.style.setProperty("--h", hue(hueOf ?? title));
-  return [head,
-    el("div", { className: "mu-actions" },
-      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play")),
-      list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, list)) : null,
-      !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, rows.map((r) => r.id))) : null),
-    table(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(rows.map((r) => r.id), i), more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
-    rows.length ? null : el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." })];
+  const here = rows.map((r) => r.id);
+  const press = (n) => { n.__here = { here, list }; };
+  return [
+    { name: "head", of: [kind, title, by, art_], draw: () => {
+      const head = el("div", { className: "mu-hero" }, cover(title, art_, ""),
+        el("div", {}, el("span", { className: "kind", text: kind }), el("h1", { text: title }), el("span", { className: "by" }, by ? el("b", { text: by }) : null, el("span"))));
+      head.style.setProperty("--h", hue(title));
+      return head;
+    }, again: (n) => { const f = n.querySelector(".by").lastChild; if (f.textContent !== facts) f.textContent = facts; } },
+    { name: "actions", of: [title, kind, rows.length > 0], draw: () => {
+      const n = el("div", { className: "mu-actions" },
+        el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(n.__here.here, 0) }, icon("play")),
+        list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, n.__here.list)) : null,
+        !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null);
+      return n;
+    }, again: press },
+    tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(here, i), more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
+    !rows.length && { name: "none", draw: () => el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." }) }];
 }
 
 // a podcast: its episodes newest first, where the person got to, Play from there
@@ -644,7 +718,7 @@ function podcastView() {
       el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
     body.replaceChildren(head,
       el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
-        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(); }, fail) })),
+        ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(undefined, true); }, fail) })),
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The feed did not open: ${e}`)));
   return body;
@@ -826,26 +900,25 @@ function podcastFollow() {
   url.focus();
 }
 
-function albumView(l) {
-  const a = l.albums.find((x) => x.id === view.id);
-  if (!a) return el("p", { className: "mu-empty", text: "That album is not here any more." });
-  return listing({ kind: "Album", title: a.title, art_: a.art, ids: a.tracks,
-    byline: [el("b", { text: a.artist || "Unknown artist" }), ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}`] });
+function albumView() {
+  const { id } = view;
+  return listing((l) => { const a = l.albums.find((x) => x.id === id);
+    return a && { kind: "Album", title: a.title, art_: a.art, ids: a.tracks, by: a.artist || "Unknown artist", facts: ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}` }; }, "That album is not here any more.");
 }
-function playlistView(l) {
-  const p = l.playlists.find((x) => x.id === view.id);
-  if (!p) return el("p", { className: "mu-empty", text: "That playlist is not here any more." });
-  return listing({ kind: "Playlist", title: p.name, ids: p.tracks, list: p, byline: [plural(p.tracks.length, "song")] });
+function playlistView() {
+  const { id } = view;
+  return listing((l) => { const p = l.playlists.find((x) => x.id === id);
+    return p && { kind: "Playlist", title: p.name, ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
 }
-function artistView(l) {
-  const a = l.artists.find((x) => x.id === view.id);
-  if (!a) return el("p", { className: "mu-empty", text: "That artist is not here any more." });
-  return listing({ kind: "Artist", title: a.name, ids: a.tracks, byline: [`${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}`] });
+function artistView() {
+  const { id } = view;
+  return listing((l) => { const a = l.artists.find((x) => x.id === id);
+    return a && { kind: "Artist", title: a.name, ids: a.tracks, facts: `${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}` }; }, "That artist is not here any more.");
 }
-// the sidebar's library as a page (a phone): `drawSide` puts it in this place
-const libraryView = () => { queueMicrotask(() => { if (page?.isConnected && view.kind === "library") drawSide(whole(lib)); }); return el("div", { className: "mu-lib" }); };
-function songsView(l) {
-  return listing({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), byline: [plural(l.songs.length, "song")] });
+// the sidebar's library as a page (a phone)
+const libraryView = () => libraryPanel();
+function songsView() {
+  return listing((l) => ({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), facts: plural(l.songs.length, "song") }));
 }
 // What the words typed find: the person's own at once, then the catalogues'
 // records under them, as they answer. What stands stays until the new is here.
@@ -853,6 +926,7 @@ const search = { turn: 0, sources: null, names: [] };
 function searchView(l) {
   const body = el("div", { className: "mu-results" }, el("div", { className: "own" }), el("div", { className: "records", ariaLive: "polite" }));
   fillSearch(body, l);
+  body.__again = (now) => fillOwn(body, now);
   return body;
 }
 
@@ -868,7 +942,7 @@ function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
   const draw = (last) => {
     const items = [...got.values()].flatMap((r) => r.items);
     const now = JSON.stringify(items);
-    if (items.length && now !== drawn) list.replaceChildren(el("h2", { className: "mu-h2", text: "Albums and records" }), el("div", { className: "mu-cards all" }, ...items.map(recordTile)));
+    if (items.length && now !== drawn) fill(list, [{ name: "title", draw: () => el("h2", { className: "mu-h2", text: "Albums and records" }) }, { name: "cards", draw: () => el("div", { className: "mu-cards all" }), again: (n) => fill(n, items.map(recordCard)) }]);
     else if (!items.length && last) list.replaceChildren([...got.values()].some((r) => r.late) ? el("p", { className: "mu-empty", text: "The free catalogue did not answer. Your own music is searched all the same." })
       : own() ? "" : el("p", { className: "mu-empty", text: `Nothing found for “${words}”.` }));
     if (items.length || last) { list.classList.remove("old"); drawn = now; }
@@ -898,13 +972,14 @@ function fillOwn(body, l) {
   const lists = some(l.playlists, (p) => has(p.name), "playlist");
   const ids = songs_.map((s) => s.id);
   const parts = [
-    songs_.length ? el("section", {}, el("h2", { className: "mu-h2", text: "Your songs" }), table(songs_.slice(0, 50).map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(ids, i) })))) : null,
-    shelf("Your albums", albums.map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0)))),
-    shelf("Saved", l.saved.filter((r) => has(r.title, r.by)).map(recordTile)),
-    shelf("Your artists", artists.map((a) => tile({ name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
-    shelf("Your playlists", lists.map((p) => tile({ name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
+    songs_.length > 0 && { name: "songs", draw: () => el("section", {}, el("h2", { className: "mu-h2", text: "Your songs" }), table([])),
+      again: (n) => fillRows(n.querySelector("table"), songs_.slice(0, 50).map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(ids, i) }))) },
+    shelfPart("Your albums", albums.map((a) => card(a.id, albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0), a.tracks))),
+    shelfPart("Saved", l.saved.filter((r) => has(r.title, r.by)).map(recordCard)),
+    shelfPart("Your artists", artists.map((a) => card(a.id, { name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
+    shelfPart("Your playlists", lists.map((p) => card(p.id, { name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
   ].filter(Boolean);
-  body.firstChild.replaceChildren(...parts);
+  fill(body.firstChild, parts);
   markNow();
   return () => parts.length > 0;
 }
@@ -968,7 +1043,8 @@ function markNow() {
     row.classList.toggle("now", now);
     row.classList.toggle("playing", sounding);
     const b = row.querySelector(".mu-pc");
-    if (b) b.ariaLabel = `${sounding ? "Pause" : "Play"} ${b.dataset.label}`;
+    const label = `${sounding ? "Pause" : "Play"} ${b?.dataset.label}`;
+    if (b && b.ariaLabel !== label) b.ariaLabel = label;
   }
 }
 
@@ -1039,13 +1115,16 @@ function drawBar() {
     const t2 = el("span", { text: "" });
     const seek = el("input", { type: "range", className: "mu-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position", disabled: !on || !s?.length,
       onpointerdown: () => { seeking = true; }, onchange: () => { seeking = false; control("seek", { ms: Math.round((seek.value / 1000) * (status?.length ?? 0)) }); } });
-    barBits = { big, t1, t2, seek, playing: null };
+    // the next song of the same record: its cover stays
+    const art_ = cur?.art ?? null;
+    const pic = !cur ? null : art_ && barBits?.art === art_ && barBits.pic ? barBits.pic : cover(cur.title, art_);
+    barBits = { big, t1, t2, seek, playing: null, art: art_, pic };
     // a button in hand by the keyboard is so in the new bar too
     const named = (b) => b.ariaLabel || b.textContent;
     const held = bar.contains(document.activeElement) && document.activeElement.matches("button") ? [document.activeElement.className.split(" on")[0], named(document.activeElement)] : null;
     bar.replaceChildren(
       round("Close the player", "down", () => openPlayer(false), "mu-down"),
-      el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: "Open the player", onclick: () => openPlayer(true) }) : null, cur ? cover(cur.title, cur.art) : null,
+      el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: "Open the player", onclick: () => openPlayer(true) }) : null, pic,
         el("span", {}, el("b", { text: cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing") }), el("small", { text: cur ? cur.artist || "Unknown artist" : "" }))),
       el("div", { className: "mu-mid" },
         el("div", { className: "mu-ctls" }, btn("Previous", "previous", () => control("previous")), big, btn("Next", "next", () => control("next"))),
@@ -1092,7 +1171,9 @@ document.addEventListener("keydown", (e) => {
 });
 
 function drawPanel() {
-  page.querySelector(".mu-panel-over")?.remove();
+  const was = page.querySelector(".mu-panel-over");
+  const top = panel === "queue" && was?.ariaLabel === "Queue" ? was.scrollTop : 0;
+  was?.remove();
   if (!panel || !status) return;
   const box = el("aside", { className: "mu-panel-over", ariaLabel: panel === "queue" ? "Queue" : "Lyrics" });
   if (panel === "queue") {
@@ -1122,6 +1203,7 @@ function drawPanel() {
     }, (e) => says(box.querySelector("p"), `The lyrics did not open: ${e}`));
   }
   page.append(box);
+  if (top) box.scrollTop = top;
 }
 
 // ---- a playlist from outside: read, matched to this library, looked over, saved
@@ -1146,7 +1228,7 @@ function playlistImport() {
     const save = el("button", { type: "button", className: "mu-play wide", text: "Save playlist", onclick: () => {
       const ids = r.lines.filter((_, i) => boxes[i].checked).map((l) => l.match.id);
       if (!name.value.trim()) return fail("Name the playlist");
-      ask({ do: "playlistSave", name: name.value, tracks: ids }).then(() => ask({ do: "open" })).then((l) => { lib = l; close(); draw(whole(l)); }, fail);
+      ask({ do: "playlistSave", name: name.value, tracks: ids }).then(() => reread()).then((l) => { lib = l; close(); draw(whole(l)); }, fail);
     } });
     body.replaceChildren(el("p", { className: "mu-modal-note", text: `${matched} of ${r.lines.length} songs are in your music; the rest are left out.` }), name,
       el("div", { className: "mu-lines" }, ...rows), el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-btn", text: "Back", onclick: () => body.replaceChildren(text, el("div", { className: "mu-modal-row" }, pick, go_)) }), save));
