@@ -788,6 +788,26 @@ impl Games {
     }
 }
 
+/// What the page offers this place at the server, as it is now
+fn can(p: Place, c: Option<&Value>, h: &Heard, g: Option<&Game>) -> Value {
+    // its VM is off, as far as is known: the game takes nothing then, and only
+    // its owner, or a player's packet to an asleep one, brings it up
+    let off = c.is_some_and(|c| c["running"] != true) || h.status["vm"] == false;
+    let asleep = h.status["asleep"] == true;
+    json!({
+        "startStop": may(p, Action::StartStop), "start": may(p, Action::StartStop) && (c.is_some() || !off || asleep), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
+        "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
+        "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
+        "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
+        // the owner's device signs the invite list, and the guests' book knows its owner alone
+        "invite": may(p, Action::Invite) && c.is_some(),
+        "mods": may(p, Action::Mods), "modsNow": may(p, Action::Mods) && !off,
+        "worlds": may(p, Action::Worlds), "backUp": may(p, Action::Worlds) && !off, "rollBack": may(p, Action::Worlds) && (c.is_some() || !off),
+        "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
+        "join": may(p, Action::Join),
+    })
+}
+
 /// A server's page from what is known of it
 fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<String, String>, players: &[(String, String, bool)]) -> Value {
     let game = if k.game.is_empty() { h.status["game"].as_str().unwrap_or_default().to_string() } else { k.game.clone() };
@@ -854,15 +874,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         // its box did not answer: who plays, the mods and the worlds are not known
         "unheard": h.error.is_some(),
         "why": h.error,
-        "can": {
-            "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
-            "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
-            "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
-            "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
-            "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
-            "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
-            "join": may(p, Action::Join),
-        },
+        "can": can(p, c, h, g),
     })
 }
 
@@ -900,7 +912,11 @@ impl Games {
                 if !may(k.place, Action::StartStop) {
                     return Err("only the server's owner and managers may".into());
                 }
-                // a manager starts and stops the game; its VM is the owner's
+                // a manager starts and stops the game; its VM is the owner's,
+                // and an asleep one is woken as by any player
+                if what == "start" && self.at(&*src, |st| st.heard.get(id).is_some_and(|h| h.status["asleep"] == true))? {
+                    return self.join(&src, id);
+                }
                 if what != "start" {
                     if let Some(late) = self.unsaved(&*src, &k, id) {
                         return Ok(json!({ "unsaved": true, "late": late, "anyway": false }));
@@ -1786,6 +1802,10 @@ mod tests {
         did: Mutex<Vec<String>>,
         refuses: std::sync::atomic::AtomicBool,
         silent: std::sync::atomic::AtomicBool,
+        // this member manages sam's server, and what its box says of it
+        manages: std::sync::atomic::AtomicBool,
+        status: Mutex<Value>,
+        poked: Mutex<Vec<String>>,
         // what the box says when its game is to stop; none: as one that saved
         stops: Mutex<Option<Result<Value, String>>>,
         waited: Mutex<Vec<(String, Duration)>>,
@@ -1838,7 +1858,7 @@ mod tests {
             if let Some(what) = ask["req"]["do"].as_str() {
                 self.waited.lock().unwrap().push((what.into(), wait));
                 if what == "status" {
-                    return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(json!({})) };
+                    return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(self.status.lock().unwrap().as_object().map_or(json!({}), |s| json!(s))) };
                 }
                 self.did.lock().unwrap().push(format!("game {what}"));
                 if what == "stop" {
@@ -1854,7 +1874,12 @@ mod tests {
             }
             Err("its box did not answer".into())
         }
-        fn invited(&self) -> Vec<Invited> { vec![] }
+        fn invited(&self) -> Vec<Invited> {
+            if !self.manages.load(std::sync::atomic::Ordering::SeqCst) {
+                return vec![];
+            }
+            vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: [3; 32], carrier: [2; 32], thing: commonty_accounts_guests::game_thing(&[3; 32], "craft"), place: Place::Manager }]
+        }
         fn names(&self) -> BTreeMap<String, String> { self.members() }
         fn members(&self) -> BTreeMap<String, String> { [1u8, 3, 4].iter().map(|n| (hex::encode([*n; 32]), format!("m{n}"))).collect() }
         fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -1882,7 +1907,7 @@ mod tests {
             *self.managing.lock().unwrap() = managers.to_vec();
             Ok(())
         }
-        fn poke(&self, _: &str, _: u16) -> Result<(), String> { Ok(()) }
+        fn poke(&self, address: &str, _: u16) -> Result<(), String> { self.poked.lock().unwrap().push(address.into()); Ok(()) }
         fn ssh_key(&self) -> Result<String, String> { Ok("ssh-ed25519 AAAA".into()) }
         fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
         fn kept(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.kept.lock().unwrap().clone()) }
@@ -2013,6 +2038,41 @@ mod tests {
         }
         g.handle(src.clone(), &json!({ "do": "invite", "id": id, "who": " m4 " })).unwrap();
         assert!(f.signed.lock().unwrap().contains(&[4; 32]));
+    }
+
+    // A manager is offered what goes through: never the invite list, which the
+    // owner's device signs, nor what needs a VM that only its owner brings up
+    #[test]
+    fn a_manager_is_offered_what_goes_through() {
+        let (g, f, src) = fake(1_000);
+        f.manages.store(true, std::sync::atomic::Ordering::SeqCst);
+        let id = "craft.sam";
+        let can = |status: Value| {
+            *f.status.lock().unwrap() = status;
+            g.handle(src.clone(), &json!({ "do": "server", "id": id, "again": true })).unwrap();
+            g.handle(src.clone(), &json!({ "do": "server", "id": id })).unwrap()["can"].clone()
+        };
+        let on = |c: &Value, names: &[&str]| names.iter().map(|n| c[*n].as_bool().unwrap_or_else(|| panic!("{n}"))).collect::<Vec<_>>();
+        let vm = ["start", "modsNow", "backUp", "rollBack"];
+
+        let up = can(json!({ "vm": true, "spec": true, "status": { "status": "running" }, "game": "minecraft" }));
+        assert_eq!(on(&up, &vm), [true; 4]);
+        assert_eq!(on(&up, &["startStop", "settings", "console", "kick", "worlds"]), [true; 5]);
+        assert_eq!(on(&up, &["invite", "delete", "upload"]), [false; 3]);
+        for refused in ["invite", "manager", "revoke"] {
+            assert_eq!(g.handle(src.clone(), &json!({ "do": refused, "id": id, "who": "m4" })).unwrap_err(), "only the server's owner may", "{refused}");
+        }
+
+        let off = can(json!({ "vm": false, "status": null, "want_running": false, "asleep": false, "game": "minecraft" }));
+        assert_eq!(on(&off, &vm), [false; 4], "its owner turned it off");
+
+        // asleep: Start wakes it as a player's packet does, and asks nothing of a game that is not there
+        let asleep = can(json!({ "vm": false, "status": null, "want_running": true, "asleep": true, "game": "minecraft" }));
+        assert_eq!(on(&asleep, &vm), [true, false, false, false]);
+        f.did.lock().unwrap().clear();
+        g.handle(src.clone(), &json!({ "do": "start", "id": id })).unwrap();
+        assert_eq!(*f.poked.lock().unwrap(), ["craft.sam.internal"]);
+        assert!(!f.did.lock().unwrap().iter().any(|d| d == "game start"));
     }
 
     // a deleted server is Restore's and Delete forever's until it is gone:

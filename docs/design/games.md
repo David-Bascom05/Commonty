@@ -636,7 +636,7 @@ Built:
   and mods list; its credentials to the owner only.
 
 - Guests in the app (`app/tauri` guests.rs, account.rs; `app/web` signin.js,
-  games.js): on a server's page the owner or a manager makes a guest link
+  games.js): on a server's page the owner makes a guest link
   (the names log's `invite-guest` and the guestbook's `Invite` for the key
   its secret makes) and takes guests off (the guestbook's `Revoke`, the
   signed ledger offered to the box at once); the link pasted at Join holds a

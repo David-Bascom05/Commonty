@@ -108,6 +108,7 @@ static MUTE: AtomicBool = AtomicBool::new(false);
 static SLOW: AtomicBool = AtomicBool::new(false);
 // the controller answers as those up to 0.48 do (`gamesOld`)
 static OLD: AtomicBool = AtomicBool::new(false);
+static MANAGER: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
     // a server of the member's whose box has never answered, then does (`gamesQuiet`)
@@ -120,6 +121,11 @@ pub fn set(value: &Value) {
             s.settings = json!({ "SERVER_NAME": "Quiet hall" });
             w.boxes.insert("quiet.david".into(), s);
         }
+    }
+    // sam's craft is this member's to manage, and its owner turned it off
+    if let Some(on) = value["gamesManager"].as_bool() { MANAGER.store(on, Ordering::SeqCst); }
+    if let Some(off) = value["gamesOff"].as_bool() {
+        if let Some(s) = world().boxes.get_mut("craft.sam") { s.vm = !off; s.asleep = false; }
     }
     if let Some(on) = value["gamesOld"].as_bool() { OLD.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
@@ -214,7 +220,18 @@ impl Source for Stand {
         }
         let mut w = world();
         let node = ask["node"].as_str().unwrap_or_default().to_string();
+        // the box's own rule for who may ask what
+        if node == "craft.sam" {
+            let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
+            let action = commonty_storage_net::game::needs(ask).ok_or("not something a server is asked")?;
+            if !commonty_accounts_guests::access::may(place, action) {
+                return Err("only the server's owner and managers may".into());
+            }
+        }
         let s = w.boxes.get_mut(&node).ok_or("no game server by that node on this box")?;
+        if !s.vm && ask["req"].is_object() && ask["req"]["do"] != "status" {
+            return Err(if s.asleep { "the server is asleep" } else { "the server is not running" }.into());
+        }
         if let Some(v) = ask.get("box") {
             return match v["do"].as_str() {
                 Some("configure") => {
@@ -238,7 +255,7 @@ impl Source for Stand {
             "stop" => json!({ "status": { "status": "stopped" } }),
             "status" if MUTE.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
             "start" => json!({ "status": { "status": "starting" } }),
-            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
+            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),
             "mods" => json!({ "mods": s.mods }),
@@ -276,7 +293,8 @@ impl Source for Stand {
     }
 
     fn invited(&self) -> Vec<Invited> {
-        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place: Place::Player }]
+        let place = if MANAGER.load(Ordering::SeqCst) { Place::Manager } else { Place::Player };
+        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place }]
     }
 
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
@@ -458,11 +476,7 @@ pub fn network(action: &Value) -> Result<Value, String> {
 }
 
 pub fn games(action: &Value) -> Result<Value, String> {
-    let mut v = games_of_walk().handle(Arc::new(Stand), action)?;
-    if action["do"] == "server" && v["owner"].is_null() {
-        v["can"]["invite"] = json!(true);
-    }
-    Ok(v)
+    games_of_walk().handle(Arc::new(Stand), action)
 }
 
 #[cfg(test)]

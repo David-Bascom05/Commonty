@@ -485,7 +485,8 @@ function playersSection(s, again) {
     const text = say.value; say.value = "";
     ask({ do: "say", id: s.id, text }).catch(fail);
   });
-  const members = s.invited.filter((p) => !p.guest);
+  // the owner's guests are read from their book below; anyone else sees the names alone
+  const members = s.invited.filter((p) => !p.guest || !can.invite);
   const row = (p, remove) => el("li", {},
     el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
     can.invite && !p.guest && p.manager !== undefined ? btn(p.manager ? "Make member" : "Make manager", () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail)) : null,
@@ -596,14 +597,14 @@ function chipSection(s, again) {
 
 function worldRow(s, w, again, from) {
   return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
-    confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
+    !s.can.rollBack ? null : confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
 
 function worldsSection(s, again) {
   const w = s.worlds ?? { kept: [], others: [] };
   return el("div", {},
-    el("div", { className: "row" }, doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false),
+    el("div", { className: "row" }, s.can.backUp ? doing("Back up now", { do: "backupNow", id: s.id }, () => { toast("Backing up"); again(); }, false) : null,
       s.can.upload ? doing("Upload a world", { do: "upload", id: s.id }, (r) => { if (r?.rolling) toast("Putting it on: the server restarts with that world"); again(); }) : null),
     s.can.upload ? el("p", { className: "spec", text: "From another host: a zip of the world's folder or files, up to 2 GB. The world it has now is kept." }) : null,
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
@@ -645,11 +646,12 @@ function modsSection(s, again) {
     } catch (err) { fail(err); }
   });
   return el("div", {},
-    s.can.mods && g.mods !== "files" ? q : null, results, restart,
+    s.can.mods && !s.can.modsNow ? el("p", { className: "spec", text: "Mods can be changed while the server is up." }) : null,
+    s.can.modsNow && g.mods !== "files" ? q : null, s.can.modsNow ? results : null, restart,
     s.unheard && !s.mods.length ? null : el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
-      s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
-      s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
+      s.can.modsNow ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
+      s.can.modsNow ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
 }
 
 const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;
@@ -725,7 +727,7 @@ function head(s, again) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : s.can.start ? doing("Start", { do: "start", id: s.id }, again, false) : null) : null,
       s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
       join,
       owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
@@ -749,9 +751,12 @@ function unheard(s, again) {
     s.unheard ? btn("Try again", () => ask({ do: "server", id: s.id, again: true }).then(again, fail)) : null);
 }
 
+// the tabs this person's place has
+const sections = (s) => SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds));
+
 function serverPage(s, again, tab, pick) {
   const bodies = { players: playersSection, settings: settingsSection, chip: chipSection, worlds: worldsSection, mods: modsSection, console: consoleSection };
-  const shown = SECTIONS.filter(([k]) => (k !== "console" || s.can.console) && (k !== "worlds" || s.can.worlds));
+  const shown = sections(s);
   if (!shown.some(([k]) => k === tab)) tab = "players";
   const tabs = el("c-tabs", { tabs: shown.map(([key, label]) => ({ key, label })), active: tab });
   const body = el("div", { className: "gsection", dataset: { tab } }, bodies[tab](s, again));
@@ -759,6 +764,7 @@ function serverPage(s, again, tab, pick) {
   const page = el("div", { className: "server-page" },
     btn("Games", () => go("games"), { className: "back", icon: "back" }),
     head(s, again), unheard(s, again), tabs, body);
+  page.sections = String(shown);
   // a newer word: the panel at once, the section unless it is being typed in
   page.update = (n) => {
     page.querySelector(".spanel").replaceWith(head(n, again));
@@ -788,7 +794,8 @@ export const gameServer = {
       const now = JSON.stringify(s);
       if (now === seen) return;
       seen = now;
-      if (drawn?.isConnected) { drawn.update(s); return; }
+      // made a manager, or no longer one: other tabs, so the page anew
+      if (drawn?.isConnected && drawn.sections === String(sections(s))) { drawn.update(s); return; }
       root.querySelector(".gsection")?.firstChild?.stop?.();
       drawn = serverPage(s, refresh, tab, pick);
       root.replaceChildren(drawn);
