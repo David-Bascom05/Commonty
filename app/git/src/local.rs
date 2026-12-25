@@ -7,15 +7,15 @@ use std::path::Path;
 
 /// The git site (fleet.json `gitUrl`)
 pub fn site() -> String {
-    let fleet: Value = serde_json::from_str(commonty_app_device::signin::FLEET).unwrap_or_default();
-    fleet["gitUrl"].as_str().unwrap_or("https://git.commonty.org").trim_end_matches('/').to_string()
+    let fleet: Value = commonty_app_device::signin::fleet();
+    // a test is given none: a name nothing answers at
+    fleet["gitUrl"].as_str().unwrap_or(if commonty_app_device::signin::refused() { "https://git.invalid" } else { "https://git.commonty.org" }).trim_end_matches('/').to_string()
 }
 
 /// The domain members' sites stand under (fleet.json `sitesDomain`); none
 /// before sites are open
 pub fn sites() -> Option<String> {
-    let fleet: Value = serde_json::from_str(commonty_app_device::signin::FLEET).unwrap_or_default();
-    fleet["sitesDomain"].as_str().map(str::to_string)
+    commonty_app_device::signin::fleet()["sitesDomain"].as_str().map(str::to_string)
 }
 
 /// The library for one member's repositories in `dir`, for the sitting the
