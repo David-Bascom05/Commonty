@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// the unfinished entries (draft.rs), one for each entry and one for a new entry, kept across the walk's locks
+static DRAFTS: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
 // for the walk's saves: a slow one, the list failing once to be read, how many saves came, the id the last one carried
 static SLOW: AtomicBool = AtomicBool::new(false);
 static BREAK_ITEMS: AtomicBool = AtomicBool::new(false);
@@ -38,6 +40,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             let on = action["on"].as_bool().ok_or("on or off")?;
             ON.store(on, Ordering::SeqCst);
             if !on {
+                DRAFTS.lock().unwrap().clear();
                 OPEN.store(false, Ordering::SeqCst);
                 HAS.store(false, Ordering::SeqCst);
             }
@@ -94,7 +97,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
                     "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
                     "login": { "username": "ben", "password": "oat milk latte", "totp": null, "uris": [] } }));
             }
-            Ok(json!({ "items": items, "folders": [], "shared": [], "revision": 1 }))
+            Ok(json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }], "shared": [], "revision": 1 }))
         }
         // a login saved (the walk keeps nothing: the list is the same Bank after it) and no Sends yet
         "save" if OPEN.load(Ordering::SeqCst) && FAIL_SAVE.load(Ordering::SeqCst) => Err("the save could not be made".into()),
@@ -118,6 +121,29 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "sendSave" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "id": "22222222-2222-4222-8222-222222222222" })),
         "sends" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [] })),
         "items" => Err("Passwords is closed".into()),
+        "draftKeep" if OPEN.load(Ordering::SeqCst) => {
+            let name = action["name"].as_str().unwrap_or("new").to_string();
+            let mut all = DRAFTS.lock().unwrap();
+            all.retain(|(n, _)| *n != name);
+            all.push((name, action["item"].clone()));
+            Ok(Value::Null)
+        }
+        // a draft that was there before (the walk's older one): not typed in this window
+        "seedDraft" => {
+            DRAFTS.lock().unwrap().push((action["name"].as_str().unwrap_or("seed").to_string(), action["item"].clone()));
+            Ok(Value::Null)
+        }
+        "draftRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "drafts": DRAFTS.lock().unwrap().iter().rev().map(|(n, v)| json!({ "name": n, "item": v })).collect::<Vec<_>>() })),
+        // slow, as on a busy device: what closes Passwords must wait for it
+        "draftDrop" => {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            if !OPEN.load(Ordering::SeqCst) {
+                return Err("Passwords is closed".into());
+            }
+            let name = action["name"].as_str().unwrap_or("");
+            DRAFTS.lock().unwrap().retain(|(n, _)| n != name);
+            Ok(Value::Null)
+        }
         _ => Err("no such Passwords action".into()),
     }
 }
