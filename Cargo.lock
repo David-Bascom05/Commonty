@@ -2762,6 +2762,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pdf-edit"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "commonty-storage",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
