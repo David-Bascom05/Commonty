@@ -14,7 +14,7 @@ test("a computer not placed yet starts or moves for five minutes, its numbers ba
   let at = 1_000_000;
   let answer = { placing: "starting" };
   const nows = new Map([["a", { running: true, events: [1] }]]);
-  const { look, placing } = new Function("nows", "ask", "Date", `${code}; return { look, placing };`)(nows, async () => answer, { now: () => at });
+  const { look, placing } = new Function("nows", "ask", "Date", "remember", `${code}; return { look, placing };`)(nows, async () => answer, { now: () => at }, () => {});
   const c = { id: "a", state: "running" };
   const seen = async () => { await look(c); return placing(c, nows.get("a")); };
   assert.equal(await seen(), "Starting");

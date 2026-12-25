@@ -20,8 +20,12 @@ const withMenu = (button, ...menu) => {
 let known = null;
 let room = null;
 let images = [{ id: "nixos", name: "NixOS", base: "nixos" }];
-// what each computer was doing at the last look, by id
+// what each computer was doing at the last look, by id: its box's answer,
+// with `error` when the last ask for it failed
 const nows = new Map();
+// the last figures each one's box gave, by id, each with when: shown, with
+// its age, while a newer one is not known
+const lasts = new Map();
 // the looks while a page is open; none once it is left
 let ticker = 0;
 
@@ -70,20 +74,86 @@ function pill(c, now) {
   return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
 }
 
-// a bar filled to `share` (0 to 1), empty while it is not known
-function track(label, share) {
-  const pct = typeof share === "number" && Number.isFinite(share) ? Math.round(Math.min(1, Math.max(0, share)) * 100) : 0;
+// a figure as a bar. One that is not known has no bar at all (an empty one
+// reads as zero): it says so, why, and the last one known with its age
+function bar(label, known, cls = "cp-bar", missing = "") {
+  const head = (said) => el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: said }));
+  if (!known) return el("div", { className: cls }, head("Not available"), el("p", { className: "cp-na", text: missing }));
+  const pct = Math.round(Math.min(1, Math.max(0, known.share)) * 100);
   const fill = el("span");
   fill.style.width = `${pct}%`;
-  return el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(pct) }, fill);
+  return el("div", { className: cls }, head(known.said ?? `${pct}%`),
+    el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(pct) }, fill));
 }
 
-function bar(label, share, cls = "cp-bar", right = null) {
-  const known = typeof share === "number" && Number.isFinite(share);
-  const said = right ?? (known ? `${Math.round(Math.min(1, Math.max(0, share)) * 100)}%` : "");
-  return el("div", { className: cls },
-    el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: known ? said : "" })),
-    track(label, share));
+const gb = (n) => fmt(n / 2 ** 30);
+const ratio = (part) => (typeof part?.used === "number" && part.total > 0
+  ? { share: part.used / part.total, said: `${gb(part.used)} of ${gb(part.total)} GB` } : null);
+// each figure of a box's answer, or null where it has none
+const FIGURES = {
+  cpu: (now) => (typeof now.cpu === "number" && Number.isFinite(now.cpu) ? { share: now.cpu } : null),
+  memory: (now) => ratio(now.memory),
+  system: (now) => ratio(now.system),
+  home: (now) => ratio(now.home),
+  disk: (now) => (ratio(now.system) && ratio(now.home)
+    ? ratio({ used: now.system.used + now.home.used, total: now.system.total + now.home.total }) : null),
+};
+
+function remember(id, now) {
+  const kept = lasts.get(id) ?? {};
+  for (const [name, read] of Object.entries(FIGURES)) {
+    const f = read(now);
+    if (f) kept[name] = { ...f, at: Date.now() / 1000 };
+  }
+  lasts.set(id, kept);
+}
+
+function ago(at) {
+  const s = Math.max(0, Date.now() / 1000 - at);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  return `${Math.floor(s / 3600)} h ago`;
+}
+
+// one figure of one computer: what its box says now, else why not
+function figure(c, name, label, cls, said = false) {
+  const now = nows.get(c.id);
+  const on = c.state === "running" && now && !now.error && now.running;
+  const known = on ? FIGURES[name](now) : null;
+  if (known) return bar(label, said ? known : { share: known.share }, cls);
+  let why = "Waiting for its box";
+  if (c.state !== "running") why = "Not running";
+  else if (now?.error) why = now.error;
+  else if (now?.placing) why = placing(c, now) ?? "its box has not answered";
+  else if (now) why = now.running ? (now.unknown?.[name === "system" || name === "home" ? "disk" : name] ?? "its box did not say") : "Not running on its box";
+  why = why.charAt(0).toUpperCase() + why.slice(1);
+  const last = lasts.get(c.id)?.[name];
+  const before = last && ` · last ${(said && last.said) || `${Math.round(Math.min(1, last.share) * 100)}%`}, ${ago(last.at)}`;
+  return bar(label, null, cls, why + (before ?? ""));
+}
+
+// the last hour of one figure, as the box kept it: a column a sample where
+// its time is, none where the box has none
+function graph(label, points) {
+  const end = Math.max(points[points.length - 1].at, Date.now() / 1000);
+  const columns = points.filter((p) => typeof p.share === "number" && p.at > end - 3600).map((p) => {
+    const column = el("i");
+    column.style.left = `${(((p.at - end + 3600) / 3600) * (100 - 100 / 60)).toFixed(2)}%`;
+    column.style.height = `${(3 + Math.min(1, Math.max(0, p.share)) * 97).toFixed(1)}%`;
+    return column;
+  });
+  const drawing = el("div", { className: "cp-columns", role: "img", ariaLabel: `${label}, the last hour` }, ...columns);
+  return el("div", { className: "cp-graph" }, el("div", { className: "cp-bar-head" }, el("span", { text: label })), drawing);
+}
+
+function history(now) {
+  const kept = now?.history ?? [];
+  const of = (share) => kept.map((p) => ({ at: p.at, share: share(p) }));
+  const lines = [["CPU", of((p) => p.cpu)],
+    ["Memory", of((p) => (typeof p.memory === "number" && now.memory?.total ? p.memory / now.memory.total : null))]]
+    .filter(([, points]) => points.filter((p) => typeof p.share === "number").length > 1);
+  if (!lines.length) return null;
+  return el("div", { className: "cp-history" }, el("h3", { text: "Last hour" }), ...lines.map(([label, points]) => graph(label, points)));
 }
 
 function copyButton(text, label = "Copy") {
@@ -167,15 +237,14 @@ async function look(c) {
     const now = await ask({ do: "now", id: c.id });
     const before = nows.get(c.id);
     nows.set(c.id, now.placing ? { ...now, placingFrom: before?.placingFrom ?? Date.now(), events: before?.events } : now);
-  } catch { /* the box may be away: the card keeps its last look */ }
+    remember(c.id, now);
+  } catch (err) {
+    nows.set(c.id, { ...nows.get(c.id), error: String(err) });
+  }
 }
 
 function card(c) {
   const now = nows.get(c.id);
-  const on = c.state === "running" && now?.running;
-  const mem = on && now.memory?.used != null ? now.memory.used / (now.memory.total || 1) : null;
-  const used = (now?.system?.used ?? 0) + (now?.home?.used ?? 0);
-  const total = (now?.system?.total ?? 0) + (now?.home?.total ?? 0);
   const open = () => go("computer", { id: c.id });
   return el("article", { className: "cp-card", dataset: { id: c.id }, tabIndex: 0, role: "link", ariaLabel: c.name,
     onclick: (e) => { if (!e.target.closest(".cp-ssh")) open(); },
@@ -187,9 +256,9 @@ function card(c) {
         el("span", { className: "cp-spec mono", text: `${osName(c)}${c.box ? ` · on ${c.box}` : ""}` })),
       pill(c, now)),
     el("div", { className: "cp-bars" },
-      bar(`CPU · ${plural(c.cores, "core")}`, on ? now.cpu : null),
-      bar(`Memory · ${fmt(c.memory)} GB`, mem),
-      bar(`Disk · ${fmt(disk(c))} GB`, on && total ? used / total : null)),
+      figure(c, "cpu", `CPU · ${plural(c.cores, "core")}`, "cp-bar"),
+      figure(c, "memory", `Memory · ${fmt(c.memory)} GB`, "cp-bar"),
+      figure(c, "disk", `Disk · ${fmt(disk(c))} GB`, "cp-bar")),
     el("div", { className: "cp-ssh" }, el("code", { className: "mono", text: sshLine(c) }), copyButton(sshLine(c), "")));
 }
 
@@ -351,19 +420,13 @@ const EVENTS = {
 };
 
 function nowPanel(c, now) {
-  const live = c.state === "running" && now?.running;
-  const gb = (n) => fmt(n / 2 ** 30);
-  const meter = (label, part) => {
-    const has = live && part?.used != null && part?.total;
-    return bar(label, has ? part.used / part.total : null, "cp-meter", has ? `${gb(part.used)} of ${gb(part.total)} GB` : "");
-  };
   return el("section", { className: "cp-now", ariaLabel: "Now" },
     el("h2", { text: "Now" }),
-    bar(`CPU · ${plural(c.cores, "core")}`, live ? now.cpu : null, "cp-meter"),
-    meter("Memory", now?.memory),
-    meter("System disk", now?.system),
-    meter("Home disk", now?.home),
-    live ? null : el("p", { className: "cp-quiet", text: placing(c, now) ?? (c.state === "running" ? "Waiting for its box" : "Not running") }));
+    figure(c, "cpu", `CPU · ${plural(c.cores, "core")}`, "cp-meter"),
+    figure(c, "memory", "Memory", "cp-meter", true),
+    figure(c, "system", "System disk", "cp-meter", true),
+    figure(c, "home", "Home disk", "cp-meter", true),
+    history(now));
 }
 
 function activityPanel(now) {

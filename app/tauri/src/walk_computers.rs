@@ -97,7 +97,16 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             let t = 1_797_100_000u64;
             // a little movement each look, as a live page would see
             let wobble = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 7) as f64 / 100.0;
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let memory = m.c["memory"].as_u64().unwrap_or(0);
+            // an hour of samples, with a while the box took none
+            let history: Vec<Value> = (0..60u64).filter(|i| !(20..26).contains(i)).map(|i| {
+                let share = 0.15 + (i % 11) as f64 / 20.0;
+                json!({ "at": at - (59 - i) * 60, "cpu": share, "memory": memory / 100 * (30 + i % 17) })
+            }).collect();
             let v = json!({
+                "history": if running { json!(history) } else { json!([]) },
+                "unknown": {},
                 "running": running, "since": if running { json!(t - 3 * 86_400 - 3600) } else { Value::Null },
                 "cpuMillis": m.c["cpuMillis"], "cpu": if running { json!(0.23 + wobble) } else { Value::Null },
                 "memory": { "used": if running { json!(m.c["memory"].as_u64().unwrap_or(0) / 100 * 41) } else { Value::Null }, "total": m.c["memory"] },

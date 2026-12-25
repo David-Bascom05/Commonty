@@ -147,11 +147,19 @@ crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub s
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub at: u64
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub what: String
 crate::now: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Event :: pub why: Option<String>
-crate::now: #[derive(Default)] pub struct Now
+crate::now: #[derive(Clone, Debug, PartialEq, Serialize)] pub struct Point
+crate::now: #[derive(Clone, Debug, PartialEq, Serialize)] pub struct Point :: pub at: u64
+crate::now: #[derive(Clone, Debug, PartialEq, Serialize)] pub struct Point :: pub cpu: Option<f64>
+crate::now: #[derive(Clone, Debug, PartialEq, Serialize)] pub struct Point :: pub memory: Option<u64>
+crate::now: impl Default for Now
 crate::now: impl Now
 crate::now: impl Now :: pub fn answer(&self, host: &Mutex<Host>, node: &str) -> Result<Value, String>
+crate::now: impl Now :: pub fn reading(cgroups: PathBuf) -> Now
+crate::now: impl Now :: pub fn sample(&self, host: &Mutex<Host>, at: u64)
 crate::now: pub const EVENTS: usize
+crate::now: pub const EVERY: Duration
 crate::now: pub const FRESH: Duration
+crate::now: pub const KEPT: u64
 crate::now: pub fn ask(now: &Now, host: &Mutex<Host>, line: &str) -> Value
 crate::now: pub fn cpu_share(before: (Instant, u64), after: (Instant, u64), cpu_millis: u64) -> Option<f64>
 crate::now: pub fn cpu_usec(stat: &str) -> Option<u64>
@@ -159,6 +167,7 @@ crate::now: pub fn event_of(verb: &str) -> Option<&'static str>
 crate::now: pub fn filesystems(fsinfo: &Value) -> (Option<Value>, Option<Value>)
 crate::now: pub fn push(r: &mut Record, what: &str, why: Option<String>)
 crate::now: pub fn unit_facts(show: &str) -> (Option<String>, Option<u64>)
+crate::now: pub struct Now
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Create { settings: Computer, user: String, ssh_keys: Vec<String> }
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order :: Delete { id: String, closing: bool}

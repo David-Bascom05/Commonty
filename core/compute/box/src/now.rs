@@ -4,14 +4,16 @@
 // happened to it lately. Asked on `now.sock` by the box's network service,
 // which lets only the owner's own devices ask (commonty-storage-net,
 // compute_now.rs); this side answers by the computer's node on its owner's
-// network and changes nothing.
+// network and changes nothing. A figure the box cannot read is null, with why
+// in `unknown`: never zero. The last hour of CPU and memory, a sample a
+// minute, is kept in memory and given with each answer.
 
 use crate::host::{self, Host, Record};
 use crate::qmp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -24,6 +26,14 @@ pub const FRESH: Duration = Duration::from_secs(2);
 const AGENT: Duration = Duration::from_secs(5);
 /// the CPU is measured over at least this
 const SAMPLE: Duration = Duration::from_millis(300);
+/// a history sample this often, and as long as they are kept
+pub const EVERY: Duration = Duration::from_secs(60);
+pub const KEPT: u64 = 3600;
+
+/// why a figure is not known
+const NO_USAGE: &str = "its box could not read what it uses";
+const BUSY: &str = "its box is busy with a change to it";
+const NO_ANSWER: &str = "the computer did not answer its box: it may still be starting";
 
 /// One thing that happened to a computer on this box
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,18 +115,98 @@ pub fn cpu_share(before: (Instant, u64), after: (Instant, u64), cpu_millis: u64)
     Some((used / wall / (cpu_millis as f64 / 1000.0)).clamp(0.0, 1.0))
 }
 
-/// The answers and CPU readings kept between asks
+/// One sample of a computer's history: CPU as a share of its cores since the
+/// sample before, and its memory
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Point {
+    pub at: u64,
+    pub cpu: Option<f64>,
+    pub memory: Option<u64>,
+}
+
 #[derive(Default)]
+struct Series {
+    cpu: Option<(Instant, u64)>,
+    points: VecDeque<Point>,
+}
+
+/// The answers, CPU readings and history kept between asks
 pub struct Now {
     cpu: Mutex<BTreeMap<String, (Instant, u64)>>,
     answers: Mutex<BTreeMap<String, (Instant, Value)>>,
+    history: Mutex<BTreeMap<String, Series>>,
+    /// where the cgroups are
+    cgroups: PathBuf,
+}
+
+impl Default for Now {
+    fn default() -> Now {
+        Now::reading(PathBuf::from("/sys/fs/cgroup"))
+    }
 }
 
 fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+/// The cgroup of a computer's QEMU, and since when it ran
+fn unit_of(config: &host::Config, id: &str, cgroups: &Path) -> (Option<PathBuf>, Option<u64>) {
+    let unit = format!("commonty-computer-{id}.service");
+    let show = Command::new(&config.systemctl)
+        .args(["show", "--timestamp=unix", "-p", "ControlGroup", "-p", "ActiveEnterTimestamp", &unit])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let (cg, since) = unit_facts(&show);
+    (cg.map(|cg| cgroups.join(cg.trim_start_matches('/'))), since)
+}
+
+// the guest's memory as its QEMU holds it, never past its size
+fn memory_used(cgroup: &Path, size: u64) -> Option<u64> {
+    read(&cgroup.join("memory.current")).and_then(|s| s.trim().parse::<u64>().ok()).map(|m| m.min(size))
+}
+
+fn cpu_reading(cgroup: &Path) -> Option<(Instant, u64)> {
+    read(&cgroup.join("cpu.stat")).as_deref().and_then(cpu_usec).map(|u| (Instant::now(), u))
+}
+
 impl Now {
+    /// One that reads the cgroups under `cgroups`
+    pub fn reading(cgroups: PathBuf) -> Now {
+        Now { cpu: Default::default(), answers: Default::default(), history: Default::default(), cgroups }
+    }
+
+    /// One sample of every running computer's history, at `at`; what is
+    /// older than an hour, or of a computer this box has no more, goes
+    pub fn sample(&self, host: &Mutex<Host>, at: u64) {
+        let (config, records) = {
+            let h = host.lock().unwrap_or_else(|p| p.into_inner());
+            (h.config.clone(), h.state.computers.values().map(|r| r.settings.clone()).collect::<Vec<_>>())
+        };
+        let mut taken = Vec::new();
+        for c in &records {
+            if host::running(&config, &c.id) {
+                let cg = unit_of(&config, &c.id, &self.cgroups).0;
+                let memory = cg.as_deref().and_then(|d| memory_used(d, c.memory));
+                taken.push((c.id.clone(), c.cpu_millis, cg.as_deref().and_then(cpu_reading), memory));
+            }
+        }
+        let mut history = self.history.lock().unwrap_or_else(|p| p.into_inner());
+        for (id, cpu_millis, reading, memory) in taken {
+            let s = history.entry(id).or_default();
+            let cpu = s.cpu.zip(reading)
+                .filter(|(b, a)| a.0.duration_since(b.0) < EVERY * 2)
+                .and_then(|(b, a)| cpu_share(b, a, cpu_millis));
+            s.cpu = reading;
+            s.points.push_back(Point { at, cpu, memory });
+        }
+        history.retain(|id, s| {
+            s.points.retain(|p| p.at.saturating_add(KEPT) > at);
+            !s.points.is_empty() && records.iter().any(|c| &c.id == id)
+        });
+    }
+
     /// The computer whose owner's-network node is `node`: what it is doing now
     pub fn answer(&self, host: &Mutex<Host>, node: &str) -> Result<Value, String> {
         let (config, record, busy) = {
@@ -149,24 +239,15 @@ impl Now {
             "cpu": null,
             "since": null,
             "events": record.events,
+            "history": self.history.lock().unwrap_or_else(|p| p.into_inner()).get(&id).map(|s| s.points.clone()).unwrap_or_default(),
+            "unknown": {},
         });
         if running {
-            let unit = format!("commonty-computer-{id}.service");
-            let show = Command::new(&config.systemctl)
-                .args(["show", "--timestamp=unix", "-p", "ControlGroup", "-p", "ActiveEnterTimestamp", &unit])
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default();
-            let (cg, since) = unit_facts(&show);
+            let (cg, since) = unit_of(&config, &id, &self.cgroups);
             v["since"] = json!(since);
-            if let Some(cg) = cg {
-                let dir = Path::new("/sys/fs/cgroup").join(cg.trim_start_matches('/'));
-                // the guest's memory as its QEMU holds it, never past its size
-                if let Some(m) = read(&dir.join("memory.current")).and_then(|s| s.trim().parse::<u64>().ok()) {
-                    v["memory"]["used"] = json!(m.min(record.settings.memory));
-                }
-                let sample = || read(&dir.join("cpu.stat")).as_deref().and_then(cpu_usec).map(|u| (Instant::now(), u));
+            if let Some(dir) = cg {
+                v["memory"]["used"] = json!(memory_used(&dir, record.settings.memory));
+                let sample = || cpu_reading(&dir);
                 let last = self.cpu.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
                 let before = match last.filter(|(at, _)| at.elapsed() >= SAMPLE && at.elapsed() < Duration::from_secs(60)) {
                     Some(b) => Some(b),
@@ -189,6 +270,15 @@ impl Now {
                     v["root"] = json!(root);
                     v["home"] = json!(home);
                 }
+            }
+            if v["cpu"].is_null() {
+                v["unknown"]["cpu"] = json!(NO_USAGE);
+            }
+            if v["memory"]["used"].is_null() {
+                v["unknown"]["memory"] = json!(NO_USAGE);
+            }
+            if v["root"].is_null() || v["home"].is_null() {
+                v["unknown"]["disk"] = json!(if busy { BUSY } else { NO_ANSWER });
             }
         }
         let mut answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());

@@ -92,6 +92,23 @@ with subtest("what a computer is doing now, for the network service only"):
     assert events[0] == "created" and events[-1] == "started", v
     assert "error" in now("nothing.alice"), "a node not on this box"
 
+with subtest("the figures move when the computer is busy"):
+    idle = now("craft.alice")["ok"]
+    assert idle["unknown"] == {}, idle
+    # a core spinning, 200 MiB held in memory and 100 MiB written to /home
+    box.succeed(inside(62500, A, "nohup timeout 200 sh -c 'while :; do :; done' >/dev/null 2>&1 &"))
+    box.succeed(inside(62500, A, "dd if=/dev/urandom of=/dev/shm/held bs=1M count=200 2>/dev/null"))
+    box.succeed(inside(62500, A, "dd if=/dev/urandom of=/home/written bs=1M count=100 2>/dev/null; sync"))
+    # two of the box's minute samples while it spins
+    time.sleep(130)
+    busy = now("craft.alice")["ok"]
+    assert busy["cpu"] > idle["cpu"] + 0.3, (idle, busy)
+    assert busy["memory"]["used"] > idle["memory"]["used"], (idle, busy)
+    assert busy["home"]["used"] >= idle["home"]["used"] + 90 * 1024 * 1024, (idle, busy)
+    history = busy["history"]
+    assert len(history) >= 2 and history[-1]["cpu"] > 0.3, history
+    assert [p["at"] for p in history] == sorted(p["at"] for p in history), history
+
 with subtest("purged from Trash, its disks and user are freed"):
     order(dict(do="delete", id=B))
     box.succeed(f"test -e /var/lib/commonty-compute/trash/{B}/home.qcow2")

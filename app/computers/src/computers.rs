@@ -150,6 +150,8 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     json!({
         "running": v["running"], "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
         "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events,
+        // why a figure is missing, and the last hour, as the box has them
+        "unknown": v["unknown"], "history": v["history"],
     })
 }
 
@@ -1134,6 +1136,28 @@ mod tests {
         assert_eq!(placing(false)["placing"], "starting");
         assert_eq!(now_answered(&json!({ "error": "the computers service is not answering" }), &[]).unwrap_err(), "the computers service is not answering");
         assert!(now_answered(&json!({ "running": true }), &[]).unwrap()["placing"].is_null());
+    }
+
+    // a box of 0.47 sends neither why a figure is missing nor a history
+    #[test]
+    fn an_older_boxs_answer_shows_its_figures_and_claims_nothing_more() {
+        let v = json!({ "running": true, "since": 5, "cpu": 0.25, "cpuMillis": 2000,
+            "memory": { "used": 1, "total": 2 }, "root": null, "home": null, "events": [] });
+        let n = now_shown(&v, &[]);
+        assert_eq!((n["cpu"].clone(), n["memory"]["used"].clone()), (json!(0.25), json!(1)));
+        assert!(n["system"].is_null() && n["unknown"].is_null() && n["history"].is_null());
+    }
+
+    #[test]
+    fn a_figure_the_box_does_not_give_stays_unknown() {
+        let v = json!({ "running": true, "cpuMillis": 2000, "cpu": null, "memory": { "used": null, "total": 4 }, "root": null,
+            "unknown": { "cpu": "its box could not read what it uses" }, "history": [{ "at": 1, "cpu": null, "memory": 2 }] });
+        let n = now_shown(&v, &[]);
+        for f in [&n["cpu"], &n["memory"]["used"], &n["system"], &n["home"]] {
+            assert!(f.is_null(), "never zero: {n}");
+        }
+        assert_eq!(n["unknown"]["cpu"], "its box could not read what it uses");
+        assert_eq!(n["history"], v["history"]);
     }
 
     #[test]

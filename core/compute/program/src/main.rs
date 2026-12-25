@@ -172,6 +172,13 @@ fn serve(path: &str) -> Result<String, String> {
     let now_gid = lock(&host).config.now_gid;
     let games = Arc::new(Games::default());
     if let Some(gid) = now_gid {
+        let now = Arc::new(now::Now::default());
+        // each running computer's last hour, for its owner's page
+        let (sampled, of) = (now.clone(), host.clone());
+        std::thread::spawn(move || loop {
+            sampled.sample(&of, commonty_compute_box::host::now());
+            std::thread::sleep(now::EVERY);
+        });
         let run = lock(&host).config.run.clone();
         let listen = |name: &str| -> Result<UnixListener, String> {
             let sock = run.join(name);
@@ -183,7 +190,7 @@ fn serve(path: &str) -> Result<String, String> {
         };
         let now_listener = listen("now.sock")?;
         let h = host.clone();
-        std::thread::spawn(move || serve_now(now_listener, h));
+        std::thread::spawn(move || serve_now(now_listener, h, now));
         let wake = listen("wake.sock")?;
         let (h, g) = (host.clone(), games.clone());
         std::thread::spawn(move || serve_lines(wake, WAKE_AT_ONCE, 1024, move |line| games::wake(&h, &g, line)));
@@ -215,8 +222,7 @@ fn serve(path: &str) -> Result<String, String> {
 /// asks on now.sock answered at once, at most
 const NOW_AT_ONCE: usize = 8;
 
-fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
-    let now = Arc::new(now::Now::default());
+fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>, now: Arc<now::Now>) {
     let at_once = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };

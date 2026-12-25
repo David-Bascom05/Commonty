@@ -103,6 +103,11 @@
 .cp-now { display: flex; flex-direction: column; gap: 14px; }
 .cp-now h2 { margin: 0; }
 .cp-meter .cp-track { height: 8px; }
+.cp-na { margin: 0; color: var(--ink-4); font-size: 12px; }
+.cp-history h3 { margin: 0 0 8px; font-size: 13px; color: var(--ink-3); }
+.cp-graph + .cp-graph { margin-top: 10px; }
+.cp-columns { position: relative; height: 36px; overflow: hidden; border-radius: var(--r-sm); background: var(--panel); }
+.cp-columns i { position: absolute; bottom: 0; width: calc(100% / 60 - 1px); min-width: 1px; background: var(--green); }
 .cp-quiet { margin: 0; color: var(--ink-4); font-size: 13px; }
 .cp-activity ol { list-style: none; margin: 0; padding: 0; }
 .cp-activity li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); font-size: 14px; }
