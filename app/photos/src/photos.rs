@@ -165,7 +165,7 @@ impl Blobs for Store<'_> {
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_core::apps::declared("photos", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
+        self.0.by("photos").take_file(name, r)
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
