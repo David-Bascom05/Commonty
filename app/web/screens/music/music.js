@@ -107,6 +107,7 @@ function startPolling() {
 }
 
 export const music = {
+  settings: "musicSettings",
   frame: "app",
   service: "Music",
   search: true,
@@ -280,8 +281,7 @@ function drawSide(l) {
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
         el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
       el("div", { className: "mu-chips" }, ...chips),
-      el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
-      el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings")));
+      el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." }))));
 }
 
 function show(v) {

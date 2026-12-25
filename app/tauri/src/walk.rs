@@ -1345,8 +1345,12 @@ fn desktop() -> Vec<Step> {
         s("MusicPause", "document.querySelector('.mu-ctl.big').click()", "=document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
         s("MusicQueue", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Queue').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 3 && document.querySelector('.mu-panel-over .mu-q.now b')?.textContent === 'Harbour Lights'"),
         s("MusicLyrics", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Lyrics').click()", "=[...document.querySelectorAll('.mu-panel-over p')].some((p) => p.textContent === 'We left at dusk')"),
-        s("MusicSettings", "document.querySelector('.mu-settings').click()", "=document.querySelector('.music-tab .link-back')?.textContent === '← Back to Music' && document.querySelector('.music-tab c-row')"),
-        s("MusicBack", "document.querySelector('.music-tab .link-back').click()", "=document.querySelector('.mu-page') && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights'"),
+        s("MusicSettings", "__w.menu('Music settings')", "=document.querySelector('.aset[data-app=music] .aset-head h1')?.textContent === 'Music settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Music' && !!document.querySelector('.aset c-row') && !document.querySelector('.settings')"),
+        s("MusicBack", "__w.click('.aset-head c-button button')", "=document.querySelector('.mu-page') && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights'"),
+        // an old address with the tab leads to the app's own page, and no app has a tab in Commonty's Settings
+        s("MusicOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'music' }))", "=!!document.querySelector('.aset[data-app=music]')"),
+        s("MusicOldBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mu-page')"),
+        s("SettingsNoAppTabs", "import('./app.js').then((m) => m.go('settings', { tab: 'account' }))", "=!!document.querySelector('.settings c-sidenav') && ['Movies', 'Music', 'Pages', 'Passwords'].every((n) => ![...document.querySelectorAll('.settings c-sidenav button')].some((b) => b.textContent.includes(n)))"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // a person's first look: nothing in the library, and the songs they add
@@ -1362,6 +1366,8 @@ fn desktop() -> Vec<Step> {
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-title')"),
+        s("MoviesSettings", "__w.menu('Movies settings')", "=document.querySelector('.aset[data-app=movies] .aset-head h1')?.textContent === 'Movies settings' && document.querySelectorAll('.aset c-row').length >= 5 && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Movies'"),
+        s("MoviesSettingsBack", "__w.click('.aset-head c-button button')", "=!!document.querySelector('.mv-head')"),
         // closed while a seek's bytes are still on their way: the window's
         // player is let go at once (2026-12-12: closed players kept their
         // decoders and sound output running, about 40 MB each)
@@ -2095,8 +2101,8 @@ fn desktop() -> Vec<Step> {
         s("PagesDelete", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Delete')", "=!!document.querySelector('.c-popup') && document.querySelector('.c-popup-text')?.textContent.includes('Welcome')"),
         s("PagesDeleteNo", "__w.click('.c-popup-foot button', 'Cancel')", "=!document.querySelector('.c-popup') && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome'"),
         // Settings, Pages: one column, and the way back
-        s("PagesSettings", "import('./app.js').then((m) => m.go('settings', { tab: 'pages' }))", "=!!document.querySelector('.pages-tab') && [...document.querySelectorAll('.pages-tab c-button button')].some((b) => b.textContent === 'Back to Pages') && document.querySelectorAll('.pages-tab c-toggle').length === 2"),
-        s("PagesSettingsBack", "__w.click('.pages-tab c-button button', 'Back to Pages')", ".pages-screen .pages-side"),
+        s("PagesSettings", "__w.menu('Pages settings')", "=document.querySelector('.aset[data-app=pages] .aset-head h1')?.textContent === 'Pages settings' && document.querySelector('.aset-head c-button button')?.textContent.trim() === '← Pages' && document.querySelectorAll('.aset c-toggle').length === 2"),
+        s("PagesSettingsBack", "__w.click('.aset-head c-button button')", ".pages-screen .pages-side"),
         // in a shared space only that space's pages, never the person's own
         s("PagesSpace", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'ourfamily').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'ourfamily' && document.querySelectorAll('.home-page .app[data-key=pages]').length === 0"),
         s("PagesSpaceOpen", "import('./app.js').then((m) => m.go('pages', {}))", "=(() => { const side = document.querySelector('.pages-side')?.textContent.toLowerCase() ?? ''; return side.includes('ourfamily') && side.includes('family trip') && !side.includes('private') && !side.includes('welcome') && !side.includes('costs') && !side.includes('import'); })()"),
@@ -2184,7 +2190,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw-settings') && !document.querySelector('.locked.over')"),
-        s("PasswordsSettings", "__w.click('.pw-settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        s("PasswordsSettings", "__w.menu('Passwords settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
         s("PasswordsOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=!!document.querySelector('.pw-set-head h1')"),
         s("PasswordsNoTab", "import('./app.js').then((m) => m.go('settings', { tab: 'device' }))", "=!!document.querySelector('c-sidenav') && !document.querySelector('c-sidenav').tabs.some((t) => t.label === 'Passwords')"),
         // the app's mark is the padlock where the apps are listed too, and the Lock action is not it
