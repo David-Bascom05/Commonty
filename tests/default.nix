@@ -1109,6 +1109,9 @@ in
     pkgs.runCommand "app-states"
       {
         nativeBuildInputs = [ pkgs.nodejs ];
+        # with no system font at all Chromium loads no font a style names, and
+        # what is in the app's monospaced one (an address) is not drawn
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         for app in ${./window}/states/*.mjs; do
