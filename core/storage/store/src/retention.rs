@@ -431,12 +431,13 @@ fn pin_epoch(root:&Path)->io::Result<Vec<u8>> {
 #[derive(Clone)]
 pub struct PinEvidence {epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,seen:Option<Seen>}
 /// The ledger files an audit has read, each as it was.
-type Seen=std::collections::BTreeMap<std::ffi::OsString,(u64,u64,i64,i64,u64)>;
+type Identity=(u64,u64,i64,i64,u64);
+type Seen=std::collections::BTreeMap<std::ffi::OsString,Identity>;
 fn ledger_file(entry:&Path)->std::ffi::OsString{entry.file_name().unwrap_or_default().to_owned()}
 /// Changes whenever the ledger is written or replaced. None: it is gone.
-fn ledger_identity(entry:&Path)->io::Result<Option<(u64,u64,i64,i64,u64)>>{
+fn ledger_identity(entry:&Path)->io::Result<Option<Identity>>{
     #[cfg(unix)]
-    {use std::os::unix::fs::MetadataExt;return match fs::symlink_metadata(entry){Ok(m)=>Ok(Some((m.dev(),m.ino(),m.ctime(),m.ctime_nsec(),m.len()))),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e)};}
+    {use std::os::unix::fs::MetadataExt;match fs::symlink_metadata(entry){Ok(m)=>Ok(Some((m.dev(),m.ino(),m.ctime(),m.ctime_nsec(),m.len()))),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e)}}
     // none to compare: every catch-up reads every ledger
     #[cfg(not(unix))]
     {let _=entry;Ok(None)}
