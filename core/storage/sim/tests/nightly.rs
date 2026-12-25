@@ -95,11 +95,13 @@ fn nightly() {
         };
         let one = Storage { cfg: Config { devices: 1, ..all }, keep_all: true, together: true, ..Default::default() };
         let many = Storage { cfg: Config { steps: 60, faults: Faults { boxes: false, ..Faults::ALL }, ..all }, ..one };
-        let harmed = Storage { cfg: all, real: true, together: true, ..Default::default() };
+        let harmed = Storage { cfg: all, real: true, together: true, on_time: true, ..Default::default() };
         let pairs = [
             ("one real client and its mirror", one, Storage { real: true, ..one }),
             ("real clients and their mirrors", many, Storage { real: true, ..many }),
             ("boxes harmed and not", harmed, Storage { sham: true, ..harmed }),
+            // the newcomer's read alone: what lands late may rightly differ
+            ("late writes", Storage { on_time: false, ..harmed }, Storage { on_time: false, ..harmed }),
         ];
         for (name, a, b) in pairs {
             let parted = Mutex::new(None::<u64>);

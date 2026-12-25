@@ -88,6 +88,9 @@ pub struct Storage {
     /// (its list and the mark beside it), which lands over newer ones. By hand
     /// (tests/gate.rs)
     pub late_lists: bool,
+    /// no write is held on the way. A comparison of a harmed walk with its
+    /// sham needs it: a wiped box no longer holds what was late or old
+    pub on_time: bool,
 }
 
 impl Model for Storage {
@@ -103,7 +106,7 @@ impl Model for Storage {
             let s = script::generate(seed, &Config { steps: 0, ..self.cfg });
             Shape { devices: s.devices, names: s.names, dirs: s.dirs }
         });
-        let (real, whole, keep_all, together, sham, late_lists) = (self.real, self.whole, self.keep_all, self.together, self.sham, self.late_lists);
+        let (real, whole, keep_all, together, sham, late_lists, on_time) = (self.real, self.whole, self.keep_all, self.together, self.sham, self.late_lists, self.on_time);
         // the client's ids and keys from the seed too: two files made at one
         // name in one second are told apart by them
         if real {
@@ -122,6 +125,7 @@ impl Model for Storage {
         w.keep_all = keep_all;
         w.together = together;
         w.sham = sham;
+        w.on_time = on_time;
         let result = w.all(steps);
         let spanned = (w.now - T0) * 1000;
         w.run.spanned(spanned);
@@ -209,6 +213,7 @@ struct World<'r> {
     keep_all: bool,
     together: bool,
     sham: bool,
+    on_time: bool,
     // the real client's account and boxes; none where devices merge indexes
     account: Option<Account>,
     // the box harmed or away since every device last found nothing to repair
@@ -270,7 +275,7 @@ impl<'r> World<'r> {
         let devices = (0..shape.devices)
             .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, rung: Some(Rung::Write), known_rung: Some(Rung::Write), refused: BTreeSet::new(), coming: BTreeMap::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
-        let mut w = World { keep_all: false, together: false, sham: false, account: None, hurt: None, late: false,
+        let mut w = World { keep_all: false, together: false, sham: false, on_time: false, account: None, hurt: None, late: false,
             now: T0,
             devices,
             space: SpaceFiles::default(),
@@ -420,7 +425,7 @@ impl<'r> World<'r> {
         let at = self.run.at() % 64;
         // a write held on the way harms nothing yet, so any box's may be,
         // several at once
-        if what == 3 {
+        if what == 3 && !self.on_time {
             let Some(account) = &self.account else { return };
             let all = at % 2 == 0;
             for (b, store) in account.boxes.iter().enumerate() {
@@ -939,7 +944,7 @@ impl<'r> World<'r> {
             Step::Box { which, what } => {
                 // held against the client, the mirror syncs where it would
                 if self.together {
-                    if what == 3 {
+                    if what == 3 && !self.on_time {
                         self.late = true;
                     } else {
                         self.before_harm(which as usize % BOXES);

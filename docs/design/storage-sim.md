@@ -334,7 +334,8 @@ after every device's last sync.
 Each walk ends with a device that joins then and reads every file from the
 boxes, which must be what the first device lists. A wiped or rotted box must
 change nothing: the gate and the long run compare each walk with its `sham`,
-which repairs at the same steps and harms nothing. Writes of what names a
+which repairs at the same steps and harms nothing, and hold no write in either
+(`on_time`), since a wiped box no longer has what was late or old. Writes of what names a
 device's files are held only where asked (`late_lists`, by hand).
 
 10,000 walks of up to 200 steps with up to three devices take about 145 s on 4
