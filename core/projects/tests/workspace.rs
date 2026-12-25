@@ -342,3 +342,30 @@ fn several_issues_dragged_together_land_in_their_order_and_undo_as_one() {
     assert!(w.handle(&json!({ "do": "move", "ids": [a, far], "status": "done" }), NOW).is_err());
     assert_eq!(rows(&mut w, "todo"), was);
 }
+
+#[test]
+fn a_project_keeps_a_summary_and_web_pages() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let p = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "House move" })));
+    ask(&mut w, json!({ "do": "setProject", "id": p, "field": "summary", "value": " Out by spring " }));
+    assert!(w.handle(&json!({ "do": "setProject", "id": p, "field": "summary", "value": "x".repeat(301) }), NOW).is_err());
+    let page = p.clone();
+    let web = move |w: &mut Workspace| -> Vec<String> {
+        ask(w, json!({ "do": "projectLinks", "id": page }))["links"].as_array().unwrap().iter().map(|l| format!("{} {} {}", l["kind"].as_str().unwrap(), l["title"].as_str().unwrap(), l["url"].as_str().unwrap())).collect()
+    };
+    let plan = id(ask(&mut w, json!({ "do": "resource", "project": p, "title": "Floor plan", "url": "https://example.com/plan" })));
+    ask(&mut w, json!({ "do": "resource", "project": p, "id": plan, "title": "The plan", "url": "https://example.com/plan" }));
+    assert_eq!(web(&mut w), ["web The plan https://example.com/plan"]);
+    // nothing but a web page, and only a link that is there is changed
+    for bad in ["javascript:alert(1)", "example.com", "https://a b", ""] {
+        assert!(w.handle(&json!({ "do": "resource", "project": p, "url": bad }), NOW).is_err(), "{bad}");
+    }
+    assert!(w.handle(&json!({ "do": "resource", "project": p, "id": "other", "url": "https://example.com" }), NOW).is_err());
+    ask(&mut w, json!({ "do": "resource", "project": p, "id": plan, "deleted": true }));
+    assert!(web(&mut w).is_empty());
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(web(&mut w).len(), 1);
+    assert_eq!(ask(&mut w, json!({ "do": "project", "id": p }))["project"]["summary"], "Out by spring");
+}

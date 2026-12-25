@@ -343,7 +343,13 @@ links         Git links, page links, attachments (Integrations)
   and not made is kept until it is made, discarded or the app is locked, one
   for new issues and one under each parent.
 - Projects: the list of a team's projects with progress, lead and target;
-  a project page with its issues, milestones, updates and linked pages.
+  a project page read from the top like a document: its icon and name, a
+  summary of a line or two, its properties as symbols, its resources (web
+  pages by their titles, and what is linked in the other apps), its text,
+  milestones with progress, updates and issues. Each is changed where it
+  stands. A web page is a register of the project's (`resource:<id>`: an
+  http or https address, its title and when it was added), so two added at
+  once both stay; nothing is fetched from it.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone

@@ -5,9 +5,11 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { act, addLine } from "./parts.js";
+import { popup } from "../../kit/popup.js";
+import { to as gitTo } from "../git/git.js";
+import { act, addLine, field } from "./parts.js";
 
-let ctx = null; // { ask, picker, draw, refresh, fail, toast }
+let ctx = null; // { ask, picker, draw, refresh, fail, toast, go, openSite }
 const issueLinks = new Map();
 const projectLinks = new Map();
 // a lock: what was read goes
@@ -20,26 +22,45 @@ export async function load(place) {
   if (place.kind === "project") projectLinks.set(place.project, await ctx.ask({ do: "projectLinks", id: place.project }));
 }
 
-const ICON = { repo: "repo", branch: "branch", pull: "pull", gitIssue: "issue", page: "file", file: "clip", photo: "photos" };
+const ICON = { repo: "repo", branch: "branch", pull: "pull", gitIssue: "issue", page: "file", file: "clip", photo: "photos", web: "globe" };
 const STATE = { open: "Open", draft: "Draft", review: "In review", merged: "Merged", closed: "Closed" };
 const TONE = { open: "blue", review: "blue", merged: "green" };
 const stateBadge = (s) => el("c-badge", { className: "st", tone: TONE[s] ?? "grey", text: STATE[s] ?? s });
 const writes = (r) => ["write", "manage", "owner"].includes(r);
 const manages = (r) => ["manage", "owner"].includes(r);
 
-function chip(l, canEdit) {
-  const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.title;
-  return el("span", { className: `pj-linkchip${l.open ? "" : " shut"}`, dataset: { kind: l.kind, id: l.id }, title: l.branch ? `${title} (${l.branch})` : title },
+// where a web page is, in short: what one with no title is called
+const host = (url) => { try { const u = new URL(url); return u.host.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch { return url; } };
+const inGit = (name, path) => { const [owner, ...repo] = name.split("/"); ctx.go("git", { to: path(owner, repo.join("/")) }); };
+
+// what a press on a link opens, where the app has a place for it
+function opener(l) {
+  if (!l.open || l.id === "new") return null;
+  if (l.kind === "web") return () => ctx.openSite(l.url);
+  if (l.kind === "page") return () => ctx.go("pages", { page: l.ref });
+  if (l.kind === "repo") return () => inGit(l.title, gitTo.repo);
+  if (l.kind === "pull") return () => inGit(l.repo, (o, r) => gitTo.pull(o, r, l.number));
+  if (l.kind === "gitIssue") return () => inGit(l.repo, (o, r) => gitTo.issue(o, r, l.number));
+  return null;
+}
+
+function chip(l, canEdit, project) {
+  const title = l.number && l.open ? `${l.repo ? `${l.repo}#${l.number}` : `#${l.number}`} ${l.title}` : l.title || host(l.url);
+  const open = opener(l);
+  return el("span", { className: `pj-linkchip${l.open ? "" : " shut"}`, dataset: { kind: l.kind, id: l.id }, title: l.url ?? (l.branch ? `${title} (${l.branch})` : title) },
     icon(ICON[l.kind] ?? "clip", 14),
-    el("span", { className: "title", text: title }),
+    open ? el("button", { type: "button", className: "open", title: l.url ?? title, onclick: open }, el("span", { className: "title", text: title })) : // inside a chip, which the kit has not
+      el("span", { className: "title", text: title }),
+    l.kind === "web" && l.title ? el("span", { className: "host", text: host(l.url).split("/")[0] }) : null,
     l.state ? stateBadge(l.state) : null,
     l.kind === "pull" && canEdit
       ? act(l.closes ? "closes" : "links", async () => { l.closes = !l.closes; ctx.draw(); try { await ctx.ask({ do: "setCloses", id: l.id, closes: l.closes }); } catch (e) { ctx.fail(e); } ctx.refresh(); }, { variant: "quiet", cls: "closes", title: "Whether merging closes the issue" })
       : (l.kind === "pull" && l.closes ? el("span", { className: "closes", text: "closes" }) : null),
-    canEdit ? el("button", { type: "button", className: "x", ariaLabel: "Remove link", onclick: async () => {
+    canEdit && l.kind === "web" && l.id !== "new" ? el("button", { type: "button", className: "x pen", ariaLabel: `Change ${title}`, onclick: () => webPage(project, l) }, icon("pen", 12)) : null, // as the x beside it
+    canEdit ? el("button", { type: "button", className: "x", ariaLabel: `Remove ${title}`, onclick: async () => {
       for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
       ctx.draw();
-      try { await ctx.ask({ do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
+      try { await ctx.ask(l.kind === "web" ? { do: "resource", project, id: l.id, deleted: true } : { do: "unlink", id: l.id }); } catch (e) { ctx.fail(e); }
       ctx.refresh();
     } }, icon("x", 10)) : null);
 }
@@ -85,17 +106,37 @@ function linkLibrary(from) {
   });
 }
 
+// a web page kept with a project, or one changed; refused: what was typed is
+// in the window again
+function webPage(project, was = {}) {
+  const url = field("Address", { type: "url", value: was.url ?? "", placeholder: "https://", autofocus: true }), title = field("Title", { value: was.title ?? "" });
+  const save = async () => {
+    const at = url.value.trim();
+    if (!at) { url.focus(); return; }
+    const l = { url: /^[a-z][a-z0-9+.-]*:/iu.test(at) ? at : `https://${at}`, title: title.value.trim() };
+    p.close();
+    const v = projectLinks.get(project), held = v.links.find((x) => x.id === was.id);
+    if (held) Object.assign(held, l); else v.links.unshift({ id: "new", kind: "web", open: true, ...l });
+    ctx.draw();
+    try { await ctx.ask({ do: "resource", project, id: was.id, ...l }); } catch (e) { ctx.fail(e); webPage(project, { ...was, ...l }); }
+    ctx.refresh();
+  };
+  const p = popup({ title: was.id ? "Change link" : "Web page", className: "small", body: el("div", { className: "pj-form", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } } }, url, title),
+    foot: el("c-button", { label: was.id ? "Save" : "Add", onclick: save }) });
+}
+
 // one Link button: what to link first, then which
 function linkMenu(from, team, rung) {
   const issue = from.on === "issue" ? from.id : null;
   const opts = [
+    issue ? null : { value: "web", label: "Web page", mark: icon("globe", 14) },
     issue ? { value: "pull", label: "Pull request", mark: icon("pull", 14) } : null,
     (issue ? writes(rung) : manages(rung)) ? { value: "repo", label: "Repository", mark: icon("repo", 14) } : null,
     issue ? { value: "gitIssue", label: "Git issue", mark: icon("issue", 14) } : null,
     { value: "library", label: "Page, file or photo", mark: icon("file", 14) },
   ].filter(Boolean);
   ctx.picker("Link", opts, {
-    onpick: (v) => setTimeout(() => ({ pull: () => linkPull(issue), repo: () => linkRepo(from, team), gitIssue: () => linkGitIssue(issue), library: () => linkLibrary(from) })[v](), 0),
+    onpick: (v) => setTimeout(() => ({ web: () => webPage(from.id), pull: () => linkPull(issue), repo: () => linkRepo(from, team), gitIssue: () => linkGitIssue(issue), library: () => linkLibrary(from) })[v](), 0),
   });
 }
 
@@ -132,16 +173,22 @@ export function issueSection(issue, team) {
   return sec;
 }
 
+// what is kept with a project: web pages, and what is linked in the other apps
 export function projectSection(project, team) {
   const v = projectLinks.get(project);
-  const sec = el("section", { className: "pj-miles pj-links" }, el("h3", { text: "Repositories and pages" }));
+  const sec = el("section", { className: "pj-links pj-resources" }, el("h2", { text: "Resources" }));
   if (!v) return sec;
-  sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, l.kind === "repo" ? manages(v.rung) : writes(v.rung))),
+  sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, l.kind === "repo" ? manages(v.rung) : writes(v.rung), project)),
     writes(v.rung) ? addLine("Link", () => linkMenu({ on: "project", id: project }, team, v.rung)) : null));
   if (v.pulls.length) {
-    sec.append(el("h3", { text: "Pull requests" }), ...v.pulls.map((p) => el("div", { className: "pj-mile pj-pull", dataset: { kind: "pull" }, title: `${p.repo}#${p.number} ${p.title}` },
-      el("span", { className: "name", text: `${p.repo}#${p.number} ${p.title}` }), stateBadge(p.state))));
+    sec.append(el("h3", { text: "Pull requests" }), ...v.pulls.map((p) => el("button", { type: "button", className: "pj-mile pj-pull", dataset: { kind: "pull" }, title: `${p.repo}#${p.number} ${p.title}`, onclick: () => inGit(p.repo, (o, r) => gitTo.pull(o, r, p.number)) }, // a row of the page, as a milestone's
+      icon("pull", 16), el("span", { className: "name", text: `${p.repo}#${p.number} ${p.title}` }), stateBadge(p.state))));
   }
-  sec.append(act(v.subscribed ? "Following updates" : "Follow updates", () => { v.subscribed = !v.subscribed; ctx.draw(); ctx.ask({ do: "subscribeProject", project, on: v.subscribed }).catch(ctx.fail); }, { ic: "bell", cls: "pj-follow" }));
   return sec;
+}
+
+// in the project's bar: its updates followed or not
+export function projectFollow(project) {
+  const v = projectLinks.get(project);
+  return v ? act(v.subscribed ? "Following updates" : "Follow updates", () => { v.subscribed = !v.subscribed; ctx.draw(); ctx.ask({ do: "subscribeProject", project, on: v.subscribed }).catch(ctx.fail); }, { ic: "bell", cls: "pj-follow" }) : null;
 }

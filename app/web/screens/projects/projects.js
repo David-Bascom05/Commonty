@@ -19,8 +19,8 @@ import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
 import { description, writing, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
-import { OTHER_DAY, PRIORITY, PROJECT_ICONS, SYMBOLS, dayFrom, dot, dress, face, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
-import { act, addLine, backLink, drawIdle, field, note, seg } from "./parts.js";
+import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
+import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 // a link in what someone wrote: the system's browser has it, never this window
@@ -53,7 +53,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
-  views.clear(); held = null; seenAt.clear(); drafts.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
+  views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -150,7 +150,7 @@ function sayBroken(main) {
 
 const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast };
 inbox.init(kit);
-links.init(kit);
+links.init({ ...kit, go, openSite });
 
 export const screens = {
   projects: {
@@ -1287,10 +1287,10 @@ async function setLabel(ids, label, on) {
 }
 
 // a day none of the near ones is
-function askDay(now, then) {
-  const input = field("Due on", { type: "date", value: now ?? "", autofocus: true });
+function askDay(now, then, title = "Due date") {
+  const input = field("Date", { type: "date", value: now ?? "", autofocus: true });
   const set = () => { p.close(); then(input.value || null); };
-  const p = popup({ title: "Due date", className: "small", body: input, foot: el("c-button", { label: "Set", onclick: set }) });
+  const p = popup({ title, className: "small", body: input, foot: el("c-button", { label: "Set", onclick: set }) });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") set(); });
 }
 
@@ -1561,9 +1561,9 @@ function drawIssue() {
   // a property: its symbol and what it is, or its name while it is not set
   const line = (name, more) => el("div", { className: "pj-prop sym", dataset: { name } },
     symbol(name, m, r[SYMBOLS[name].key], { words: "always", onclick: () => pickSymbol(name, ids) }), more ?? null);
-  const titleIn = el("input", { className: "pj-issue-title", value: r.title, ariaLabel: "Title", maxLength: 500,
-    onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = r.title; e.target.blur(); } },
-    onblur: (e) => { const t = e.target.value.trim(); if (t && t !== r.title) setField(ids, "title", t); } });
+  const titleIn = growing(el("textarea", { className: "pj-issue-title", value: r.title, ariaLabel: "Title", maxLength: 500, rows: 1,
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.target.value = r.title; e.target.blur(); } },
+    onblur: (e) => { const t = e.target.value.replace(/\s+/gu, " ").trim(); if (t && t !== r.title) setField(ids, "title", t); } }));
   const desc = description({ text: v.description, open: openSite, save: (text) => { v.description = text; ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     line("Status"), line("Priority"), line("Assignee"), line("Labels"), m.scale.length ? line("Estimate") : null,
@@ -1688,6 +1688,7 @@ function editComment(issue, c, item) {
 }
 
 const drafts = new Map(); // issue id -> a comment not sent yet
+const halfUpdates = new Map(); // project id -> an update not posted yet
 
 function drawThread(v) {
   const m = v.team;
@@ -1727,10 +1728,8 @@ function progress(done, n) {
   return el("span", { className: "pj-progress", title: `${done} of ${n} done` }, el("span", { className: "bar" }, el("span", { className: "fill", style: `width:${pct}%` })), el("span", { className: "n", text: `${pct}%` }));
 }
 
-const STATE_WORD = { planned: "Planned", started: "Started", paused: "Paused", completed: "Completed", cancelled: "Cancelled" };
 const STATE_TONE = { started: "amber", completed: "green" };
 const HEALTH_TONE = { onTrack: "green", atRisk: "amber", offTrack: "red" };
-const HEALTH_WORD = { onTrack: "On track", atRisk: "At risk", offTrack: "Off track" };
 
 const healthBadge = (h) => el("c-badge", { className: "pj-health", tone: HEALTH_TONE[h], text: HEALTH_WORD[h] });
 
@@ -1787,44 +1786,72 @@ function newProject(was = {}) {
     } }) });
 }
 
+// A project's page, read from the top like a document: its icon and name, what
+// it is in a line, its properties, what is kept with it, its text, milestones,
+// updates and issues
 function drawProject() {
   const v = projectAns.get(place.project);
   const box = el("div", { className: "pj-project" });
   if (!v) { box.append(el("div", { className: "pj-bar" }, backTo()), el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
-  const p = v.project;
-  const m = v.team;
-  const stateSel = el("select", { ariaLabel: "State", onchange: (e) => setProject("state", e.target.value) },
-    ...Object.entries(STATE_WORD).map(([k, w]) => el("option", { value: k, text: w, selected: k === p.state })));
-  const dateIn = (field, label) => el("label", { className: "pj-date" }, el("span", { text: label }), el("input", { type: "date", value: p[field] ?? "", onchange: (e) => setProject(field, e.target.value) }));
-  const people = m.people.filter((x) => x.kind !== "guest" || p.members.includes(x.account));
-  const face = (a) => el("span", { className: "pj-avatar", title: personName(m, a), text: initials(personName(m, a)) });
-  const pickLead = () => picker("Lead", [{ value: "", label: "No lead" }, ...people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) }))], { onpick: (a) => setProject("lead", a) });
-  const pickMembers = () => picker("Members", people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) })), { multi: true, current: p.members, onpick: (a, on) => {
-    p.members = on ? [...p.members, a] : p.members.filter((y) => y !== a);
-    setProject(`member:${a}`, on);
-  } });
-  const who = el("aside", { className: "pj-props pj-project-people", ariaLabel: "People" },
-    prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : "Nobody", pickLead),
-    prop("Members", p.members.length ? p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))) : "Nobody", pickMembers));
-  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
-  const head = el("div", { className: "pj-bar" },
-    backTo(),
-    el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "small", onclick: () => pickProjectIcon(p) }),
-    el("h1", { className: "pj-title", text: p.name }), starButton("project", p.id, m.id, p.name), stateSel, dateIn("start", "Start"), dateIn("target", "Target"), progress(p.done, p.issues),
+  const p = v.project, m = v.team;
+  metas.set(m.id, m);
+  const bar = el("div", { className: "pj-bar" }, backTo(), el("span", { className: "pj-crumb", text: m.name }), starButton("project", p.id, m.id, p.name), links.projectFollow(p.id),
     el("c-button", { label: "New issue", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
-  const miles = el("section", { className: "pj-miles" }, el("h3", { text: "Milestones" }),
-    ...v.milestones.map((x) => el("button", { type: "button", className: "pj-mile", title: "Change milestone", onclick: () => { if (x.id !== "new") addMilestone(v, x); } }, el("span", { className: "name", text: x.name }), el("span", { className: "date", text: x.date ? shortDate(x.date) : "" }), progress(x.done, x.issues))), // the whole line is the button
+  const syms = Object.entries(PROJECT_SYMBOLS).map(([name, x]) => symbol(name, m, p[x.key], { p: x, words: "always", onclick: () => pickForProject(name) }));
+  const head = el("header", { className: "pj-doc-head" },
+    el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "large", variant: "edge", onclick: () => pickProjectIcon(p) }),
+    inPlace("h1", { cls: "pj-title", text: p.name, label: "Name", needed: true, save: (t) => setProject("name", t) }),
+    inPlace("p", { cls: "pj-summary", text: p.summary ?? "", label: "Summary", hint: "Add a short summary", save: (t) => setProject("summary", t) }),
+    el("div", { className: "pj-doc-syms", role: "group", ariaLabel: "Properties" }, ...syms, progress(p.done, p.issues)));
+  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
+  const miles = el("section", { className: "pj-miles" }, el("h2", { text: "Milestones" }),
+    ...v.milestones.map((x) => el("button", { type: "button", className: "pj-mile", title: "Change milestone", onclick: () => { if (x.id !== "new") addMilestone(v, x); } },
+      icon("milestone", 16), el("span", { className: "name", text: x.name }), el("span", { className: "date", text: x.date ? shortDate(x.date) : "" }), progress(x.done, x.issues))),
     addLine("Add milestone", () => addMilestone(v)));
-  const ups = el("section", { className: "pj-updates" }, el("h3", { text: "Updates" }),
-    addLine("Write an update", () => postUpdate(v)),
-    ...v.updates.map((u) => el("div", { className: "pj-update" }, healthBadge(u.health),
-      el("strong", { text: u.name }), el("time", { text: when(u.at) }), written(u.text, { open: openSite }))));
-  const s = shape();
-  const ans = listNow();
-  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h3", { text: "Issues" }), select("Group", s.group, GROUPS.filter((g) => g[0] !== "project"), (g) => { s.group = g; draw(); refresh(); })), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
+  const ups = el("section", { className: "pj-updates" }, el("h2", { text: "Updates" }), writeUpdate(v),
+    ...v.updates.map((u) => el("article", { className: "pj-update" }, el("div", { className: "who" }, healthBadge(u.health), face(u.name), el("strong", { text: u.name }), el("time", { text: when(u.at) })),
+      written(u.text, { open: openSite }))));
+  const s = shape(), ans = listNow();
+  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h2", { text: "Issues" }), select("Group", s.group, GROUPS.filter((g) => g[0] !== "project"), (g) => { s.group = g; draw(); refresh(); })),
+    ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
-  box.append(head, el("div", { className: "pj-project-cols" }, el("div", { className: "pj-project-main" }, desc, issuesBox), el("div", { className: "pj-project-side" }, who, miles, ups, links.projectSection(p.id, m.id))));
+  box.append(bar, el("div", { className: "pj-doc" }, head, links.projectSection(p.id, m.id), desc, miles, ups, issuesBox));
   return box;
+}
+
+// one of a project's properties, set from its list
+function pickForProject(name) {
+  const v = projectAns.get(place.project), x = PROJECT_SYMBOLS[name], p = v.project;
+  openList(() => root.querySelector(`.pj-doc-syms [data-prop="${name}"]`) ?? root, { label: name, items: itemsOf(x, v.team, p), value: p[x.key] ?? (x.many ? [] : null), many: x.many,
+    onpick: (to, on) => {
+      if (x.many) {
+        p.members = on ? [...p.members, to] : p.members.filter((y) => y !== to);
+        setProject(`member:${to}`, on);
+      } else if (to === OTHER_DAY) askDay(p[x.key], (d) => setProject(x.key, d), name);
+      else setProject(x.key, to);
+    } });
+}
+
+// an update written on the page itself: what is not posted yet stays while
+// the page is drawn again, and comes back when it could not be saved
+function writeUpdate(v) {
+  const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
+  const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
+  const text = writing(el("textarea", { className: "pj-comment-in", placeholder: "Write an update", ariaLabel: "Update", rows: 2, value: half.text, oninput: () => keep({ text: text.value }) }));
+  const HEALTH = { mark: (m, h) => healthMark(h), word: (m, h) => HEALTH_WORD[h] };
+  const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
+    items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
+  const post = async () => {
+    const u = { health: half.health, text: text.value.trim() };
+    if (!u.text) { text.focus(); return; }
+    halfUpdates.delete(id);
+    v.updates.unshift({ ...u, name: personName(v.team, home.me), at: Math.floor(Date.now() / 1000) });
+    draw();
+    try { await ask({ do: "postUpdate", project: id, ...u }); } catch (e) { fail(e); if (!halfUpdates.has(id)) halfUpdates.set(id, u); }
+    refresh();
+  };
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
+  return el("div", { className: "pj-update-new" }, text, el("div", { className: "foot" }, health, el("c-button", { label: "Post", size: "small", onclick: post })));
 }
 
 function pickProjectIcon(p) {
@@ -1859,20 +1886,6 @@ function addMilestone(v, was = {}) {
       if (!m.name) { name.focus(); return; }
       send(m);
     } })].filter(Boolean) });
-}
-
-function postUpdate(v, was = {}) {
-  const health = el("select", { ariaLabel: "Health" }, ...Object.entries(HEALTH_WORD).map(([k, w]) => el("option", { value: k, text: w, selected: k === was.health })));
-  const text = el("textarea", { placeholder: "How is it going?", ariaLabel: "Update", rows: 4, autofocus: true, value: was.text ?? "" });
-  const pp = popup({ title: "Project update", body: el("div", { className: "pj-form" }, health, text),
-    foot: el("c-button", { label: "Post", onclick: () => {
-      const u = { health: health.value, text: text.value.trim() };
-      if (!u.text) { text.focus(); return; }
-      pp.close();
-      v.updates.unshift({ ...u, name: personName(v.team, home.me), at: Math.floor(Date.now() / 1000) });
-      draw();
-      ask({ do: "postUpdate", project: v.project.id, ...u }).catch((e) => { fail(e); postUpdate(v, u); }).then(refresh);
-    } }) });
 }
 
 function drawRoadmap() {

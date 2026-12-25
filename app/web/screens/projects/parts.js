@@ -24,13 +24,42 @@ export function seg(ariaLabel, options, active, onpick) {
 
 export const field = (label, props = {}) => el("c-field", { label, ...props });
 
+// Words of the page itself, written where they stand (a heading, a line under
+// it), wrapped as they are read: saved when left, Esc puts them back
+export function inPlace(tag, { text, cls, label, hint = "", needed = false, save }) {
+  const e = el(tag, { className: `pj-inplace ${cls}`, text, title: label, spellcheck: true, dataset: { hint } });
+  e.contentEditable = "plaintext-only";
+  const words = () => e.textContent.replace(/\s+/gu, " ").trim();
+  e.addEventListener("keydown", (k) => {
+    if (k.isComposing) return;
+    if (k.key === "Enter") { k.preventDefault(); e.blur(); }
+    if (k.key === "Escape") { k.preventDefault(); k.stopPropagation(); e.textContent = text; e.blur(); }
+  });
+  e.addEventListener("blur", () => {
+    const now = words();
+    if (now === text || (needed && !now)) { e.textContent = text; return; }
+    e.textContent = now;
+    text = now;
+    save(now);
+  });
+  return e;
+}
+
+// a field as high as what is in it
+export function growing(box) {
+  const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; };
+  new ResizeObserver(fit).observe(box);
+  box.addEventListener("input", fit);
+  return box;
+}
+
 export const note = (text) => el("c-notice", { className: "pj-note bad", tone: "warn", text });
 
 // draws now, or once the person has left the field they are typing in
 const waiting = new WeakMap(); // root -> the field it waits for
 export function drawIdle(root, draw) {
   const at = document.activeElement;
-  if (!root.contains(at) || !at.matches("textarea, input:not([type=checkbox], [type=radio], [type=search])")) { draw(); return; }
+  if (!root.contains(at) || !at.matches("[contenteditable], textarea, input:not([type=checkbox], [type=radio], [type=search])")) { draw(); return; }
   if (waiting.get(root) === at) return;
   waiting.set(root, at);
   // a moment later: the press that left the field finds its button still there

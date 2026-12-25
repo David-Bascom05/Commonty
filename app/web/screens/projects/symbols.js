@@ -55,7 +55,7 @@ function days(now) {
 
 // ---- the properties ----
 // `key`: its field; `hot`: the key that opens it; `mark(m, v)`, `word(m, v)`:
-// how a value looks and what it says ("" for none); `items(m, r)`: its list
+// how a value looks and what it says ("" for none; `short`: beside the mark); `items(m, r)`: its list
 export const SYMBOLS = {
   Status: { key: "status", hot: "S", mark: (m, v) => markOfStatus(m, statusOf(m, v)), word: (m, v) => statusOf(m, v)?.name ?? "",
     items: (m) => m.statuses.map((s) => ({ value: s.id, label: s.name, mark: () => markOfStatus(m, s) })) },
@@ -76,6 +76,27 @@ export const SYMBOLS = {
   "Due date": { key: "due", hot: "Shift D", mark: () => icon("calendar", 16), word: (m, v) => (v ? shortDate(v) : ""),
     items: (m, r) => [{ value: null, label: "No due date", icon: "minus" }, ...days(r?.due)] },
 };
+// ---- a project's ----
+
+export const STATE_WORD = { planned: "Planned", started: "Started", paused: "Paused", completed: "Completed", cancelled: "Cancelled" };
+export const HEALTH_WORD = { onTrack: "On track", atRisk: "At risk", offTrack: "Off track" };
+const stateMark = (v) => (v === "paused" ? icon("pause", 16) : statusMark(v === "planned" ? "backlog" : v));
+export const healthMark = (v) => { const i = icon("issue", 16); i.classList.add("pj-prio", `h-${v}`); return i; };
+const personIn = (m, a) => m?.people.find((p) => p.account === a)?.name ?? a;
+// a guest is offered where they are in the project
+const people = (m, p) => m.people.filter((x) => x.kind !== "guest" || p.members.includes(x.account)).map((x) => ({ value: x.account, label: x.name, mark: () => face(x.name) }));
+const dated = (label) => ({ mark: () => icon("calendar", 16), word: (m, v) => (v ? shortDate(v) : ""), short: (m, v) => `${label} ${shortDate(v)}` });
+
+export const PROJECT_SYMBOLS = {
+  State: { key: "state", mark: (m, v) => stateMark(v), word: (m, v) => STATE_WORD[v] ?? "", items: () => Object.entries(STATE_WORD).map(([value, label]) => ({ value, label, mark: () => stateMark(value) })) },
+  Lead: { key: "lead", mark: (m, v) => (v ? face(personIn(m, v)) : icon("nobody", 20)), word: (m, v) => (v ? personIn(m, v) : ""),
+    items: (m, p) => [{ value: null, label: "No lead", icon: "nobody" }, ...people(m, p)] },
+  Members: { key: "members", many: true, mark: (m, v) => (v?.length ? el("span", { className: "pj-marks" }, ...v.slice(0, 4).map((a) => face(personIn(m, a)))) : icon("team", 16)),
+    word: (m, v) => (v ?? []).map((a) => personIn(m, a)).join(", "), short: (m, v) => `${v.length} member${v.length === 1 ? "" : "s"}`, items: people },
+  Start: { key: "start", ...dated("Start"), items: (m, p) => [{ value: null, label: "No start", icon: "minus" }, ...days(p.start)] },
+  Target: { key: "target", ...dated("Target"), items: (m, p) => [{ value: null, label: "No target", icon: "minus" }, ...days(p.target)] },
+};
+
 export const itemsOf = (p, m, r) => digits(p.items(m, r));
 
 // The symbol of one property. `words`: "set" says a value beside the mark,
@@ -99,7 +120,7 @@ export function dress(b, name, m, value, { p = SYMBOLS[name], words = "set" } = 
   b.ariaLabel = `${name}: ${word || "none"}`;
   b.title = `${name}: ${word || "none"}${p.hot && b.matches("button") ? ` (${p.hot})` : ""}`;
   if (name === "Labels" && word) b.replaceChildren(...labelMarks(m, value, words));
-  else b.replaceChildren(p.mark(m, value), ...(words && word ? [el("span", { className: "w", text: word })] : words === "always" ? [el("span", { className: "w", text: name })] : []));
+  else b.replaceChildren(p.mark(m, value), ...(words && word ? [el("span", { className: "w", text: p.short?.(m, value) ?? word })] : words === "always" ? [el("span", { className: "w", text: name })] : []));
 }
 
 // up to three that look different: a day's is a calendar, whichever day

@@ -1129,6 +1129,21 @@ impl Team {
             .collect()
     }
 
+    // a register each, as members are: two added at once both stay. An
+    // address that is no web page never reaches the window
+    fn resources(&self, project: &str) -> Vec<crate::model::Resource> {
+        let mut all: Vec<crate::model::Resource> = self
+            .fields(Entity::Project, project)
+            .filter_map(|(f, r)| {
+                let id = f.strip_prefix("resource:")?;
+                let x: crate::model::Resource = serde_json::from_value(r.value.clone()).ok()?;
+                crate::fields::link_ok(&x.url).then(|| crate::model::Resource { id: id.into(), ..x })
+            })
+            .collect();
+        all.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+        all
+    }
+
     pub fn projects(&self) -> Vec<Project> {
         let mut out: Vec<Project> = self
             .ids(Entity::Project)
@@ -1148,6 +1163,8 @@ impl Team {
                 start: self.val(Entity::Project, &id, "start").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 target: self.val(Entity::Project, &id, "target").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 description: self.text(Entity::Project, &id, "description"),
+                summary: self.text(Entity::Project, &id, "summary"),
+                resources: self.resources(&id),
                 order: self.text(Entity::Project, &id, "order"),
                 initiative: Some(self.text(Entity::Project, &id, "initiative")).filter(|s| !s.is_empty()),
                 id,
