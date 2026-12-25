@@ -9,6 +9,7 @@
 //! The taking runs behind the screen, a pass at a time, whenever the app
 //! runs; rolling back puts a version on the box and rolls the server to it.
 use crate::games::{Games, Known, Source};
+use commonty_games_core::catalogue::bundled as catalogue;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -103,8 +104,64 @@ fn box_ask(node: &str, verb: Value) -> Value {
     json!({ "node": node, "box": verb })
 }
 
+/// The list as stored: none yet, or one that reads, or one that does not,
+/// with its bytes. Never taken for each other
+enum Stored {
+    Missing,
+    Read(Index),
+    Unreadable(Vec<u8>),
+}
+
+fn stored_index(src: &dyn Source, id: &str) -> Result<Stored, String> {
+    Ok(match src.store_read(&index_path(id))? {
+        None => Stored::Missing,
+        Some(b) => serde_json::from_slice(&b).map_or(Stored::Unreadable(b), Stored::Read),
+    })
+}
+
+/// The list, or none yet. One that does not read is made again from the
+/// versions of the world storage holds, with the name and game it still says
 fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
-    Ok(src.store_read(&index_path(id))?.and_then(|b| serde_json::from_slice(&b).ok()))
+    let odd = match stored_index(src, id)? {
+        Stored::Missing => return Ok(None),
+        Stored::Read(i) => return Ok(Some(i)),
+        Stored::Unreadable(b) => serde_json::from_slice::<Value>(&b).unwrap_or_default(),
+    };
+    let word = |k: &str| odd[k].as_str().unwrap_or_default().to_string();
+    let mut versions = src.store_history(&world_path(id))?;
+    versions.reverse();
+    versions.sort_by_key(|(_, at, _)| *at);
+    let mut index = Index { name: word("name"), game: word("game"), worlds: vec![] };
+    for (version, at, bytes) in versions {
+        // no box's backup is known for it: save 0
+        add_world(&mut index, World { version, save: 0, at, bytes });
+    }
+    Ok(Some(index))
+}
+
+/// `world` last in the list, once, and the oldest let go past the most
+fn add_world(index: &mut Index, world: World) {
+    index.worlds.retain(|w| w.version != world.version);
+    index.worlds.push(world);
+    let extra = index.worlds.len().saturating_sub(INDEX_MOST);
+    index.worlds.drain(..extra);
+}
+
+/// The list written. One that does not read is first kept beside it, under a
+/// name not used yet, as it was
+fn write_index(src: &dyn Source, id: &str, index: &Index) -> Result<(), String> {
+    if let Stored::Unreadable(odd) = stored_index(src, id)? {
+        let mut n = 1;
+        loop {
+            let aside = format!("{FOLDER}{id}/worlds.unread-{n}.json");
+            match src.store_read(&aside)? {
+                None => break src.store_write(&aside, &odd)?,
+                Some(b) if b == odd => break,
+                Some(_) => n += 1,
+            }
+        }
+    }
+    src.store_write(&index_path(id), &serde_json::to_vec(index).map_err(|e| e.to_string())?)
 }
 
 impl Games {
@@ -170,10 +227,8 @@ impl Games {
         drop(part);
         index.name = k.name.clone();
         index.game = k.game.clone();
-        index.worlds.push(World { version, save, at, bytes: offset });
-        let extra = index.worlds.len().saturating_sub(INDEX_MOST);
-        index.worlds.drain(..extra);
-        src.store_write(&index_path(&k.id), &serde_json::to_vec(&index).map_err(|e| e.to_string())?)
+        add_world(&mut index, World { version, save, at, bytes: offset });
+        write_index(src, &k.id, &index)
     }
 
     /// The Worlds section: the backups kept in storage, newest first, those
@@ -316,12 +371,296 @@ impl Games {
     }
 }
 
+/// The games whose worlds can be laid out from another host's zip for sure:
+/// the rest take none, so no upload leaves a server with an empty world
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uploads {
+    /// Minecraft's Java worlds: a folder with level.dat, and its dimensions
+    Java,
+    /// two files named after the world (Valheim)
+    Valheim,
+    /// one file named after the world (Terraria)
+    Terraria,
+    /// Terraria's, and the mods' file beside it (tModLoader)
+    Modded,
+}
+
+impl Uploads {
+    pub fn of(game: &str) -> Option<Uploads> {
+        match game {
+            "minecraft" | "minecraft-modpack" | "minecraft-fabric" | "minecraft-forge" | "minecraft-neoforge" | "minecraft-paper" => Some(Uploads::Java),
+            "valheim" | "valheim-bepinex" | "valheim-plus-mod" => Some(Uploads::Valheim),
+            // not TShock yet: a box of before its start line's fix would take
+            // the zip and play on in its own world
+            "terraria" => Some(Uploads::Terraria),
+            "terraria-tmodloader" => Some(Uploads::Modded),
+            _ => None,
+        }
+    }
+
+    /// The setting that names the world the server plays
+    pub fn name_setting(self) -> Option<&'static str> {
+        match self {
+            Uploads::Java => None,
+            Uploads::Valheim => Some("WORLD"),
+            Uploads::Terraria | Uploads::Modded => Some("WORLD_NAME"),
+        }
+    }
+
+    fn folder(self) -> &'static str {
+        match self {
+            Uploads::Java => "world",
+            Uploads::Valheim => ".config/unity3d/IronGate/Valheim/worlds_local",
+            Uploads::Terraria | Uploads::Modded => "saves/Worlds",
+        }
+    }
+
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Uploads::Java => &[],
+            Uploads::Valheim => &["db", "fwl"],
+            Uploads::Terraria | Uploads::Modded => &["wld"],
+        }
+    }
+
+    // carried when the zip has them
+    fn beside(self) -> &'static [&'static str] {
+        if self == Uploads::Modded { &["twld"] } else { &[] }
+    }
+}
+
+// what the box takes back in (the runner's ARCHIVE_MAX), packed or not
+const UPLOAD_MOST: u64 = 2 << 30;
+const UPLOAD_FILES: usize = 100_000;
+
+/// A world from another host, laid out as this game's server keeps it: into
+/// `out`, the zip its box unpacks. `world` is the name the server plays,
+/// where its game goes by one. What is not the world is left behind
+pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String> {
+    repack_within(UPLOAD_MOST, kind, world, picked, out)
+}
+
+fn repack_within<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(most: u64, kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String> {
+    let odd = |e: zip::result::ZipError| format!("that zip does not read: {e}");
+    let mut from = zip::ZipArchive::new(picked).map_err(odd)?;
+    if from.len() > UPLOAD_FILES {
+        return Err("that zip holds too many files".into());
+    }
+    let mut names = Vec::new();
+    for i in 0..from.len() {
+        let e = from.by_index(i).map_err(odd)?;
+        if e.is_dir() || e.is_symlink() {
+            continue;
+        }
+        let name = e.name().map_err(odd)?.replace('\\', "/");
+        if name.starts_with("__MACOSX/") {
+            continue;
+        }
+        if !commonty_games_core::catalogue::is_inside(&name) {
+            return Err("that zip holds a file outside its own folder".into());
+        }
+        names.push((i, name));
+    }
+    let put = match kind {
+        Uploads::Java => java_world(&names)?,
+        _ => named_world(kind, world, &names)?,
+    };
+    let mut to = zip::ZipWriter::new(out);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
+    let mut total = 0u64;
+    for (i, name) in put {
+        to.start_file(name, opts).map_err(odd)?;
+        let e = from.by_index(i).map_err(odd)?;
+        total += std::io::copy(&mut std::io::Read::take(e, most - total + 1), &mut to).map_err(|e| format!("that zip does not read: {e}"))?;
+        if total > most {
+            return Err("that world is larger than 2 GB, the most a server takes".into());
+        }
+    }
+    let mut out = to.finish().map_err(odd)?;
+    if out.seek(std::io::SeekFrom::End(0)).map_err(|e| e.to_string())? > most {
+        return Err("that world is larger than 2 GB, the most a server takes".into());
+    }
+    Ok(out)
+}
+
+// the one folder with level.dat (vanilla), or it and its _nether and
+// _the_end beside it (Paper), as world, world_nether and world_the_end
+fn java_world(names: &[(usize, String)]) -> Result<Vec<(usize, String)>, String> {
+    let mut dirs: Vec<&str> = names.iter().filter_map(|(_, n)| n.strip_suffix("level.dat").filter(|d| d.is_empty() || d.ends_with('/'))).collect();
+    dirs.sort_by_key(|d| d.len());
+    let mut worlds: Vec<&str> = Vec::new();
+    for d in dirs {
+        // a backup inside a world is part of it, not another
+        if !worlds.iter().any(|w| d.starts_with(w)) {
+            worlds.push(d);
+        }
+    }
+    let dimension = |d: &str| d.ends_with("_nether/") || d.ends_with("_the_end/");
+    let mains: Vec<&str> = worlds.iter().copied().filter(|d| !dimension(d)).collect();
+    let main = match mains[..] {
+        [] => return Err("no Minecraft world in that zip: it holds no level.dat".into()),
+        [one] => one,
+        _ => return Err("that zip holds more than one world: zip the one you want".into()),
+    };
+    let base = main.trim_end_matches('/');
+    let mut into = vec![(main.to_string(), "world/")];
+    if !base.is_empty() {
+        into.push((format!("{base}_nether/"), "world_nether/"));
+        into.push((format!("{base}_the_end/"), "world_the_end/"));
+    }
+    Ok(names.iter().filter_map(|(i, n)| into.iter().find_map(|(from, to)| n.strip_prefix(from.as_str()).map(|rest| (*i, format!("{to}{rest}"))))).collect())
+}
+
+// the files named after the world the server plays, from the folder that
+// holds them all (the one nearest the top)
+fn named_world(kind: Uploads, world: &str, names: &[(usize, String)]) -> Result<Vec<(usize, String)>, String> {
+    let split = |n: &str| n.rsplit_once('/').map_or((String::new(), n.to_string()), |(d, f)| (format!("{d}/"), f.to_string()));
+    let has = |dir: &str, file: &str| names.iter().find(|(_, n)| *n == format!("{dir}{file}"));
+    let first = kind.files()[0];
+    let mut found: Vec<(String, String)> = names
+        .iter()
+        .map(|(_, n)| split(n))
+        .filter_map(|(dir, file)| file.strip_suffix(&format!(".{first}")).map(|stem| (dir.clone(), stem.to_string())))
+        .filter(|(dir, stem)| kind.files().iter().all(|ext| has(dir, &format!("{stem}.{ext}")).is_some()))
+        .collect();
+    found.sort_by_key(|(dir, _)| dir.len());
+    let Some((dir, _)) = found.iter().find(|(_, stem)| stem == world) else {
+        let others: Vec<&str> = found.iter().map(|(_, s)| s.as_str()).filter(|s| !s.contains("_backup")).collect();
+        return Err(match others.first() {
+            Some(other) => format!("that world is called {other}, and this server plays {world}: set its world name to {other} under Settings, then upload it again"),
+            None => format!("no world in that zip: it holds no {}", kind.files().iter().map(|e| format!("{world}.{e}")).collect::<Vec<_>>().join(" and ")),
+        });
+    };
+    Ok(kind.files().iter().chain(kind.beside()).filter_map(|ext| has(dir, &format!("{world}.{ext}")).map(|(i, _)| (*i, format!("{}/{world}.{ext}", kind.folder())))).collect())
+}
+
+impl Games {
+    /// A world from another host, from the zip the person picked: kept in
+    /// the server's storage and put on the server as a roll back is (the
+    /// world it had stays as a save). It counts among the server's worlds
+    /// once it is on
+    pub fn upload(&'static self, src: &Arc<dyn Source>, id: &str, picked: &std::path::Path) -> Result<Value, String> {
+        let k = self.known(&**src, id)?;
+        k.entry.as_ref().ok_or("only the server's owner may")?;
+        let games = catalogue();
+        let game = games.game(&k.game);
+        let kind = Uploads::of(&k.game).ok_or("this game takes no uploaded world")?;
+        let world = match kind.name_setting() {
+            None => String::new(),
+            Some(var) => {
+                let heard = self.settings_heard(&**src, id);
+                if heard.is_null() {
+                    return Err("the server has not said its settings yet: try again in a moment".into());
+                }
+                let default = game.and_then(|g| g.settings.iter().find(|s| s.var == var)).map(|s| s.default.clone()).unwrap_or_default();
+                heard["settings"][var].as_str().filter(|w| !w.is_empty()).map_or(default, str::to_string)
+            }
+        };
+        if !self.roll_start(&**src, id) {
+            return Err("a roll back of it is under way".into());
+        }
+        let kept = (|| {
+            let part = src.scratch()?.join(format!("{}.upload.part", k.id));
+            let read = std::fs::File::open(picked).map_err(|e| e.to_string())?;
+            let made = std::fs::File::create(&part).map_err(|e| e.to_string()).and_then(|out| repack(kind, &world, read, out));
+            let kept = made.and_then(|f| {
+                let bytes = f.metadata().map_err(|e| e.to_string())?.len();
+                f.sync_all().map_err(|e| e.to_string())?;
+                drop(f);
+                Ok((src.store_put(&world_path(&k.id), &part)?, bytes))
+            });
+            let _ = std::fs::remove_file(&part);
+            kept
+        })();
+        let (version, bytes): (String, u64) = match kept {
+            Ok(x) => x,
+            Err(e) => {
+                self.roll_end(&**src, id, None);
+                return Err(e);
+            }
+        };
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let r = self.rolled(&*s, &k, Ok((id.clone(), version.clone()))).and_then(|()| {
+                    let mut index = read_index(&*s, &id)?.unwrap_or_default();
+                    index.name = k.name.clone();
+                    index.game = k.game.clone();
+                    // no box's backup: save 0
+                    add_world(&mut index, World { version, save: 0, at: s.now(), bytes });
+                    write_index(&*s, &id, &index)
+                });
+            self.roll_end(&*s, &id, r.err());
+        }));
+        Ok(json!({ "rolling": true }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use commonty_accounts_guests::access::Place;
 
     fn index(worlds: &[(u64, u64)]) -> Index {
         Index { worlds: worlds.iter().map(|(save, at)| World { version: format!("1:{save}"), save: *save, at: *at, bytes: 1 }).collect(), ..Index::default() }
+    }
+
+    fn zip_of(names: &[&str]) -> std::io::Cursor<Vec<u8>> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for n in names {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"x").unwrap();
+        }
+        let mut c = z.finish().unwrap();
+        c.set_position(0);
+        c
+    }
+
+    fn laid(kind: Uploads, names: &[&str]) -> Result<Vec<String>, String> {
+        let out = repack(kind, "Midgard", zip_of(names), std::io::Cursor::new(Vec::new()))?;
+        let mut got: Vec<String> = zip::ZipArchive::new(out).unwrap().file_names().map(|n| n.unwrap().to_string()).collect();
+        got.sort();
+        Ok(got)
+    }
+
+    // however another host wrapped it, a world lands where the server reads
+    // it, and a zip that holds none of it is refused
+    #[test]
+    fn an_uploaded_world_is_laid_out_for_the_game() {
+        let mc = |names: &[&str]| laid(Uploads::Java, names);
+        assert_eq!(mc(&["world/level.dat", "world_nether/a", "server.jar"]).unwrap(), ["world/level.dat", "world_nether/a"]);
+        assert_eq!(mc(&["level.dat", "region/r.0.0.mca"]).unwrap(), ["world/level.dat", "world/region/r.0.0.mca"]);
+        assert_eq!(mc(&["My World/level.dat", "My World/old/level.dat", "__MACOSX/x", "readme.txt"]).unwrap(), ["world/level.dat", "world/old/level.dat"]);
+        assert_eq!(
+            mc(&["b/survival/level.dat", "b/survival_nether/level.dat", "b/survival_the_end/r"]).unwrap(),
+            ["world/level.dat", "world_nether/level.dat", "world_the_end/r"]
+        );
+        assert!(mc(&["a/level.dat", "b/level.dat"]).unwrap_err().contains("more than one"));
+        assert!(mc(&["photos/a.png"]).unwrap_err().contains("level.dat"));
+        let at = |n: &str| format!(".config/unity3d/IronGate/Valheim/worlds_local/{n}");
+        let v = |names: &[&str]| laid(Uploads::Valheim, names);
+        assert_eq!(
+            v(&["x/worlds/Midgard.db", "x/worlds/Midgard.fwl", "x/worlds/Midgard_backup_auto-1.db", "x/adminlist.txt"]).unwrap(),
+            [at("Midgard.db"), at("Midgard.fwl")]
+        );
+        assert!(v(&["Asgard.db", "Asgard.fwl"]).unwrap_err().contains("called Asgard"));
+        assert!(v(&["Midgard.db"]).unwrap_err().contains("Midgard.fwl"));
+        assert_eq!(laid(Uploads::Terraria, &["Worlds/Midgard.wld", "Players/a.plr"]).unwrap(), ["saves/Worlds/Midgard.wld"]);
+        assert_eq!(laid(Uploads::Modded, &["Midgard.wld", "Midgard.twld"]).unwrap(), ["saves/Worlds/Midgard.twld", "saves/Worlds/Midgard.wld"]);
+    }
+
+    // a hostile zip writes nothing outside, and only games laid out for sure
+    // take one
+    #[test]
+    fn an_uploaded_zip_that_climbs_out_is_refused() {
+        for bad in ["../a", "world/../../a", "/etc/passwd"] {
+            assert!(laid(Uploads::Java, &["level.dat", bad]).is_err(), "{bad}");
+        }
+        for other in ["minecraft-bedrock", "factorio", "satisfactory", "rust", "terraria-tshock"] {
+            assert_eq!(Uploads::of(other), None);
+        }
+        assert!(repack(Uploads::Java, "", std::io::Cursor::new(b"not a zip".to_vec()), std::io::Cursor::new(Vec::new())).is_err());
     }
 
     // the box's newest backup once, never one taken already, never one
@@ -339,6 +678,195 @@ mod tests {
         assert_eq!(to_take(&json!({ "error": "x" }), &index(&[])), None);
         // an asleep server's: the copy its box took out
         assert_eq!(to_take(&json!({ "backups": [{ "save": 7, "at": 400, "bytes": 3, "files": 2, "copy": true }] }), &index(&[(4, 200)])), Some((7, 400, 3)));
+    }
+
+    // a small zip that unpacks past the most a server takes stops there
+    #[test]
+    fn a_zip_bomb_is_refused_as_it_unpacks() {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let packed = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("level.dat", packed).unwrap();
+        z.write_all(&vec![0u8; 1 << 20]).unwrap();
+        let bomb = z.finish().unwrap().into_inner();
+        assert!(bomb.len() < 1 << 14, "{}", bomb.len());
+        let laid = |most| repack_within(most, Uploads::Java, "", std::io::Cursor::new(bomb.clone()), std::io::Cursor::new(Vec::new()));
+        assert!(laid((1 << 20) - 1).unwrap_err().contains("larger than"));
+        assert!(laid(1 << 20).is_ok());
+    }
+
+    // a box that stops answering while the world goes over, or during the
+    // roll back: it is told why, and a roll back is asked only of a whole one
+    #[test]
+    fn a_box_gone_in_the_middle_is_never_rolled_to_half_a_world() {
+        let id = "00000000000000a1";
+        for (lost, asked) in [("backup-put", vec!["status", "backup-put"]), ("rollback", vec!["status", "backup-put", "rollback"])] {
+        let store = Store { gone: Some(lost), ..Store::default() };
+        let version = store.put(&world_path(id), b"a world");
+        let k = Known {
+            id: id.into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
+            carrier: Some([1; 32]), place: Place::Owner, thing: "terraria".into(), entry: None,
+        };
+        let e = Games::default().rolled(&store, &k, Ok((id.into(), version))).unwrap_err();
+        assert_eq!(e, "no answer from the box");
+        assert_eq!(*store.asked.lock().unwrap(), asked, "{lost}");
+        }
+    }
+
+    // more files than a server takes: refused before any is read
+    #[test]
+    fn a_zip_of_too_many_files_is_refused() {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..=UPLOAD_FILES {
+            z.start_file(format!("{i}"), zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        let many = z.finish().unwrap().into_inner();
+        let out = repack(Uploads::Java, "", std::io::Cursor::new(many), std::io::Cursor::new(Vec::new()));
+        assert_eq!(out.unwrap_err(), "that zip holds too many files");
+    }
+
+    // storage with every version of every file, and one box with a backup
+    #[derive(Default)]
+    struct Store {
+        files: std::sync::Mutex<BTreeMap<String, Vec<Vec<u8>>>>,
+        dir: PathBuf,
+        /// the box is up, and stops answering at this ask
+        gone: Option<&'static str>,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Store {
+        fn put(&self, path: &str, bytes: &[u8]) -> String {
+            let mut files = self.files.lock().unwrap();
+            let list = files.entry(path.into()).or_default();
+            list.push(bytes.to_vec());
+            format!("1:{}", list.len())
+        }
+    }
+
+    impl Source for Store {
+        fn me(&self) -> Result<(String, [u8; 32]), String> {
+            Err("no".into())
+        }
+        fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
+            Err("no".into())
+        }
+        fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
+            if let Some(lost) = self.gone {
+                let what = ask["box"]["do"].as_str().or(ask["req"]["do"].as_str()).unwrap_or_default();
+                self.asked.lock().unwrap().push(what.to_string());
+                return match what {
+                    "status" => Ok(json!({ "vm": true, "spec": true })),
+                    what if what == lost => Err("no answer from the box".into()),
+                    _ => Ok(json!({ "save": 12 })),
+                };
+            }
+            Ok(match ask["box"]["do"].as_str() {
+                Some("backups") => json!({ "backups": [{ "save": 9, "at": 900, "bytes": 3 }] }),
+                _ => json!({ "bytes_b64": "bmV3", "offset": 0, "total": 3, "end": true }),
+            })
+        }
+        fn invited(&self) -> Vec<crate::games::Invited> {
+            vec![]
+        }
+        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> {
+            vec![]
+        }
+        fn names(&self) -> BTreeMap<String, String> {
+            BTreeMap::new()
+        }
+        fn members(&self) -> BTreeMap<String, String> {
+            BTreeMap::new()
+        }
+        fn invites(&self, _: &str) -> Option<Value> {
+            None
+        }
+        fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+            Err("no".into())
+        }
+        fn poke(&self, _: &str, _: u16) -> Result<(), String> {
+            Err("no".into())
+        }
+        fn ssh_key(&self) -> Result<String, String> {
+            Err("no".into())
+        }
+        fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("no".into())
+        }
+        fn kept(&self) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn keep(&self, _: &[u8]) {}
+        fn here(&self) -> Option<u64> {
+            Some(1)
+        }
+        fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.files.lock().unwrap().get(path).and_then(|l| l.last().cloned()))
+        }
+        fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+            self.put(path, bytes);
+            Ok(())
+        }
+        fn store_put(&self, path: &str, file: &Path) -> Result<String, String> {
+            Ok(self.put(path, &std::fs::read(file).map_err(|e| e.to_string())?))
+        }
+        fn store_versions(&self, path: &str) -> Result<Vec<String>, String> {
+            let n = self.files.lock().unwrap().get(path).map_or(0, Vec::len);
+            Ok((1..=n).rev().map(|i| format!("1:{i}")).collect())
+        }
+        fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+            let files = self.files.lock().unwrap();
+            let list = files.get(path).map(Vec::as_slice).unwrap_or_default();
+            Ok(list.iter().enumerate().rev().map(|(i, b)| (format!("1:{}", i + 1), 10 * (i as u64 + 1), b.len() as u64)).collect())
+        }
+        fn store_piece(&self, path: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
+            let b = self.files.lock().unwrap().get(path).and_then(|l| l.last().cloned()).ok_or("no")?;
+            let total = b.len() as u64;
+            Ok((b, total))
+        }
+        fn store_list(&self, prefix: &str) -> Vec<String> {
+            self.files.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+        }
+        fn scratch(&self) -> Result<PathBuf, String> {
+            Ok(self.dir.clone())
+        }
+        fn now(&self) -> u64 {
+            1000
+        }
+        fn later(&self, f: Box<dyn FnOnce() + Send>) {
+            f()
+        }
+        fn sleep(&self, _: Duration) {}
+    }
+
+    // a list that does not read is not an empty one: it is kept aside as it
+    // was, and the list is made again from the versions storage holds
+    #[test]
+    fn an_unreadable_world_list_is_kept_and_built_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store { dir: dir.path().into(), ..Store::default() };
+        let id = "00000000000000a1";
+        for world in [b"one", b"two"] {
+            store.put(&world_path(id), world);
+        }
+        let odd = br#"{"name":"Ours","game":"terraria","worlds":17}"#;
+        store.put(&index_path(id), odd);
+        let games = Games::default();
+        let listed = || read_index(&store, id).unwrap().unwrap().worlds.last().map(|w| w.version.clone());
+        assert_eq!(listed().as_deref(), Some("1:2"), "what storage has is listed");
+        assert_eq!(store.store_read(&index_path(id)).unwrap().unwrap(), odd, "looking writes nothing");
+
+        let k = Known {
+            id: id.into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
+            carrier: Some([1; 32]), place: Place::Owner, thing: "terraria".into(), entry: None,
+        };
+        games.take(&store, &k).unwrap();
+        let aside: Vec<String> = store.store_list(FOLDER).into_iter().filter(|n| n.contains("unread")).collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(store.store_read(&aside[0]).unwrap().unwrap(), odd);
+        let now: Index = serde_json::from_slice(&store.store_read(&index_path(id)).unwrap().unwrap()).unwrap();
+        let versions: Vec<&str> = now.worlds.iter().map(|w| w.version.as_str()).collect();
+        assert_eq!(versions, ["1:1", "1:2", "1:3"]);
+        assert_eq!((now.name.as_str(), now.game.as_str()), ("Ours", "terraria"));
     }
 
     #[test]
