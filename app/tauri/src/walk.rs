@@ -1371,9 +1371,9 @@ fn desktop() -> Vec<Step> {
         // a touchpad's pinch, as the window gets it (PINCHES): the photo is
         // twice as large, on its bar too, and the page is as it was
         #[cfg(target_os = "linux")]
-        s("PhotoPinch", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__one = document.querySelector('.ph-pic').getBoundingClientRect().width", "=(window.__note = `${(document.querySelector('.ph-pic').getBoundingClientRect().width / window.__one).toFixed(2)} times, the page ${visualViewport.scale}`) === '2.00 times, the page 1'"),
+        s("PhotoPinch", PINCH, PINCHED),
         #[cfg(target_os = "linux")]
-        s("PhotoPinchBar", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__one = document.querySelector('.ph-pic').getBoundingClientRect().width", "=(window.__note = `${(document.querySelector('.ph-pic').getBoundingClientRect().width / window.__one).toFixed(2)} times, the page ${visualViewport.scale}`) === '2.00 times, the page 1'"),
+        s("PhotoPinchBar", PINCH, PINCHED),
         // the details are under the photo, which fills the window
         s("PhotoDetails", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__fit = !document.querySelector('.ph-stage.zoomed') && document.querySelector('.ph-stage').clientWidth === innerWidth; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))", "=(() => { const f = document.querySelector('.ph-info .ph-fact')?.getBoundingClientRect(); return window.__fit && document.querySelector('.ph-viewer').scrollTop > 8 && f && f.top < innerHeight; })()"),
         // a video from the grid: playing from this device's opening seconds
@@ -2541,6 +2541,13 @@ fn projects_popup(st: &Step) -> bool {
     st.name.starts_with("Projects") && (st.expect.contains("=__w.popped(") || st.expect.contains(".c-veil .c-popup"))
 }
 
+// fitted, then what the pinch makes of the photo and of the page, then fitted
+// again; twice as large once ten events are in
+#[cfg(target_os = "linux")]
+const PINCH: &str = "(async () => { const key = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })), wide = () => document.querySelector('.ph-pic').getBoundingClientRect().width; window.__pinched = ''; key(); const one = wide(); for (let i = 0; i < 300 && !(wide() / one > 1.995); i++) await new Promise((done) => setTimeout(done, 10)); await new Promise((done) => setTimeout(done, 100)); window.__pinched = `${(wide() / one).toFixed(2)} times, the page ${visualViewport.scale}`; key(); })()";
+#[cfg(target_os = "linux")]
+const PINCHED: &str = "=(window.__note = window.__pinched) === '2.00 times, the page 1' && !document.querySelector('.ph-stage.zoomed')";
+
 // the steps with a touchpad's pinch, and where on the page: on the photo, on
 // the bar over it
 #[cfg(target_os = "linux")]
@@ -3131,10 +3138,11 @@ fn walk_pictures() {
 }
 
 // the original the walk zooms into: 50 megapixels, as today's phones make,
-// and larger than walk_month's record of it, so 100 % is the file's own
+// of the screen picture's shape, and larger than walk_month's record of it, so
+// 100 % is the file's own
 fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
     static D: std::sync::OnceLock<Result<commonty_photos_render::Deep, String>> = std::sync::OnceLock::new();
-    D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8160, 6120, 90))).as_ref().map_err(Clone::clone)
+    D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(8640, 5760, 90))).as_ref().map_err(Clone::clone)
 }
 
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
