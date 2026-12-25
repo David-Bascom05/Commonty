@@ -399,7 +399,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" => true,
+        "list_things" | "open_thing" | "open_pdf" | "pdf" => true,
         "mail" => matches!(what, "list" | "read"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -425,6 +425,8 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
+        "open_pdf" => crate::walk_pdf::open(),
+        "pdf" => crate::walk_pdf::handle(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
         "lock" => {
             lock();
@@ -1601,6 +1603,15 @@ fn desktop() -> Vec<Step> {
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
+        // a PDF: its pages moved, turned, deleted, undone; not left without a word, and Save stays here
+        s("FilePdf", "__w.click('.viewer .back-link'); setTimeout(() => { __w.click('.ftable .frow', 'Taxes 2026'); setTimeout(() => __w.click('.ftable .frow', 'lease.pdf'), 300); }, 300)", "=document.querySelectorAll('.pdfv-page').length === 4 && document.querySelector('.pdfv-tile')?.naturalWidth > 0 && document.querySelector('.pdfv').offsetWidth > innerWidth / 2"),
+        s("FilePdfPages", "__w.click('.pdfv-acts c-button button', 'Pages')", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '1r0 2r0 3r0 4r0' && [...document.querySelectorAll('.pdfv-small img')].filter((i) => i.naturalWidth > 0).length === 4 && [...document.querySelectorAll('.pdfv-arrange c-button button')].map((b) => b.textContent + (b.disabled ? '-' : '')).join() === 'Undo-,Done,Save-,Turn-,Delete-'"),
+        s("FilePdfMoved", "(() => { const t = document.querySelector('.pdfv-small'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); document.querySelectorAll('.pdfv-small')[0].click(); __w.click('.pdfv-arrange c-button button', 'Turn'); })()", "=[...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0' && document.querySelector('.pdfv-arrange').textContent.includes('Cancel')"),
+        s("FilePdfDelete", "__w.click('.pdfv-small:nth-of-type(3)'); __w.click('.pdfv-small'); __w.click('.pdfv-arrange c-button button', 'Delete')", "=document.querySelector('.c-popup h2')?.textContent === 'Delete page 3?'"),
+        s("FilePdfUndo", "__w.click('.c-popup-foot .danger'); setTimeout(() => { window.__gone = document.querySelectorAll('.pdfv-small').length; __w.click('.pdfv-arrange c-button button', 'Undo'); }, 200)", "=window.__gone === 3 && [...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0'"),
+        s("FilePdfAsks", "__w.click('c-header .home')", "=document.querySelector('.c-popup h2')?.textContent === 'Discard your changes?' && [...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '2r1 1r0 3r0 4r0'"),
+        s("FilePdfSaved", "__w.click('.c-popup-foot .quiet'); setTimeout(() => __w.click('.pdfv-arrange c-button button', 'Save'), 200)", "=document.querySelector('.pdfv-said')?.textContent === 'Saved' && [...document.querySelectorAll('.pdfv-small')].map((t) => Number(t.dataset.key) + 1 + 'r' + t.dataset.turn).join(' ') === '1r0 2r0 3r0 4r0' && !document.querySelector('.c-popup')"),
+        s("FilePdfRead", "__w.click('.pdfv-arrange c-button button', 'Done')", "=document.querySelector('.pdfv-page .pdfv-text')?.textContent === 'Page 2' && document.querySelector('.pdfv-page').style.aspectRatio.replaceAll(' ', '') === '842/595' && document.querySelector('.pdfv-tile')?.naturalWidth > 0"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
@@ -2068,6 +2079,7 @@ fn phone() -> Vec<Step> {
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".ftable .frow"),
+        s("PhoneFilePdf", "__w.click('.ftable .frow', 'Taxes 2026'); setTimeout(() => { __w.click('.ftable .frow', 'lease.pdf'); setTimeout(() => __w.click('.pdfv-acts c-button button', 'Pages'), 900); }, 300)", "=[...document.querySelectorAll('.pdfv-small img')].some((i) => i.naturalWidth > 0) && document.documentElement.scrollWidth <= innerWidth"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),

@@ -28,6 +28,7 @@ mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
+mod walk_pdf;
 mod walk_crash;
 mod projects;
 mod walk_movies;
@@ -307,6 +308,11 @@ pub fn run() {
         // a page of an open PDF as a PNG: "/<session>/<page>/<scale>"
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
+            if walk::on() {
+                let path = request.uri().path().to_string();
+                std::thread::spawn(move || responder.respond(walk_pdf::scheme(&path)));
+                return;
+            }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {

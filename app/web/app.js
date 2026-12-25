@@ -68,7 +68,8 @@ export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
 // placeholder, sub (or sub(params)), render(params) -> element, leave(),
-// back(), onSearch(text) for a search of its own }
+// back(), onSearch(text) for a search of its own, holds() while it has changes
+// not saved: the person is asked before it is left }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
@@ -109,11 +110,16 @@ function syncMonty() {
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
-export function go(name, params = {}) {
+export function go(name, params = {}, sure = false) {
   let screen = screens[name];
   if (!screen) throw new Error(`no screen ${name}`);
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
+  }
+  if (!sure && screen.frame === "app" && current?.screen.holds?.()) {
+    confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
+      onyes: async () => go(name, params, true) });
+    return;
   }
   current?.screen.leave?.();
   current = { name, screen, params };
@@ -390,23 +396,27 @@ function renderBanner() {
   }
 }
 
+const screenHolds = () => Boolean(current?.screen.holds?.());
+const holds = () => pagesScreens.holds() || screenHolds();
+
 // locking, closing or quitting while Pages holds something no page took: only
 // on the person's yes (the app asks the same way, leaving.rs)
 function askLeaving(what, go) {
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: "Something you typed is not saved",
-    text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
+  const own = !pagesScreens.holds() && screenHolds();
+  confirmPopup({ title: own ? "Your changes are not saved" : "Something you typed is not saved",
+    text: `${own ? "You changed something here and have not saved it." : "Pages could not save it on this device."} If you ${word} now, it is gone.`,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
-    onclose: () => { if (!gone) invoke("leave", { holds: pagesScreens.holds() }).catch(fail); } });
+    onclose: () => { if (!gone) invoke("leave", { holds: holds() }).catch(fail); } });
 }
 // what was typed is with the app, or 2 s have passed: a lock never hangs on it
 const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
-  invoke("leave", { holds: pagesScreens.holds(), go: "sent" }).catch(fail);
+  invoke("leave", { holds: holds(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
@@ -414,7 +424,7 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (pagesScreens.holds()) askLeaving("lock", lockNow);
+  if (holds()) askLeaving("lock", lockNow);
   else await lockNow();
 }
 window.addEventListener("commonty-leaving", ({ detail }) =>

@@ -85,6 +85,9 @@ export const files = {
   back() { return false; },
 };
 
+// the PDF shown, if one is
+let shown = null;
+
 // one file: decrypted in the app and shown, as text when it is
 export const file = {
   frame: "app",
@@ -103,8 +106,10 @@ export const file = {
     // a PDF is shown by the shared viewer; one that cannot be shown is its file card
     if (/\.pdf$/i.test(name) && !p.namespace) {
       invoke("open_pdf", { name }).then((session) => {
-        mountPdf(main, {
-          session, title: name.slice(cut + 1), onClose: up,
+        // left while it was opened: nothing is to hold it
+        if (!main.isConnected) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; }
+        shown = mountPdf(main, {
+          arrange: true, session, title: name.slice(cut + 1), onClose: up,
           call: (action) => invoke("pdf", { action }),
           tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}`,
         });
@@ -119,4 +124,7 @@ export const file = {
       main);
   },
   back() { this.up?.(); return true; },
+  // pages changed and not saved: asked about before the screen is left
+  holds: () => Boolean(shown?.holds()),
+  leave() { shown?.close(); shown = null; },
 };

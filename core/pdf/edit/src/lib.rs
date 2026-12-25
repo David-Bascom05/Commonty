@@ -16,7 +16,7 @@ mod append;
 mod arrange;
 mod write;
 
-pub use arrange::{save, Arrangement, Placed};
+pub use arrange::{may_save, save, Arrangement, Placed};
 
 use std::fmt;
 
