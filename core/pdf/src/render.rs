@@ -247,6 +247,7 @@ struct R<'a> {
     base: Mat,
     t3_depth: usize,
     sm_depth: usize,
+    text_clip: Vec<Poly>,
 }
 
 impl Document {
@@ -263,7 +264,7 @@ impl Document {
         // the matrix from user space to the bitmap: where the origin and the two unit steps go
         let (o, ux, uy) = (page.to_view(0.0, 0.0), page.to_view(1.0, 0.0), page.to_view(0.0, 1.0));
         let base = Mat([(ux.0 - o.0) * scale, (ux.1 - o.1) * scale, (uy.0 - o.0) * scale, (uy.1 - o.1) * scale, o.0 * scale, o.1 * scale]);
-        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0 };
+        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0, text_clip: vec![] };
         let data = self.page_content(page, cancel)?;
         let res = self.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
         let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, fill_cs: Cs::Gray, stroke_cs: Cs::Gray, blend: Blend::Normal, smask_from: None };
@@ -364,7 +365,18 @@ impl R<'_> {
                         }
                     }
                 }
-                b"BT" => { tm = Mat::ID; tlm = Mat::ID }
+                b"BT" => { tm = Mat::ID; tlm = Mat::ID; self.text_clip.clear() }
+                b"ET" => {
+                    // the glyphs of the clip modes become the clip
+                    if !self.text_clip.is_empty() {
+                        let m = Mask::from_fill(self.bm.width, self.bm.height, &self.text_clip, Rule::NonZero);
+                        match gs.clip.as_mut() {
+                            Some(c) => c.intersect(&m),
+                            None => gs.clip = Some(m),
+                        }
+                        self.text_clip.clear();
+                    }
+                }
                 b"Tf" => {
                     if let Some(n) = op.operands.first().and_then(Object::as_name) { gs.font = self.font(res, n) }
                     gs.size = op.num(1);
@@ -774,8 +786,8 @@ impl R<'_> {
                 *tm = Mat([1.0, 0.0, 0.0, 1.0, tx, 0.0]).then(*tm);
                 continue;
             }
-            // invisible text (mode 3) and clip modes draw nothing here
-            if matches!(gs.mode, 0..=2) {
+            // modes 0 to 2 paint, 3 is invisible, and 4 to 7 do the same and add the glyphs to the clip at the end of the text object
+            if (0..=7).contains(&gs.mode) {
                 // a font with no stand-in (Symbol, Zapf Dingbats) leaves its place: a thin box as wide as the glyph
                 if matches!(font.face, crate::font::Face::Nothing) && !g.space && g.width > 0.0 && !g.text.trim().is_empty() {
                     let m = Mat([gs.size * gs.th, 0.0, 0.0, gs.size, 0.0, gs.rise]).then(*tm).then(gs.ctm);
@@ -809,10 +821,13 @@ impl R<'_> {
                     }
                     let subs = p.polys();
                     let polys: Vec<Poly> = subs.iter().map(|s| s.0.clone()).collect();
-                    if gs.mode == 0 || gs.mode == 2 {
+                    if gs.mode >= 4 && self.text_clip.len() < 1 << 20 {
+                        self.text_clip.extend(polys.iter().cloned());
+                    }
+                    if matches!(gs.mode & 3, 0 | 2) {
                         self.bm.fill(&polys, Rule::NonZero, gs.fill, gs.fa, gs.clip.as_ref());
                     }
-                    if gs.mode == 1 || gs.mode == 2 {
+                    if matches!(gs.mode & 3, 1 | 2) {
                         let k = gs.ctm.scale();
                         let st = Stroke { width: gs.width * k, cap: gs.cap, join: gs.join, miter_limit: gs.miter, dash: vec![], phase: 0.0 };
                         self.bm.fill(&stroke(&subs, &st), Rule::NonZero, gs.stroke, gs.sa, gs.clip.as_ref());
@@ -879,7 +894,7 @@ impl R<'_> {
             for px in bm.data.chunks_mut(4) {
                 px[..3].fill(backdrop);
             }
-            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1 };
+            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1, text_clip: vec![] };
             let mut g = gs.clone();
             g.clip = None;
             g.smask_from = None;

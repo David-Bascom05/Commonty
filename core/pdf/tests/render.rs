@@ -752,3 +752,20 @@ fn a_sans_stand_in_follows_the_weight_and_slant_the_name_asks_for() {
     let top = |v: &[(usize, usize)]| { let y0 = v.iter().map(|p| p.1).min().unwrap(); v.iter().filter(|p| p.1 == y0).map(|p| p.0).sum::<usize>() / v.iter().filter(|p| p.1 == y0).count() };
     assert!(top(&oblique) > top(&regular) + 3, "{} vs {}", top(&oblique), top(&regular));
 }
+
+#[test]
+fn text_modes_four_to_seven_paint_like_zero_to_three_and_clip() {
+    let helv = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    let ink_of = |c: &str| ink(&draw(text_page(helv, c, vec![]))).len();
+    let plain = ink_of("BT /F1 60 Tf 10 20 Td (H) Tj ET");
+    assert!(plain > 200);
+    // 4: fill and clip; the clip closes at ET, a later fill shows only inside the glyph
+    assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 4 Tr (H) Tj ET"), plain);
+    // 7: only the clip: nothing yet, then the page painted through the letter
+    assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 7 Tr (H) Tj ET"), 0);
+    let through = ink_of("BT /F1 60 Tf 10 20 Td 7 Tr (H) Tj ET 0 0 100 100 re f");
+    assert!(through.abs_diff(plain) * 50 < plain, "{through} vs {plain}");
+    // 3: invisible, and no clip
+    assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 3 Tr (H) Tj ET"), 0);
+    assert!(ink_of("BT /F1 60 Tf 10 20 Td 3 Tr (H) Tj ET 0 0 100 100 re f") > 9000);
+}
