@@ -488,7 +488,9 @@ function play(t, v, resume, convert = false, burn = null) {
   const seek = el("input", { type: "range", className: "mv-seek", min: "0", max: "1", step: "1", value: "0", ariaLabel: "Where in the film" });
   const buffered = el("i", { className: "buffered" });
   const played = el("i", { className: "played" });
-  const track = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek);
+  // the time under the pointer, over the bar
+  const hover = el("div", { className: "mv-hover", ariaHidden: "true" });
+  const track = el("div", { className: "mv-bar" }, el("span", { className: "rail" }, buffered, played), seek, hover);
   // a button a mouse presses keeps the focus where it was, so Space and
   // the keys below stay the player's, never a button's pressed again
   const btn = (props, ...kids) => el("button", { type: "button", onpointerdown: (e) => e.preventDefault(), ...props }, ...kids);
@@ -516,7 +518,18 @@ function play(t, v, resume, convert = false, burn = null) {
   let nextSeek = null;
   const seekTo = (t) => { if (video.seeking) nextSeek = t; else video.currentTime = t; };
   video.addEventListener("seeked", () => { trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? ""); if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
+  // a skip is shown: a mark by the side it goes to, for a moment
+  let markEl = null, markTimer = 0;
+  const mark = (d) => {
+    if (!d) return;
+    markEl?.remove();
+    markEl = el("div", { className: `mv-mark ${d > 0 ? "fwd" : "back"}`, ariaHidden: "true" }, icon(d > 0 ? "skip-fwd" : "skip-back"));
+    overlay.append(markEl);
+    clearTimeout(markTimer);
+    markTimer = setTimeout(() => { markEl?.remove(); markEl = null; }, 900);
+  };
   const skip = (d) => {
+    mark(d);
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
     seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
   };
@@ -578,11 +591,11 @@ function play(t, v, resume, convert = false, burn = null) {
   };
   // the TV button is there only while a TV answers on this network
   let tvs = [];
-  const castBtn = btn({ className: "mv-ic txt", ariaLabel: "Play on a TV", ariaPressed: "false", text: "TV", hidden: true, onclick: () => {
+  const castBtn = btn({ className: "mv-ic", ariaLabel: "Play on a TV", ariaPressed: "false", hidden: true, onclick: () => {
     if (cast) { castOff(); return; }
     if (tvs.length === 1) { castOn(tvs[0]); return; }
     note.replaceChildren(el("span", { className: "mv-cast" }, ...tvs.map((tv) => el("button", { type: "button", className: "mv-btn ghost", text: tv.name, onclick: () => castOn(tv) }))));
-  } });
+  } }, icon("cast"));
   const lookForTvs = () => ask({ do: "castFind" }).then((r) => {
     if (playing?.video !== video) return;
     tvs = r?.receivers ?? [];
@@ -594,6 +607,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // Drawn by the page over the picture, never by the window's own tracks
   const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
     ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
+  let lastLook = 0;
   let chosen = burn !== null ? Math.max(0, choices.findIndex((c) => c.burn === burn)) : 0;
   const subsLine = el("div", { className: "mv-subs", ariaLive: "off" });
   let cues = [];
@@ -605,7 +619,7 @@ function play(t, v, resume, convert = false, burn = null) {
     subsLine.dataset.text = text;
     subsLine.replaceChildren(...on.flatMap((t) => t.split("\n")).map((l) => el("span", { text: l })));
   };
-  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC", hidden: choices.length < 2 && !(v.unread || []).length });
+  const subsBtn = btn({ className: "mv-ic", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", hidden: choices.length < 2 && !(v.unread || []).length }, icon("cc"));
   const showSubs = async (i, remember) => {
     const c = choices[i];
     if (!c) return;
@@ -625,9 +639,25 @@ function play(t, v, resume, convert = false, burn = null) {
     if (!cues.length) say("This subtitle track has no lines to show.", 6000);
     showCues();
   };
+  // a word of what was just done (the sound, the speed), for a moment
+  let hudEl = null, hudTimer = 0;
+  const hud = (text) => {
+    hudEl?.remove();
+    hudEl = el("div", { className: "mv-hud", role: "status", text });
+    overlay.append(hudEl);
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => { hudEl?.remove(); hudEl = null; }, 1200);
+  };
+  const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  const setSpeed = (r) => { video.playbackRate = r; hud(`${r}×`); };
+  const speedBtn = btn({ className: "mv-ic", ariaLabel: "Speed", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("speed"));
   const sizes = [["small", "S"], ["medium", "M"], ["large", "L"]];
+  // the look of the words: on a box, with an edge round them, or bare
+  const looks = [["box", "Box"], ["edge", "Edge"], ["none", "None"]];
+  const keepLook = (k) => { try { localStorage.setItem("movies.subsbg", k); } catch { /* not kept */ } };
+  const lookNow = () => { try { return localStorage.getItem("movies.subsbg") || "box"; } catch { return "box"; } };
   let menu = null;
-  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; awake(); };
+  const closeMenu = () => { menu?.remove(); menu = null; subsBtn.ariaExpanded = "false"; speedBtn.ariaExpanded = "false"; awake(); };
   subsBtn.addEventListener("click", () => {
     if (menu) { closeMenu(); return; }
     const item = (c, i) => btn({ className: "item", role: "menuitemradio", ariaChecked: String(i === chosen), text: c.label, onclick: () => { closeMenu(); showSubs(i, true); } });
@@ -640,9 +670,25 @@ function play(t, v, resume, convert = false, burn = null) {
       } })));
     // what the file holds and this cannot read, said and never left out
     const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
-    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), ...unread, sizeRow);
+    const lookRow = el("div", { className: "sizes bg", role: "group", ariaLabel: "Subtitle background" }, el("span", { text: "Background" }),
+      ...looks.map(([k, label]) => btn({ text: label, ariaLabel: label, ariaPressed: String(overlay.dataset.subsbg === k), onclick: (e) => {
+        overlay.dataset.subsbg = k;
+        keepLook(k);
+        for (const b of e.currentTarget.parentElement.querySelectorAll("button")) b.ariaPressed = String(b === e.currentTarget);
+      } })));
+    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), ...unread, sizeRow, lookRow);
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
+    awake();
+  });
+
+  speedBtn.addEventListener("click", () => {
+    if (menu) { const mine = menu.dataset.for === "speed"; closeMenu(); if (mine) return; }
+    const item = (r) => btn({ className: "item", role: "menuitemradio", ariaChecked: String(video.playbackRate === r), text: `${r}×`, onclick: () => { closeMenu(); setSpeed(r); } });
+    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Speed" }, ...speeds.map(item));
+    menu.dataset.for = "speed";
+    controls.append(menu);
+    speedBtn.ariaExpanded = "true";
     awake();
   });
 
@@ -668,19 +714,41 @@ function play(t, v, resume, convert = false, burn = null) {
   video.addEventListener("volumechange", paintSound);
 
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : overlay.requestFullscreen?.())?.catch?.(() => {});
+  const fullBtn = btn({ className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full"));
+  const onFull = () => fullBtn.replaceChildren(icon(document.fullscreenElement === overlay ? "exit-full" : "full"));
+  document.addEventListener("fullscreenchange", onFull);
   const controls = el("div", { className: "mv-controls" }, track,
     el("div", { className: "mv-c-row" }, playBtn,
-      btn({ className: "mv-ic txt", ariaLabel: "Back 10 seconds", text: "−10", onclick: () => skip(-10) }),
-      btn({ className: "mv-ic txt", ariaLabel: "On 10 seconds", text: "+10", onclick: () => skip(10) }),
+      btn({ className: "mv-ic", ariaLabel: "Back 10 seconds", onclick: () => skip(-10) }, icon("skip-back")),
+      btn({ className: "mv-ic", ariaLabel: "On 10 seconds", onclick: () => skip(10) }, icon("skip-fwd")),
+      el("span", { className: "mv-sound" }, muteBtn, volume),
       time, el("span", { className: "grow" }),
-      subsBtn, castBtn, el("span", { className: "mv-sound" }, muteBtn, volume),
-      btn({ className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full"))));
+      subsBtn, speedBtn, castBtn,
+      fullBtn));
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
     video, subsLine,
     el("div", { className: "mv-p-top" },
-      btn({ className: "mv-btn ghost", text: "Close", onclick: () => stopPlaying() })),
+      btn({ className: "mv-ic close", ariaLabel: "Close", onclick: () => stopPlaying() }, icon("x"))),
     el("div", { className: "mv-center" }, bigPlay), note, controls);
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
+  overlay.dataset.subsbg = lookNow();
+  // the picture waiting is shown by a spinner, but not at once: a jump that lands in a moment shows none
+  const spin = el("div", { className: "mv-spin", ariaHidden: "true" });
+  overlay.append(spin);
+  let spinTimer = 0;
+  const waitingNow = () => !cast && !video.ended && (video.seeking || (want === "play" && !video.paused && video.readyState < 3));
+  const paintSpin = () => {
+    if (waitingNow()) { if (!spinTimer && !spin.classList.contains("on")) spinTimer = setTimeout(() => { spinTimer = 0; if (waitingNow()) spin.classList.add("on"); }, 500); }
+    else { clearTimeout(spinTimer); spinTimer = 0; spin.classList.remove("on"); }
+  };
+  for (const e of ["seeking", "seeked", "waiting", "canplay", "playing", "pause"]) video.addEventListener(e, paintSpin);
+  // the wheel over the picture is the sound
+  const louder = (d) => { video.muted = false; video.volume = Math.max(0, Math.min(1, Math.round((video.volume + d) * 100) / 100)); keepSound(); hud(`${Math.round(video.volume * 100)}%`); };
+  overlay.addEventListener("wheel", (e) => {
+    if (menu?.contains(e.target) || e.target === volume) return;
+    e.preventDefault();
+    louder(e.deltaY < 0 ? 0.05 : -0.05);
+  }, { passive: false });
   document.body.append(overlay);
   overlay.focus();
 
@@ -736,6 +804,7 @@ function play(t, v, resume, convert = false, burn = null) {
     overlay.classList.toggle("paused", paused);
     if (paused) { overlay.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = 0; } else if (!overlay.classList.contains("idle") && !idleTimer) awake();
     if (cues.length) showCues();
+    paintSpin();
   }
   // the bar and the subtitles follow the picture, also while it waits
   const ticker = setInterval(() => { if (video.isConnected) paint(); }, 250);
@@ -772,17 +841,29 @@ function play(t, v, resume, convert = false, burn = null) {
     const r = seek.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
     if (!len || !r.width) return;
     const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
+    hover.textContent = clock(t);
+    hover.style.left = `${Math.max(30, Math.min(r.width - 30, e.clientX - r.left))}px`;
+    hover.classList.add("on");
     hoverTimer = setTimeout(() => { if (!cast) playing?.stop?.prepare?.(t); }, 400);
   });
-  seek.addEventListener("pointerleave", () => { clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
+  seek.addEventListener("pointerleave", () => { hover.classList.remove("on"); clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
   seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else seekTo(Number(seek.value)); });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     awake();
     // typing a TV's PIN
     if (e.target.matches?.("input[type=text]")) return;
+    const len = video.duration || 0;
     if (e.key === " " || e.key === "k") { e.preventDefault(); toggle(); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { if (e.target === seek || e.target === volume) return; e.preventDefault(); skip(e.key === "ArrowLeft" ? -10 : 10); }
+    else if (e.key === "j" || e.key === "l") skip(e.key === "j" ? -10 : 10);
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") { if (e.target === seek || e.target === volume) return; e.preventDefault(); louder(e.key === "ArrowUp" ? 0.05 : -0.05); }
+    else if (/^[0-9]$/.test(e.key) && len && !cast) { mark(0); seekTo(len * (Number(e.key) / 10)); }
+    else if (e.key === "Home" && !cast) seekTo(0);
+    else if (e.key === "End" && len && !cast) seekTo(Math.max(0, len - 1));
+    else if ((e.key === "," || e.key === ".") && video.paused && !cast) seekTo(Math.max(0, video.currentTime + (e.key === "." ? 1 : -1) / 24));
+    else if (e.key === ">" || e.key === "<") { const i = speeds.indexOf(video.playbackRate); const at = i < 0 ? speeds.indexOf(1) : i; setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, at + (e.key === ">" ? 1 : -1)))]); }
+    else if (e.key === "c" && choices.length > 1) { if (chosen > 0) { lastLook = chosen; showSubs(0, true); } else showSubs(lastLook || choices.findIndex((c) => c.n !== undefined), true); }
     else if (e.key === "f") full();
     else if (e.key === "m") muteBtn.click();
     else if (e.key === "Escape" && menu) closeMenu();

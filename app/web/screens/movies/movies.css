@@ -127,8 +127,9 @@
 .mv-ic { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: transparent; color: #fff; cursor: pointer; }
 .mv-ic:hover { background: rgba(255, 255, 255, .12); }
 .mv-ic .icon { --size: 22px; width: 22px; height: 22px; }
-.mv-ic.txt { font: 600 13px var(--mono); }
-.mv-ic.txt[aria-pressed="true"] { color: #7CCBA2; }
+.mv-ic[aria-pressed="true"] { background: rgba(255, 255, 255, .18); }
+.mv-ic.close { width: 44px; height: 44px; border-radius: 50%; background: rgba(15, 31, 51, .55); }
+.mv-ic.close:hover { background: rgba(15, 31, 51, .85); }
 .mv-time { font: 14px var(--mono); color: #CBD3DD; margin-left: 8px; }
 /* a phone's width: the row nearer the edges and tighter, the volume shorter,
    and the time smaller and cut short before it pushes a button out of the row.
@@ -256,3 +257,25 @@ p.mv-spec { margin: 0; text-align: left; }
 .mv-cast .mv-btn { height: 34px; }
 .mv-cast > span { align-self: center; }
 .mv-pin { width: 76px; height: 34px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .25); border-radius: var(--r-sm); background: rgba(255, 255, 255, .08); color: #fff; font: 600 16px var(--sans); letter-spacing: .2em; }
+
+/* the time under the pointer, over the bar */
+.mv-bar { position: relative; }
+.mv-hover { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 3px 8px; border-radius: var(--r-sm); background: rgba(15, 31, 51, .92); color: #fff; font: 600 13px var(--mono); pointer-events: none; opacity: 0; transition: opacity .12s ease; }
+.mv-hover.on { opacity: 1; }
+/* a skip, shown by the side it goes to */
+.mv-mark { position: absolute; top: 50%; width: 112px; height: 112px; margin-top: -56px; display: grid; place-items: center; border-radius: 50%; background: rgba(15, 31, 51, .6); color: #fff; pointer-events: none; animation: mv-mark .9s ease-out forwards; }
+.mv-mark .icon { width: 54px; height: 54px; }
+.mv-mark.back { left: 14%; } .mv-mark.fwd { right: 14%; }
+@keyframes mv-mark { 0% { opacity: 0; transform: scale(.8); } 20% { opacity: 1; transform: scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: scale(1.08); } }
+/* a word of what was just done: the sound, the speed */
+.mv-hud { position: absolute; left: 50%; top: 14%; transform: translateX(-50%); padding: 8px 18px; border-radius: 999px; background: rgba(15, 31, 51, .85); color: #fff; font: 600 18px var(--mono); pointer-events: none; animation: mv-hud 1.2s ease-out forwards; }
+@keyframes mv-hud { 0% { opacity: 0; } 10% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+/* the picture waiting, after a moment */
+.mv-spin { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; border: 4px solid rgba(255, 255, 255, .25); border-top-color: #fff; opacity: 0; pointer-events: none; transition: opacity .15s ease; animation: mv-spin .9s linear infinite; }
+.mv-spin.on { opacity: 1; }
+@keyframes mv-spin { to { transform: rotate(360deg); } }
+/* the captions' look: on a box (as before), an edge round the words, or bare */
+.mv-player[data-subsbg="edge"] .mv-subs span { background: transparent; text-shadow: 0 0 3px #000, 0 0 3px #000, 1px 1px 2px #000, -1px -1px 2px #000; }
+.mv-player[data-subsbg="none"] .mv-subs span { background: transparent; text-shadow: 0 1px 4px rgba(0, 0, 0, .9); }
+.mv-menu .sizes.bg button { width: auto; padding: 0 8px; }
+@media (prefers-reduced-motion: reduce) { .mv-mark, .mv-hud { animation-duration: .01s; } .mv-spin { animation: none; border-top-color: rgba(255, 255, 255, .25); } }
