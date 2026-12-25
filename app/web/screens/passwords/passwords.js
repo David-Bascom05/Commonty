@@ -16,10 +16,6 @@ import "../../kit/listitem.js";
 import "../../kit/meter.js";
 import "../../kit/ring.js";
 import "../../kit/copyfield.js";
-import "../../kit/search.js";
-import "../../kit/select.js";
-import "../../kit/slider.js";
-import "../../kit/empty.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
 
