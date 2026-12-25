@@ -188,6 +188,10 @@ export const search = {
               });
             }));
             if (found.length > 50) list("Files").append(el("div", { className: "empty", text: `and ${(found.length - 50).toLocaleString("en-US")} more` }));
+          }).catch((e) => {
+            // "Nothing found" would be a claim about buckets never looked in
+            list("Files").append(el("div", { className: "empty", text: "Buckets could not be searched" }));
+            throw e;
           }));
         }
         jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
