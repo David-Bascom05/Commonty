@@ -315,20 +315,18 @@ mod tests {
     fn work_on_a_pdf_stops_when_it_is_closed_asked_again_stopped_or_locked() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, file) = device(tmp.path());
-        let ways: [(&str, &dyn Fn(&Value)); 4] = [
-            ("stop", &|of| drop(handle(&d, &json!({ "do": "stop", "session": of["session"] })).unwrap())),
-            ("again", &|of| drop(working(&d, of, "signatures", |_, _| Ok(())).unwrap())),
-            ("close", &|of| drop(handle(&d, &json!({ "do": "close", "session": of["session"] })).unwrap())),
-            ("lock", &|_| d.lock(Why::Asked)),
-        ];
-        for (name, end) in ways {
+        for name in ["stop", "again", "close", "lock"] {
             let of = json!({ "session": open(&d, file.clone()).unwrap() });
             let out = working(&d, &of, "signatures", |_, stop| {
                 assert!(!stop.stopped());
                 // other work, and other PDFs, go on
                 working(&d, &of, "sign", |_, _| Ok(())).unwrap();
                 assert!(!stop.stopped(), "{name}");
-                end(&of);
+                match name {
+                    "lock" => d.lock(Why::Asked),
+                    "again" => working(&d, &of, "signatures", |_, _| Ok(())).unwrap(),
+                    does => assert!(handle(&d, &json!({ "do": does, "session": of["session"] })).is_ok()),
+                }
                 Ok(stop.stopped())
             });
             assert_eq!(out, Ok(true), "{name}");
