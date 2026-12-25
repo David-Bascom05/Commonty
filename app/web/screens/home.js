@@ -85,7 +85,7 @@ export const home = {
     // a program held until the member answers, here or on another device
     const questions = el("c-notice", { tone: "warn", text: "A program is waiting for your answer: Files, Buckets.", hidden: true });
     if (!org && status.account) {
-      invoke("buckets", { action: { do: "asked" } }).then((n) => { questions.hidden = !(n > 0); }).catch(() => {});
+      invoke("buckets", { action: { do: "asked" } }).then((n) => { questions.hidden = !(n > 0); }).catch(() => {}); // unread now: asked again when Home is next drawn
     }
     // a removal of one of the account's ways someone else asked: on every device
     const asked = (status.account?.removals ?? []).filter((r) => !r.byMe);

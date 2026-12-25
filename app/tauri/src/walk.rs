@@ -123,6 +123,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     holding: None,
     update_ready: false,
     empty: false,
+    asks: false,
     no_account: false,
     password: true,
     offline: false,
