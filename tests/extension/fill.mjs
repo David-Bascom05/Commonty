@@ -7,7 +7,7 @@
 //   node tests/extension/fill.mjs [--shots <folder>]
 import { createRequire } from "node:module";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,6 +74,17 @@ const visit = async (path, host = "library.test") => { const p = await ctx.newPa
 const menuOf = (p) => p.frames().find((f) => f.url().includes("menu.html"));
 const menuUp = (p) => until(async () => { const m = menuOf(p); return m && await m.locator("button, .note").count().catch(() => 0) && await m.evaluate(() => document.body.dataset.seen === "true").catch(() => false) ? m : null; }, "the menu, seen");
 const noMenu = async (p) => { await wait(500); assert.equal(menuOf(p), undefined, "no menu"); };
+// from the press in the field to the menu drawn, by the browser's own clock
+const pressToMenu = async (p) => {
+  await p.evaluate(() => addEventListener("click", (e) => { window.pressed = performance.timeOrigin + e.timeStamp; }, { capture: true, once: true }));
+  await p.click("#u");
+  const m = await until(() => menuOf(p), "the menu");
+  const drawn = await m.evaluate(() => new Promise((done) => {
+    const look = () => document.querySelector(".row") && innerHeight > 40 ? done(performance.timeOrigin + performance.now()) : requestAnimationFrame(look);
+    look();
+  }));
+  return drawn - await p.evaluate(() => pressed);
+};
 const values = (p) => p.evaluate(() => [document.querySelector("#u")?.value, document.querySelector("#p")?.value]);
 const shot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), clip: { x: 0, y: 0, width: 700, height: 460 } }); };
 
@@ -105,6 +116,32 @@ test("chosen, pressed, filled", async () => {
   assert.deepEqual(await p.evaluate(() => heard), ["input u", "change u", "input p", "change p"]);
   await noMenu(p);
   return `${ms} ms from the click to the list`;
+});
+
+// as after a while unused: the browser has ended the extension's worker, and
+// with it the app's command
+const sleep = async () => {
+  const c = await ctx.browser()?.newBrowserCDPSession() ?? await ctx.newCDPSession(ctx.pages()[0]);
+  const { targetInfos } = await c.send("Target.getTargets");
+  const w = targetInfos.find((t) => t.type === "service_worker" && t.url.includes(ID));
+  if (w) await c.send("Target.closeTarget", { targetId: w.targetId });
+  await until(async () => !(await c.send("Target.getTargets")).targetInfos.some((t) => t.type === "service_worker" && t.url.includes(ID)), "the worker asleep");
+  await c.detach();
+};
+test("the menu's time", async () => {
+  const said = [];
+  for (const asleep of [false, true]) {
+    const all = [];
+    for (let i = 0; i < 9; i++) {
+      const p = await visit("/");
+      if (asleep) await sleep();
+      all.push(await pressToMenu(p));
+      await p.close();
+    }
+    all.sort((a, b) => a - b);
+    said.push(`${asleep ? "asleep" : "awake"}: middle ${all[4].toFixed(0)} ms, most ${all[8].toFixed(0)}`);
+  }
+  return `press to menu drawn, ${said.join("; ")}`;
 });
 
 test("by the keyboard", async () => {
@@ -249,6 +286,16 @@ test("only_the_browser_itself", async () => {
   const fake = spawnSync(cli, [`chrome-extension://${ID}/`], { env, input, timeout: 8000 });
   assert.match(fake.stdout.toString(), /Do this in the Commonty app/);
   assert.equal(spawnSync(cli, [`chrome-extension://${"a".repeat(32)}/`], { env, input, timeout: 8000 }).status, 1);
+  // a program that only calls itself a browser is another program: asked
+  // about, by where it really is, and refused with a no
+  const posing = join(dir, "chrome");
+  copyFileSync(realpathSync("/bin/sh"), posing); chmodSync(posing, 0o755);
+  await say("deny");
+  const posed = spawnSync(posing, ["-c", `${cli} chrome-extension://${ID}/; true`], { env, input, timeout: 8000 });
+  await say("allow");
+  assert.ok(!posed.stdout.toString().includes("Library"), "nothing served");
+  assert.ok(seen.some((l) => l.startsWith("asked") && l.includes(posing)), `asked by its path: ${seen}`);
+  seen = [];
   // a script that the browser itself starts as a host, and that runs our command
   const script = join(dir, "script.sh");
   writeFileSync(script, `#!/bin/sh\n${cli} chrome-extension://${ID}/\n`, { mode: 0o755 });

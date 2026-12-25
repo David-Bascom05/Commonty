@@ -63,8 +63,15 @@ Each has a test of that name before the part ships: in
 | The browser asks for everything | More than ten different logins in a minute: the app refuses until the minute is over | `a_rush_is_stopped` |
 | A bad update | Below | `package_is_the_source` |
 
-What it cannot hold off: a program that already runs as you and steers your
-browser, or a site that is itself broken into, which reads what is typed.
+What it cannot hold off: a site that is itself broken into, which reads what
+is typed, or a program that already runs as you and uses your browser. The
+app knows the browser, not what runs in it: such a program can start the
+allowed browser with an extension of its own under our id (the id comes from
+a public key) and gets what ours gets, without a new question. At most: the
+titles and user names for each site it names, and one login at a time for it,
+ten different ones a minute, only while the switch is on, the app unlocked
+and Passwords open; never a list of everything, nor a login that asks for the
+PIN. A program that only calls itself a browser is asked about, by its path.
 
 **Updates** come from each browser's store, signed by the store. Chrome's
 takes a second signature of ours, so a stolen store account is not enough: we
@@ -133,8 +140,9 @@ On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 - The extension as it is, through the real command and the real door, to a
   stand-in app with made-up logins: the menu, the keyboard, a form put in
   later, a frame of the same site, locked, closed, the popup, and the threats
-  above. From the click to the list took 140 to 260 ms, the test's own steps
-  counted in: over the budget above, to be looked at.
+  above. From the press to the menu drawn took 77 ms (middle of nine; most
+  81), and 94 ms (most 95) when the browser had put the extension to sleep.
+  With a stand-in app: the real one adds its own time.
 - The agent's ordinary rule looks past a shell script to the browser that ran
   it. Hence "with no shell between" above.
 

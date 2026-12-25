@@ -106,13 +106,11 @@ pub fn tell(home: &Path, command: &Path) -> io::Result<usize> {
     }))?;
     let mut n = 0;
     for f in files(home) {
-        if !std::fs::read(&f).is_ok_and(|b| b == text) {
-            let dir = f.parent().ok_or_else(|| io::Error::other("no folder"))?;
-            std::fs::create_dir_all(dir)?;
-            let tmp = dir.join(format!(".{HOST}.new"));
-            std::fs::write(&tmp, &text)?;
-            std::fs::rename(&tmp, &f)?;
-        }
+        let dir = f.parent().ok_or_else(|| io::Error::other("no folder"))?;
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!(".{HOST}.new"));
+        std::fs::write(&tmp, &text)?;
+        std::fs::rename(&tmp, &f)?;
         n += 1;
     }
     Ok(n)

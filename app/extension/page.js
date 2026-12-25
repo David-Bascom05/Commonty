@@ -65,10 +65,10 @@ if (!globalThis.commonty.page) {
     if (!own || open?.field === field || !form(field)) return;
     close();
     const token = crypto.randomUUID();
-    const up = await chrome.runtime.sendMessage({ do: "menu", token }).catch(() => null);
-    if (up === true && !open && field.isConnected && deepActive() === field) show(field, token);
+    const up = chrome.runtime.sendMessage({ do: "menu", token }).catch(() => null);
+    show(field, token); // of no height until its page has something to show
+    if (await up !== true && open?.token === token) close();
   };
-  const deepActive = () => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
   const target = (e) => { const t = e.composedPath()[0]; return t?.localName === "input" ? t : null; };
 
   addEventListener("click", (e) => { if (e.isTrusted && target(e)) offer(target(e)); else if (e.isTrusted) close(); }, true);

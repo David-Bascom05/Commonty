@@ -38,9 +38,13 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
   } else if (m.do === "menu") {
     const site = from.origin;
     if (!origin(site) || site !== origin(from.tab.url)) { answer(false); return; }
-    ask({ do: "passwords.fits", origin: site }).then((v) => {
+    // asked while the menu's page loads, which draws nothing until there is
+    // something to show
+    const first = ask({ do: "passwords.fits", origin: site });
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, first });
+    first.then((v) => {
       const up = v.ok ? v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed";
-      if (up) menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, first: v });
+      if (!up) menus.delete(m.token);
       answer(up);
     });
     return true;
@@ -63,8 +67,7 @@ function menu(p, token) {
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
   serve(p, () => at.site, (values) => page({ do: "fill", values }));
   p.onMessage.addListener((m) => { if (m.do === "size") page({ do: "size", height: m.height }); });
-  p.postMessage(at.first);
-  delete at.first;
+  at.first.then((v) => { if (menus.get(token) === at) p.postMessage(v); });
 }
 
 async function popup(p) {
