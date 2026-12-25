@@ -140,23 +140,24 @@ fn typed_words_survive_a_lock_and_a_restart() {
     let d = unlocked(dir);
     with_model(dir);
     let typed = |d: &Device| ok(d, json!({ "do": "drafted" }));
-    let first = ok(&d, json!({ "do": "draft", "text": "Dear" }));
+    let id = typed(&d)["chat"].clone();
+    let first = ok(&d, json!({ "do": "draft", "chat": id, "text": "Dear" }));
     d.lock(Why::Asked);
     // the last keys, as it locked: taken, and shown to nobody
-    let last = ok(&d, json!({ "do": "draft", "text": "Dear Ann", "on": first["on"] }));
+    let last = ok(&d, json!({ "do": "draft", "chat": id, "text": "Dear Ann", "on": first["on"] }));
     assert!(handle(&d, &json!({ "do": "drafted" })).is_err());
     d.unlock(Some(PIN)).unwrap();
     assert_eq!(typed(&d)["text"], "Dear Ann");
     // older words never over newer ones
-    assert!(handle(&d, &json!({ "do": "draft", "text": "D", "on": first["on"] })).is_err());
+    assert!(handle(&d, &json!({ "do": "draft", "chat": id, "text": "D", "on": first["on"] })).is_err());
     d.lock(Why::Asked);
     drop(d);
     let d = again(dir);
     d.unlock(Some(PIN)).unwrap();
-    assert_eq!(typed(&d), json!({ "text": "Dear Ann", "on": last["on"] }));
+    assert_eq!(typed(&d), json!({ "chat": id, "text": "Dear Ann", "on": last["on"] }));
     // sent: in the chat, and no longer in the composer
-    let sent = ok(&d, json!({ "do": "send", "text": "Dear Ann" }));
-    assert_eq!(typed(&d)["text"], "");
+    let sent = ok(&d, json!({ "do": "send", "chat": id, "text": "Dear Ann" }));
+    assert!(typed(&d)["text"] == "" && typed(&d)["chat"] != id, "the next new chat is another");
     stopped(&d, &sent);
     d.lock(Why::Asked);
 }
@@ -293,6 +294,70 @@ fn programs_are_answered_by_this_devices_model_and_not_while_locked() {
     let port = until("open again", || ok(&d, json!({ "do": "state" }))["endpoint"]["port"].as_u64());
     assert!(ask(port, &key, "commonty-auto").starts_with("HTTP/1.1 200"));
     ok(&d, json!({ "do": "endpoint", "on": false }));
+    d.lock(Why::Asked);
+}
+
+/// Whether storage has any version of `name`, or it waits here for the boxes
+fn kept(d: &Device, name: &str) -> bool {
+    d.with_client(|c| Ok(c.history(name).is_ok_and(|h| !h.is_empty()))).unwrap() || d.saves("ai").waiting().iter().any(|w| w.name.as_deref() == Some(name))
+}
+
+fn to_storage(d: &Device) {
+    let folder = commonty_app_device::saves::folder(&d.storage_dir());
+    d.with_client_mut(|c| Ok(folder.give(c, true))).unwrap();
+}
+
+#[test]
+fn a_new_chats_first_draft_goes_with_the_chat() {
+    let (_one, tmp) = turn();
+    let dir = tmp.path();
+    let d = unlocked(dir);
+    with_model(dir);
+    let id = ok(&d, json!({ "do": "drafted" }))["chat"].as_str().unwrap().to_string();
+    let name = format!("ai/drafts/{id}");
+    ok(&d, json!({ "do": "draft", "chat": id, "text": "My salary is" }));
+    to_storage(&d);
+    let sent = ok(&d, json!({ "do": "send", "chat": id, "text": "My salary is secret" }));
+    assert_eq!(sent["chat"], id.as_str());
+    // sent, its older versions are still there: they are the chat's
+    assert!(kept(&d, &name));
+    ok(&d, json!({ "do": "delete", "chat": id }));
+    until("its draft gone with every version", || (!kept(&d, &name)).then_some(()));
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_provider_key_is_sealed_where_it_is_kept_and_once_removed_no_older_file_opens_it() {
+    let (_one, tmp) = turn();
+    let d = unlocked(tmp.path());
+    let secret = "sk-not-in-any-file-x7Qa";
+    let add = |s: &str| ok(&d, json!({ "do": "addKey", "provider": "custom", "base": format!("http://127.0.0.1:{}/v1", provider()), "secret": s }))["key"]["id"].as_str().unwrap().to_string();
+    let (id, other) = (add(secret), add("sk-another-0000"));
+    let salt = format!("ai/salts/{id}");
+    let raw = |n: &str| d.saves("ai").read(n).unwrap().unwrap();
+    let put = |bytes: &[u8]| d.saves("ai").save_now("ai/keys", bytes, Some(raw("ai/keys").stamp)).map(drop).unwrap();
+    let shown = || ok(&d, json!({ "do": "state" }))["keys"].as_array().unwrap().iter().map(|k| k["last4"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // Files, a program and an older app read these bytes
+    let old = raw("ai/keys").bytes;
+    for n in ["ai/keys", &salt] {
+        let b = raw(n).bytes;
+        assert!(!String::from_utf8_lossy(&b).contains("sk-") && !String::from_utf8_lossy(&b).contains(&hex::encode(secret)), "{n}");
+        assert!(commonty_app_core::apps::hidden_from_files(n), "{n}");
+    }
+    assert_eq!(shown(), ["x7Qa", "0000"]);
+    // sent to another address, it opens nothing
+    put(String::from_utf8(old.clone()).unwrap().replace("127.0.0.1", "127.0.0.2").as_bytes());
+    assert_eq!(shown(), Vec::<String>::new());
+    put(&old);
+    to_storage(&d);
+    relock(&d);
+    assert_eq!(shown(), ["x7Qa", "0000"]);
+    ok(&d, json!({ "do": "removeKey", "id": id }));
+    until("its salt gone with every version", || (!kept(&d, &salt)).then_some(()));
+    // the file as it was before: the other key opens, the removed one does not
+    put(&old);
+    assert_eq!(shown(), ["0000"]);
+    assert!(kept(&d, &format!("ai/salts/{other}")));
     d.lock(Why::Asked);
 }
 

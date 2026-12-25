@@ -315,8 +315,15 @@ Any other            OpenAI-compatible        a base URL the member types  Beare
   translated to and from one internal shape. A provider is a row of data,
   so adding one is a line in the table.
 - "Add a key" (AI, Settings): the provider, the key, an optional name. The key is checked
-  once with the provider's model list and kept sealed in the member's
-  space (`ai/keys/<id>`), shared by the member's devices. It is sent only
+  once with the provider's model list and kept in the member's space
+  (`ai/keys`), shared by the member's devices, never readable there: it is
+  sealed under a key made from the account's own secret, which is in no file,
+  and a salt of its own (`ai/salts/<id>`). Files hides both, and whatever
+  reads them all the same sees sealed bytes. Removing a key takes its salt from
+  storage with every version, so the key in older versions of `ai/keys` opens
+  with nothing. The boxes keep the salt, sealed as all else, for the 90 days
+  or more storage.md asks for: a key that must stop working is revoked at its
+  provider. It is sent only
   from the member's devices (or through compute's broker for cloud
   sessions, Cloud sessions), only over HTTPS to the provider's own host,
   never in a URL, never to a box, and never shown again, only its last four
@@ -514,8 +521,11 @@ clear(slot)         drop a slot's cache before another session uses it
   a title record. Synced by storage like any file, conflicts kept (two
   devices replying in one chat become two branches).
 - Search over chats is on the device, over the device's own index.
-- Deleting a chat deletes its records without storage history (the flag
-  Dictation's open question 3 asks for), so it is gone from the boxes too.
+- Deleting a chat takes its records and its draft from storage with every
+  version of them, on this device at once and on the others as they sync. A
+  new chat has its id before its first word, so its first draft goes with it.
+  The boxes keep the sealed bytes for the 90 days or more storage.md asks for,
+  as with anything deleted, and the page says so.
 - Nothing about a chat is kept on any box or helper that ran it.
 
 ### Web search with citations
@@ -1150,6 +1160,8 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | Theft or replay of allowance tokens | One-time tokens, reuse caught in hourly batches; sealed at rest | A token spent twice on two boxes: the second fails at the batch check and that box is not paid for it |
 | A box inflating its capacity | Credit comes from the controller's probes and availability, not the box's word | A box that reports twice its speed earns what its probes measure |
 | A model file that breaks its reader | Only listed files, by hash; the engine runs in a process of its own without the account's keys, spoken to over its pipes | A file that is no model: the engine says so and the app goes on |
+| A provider key read from its file, by Files, a program or an older version of the app | Sealed under the account's secret and a salt of its own; the salt goes when the key is removed; its address is sealed with it | The file's bytes hold no key; the file as it was before a removal opens the other keys and not that one; another address in the file opens nothing (`app/ai/tests/locks.rs`) |
+| A crash of the engine writing a chat to disk | No core file, by its limit and, on Linux, by a process that is never dumped | The engine crashed: no core (`core/ai/device/tests/worker.rs`) |
 | Chats read on a locked device | A lock ends the engine, the endpoint and every answer, and the page drops its chats and drafts; what is left is sealed | An answer cut by a lock: nothing is read or written while locked, and the words that came and the words typed are there after the unlock |
 | A tampered model file | The list's SHA-256 before a file is moved into place or read; the list signed and logged | A changed byte, a truncated file and a swapped file on a box and a device: each refused, never loaded |
 | A phone's handoff reaching someone else | Dictation's `commonty/ai/1` peer check: same account, newest link | A removed device and another member's device dial a helper: closed before a byte |
@@ -1266,7 +1278,7 @@ Built (first pull request):
   busy); a question of 900 tokens takes 14 s to its first word. Any computer's
   own: `cargo run --release -p commonty-ai-device --example speed`.
 - `app/ai`, the AI app: turned on inside it, chats streamed, regenerate, edit
-  and branch, pictures to a provider, delete with no history, provider keys,
+  and branch, pictures to a provider, delete with every version, provider keys,
   models on this device, words typed and answers kept over a lock, and the
   OpenAI-compatible endpoint on the loopback (Linux first), each request's user
   checked with the kernel. Everything it keeps is saved through core.

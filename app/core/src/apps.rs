@@ -53,8 +53,8 @@ pub fn own_file(name: &str) -> bool {
         // ids and numbers as Projects writes them, and no other way
         ["projects", "teams" | "money", team, peer, n] => hex(team, 32) && hex(peer, 16) && n.parse::<u64>().is_ok_and(|v| v.to_string() == n),
         // provider keys are among these: no program that may read files reaches them either
-        ["ai", "settings" | "keys" | "apps"] | ["ai", "drafts", "new"] => true,
-        ["ai", "drafts" | "gone", chat] | ["ai", "chats", chat, "meta"] => made(chat),
+        ["ai", "settings" | "keys" | "apps"] => true,
+        ["ai", "drafts" | "gone" | "salts", chat] | ["ai", "chats", chat, "meta"] => made(chat),
         ["ai", "chats", chat, message] => made(chat) && made(message),
         ["ai", "writing", device] => device.len() == 16 && made(device),
         _ => false,
@@ -202,7 +202,7 @@ mod tests {
             format!("music/t/{id}"), format!("music/o/{id}"), format!("music/gone/{id}"), format!("music/art/{}", &id[..24]),
             format!("music/t/{id} (conflict from desk)"), format!("music/p/pl/{id}"), "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(),
             "music/p/settings".into(), "music/settings".into(), "projects/you".into(), "projects/you (conflict from desk)".into(),
-            format!("ai/chats/{id}/{id}"), format!("ai/chats/{id}/meta"), format!("ai/gone/{id}"), format!("ai/drafts/{id}"), "ai/drafts/new".into(), "ai/keys".into(), "ai/keys (conflict from desk)".into(), "ai/settings".into(), "ai/apps".into(), "ai/writing/0123456789abcdef".into(),
+            format!("ai/chats/{id}/{id}"), format!("ai/chats/{id}/meta"), format!("ai/gone/{id}"), format!("ai/drafts/{id}"), format!("ai/salts/{id}"), "ai/keys".into(), "ai/keys (conflict from desk)".into(), "ai/settings".into(), "ai/apps".into(), "ai/writing/0123456789abcdef".into(),
             format!("projects/teams/{id}/0123456789abcdef/0"), format!("projects/money/{id}/0123456789abcdef/12"),
         ] {
             assert!(own_file(&own) && hidden_from_files(&own), "{own}");

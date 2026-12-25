@@ -28,6 +28,10 @@ crate::endpoint: pub fn go_on(device: &Device)
 crate::endpoint: pub fn set(device: &Device, on: bool) -> Result<Value, String>
 crate::endpoint: pub struct Running
 crate::endpoint: pub struct Running :: pub port: u16
+crate::keys: pub const SALTS: &str
+crate::keys: pub fn clear(d: &Device) -> Result<(), String>
+crate::keys: pub fn open(d: &Device, k: &Key) -> Option<Key>
+crate::keys: pub fn seal(d: &Device, k: &Key) -> Result<Key, String>
 crate::local: #[cfg(not(target_os = "linux"))] pub use nowhere::*
 crate::local: #[cfg(target_os = "linux")] pub use here::*
 crate::local: pub const ENGINE_FLAG: &str

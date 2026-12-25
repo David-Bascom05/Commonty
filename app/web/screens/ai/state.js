@@ -66,7 +66,7 @@ window.addEventListener("commonty-ai", ({ detail: d }) => {
 });
 
 // Words typed and not sent, saved as they are typed: a chat's, or the next
-// new one's (null). One save after the other, each on the stamp the last gave
+// new one's (null), which the app gives its id with them. One save after the other, each on the stamp the last gave
 const drafts = new Map();
 export function draft(chat) {
   const key = chat ?? "";
@@ -76,13 +76,16 @@ export function draft(chat) {
 
 class Draft {
   constructor(chat) {
-    Object.assign(this, { chat, text: null, on: null, typed: false, timer: 0, last: Promise.resolve(), refused: null, said: null });
+    Object.assign(this, { chat, asked: null, text: null, on: null, typed: false, timer: 0, last: Promise.resolve(), refused: null, said: null });
   }
   // what was saved, unless something was typed since
   async read() {
-    if (this.text !== null) return this.text;
-    const r = await ask({ do: "drafted", chat: this.chat ?? undefined });
-    if (this.text === null) { this.text = r.text; this.on = r.on; }
+    this.asked ??= ask({ do: "drafted", chat: this.chat ?? undefined }).then((r) => {
+      this.chat = r.chat;
+      this.on = r.on;
+      this.text ??= r.text;
+    }).catch((e) => { this.asked = null; throw e; });
+    await this.asked;
     return this.text;
   }
   type(text) {
@@ -97,7 +100,8 @@ class Draft {
       if (!this.typed) return;
       this.typed = false;
       try {
-        this.on = (await ask({ do: "draft", chat: this.chat ?? undefined, text: this.text, on: this.on })).on;
+        await this.read();
+        this.on = (await ask({ do: "draft", chat: this.chat, text: this.text, on: this.on })).on;
         this.refused = null;
       } catch (e) {
         this.typed = true;
@@ -107,8 +111,17 @@ class Draft {
     });
     return this.last;
   }
-  // sent: the app let it go with the message
-  sent() { Object.assign(this, { text: "", on: null, typed: false, refused: null }); }
+  // sent: the app let it go with the message, and the next new chat is another
+  sent() {
+    if (drafts.get("") === this) { drafts.delete(""); drafts.set(this.chat, this); }
+    Object.assign(this, { text: "", on: null, typed: false, refused: null });
+  }
+}
+
+// a chat deleted: what was typed in it is not saved again
+export function dropDraft(chat) {
+  const d = drafts.get(chat);
+  if (d) { clearTimeout(d.timer); d.typed = false; drafts.delete(chat); }
 }
 
 // what was typed is with the app before a lock, a close or a quit

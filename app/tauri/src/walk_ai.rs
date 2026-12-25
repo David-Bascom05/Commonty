@@ -81,7 +81,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
     let locked = !crate::walk::unlocked();
     let mut g = world();
     let w = g.as_mut().unwrap();
-    let draft = action["chat"].as_str().unwrap_or("new").to_string();
+    // the next new chat: the one with words typed and no message yet, or a new one
+    let draft = action["chat"].as_str().map(String::from).unwrap_or_else(|| {
+        let mut typed = w.drafts.iter().filter(|(id, d)| !d.0.is_empty() && !w.chats.iter().any(|c| c["id"] == id.as_str()));
+        typed.next().map_or_else(next, |(id, _)| id.clone())
+    });
     if action["do"] == "draft" {
         let on = w.drafts.get(&draft).map(|d| d.1.to_string());
         if action["on"].as_str().map(String::from) != on {
@@ -95,7 +99,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
         return Err("locked".into());
     }
     match action["do"].as_str() {
-        Some("drafted") => Ok(w.drafts.get(&draft).map_or(json!({ "text": "", "on": null }), |d| json!({ "text": d.0, "on": d.1.to_string() }))),
+        Some("drafted") => Ok(w.drafts.get(&draft).map_or(json!({ "chat": draft, "text": "", "on": null }), |d| json!({ "chat": draft, "text": d.0, "on": d.1.to_string() }))),
         Some("get") => {
             w.getting = true;
             drop(g);

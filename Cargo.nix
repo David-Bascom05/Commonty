@@ -5833,6 +5833,12 @@ rec {
             packageId = "commonty-ai-runtime";
           }
           {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (target."unix" or false);
+            features = [ "process" ];
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -6393,6 +6399,10 @@ rec {
             features = [ "http1" "tokio" ];
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "commonty-ai";
             packageId = "commonty-ai";
           }
@@ -6434,6 +6444,10 @@ rec {
             usesDefaultFeatures = false;
             features = [ "rustls" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
         ];
         devDependencies = [
           {
@@ -6454,6 +6468,10 @@ rec {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "sha2";

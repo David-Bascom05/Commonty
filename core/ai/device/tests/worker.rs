@@ -84,3 +84,26 @@ fn a_model_that_cannot_be_opened_is_said_and_nothing_is_left_running() {
     std::fs::remove_file(&bad).unwrap();
     assert!(!w.running());
 }
+
+/// A crash while a chat is in its memory: no file of it, whatever the system asks for
+#[cfg(target_os = "linux")]
+#[test]
+fn a_crash_of_the_engine_writes_no_file() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+    let _one = alone();
+    let mut c = as_engine();
+    let mut p = c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    // it answers: it is past its start
+    use std::io::Write;
+    writeln!(p.stdin.as_mut().unwrap(), "\"Hardware\"").unwrap();
+    let mut line = String::new();
+    BufReader::new(p.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+    assert!(!line.is_empty());
+    let limits = std::fs::read_to_string(format!("/proc/{}/limits", p.id())).unwrap();
+    let core: Vec<&str> = limits.lines().find(|l| l.starts_with("Max core file size")).unwrap().split_whitespace().skip(4).take(2).collect();
+    assert_eq!(core, ["0", "0"]);
+    assert!(std::process::Command::new("sh").args(["-c", &format!("kill -ABRT {}", p.id())]).status().unwrap().success());
+    let ended = p.wait().unwrap();
+    assert_eq!((ended.signal(), ended.core_dumped()), (Some(6), false));
+}

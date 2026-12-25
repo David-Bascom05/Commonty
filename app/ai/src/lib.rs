@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod endpoint;
+mod keys;
 mod local;
 pub use local::{engine_process, ENGINE_FLAG};
 
@@ -290,8 +291,11 @@ fn gone(d: &Device) -> Result<HashSet<String>, String> {
     Ok(names(d, chat::GONE)?.into_iter().filter_map(|n| n.strip_prefix(chat::GONE).map(String::from)).collect())
 }
 
-/// The deleted chats' files taken from storage with their history, behind the window
+/// The deleted chats' files, and what opened the keys removed, taken from storage with their history, behind the window
 fn clear(d: &Device) {
+    if let Err(e) = keys::clear(d) {
+        eprintln!("AI: a removed key is not cleared yet: {e}");
+    }
     for id in gone(d).unwrap_or_default() {
         // an answer in it is still ending, and clears it when it has
         if held(&ai().writing).iter().any(|w| w.chat == id) {
@@ -305,18 +309,24 @@ fn clear(d: &Device) {
 }
 
 fn clear_one(d: &Device, id: &str) -> Result<(), String> {
-    let (folder, draft, mark) = (chat::chat_folder(id).ok_or("not a chat")?, draft_name(Some(id)).ok_or("not a chat")?, format!("{}{id}", chat::GONE));
-    let of = |n: &str| n.starts_with(&folder) || n == draft;
+    let (folder, draft) = (chat::chat_folder(id).ok_or("not a chat")?, draft_name(id).ok_or("not a chat")?);
+    let all: Vec<String> = names(d, &folder)?.into_iter().chain([draft]).collect();
+    purge(d, &all)?;
+    // the mark last, when nothing of the chat is left
+    let_go(d, &format!("{}{id}", chat::GONE))
+}
+
+/// Files taken from storage with every version of them, and from what waits here for the boxes
+fn purge(d: &Device, all: &[String]) -> Result<(), String> {
     // what is still on its way to the boxes, by its stamp: once storage has let it go there is none to ask for
     let mut kept = vec![];
-    for n in d.saves(APP).waiting().into_iter().filter_map(|w| w.name).filter(|n| of(n) || *n == mark) {
+    for n in d.saves(APP).waiting().into_iter().filter_map(|w| w.name).filter(|n| all.contains(n)) {
         if let Some(t) = d.saves(APP).read(&n)? {
             kept.push((n, t.stamp));
         }
     }
-    let names: Vec<String> = names(d, &folder)?.into_iter().chain([draft.clone()]).collect();
     d.by(APP).with_client_mut_bg(|c| {
-        for n in &names {
+        for n in all {
             match c.purge(n, n) {
                 Ok(_) | Err(commonty_storage::Error::NotFound(_)) => {}
                 Err(e) => return Err(e.to_string()),
@@ -324,12 +334,10 @@ fn clear_one(d: &Device, id: &str) -> Result<(), String> {
         }
         c.save().map_err(|e| e.to_string())
     })?;
-    kept.sort_by_key(|(n, _)| *n == mark);
     for (n, stamp) in kept {
         d.saves(APP).remove(&n, stamp).map_err(|e| e.to_string())?;
     }
-    // the mark last, when nothing of the chat is left
-    let_go(d, &mark)
+    Ok(())
 }
 
 fn let_go(d: &Device, name: &str) -> Result<(), String> {
@@ -442,7 +450,7 @@ impl AiDevice for Device {
     }
 
     fn ai_keys(&self) -> Vec<Key> {
-        self.ai_load_keys().for_view(Vec::new()).into_iter().filter(|k| k.removed.is_none()).collect()
+        self.ai_load_keys().for_view(Vec::new()).iter().filter(|k| k.removed.is_none()).filter_map(|k| keys::open(self, k)).collect()
     }
 
     fn ai_apps(&self) -> Vec<AppKey> {
@@ -548,7 +556,7 @@ impl AiDevice for Device {
                 let models = provider::parse_models(&text);
                 // read again just before writing: unreadable stops here, nothing is written over it
                 let mut keys = self.ai_load_keys().for_write(Vec::new())?;
-                keys.push(key.clone());
+                keys.push(keys::seal(self, &key)?);
                 self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
                 Ok(json!({ "key": key.view(), "models": models }))
             }
@@ -561,6 +569,7 @@ impl AiDevice for Device {
                     k.secret.clear();
                 }
                 self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
+                self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
             Some("models") => {
@@ -611,7 +620,7 @@ impl AiDevice for Device {
                 let id = action["chat"].as_str().filter(|i| chat::id_ok(i)).ok_or("which chat")?;
                 stop_answers(|w| w.chat == id);
                 self.ai_write(&format!("{}{id}", chat::GONE), b"{}")?;
-                let_go(self, &draft_name(Some(id)).ok_or("which chat")?)?;
+                let_go(self, &draft_name(id).ok_or("which chat")?)?;
                 self.behind(APP, |s| clear(s.device()));
                 Ok(json!({ "ok": true }))
             }
@@ -711,7 +720,7 @@ impl AiDevice for Device {
         meta.at = now();
         self.ai_write(&chat::meta_path(&chat_id).ok_or("not a chat")?, &serde_json::to_vec(&meta).map_err(|e| e.to_string())?)?;
         // the words are in the chat now
-        if let Some(draft) = draft_name(action["chat"].as_str()) {
+        if let Some(draft) = draft_name(&chat_id) {
             let _ = let_go(self, &draft);
         }
         let answer_id = chat::new_id();
@@ -810,19 +819,38 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
     Ok(())
 }
 
-/// Where words typed and not sent are: a chat's, or the next new one's
-fn draft_name(chat_id: Option<&str>) -> Option<String> {
-    match chat_id {
-        None => Some("ai/drafts/new".into()),
-        Some(c) => chat::id_ok(c).then(|| format!("ai/drafts/{c}")),
+const DRAFTS: &str = "ai/drafts/";
+
+/// Where a chat's words typed and not sent are
+fn draft_name(chat_id: &str) -> Option<String> {
+    chat::id_ok(chat_id).then(|| format!("{DRAFTS}{chat_id}"))
+}
+
+/// The next new chat: one that has words typed and no message yet, or a new
+/// one. It has its id before its first word, so its draft is its own and goes
+/// with it
+fn next_chat(d: &Device) -> Result<String, String> {
+    let (begun, gone) = (names(d, "ai/chats/")?, gone(d)?);
+    for n in names(d, DRAFTS)? {
+        let id = &n[DRAFTS.len()..];
+        let folder = chat::chat_folder(id);
+        if folder.is_some_and(|f| !begun.iter().any(|b| b.starts_with(&f))) && !gone.contains(id) && d.saves(APP).read(&n)?.is_some_and(|t| !t.bytes.is_empty()) {
+            return Ok(id.into());
+        }
     }
+    Ok(chat::new_id())
 }
 
 /// The window's `ai` command
 pub fn handle(d: &Device, action: &Value) -> Result<Value, String> {
     // typed words are saved locked or not: the page hands over the last of them as it goes
     if action["do"] == "draft" {
-        let name = draft_name(action["chat"].as_str()).ok_or("which chat")?;
+        let id = action["chat"].as_str().filter(|c| chat::id_ok(c)).ok_or("which chat")?;
+        let name = draft_name(id).ok_or("which chat")?;
+        // a last save under way as its chat was deleted leaves nothing behind
+        if d.saves(APP).read(&format!("{}{id}", chat::GONE)).is_ok_and(|m| m.is_some()) {
+            return Err("this chat was deleted".into());
+        }
         let text = action["text"].as_str().ok_or("no text")?;
         if text.len() > MOST_TEXT {
             return Err("the message is too long".into());
@@ -832,8 +860,9 @@ pub fn handle(d: &Device, action: &Value) -> Result<Value, String> {
         return Ok(json!({ "on": stamp.to_string() }));
     }
     if action["do"] == "drafted" {
-        let t = d.saves(APP).read(&draft_name(action["chat"].as_str()).ok_or("which chat")?)?;
-        return Ok(t.map_or(json!({ "text": "", "on": null }), |t| json!({ "text": String::from_utf8_lossy(&t.bytes), "on": t.stamp.to_string() })));
+        let id = action["chat"].as_str().map_or_else(|| next_chat(d), |c| Ok(c.into()))?;
+        let t = d.saves(APP).read(&draft_name(&id).ok_or("which chat")?)?;
+        return Ok(t.map_or(json!({ "chat": id, "text": "", "on": null }), |t| json!({ "chat": id, "text": String::from_utf8_lossy(&t.bytes), "on": t.stamp.to_string() })));
     }
     d.ai(action)
 }

@@ -10,7 +10,7 @@ import { el, icon } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { go, fail, toast, status } from "../../app.js";
-import { ai, ask, canAnswer, draft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
+import { ai, ask, canAnswer, draft, dropDraft, loadChats, loadState, localModels, openChat, readyModel, words, sendNow, forgetSession as forget } from "./state.js";
 import { aiSettings, start } from "./settings.js";
 
 const PLACE = { device: "This device", helpers: "Your", own: "Your box", family: "Family box", community: "Community box" };
@@ -127,8 +127,9 @@ function composer(chatId, meta) {
     const parent = again ? again.parent : editing.on ? editing.parent : c?.leaf ?? null;
     act.disabled = true;
     try {
+      await kept.read();
       await kept.save();
-      const r = await ask({ do: "send", chat: chatId ?? undefined, parent, text, images: sent, regenerate: Boolean(again), pin: where.pin() });
+      const r = await ask({ do: "send", chat: chatId ?? kept.chat, parent, text, images: sent, regenerate: Boolean(again), pin: where.pin() });
       if (!again) {
         kept.sent();
         box.value = "";
@@ -294,8 +295,9 @@ const aiScreen = {
 };
 
 function removeChat(id) {
-  confirmPopup({ title: "Delete this chat?", text: "It is deleted on your boxes and other devices too, and cannot be brought back.", yes: "Delete", onyes: async () => {
+  confirmPopup({ title: "Delete this chat?", text: "It goes from all your devices as they sync. Your boxes keep it, sealed, for 90 days or more.", yes: "Delete", onyes: async () => {
     try {
+      dropDraft(id);
       await ask({ do: "delete", chat: id });
       ai.opened.delete(id);
       ai.chats = (ai.chats ?? []).filter((c) => c.id !== id);

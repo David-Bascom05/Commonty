@@ -66,7 +66,7 @@ pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// Error text kept from a provider's answer
 const MOST_ERROR: usize = 2000;
 
-/// A member's key, as kept sealed in their space (`ai/keys`)
+/// A member's key. What `ai/keys` keeps of it has its secret sealed (app/ai, keys.rs)
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Key {

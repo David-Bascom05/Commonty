@@ -1495,6 +1495,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-engine",
  "commonty-ai-runtime",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1622,6 +1623,7 @@ name = "commonty-app-ai"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "blake3",
  "commonty-ai",
  "commonty-ai-device",
  "commonty-ai-runtime",
@@ -1635,6 +1637,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]

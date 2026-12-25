@@ -58,6 +58,18 @@ fn load(engine: &Ggml, sha256: String, path: &Path, gpu: bool) -> Result<bool, S
     engine.load(&spec(0, 8_192), path, None).map(|()| false).map_err(|e| e.to_string())
 }
 
+/// No crash file of this process. The limit alone does not stop a system that
+/// hands crashes to a program (systemd-coredump), so on Linux it is made one
+/// that is never dumped too
+#[cfg(unix)]
+fn no_crash_file() -> std::io::Result<()> {
+    use rustix::process::{setrlimit, Resource, Rlimit};
+    setrlimit(Resource::Core, Rlimit { current: Some(0), maximum: Some(0) })?;
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
+}
+
 /// The engine's process, until its input ends; the exit code
 pub fn serve() -> i32 {
     serve_to(&mut std::io::stdout())
@@ -65,6 +77,12 @@ pub fn serve() -> i32 {
 
 /// `serve`, with its answers written to `out`
 pub fn serve_to(out: &mut impl Write) -> i32 {
+    // a crash here would write the chat it was reading to a file
+    #[cfg(unix)]
+    if let Err(e) = no_crash_file() {
+        let _ = send(out, &Answer::Failed(format!("the engine cannot keep a crash from being written: {e}")));
+        return 2;
+    }
     if let Err(e) = commonty_ai_engine::cpu_supported() {
         let _ = send(out, &Answer::Failed(e));
         return 2;
