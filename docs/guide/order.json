@@ -1,0 +1,6 @@
+[
+  { "title": "Start here", "pages": ["start-here/install", "start-here/join"] },
+  { "title": "Developers", "groups": [
+    { "title": "CI", "pages": ["developers/ci/failures"] }
+  ] }
+]
