@@ -1239,3 +1239,24 @@ fn a_change_in_the_middle_of_a_refresh_keeps_both_the_change_and_the_other_devic
     me.refresh(&lib, &Mine(&mine), &none, 4_000).unwrap();
     assert_eq!((me.tracks().count(), me.trash().len()), (2, 1));
 }
+
+// A read of storage that a change here overtook (#906) is taken in all the same: the folders another
+// device made are there at once, and what was said here meanwhile stands
+#[test]
+fn folders_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let quiet = a.add_folder(&mine, "Quiet", 100).unwrap();
+    t.look(&mut b, 150);
+    b.add_folder(&mine, "Loud", 200).unwrap();
+    let read = Music::fetch(a.snapshot(), &t.lib, &mine).unwrap();
+    a.name_folder(&mine, &quiet, "Very quiet", false, 300).unwrap();
+    a.apply(read, &none, 400).unwrap();
+    let names = |m: &Music| { let mut n: Vec<_> = m.folders().active().map(|(_, f)| f.name.clone()).collect(); n.sort(); n };
+    assert_eq!(names(&a), ["Loud", "Very quiet"]);
+    t.look(&mut a, 500);
+    t.look(&mut b, 500);
+    assert_eq!((names(&a), a.folders()), (names(&b), b.folders()));
+    assert_eq!(names(&a), ["Loud", "Very quiet"], "and the next read agrees");
+}
