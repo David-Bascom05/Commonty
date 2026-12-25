@@ -58,8 +58,13 @@ export async function look({ app, views, also = null }) {
         await p.run("new Promise((r) => setTimeout(r, 200))");
         if (press) await p.run(`(() => { ${press} })()`);
         await p.run("new Promise((r) => setTimeout(r, 100))");
+        // what the view must say is waited for, up to 10 s: a slow machine draws later, never differently
+        const READ = "([...document.querySelectorAll('.c-popup')].pop() ?? document.querySelector('#view')).innerText";
+        let read0 = await p.run(READ);
+        const must = (says[mode] ?? []).filter(([, there]) => there).map(([words]) => words);
+        for (let i = 0; i < 100 && must.length && !must.every((w) => String(read0).includes(w)); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); read0 = await p.run(READ); }
         for (const w of await p.run(WRONG)) failed.push(`${what}: ${w}`);
-        const read = await p.run("([...document.querySelectorAll('.c-popup')].pop() ?? document.querySelector('#view')).innerText");
+        const read = await p.run(READ);
         for (const [words, there] of says[mode] ?? []) if (read.includes(words) !== there) failed.push(`${what}: ${there ? "does not say" : "says"} ${JSON.stringify(words)}`);
         looked++;
         if (pictures) await writeFile(join(pictures, `${view}-${mode}-${width}.png`), await p.shot());
