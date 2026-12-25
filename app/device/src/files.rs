@@ -30,6 +30,18 @@ pub enum Action {
     Move { names: Vec<String>, to: String },
     Delete { names: Vec<String> },
     PutBack { items: Vec<Gone>, #[serde(default)] folders: Vec<String> },
+    /// what is on its way in (uploads.rs)
+    Uploads {},
+    /// files or folders the person picks in the system's dialog, into `to`
+    Pick { to: String, folders: bool },
+    /// what the person dropped on the window, into `to`
+    Dropped { to: String },
+    /// one whose name is taken, or none for all that ask
+    Answer { id: Option<u64>, how: crate::uploads::How },
+    Retry { id: u64 },
+    Pause { on: bool },
+    /// one, or none for all not in yet
+    Stop { id: Option<u64> },
 }
 
 /// A file in Trash: its name, and the version it was
@@ -96,8 +108,12 @@ fn taken(all: &[Entry]) -> BTreeSet<String> {
     out
 }
 
+pub(crate) fn names_taken(c: &Client) -> BTreeSet<String> {
+    taken(&entries(c))
+}
+
 // `name`, or the first "name (2)" nothing has, neither file nor folder
-fn free(name: &str, taken: &BTreeSet<String>) -> String {
+pub(crate) fn free(name: &str, taken: &BTreeSet<String>) -> String {
     let folder = is_folder(name);
     let bare = name.strip_suffix('/').unwrap_or(name);
     let is_free = |n: &str| !taken.contains(n) && !taken.contains(&format!("{n}/"));
@@ -137,7 +153,7 @@ fn keep_folders(c: &mut Client, all: &[Entry], picked: &[&str], going: &BTreeSet
     Ok(())
 }
 
-fn make(c: &mut Client, folder: &str) -> Result<(), String> {
+pub(crate) fn make(c: &mut Client, folder: &str) -> Result<(), String> {
     c.make_folder(names::place(folder).trim_end_matches('/')).map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -248,6 +264,17 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String]) -> Result<Value,
 impl Device {
     /// What Files' screen asks for and changes, in the person's own files
     pub fn files(&self, action: &Action) -> Result<Value, String> {
+        match action {
+            Action::Uploads {} => return self.uploads(),
+            Action::Dropped { to } => return self.upload_take_dropped(to),
+            Action::Answer { id, how } => return self.upload_answer(*id, *how),
+            Action::Retry { id } => return self.upload_retry(*id),
+            Action::Pause { on } => return self.upload_pause(*on),
+            Action::Stop { id } => return self.upload_stop(*id),
+            // the dialog is the window's to show (commands.rs)
+            Action::Pick { .. } => return Err("picked in the system's dialog".into()),
+            _ => {}
+        }
         let settings = self.settings();
         if settings.space.is_some() {
             return match action {
@@ -279,6 +306,7 @@ impl Device {
             }),
             Action::Delete { names } => change(&|c| delete(c, names)),
             Action::PutBack { items, folders } => change(&|c| put_back(c, items, folders)),
+            _ => Err("no such action".into()),
         }
     }
 }

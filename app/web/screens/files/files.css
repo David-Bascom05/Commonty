@@ -57,6 +57,20 @@
 .fs-card .cap .t { flex: 1; }
 
 .fs-none { min-height: 60%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font-size: 17px; }
+.fs.over .fs-main::after { content: ""; position: absolute; inset: 6px; border: 2px dashed var(--green); border-radius: var(--r-md); background: rgba(29, 92, 66, .05); pointer-events: none; }
+.fs .fresh .t { color: var(--ink-5); }
+.fs-ask { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fs-row .fs-ask { grid-column: 3 / 6; justify-self: end; }
+.fs-row:has(.fs-ask) .sz, .fs-row:has(.fs-ask) .fs-more, .fs-row:has(.fs-ask) > span:last-child:not(.fs-ask) { display: none; }
+.fs-ask .bad { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--warn-ink); }
+.fs-bar { display: block; height: 4px; border-radius: 2px; background: var(--line-soft); overflow: hidden; }
+.fs-bar .fill { display: block; height: 100%; border-radius: 2px; background: var(--green); }
+.fs-card > .fs-bar { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }
+.fs-card > .fs-ask { padding: 0 10px 10px; flex-wrap: wrap; }
+.fs-sending { flex-shrink: 0; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: 14px; white-space: nowrap; }
+.fs-sending[hidden] { display: none; }
+.fs-sending .fs-bar { flex: 1; min-width: 40px; }
+.fs-sending .q { color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .fs-foot { flex-shrink: 0; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 92px 0 24px; border-top: 1px solid var(--line); background: var(--bar); font-size: 14px; }
 .fs-foot[hidden] { display: none; }
 
@@ -118,7 +132,12 @@
   .fs-more { opacity: 1; }
   .fs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 12px 10px; }
   .fs-card .pic { height: 116px; }
-  .fs-foot { padding: 0 84px 0 16px; }
+  .fs-foot, .fs-sending { padding: 0 84px 0 16px; }
+  .fs-sending { gap: 6px; }
+  .fs-sending .q, .fs-sending > .icon { display: none; }
+  .fs-row .fs-bar { grid-column: 2; grid-row: 2; align-self: start; margin-top: 7px; }
+  .fs-row .fs-ask { grid-column: 2 / 4; grid-row: 2; align-self: start; justify-self: start; }
+  .fs-row:has(.fs-ask) { height: 76px; }
   .fv-bar { padding: 0 6px; gap: 0; }
   .fv-stage { padding: 0; }
   .fv-page { border-radius: 0; }

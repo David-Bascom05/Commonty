@@ -12,10 +12,12 @@ let gone = null; // Trash, read last
 let undone = null; // the last delete: { count, name, was, answer }
 let line = Promise.resolve();
 let reads = 0;
+let sending = null; // files on their way in, read last
+let looking = false;
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = null; reads++; });
+addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = sending = null; reads++; });
 
 export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -25,6 +27,7 @@ export const within = (name, folder) => name === folder || name.startsWith(`${fo
 export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
+export const uploads = () => sending;
 export const undoable = () => undone;
 export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
 const tell = () => { for (const f of watchers) f(); };
@@ -70,6 +73,21 @@ function change(a, wire) {
   tell();
   return answer;
 }
+
+// Files on their way in: looked at while there are any. What came in is read
+// at most once a second
+let readAt = 0;
+function sent(u) {
+  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
+  sending = u;
+  if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(); }
+  tell();
+  if (!u.active || looking) return;
+  looking = true;
+  setTimeout(() => { looking = false; if (sending) look(); }, 400);
+}
+export function look() { return ask({ do: "uploads" }).then(sent, () => {}); }
+export function upload(action) { return ask(action).then(sent, fail); }
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }

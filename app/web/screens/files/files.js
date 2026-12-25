@@ -21,6 +21,7 @@ export { file } from "./view.js";
 // how the person last had it, for this opening of the app
 const look = { grid: false, by: "name", down: false, details: false, set: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
+const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 const order = new Intl.Collator(undefined, { numeric: true });
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
@@ -35,7 +36,7 @@ function inside(things, folders, folder) {
   for (const t of things) {
     if (!t.name.startsWith(pre)) continue;
     const cut = t.name.indexOf("/", pre.length);
-    if (cut < 0) files.push(t);
+    if (cut < 0) files.push({ ...t });
     else add(t.name.slice(0, cut), t.time, t.size, 1, t.app);
   }
   for (const f of folders) {
@@ -79,7 +80,8 @@ export const files = {
     const top = el("div", { className: "fs-top" });
     const body = el("div", { className: "fs-body", tabIndex: -1 });
     const foot = el("div", { className: "fs-foot", role: "status", hidden: true });
-    const main = el("div", { className: "fs-main" }, top, body, foot);
+    const coming = el("div", { className: "fs-sending", hidden: true });
+    const main = el("div", { className: "fs-main" }, top, body, coming, foot);
     const pane = el("aside", { className: "fs-pane", ariaLabel: "Details", hidden: true });
     const page = el("div", { className: "fs" }, bar, main, pane);
     const list = el("div", { className: "fs-list", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } });
@@ -95,17 +97,30 @@ export const files = {
         return sorted([...l.things, ...l.apps].filter((t) => base(t.name).toLowerCase().includes(q)));
       }
       const all = view === "apps" ? inside(l.apps, [], folder) : inside(l.things, l.folders, folder);
+      // what is on its way here has its row already, and a folder of such has one
+      if (mine) {
+        const there = new Map(all.map((t) => [t.name, t]));
+        const pre = folder ? `${folder}/` : "";
+        for (const u of store.uploads()?.items ?? []) {
+          if (!u.name.startsWith(pre)) continue;
+          const cut = u.name.indexOf("/", pre.length), name = cut < 0 ? u.name : u.name.slice(0, cut);
+          const had = there.get(name);
+          if (had) { if (cut < 0) had.up = u; continue; }
+          const t = cut < 0 ? { name, size: u.size, time: 0, up: u, fresh: true } : { name, folder: true, size: 0, time: 0, count: 0 };
+          there.set(name, t); all.push(t);
+        }
+      }
       if (naming?.fresh) all.push({ name: naming.name, folder: true, time: 0, size: 0, count: 0 });
       return sorted(all);
     };
 
     const open = (t) => {
-      if (view === "trash") return;
+      if (view === "trash" || t.fresh) return;
       if (t.folder) go("files", { ...(view === "apps" ? { view } : {}), folder: t.name });
       else if (t.app) { if (view !== "apps") go("files", { view: "apps", folder: parent(t.name), sel: t.name }); }
       else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace }) => ({ name, namespace })) });
     };
-    const pickedThings = () => shown.filter((t) => picked.has(idOf(t)));
+    const pickedThings = () => shown.filter((t) => picked.has(idOf(t)) && !t.fresh);
     const pick = (t, e) => {
       const id = idOf(t);
       if (e.shiftKey && from) {
@@ -198,9 +213,22 @@ export const files = {
     const rowOf = (id) => body.querySelector(`[data-id="${CSS.escape(id ?? "")}"]`);
     const focusRow = (id) => { const r = rowOf(id); r?.focus({ preventScroll: true }); r?.scrollIntoView({ block: "nearest" }); };
     const touch = (e) => e.pointerType === "touch";
+    // what an upload's row says in place of its date: how far it is, or what a
+    // name already there asks
+    const said = (u) => {
+      const ask = (action) => () => store.upload({ ...action, id: u.id });
+      if (u.state === "exists") return el("span", { className: "fs-ask" }, small("Keep both", ask({ do: "answer", how: "both" })), small("New version", ask({ do: "answer", how: "version" })), small("Skip", ask({ do: "answer", how: "skip" })));
+      if (u.state === "failed") return el("span", { className: "fs-ask" }, el("span", { className: "bad", text: u.why, title: u.why }), small("Retry", ask({ do: "retry" })), small("Skip", ask({ do: "stop" })));
+      return progress(base(u.name), u.size ? (u.sent / u.size) * 100 : 0);
+    };
+    const progress = (label, pct) => {
+      const fill = el("span", { className: "fill" });
+      fill.style.width = `${pct}%`;
+      return el("span", { className: "fs-bar", role: "progressbar", ariaLabel: label, ariaValueNow: String(Math.floor(pct)) }, fill);
+    };
     const attrs = (t, cls) => {
       const on = picked.has(idOf(t));
-      return { className: `${cls}${on ? " on" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && mine && view !== "trash" ? { into: t.name } : {}) },
+      return { className: `${cls}${on ? " on" : ""}${t.fresh ? " fresh" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && mine && view !== "trash" ? { into: t.name } : {}) },
         onclick: (e) => { if (!touch(e)) pick(t, e); else if (picked.size) pick(t, { ctrlKey: true }); else open(t); },
         ondblclick: () => open(t), oncontextmenu: (e) => contextMenu(e, t), onpointerdown: (e) => drag(e, t) };
     };
@@ -208,17 +236,18 @@ export const files = {
     const nameOf = (t) => (naming?.name === t.name ? nameField(t) : null);
     const row = (t) => {
       const where = ["recent", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
-      const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : t.app && !t.folder ? el("span") : more(t);
+      const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
         nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null),
-        el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
+        t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
         el("span", { className: "sz", text: t.folder ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), view === "trash" || (t.app && !t.folder) ? null : more(t)));
+        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+      t.up ? said(t.up) : null);
 
     const act = (label, ic, f, on) => el("button", { type: "button", className: `fs-act${on ? " on" : ""}`, ariaLabel: label, title: label, onclick: f }, icon(ic, 18));
     const drawTop = () => {
@@ -274,9 +303,22 @@ export const files = {
       foot.hidden = !u;
       foot.replaceChildren(...(u ? [icon("trash", 16), el("span", { className: "t", text: u.count === 1 ? `${u.name} deleted` : `${u.count} deleted` }), small("Undo", store.undo)] : []));
     };
+    // all that is on its way, wherever it goes
+    const drawComing = () => {
+      const u = key ? null : store.uploads();
+      coming.hidden = !u || !(u.active || u.asks > 1);
+      if (coming.hidden) return;
+      const all = (how) => () => store.upload({ do: "answer", id: null, how });
+      coming.replaceChildren(...(u.active ? [icon("upload", 16), el("b", { text: `${u.done} of ${u.count}` }), progress("Uploading", u.total ? (u.sent / u.total) * 100 : 0),
+        el("span", { className: "q", text: `${size(u.sent)} of ${size(u.total)}${u.left ? `, ${left(u.left)}` : ""}` }),
+        act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null }))]
+        : [el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))]));
+    };
+    const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
-      const newB = el("c-button", { label: "New folder", icon: "plus", full: true });
-      newB.addEventListener("click", newFolder);
+      const newB = el("c-button", { label: "New", icon: "plus", full: true });
+      newB.addEventListener("click", () => menu(newB, [{ label: "Folder", icon: "folder", onclick: newFolder }, "-",
+        { label: "Upload files", icon: "upload", onclick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onclick: pickFiles(true) }])]));
       const spaces = spaceList().filter((s) => s.id);
       bar.update({ top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
         items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" },
@@ -325,7 +367,7 @@ export const files = {
       pane.replaceChildren(head(base(t.name), close),
         el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))));
     };
-    const draw = () => { if (busy) return; drawBody(); drawTop(); drawFoot(); drawBar(); drawPane(); };
+    const draw = () => { if (busy) return; drawBody(); drawTop(); drawComing(); drawFoot(); drawBar(); drawPane(); };
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
@@ -413,7 +455,15 @@ export const files = {
 
     // a name being typed is not drawn over: what was read shows once it is done
     const unwatch = store.watch(() => { if (!naming) draw(); });
-    this.leave = unwatch;
+    // files dropped on the window go into the folder that is open
+    const dropped = ({ detail }) => {
+      page.classList.toggle("over", detail === true && !key);
+      if (detail !== "dropped" || key) return;
+      store.upload({ do: "dropped", to: view === "mine" ? folder : "" });
+      if (view !== "mine") go("files");
+    };
+    addEventListener("commonty-drop", dropped);
+    this.leave = () => { unwatch(); removeEventListener("commonty-drop", dropped); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
@@ -433,6 +483,7 @@ export const files = {
     });
     draw();
     store.read();
+    if (!key) store.look();
     if (view === "trash") store.readTrash();
     return page;
   },

@@ -36,6 +36,7 @@ pub mod shared;
 pub mod signin;
 pub mod sitting;
 pub mod trust;
+pub mod uploads;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]
