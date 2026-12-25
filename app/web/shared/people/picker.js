@@ -33,7 +33,7 @@ export function picker({ id, label = "Person", known = [], without = [], autofoc
     const t = typed();
     const list = all().filter((p) => p.name.toLowerCase().includes(t));
     offers.hidden = !list.length;
-    offers.replaceChildren(...list.slice(0, MOST).map((p) => el("button", {
+    offers.replaceChildren(...list.slice(0, MOST).map((p) => el("button", { // a person: face, name and tag
       type: "button", ariaPressed: String(picked?.id === p.id), dataset: { id: p.id },
       onclick: () => { picked = p; field.value = p.name; onType(p.name); draw(); },
     }, el("span", { className: "avatar", text: p.name.slice(0, 1).toUpperCase(), ariaHidden: "true" }),
@@ -42,7 +42,7 @@ export function picker({ id, label = "Person", known = [], without = [], autofoc
   field.addEventListener("input", () => { picked = null; onType(field.value); draw(); });
   draw();
   // a guest has no friends and finds nobody (games.md, Guests)
-  if (!status?.guest) people({ do: "list" }).then((l) => { friends = l.friends; draw(); }).catch(() => {});
+  if (!status?.guest) people({ do: "list" }).then((l) => { friends = l.friends; draw(); }).catch(() => {}); // a username typed does without them
 
   box.pick = async () => {
     if (picked) return { id: picked.id, name: picked.name };
