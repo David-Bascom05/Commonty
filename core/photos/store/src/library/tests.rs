@@ -764,6 +764,7 @@ fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
 struct Fills<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicUsize }
 impl<'a> Fills<'a> {
     fn after(mem: &'a Mem, n: usize) -> Fills<'a> { Fills { mem, left: n.into() } }
+    #[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
     fn room(&self) -> Result<(), String> {
         self.left.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).map(drop).map_err(|_| "no storage space".into())
     }
