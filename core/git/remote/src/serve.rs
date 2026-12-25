@@ -72,6 +72,11 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
 
 /// One git request from a program
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+    // waits with nothing held: no storage, no copy
+    if let Request::GitWait { since, seconds } = req {
+        let at = crate::changes::wait(since, std::time::Duration::from_secs(seconds.into()));
+        return Ok(Reply::Json(json!({ "at": at, "changed": since.is_some_and(|s| s != at) })));
+    }
     // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
     let _use = crate::mirrors::using();
     // a purge a box away missed goes now that it may be back
