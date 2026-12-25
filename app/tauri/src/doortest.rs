@@ -392,6 +392,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("revise", r#","number":1"#),
         repo("watch", ""),
         repo("rulesets", ""),
+        repo("about", ""),
         repo("rulesetSave", r#","set":{"name":"main","tags":false,"enforcement":"active","include":[],"exclude":[],"rules":[],"bypass":[]}"#),
         repo("rulesetDelete", r#","name":"main""#),
         repo("fork", r#","owner":"bo""#),
