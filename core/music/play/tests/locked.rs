@@ -62,9 +62,20 @@ fn locked_next_previous_and_seek_stay_within_the_queue() {
     p.play().unwrap();
     p.seek(60_000).unwrap();
     assert!(p.status().position_ms <= 5000, "seek stays within the track");
-    clock.take(8000);
+    // while the queue lives, a track of it plays
     p.play_ref(&refs[1]).unwrap();
     assert_eq!(p.status().track.as_ref(), Some(&refs[1]), "a track of the queue plays");
+    // its last track played out, locked: the queue ends with its keys
+    p.play_ref(&refs[2]).unwrap();
+    p.seek(60_000).unwrap();
+    for _ in 0..50 {
+        clock.take(8000);
+        if !p.status().playing {
+            break;
+        }
+    }
+    assert_eq!(p.play_ref(&refs[1]), Err(Refused::Empty), "played out while locked, the queue is gone");
+    assert_eq!(lib.live_keys(), 0);
     assert!(lib.opened().iter().all(|f| f == "t1" || f == "t2"));
 }
 

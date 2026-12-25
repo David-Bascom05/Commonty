@@ -462,7 +462,9 @@ mod tests {
         assert!(!p.status().playing && p.status().track.is_none(), "played out and cleared");
         assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139")).status, 401);
         // a day after the lock the same, paused or playing: a queue that never ends by itself
-        let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        // the clock at a real time (0 is a clock that cannot be read, which ends a locked queue)
+        let at = 1_766_000_000_000u64;
+        let now = Arc::new(std::sync::atomic::AtomicU64::new(at));
         let n = now.clone();
         let (out, _clock) = NullOutput::new(OutFormat { rate: 8000, channels: 1 });
         let q = Player::new(Box::new(out), 7).unwrap();
@@ -472,9 +474,9 @@ mod tests {
         handle.attach(lib.clone());
         q.lock();
         handle.lock(std::slice::from_ref(id), Some(q.alive()));
-        now.store(commonty_music_play::LOCKED_MOST_MS - 1, Ordering::SeqCst);
+        now.store(at + commonty_music_play::LOCKED_MOST_MS - 1, Ordering::SeqCst);
         assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139")).status, 206);
-        now.store(commonty_music_play::LOCKED_MOST_MS, Ordering::SeqCst);
+        now.store(at + commonty_music_play::LOCKED_MOST_MS, Ordering::SeqCst);
         assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139")).status, 401);
         // not queued at all: nothing, even with the right login
         handle.lock(&[], Some(q.alive()));

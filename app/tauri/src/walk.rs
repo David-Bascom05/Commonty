@@ -1246,7 +1246,7 @@ const LATE_MONTH: &str = "(async () => { window.__late = null; const wait = (ms)
   await __w.world({ photosMonthsCome: true }); await wait(500); window.__late = { tiles: seen().length, before, after: bare() }; sc.scrollTop = 0; })()";
 
 // Git opened from Home, timed until its list of repositories shows
-const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
+const GIT_HOME_TIMED: &str = "(() => { window.__homeMs = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__homeMs = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
 
 // the app started again, as far as Git goes: nothing kept in memory or in
 // the page, then Git's home, which takes its fresh look of the list
@@ -1657,9 +1657,9 @@ fn desktop() -> Vec<Step> {
         // network, then a slow one: the list draws within 300 ms from the
         // device's own copy, the members' column and the fresh look after
         s("GitHomeNoNetwork", "__w.world({ offline: true, gitSlow: 5000 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
-        s("GitHomeColdOffline", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeColdOffline", GIT_HOME_TIMED, "=window.__homeMs >= 0 && window.__homeMs < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
         s("GitHomeSlowNetwork", "__w.world({ offline: false, gitSlow: 800 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
-        s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__homeMs >= 0 && window.__homeMs < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
@@ -2034,7 +2034,7 @@ fn desktop() -> Vec<Step> {
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
         s("UnlockSlowNetwork", "__w.world({ netSlow: 800 })", ".locked c-pin#pin"),
-        s("UnlockToHome", "(() => { window.__home = -1; const t = performance.now(); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); const look = () => { if (document.querySelector('.home-page .apps')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=window.__home >= 0 && window.__home < 300"),
+        s("UnlockToHome", "(() => { window.__homeMs = -1; const t = performance.now(); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); const look = () => { if (document.querySelector('.home-page .apps')) window.__homeMs = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=window.__homeMs >= 0 && window.__homeMs < 300"),
         s("UnlockFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
         // storage.md, Reading on the device: with every box and service slow,
         // each screen that reads storage draws its content within 300 ms from
