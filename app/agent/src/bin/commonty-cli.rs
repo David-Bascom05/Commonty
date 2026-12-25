@@ -8,6 +8,47 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
+// One line on standard output. When whoever read it has gone (`| head -n 1`)
+// the rest goes unsaid, and the command still finishes what it was doing
+macro_rules! say {
+    ($($a:tt)*) => { said(writeln!(std::io::stdout().lock(), $($a)*)) };
+}
+
+fn said(r: std::io::Result<()>) {
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("commonty: standard output: {e}");
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+}
+
+// Standard output for a file's bytes: when whoever read it has gone there is
+// nothing left to do, and the command ends quietly
+struct Bytes(std::io::StdoutLock<'static>);
+
+impl Bytes {
+    fn new() -> Bytes {
+        Bytes(std::io::stdout().lock())
+    }
+    fn gone<T>(r: std::io::Result<T>) -> std::io::Result<T> {
+        if r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) {
+            std::process::exit(0);
+        }
+        r
+    }
+}
+
+impl Write for Bytes {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        Bytes::gone(self.0.write(b))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Bytes::gone(self.0.flush())
+    }
+}
+
 // what another member wrote, made safe for a terminal: no escape sequences
 // or other control characters, which could rewrite the screen or the
 // clipboard (tabs and line ends kept)
@@ -54,6 +95,40 @@ fn flags(args: &[String], of: &commands::Command) -> Result<(Vec<String>, Named)
         named.insert(o.name.to_string(), value);
     }
     Ok((plain, named))
+}
+
+// Whether a command is asked for its help: `--help` or `-h` where an option
+// may be, so not as another's value, nor after `--`
+fn wants_help(args: &[String], of: &commands::Command) -> bool {
+    let mut it = args.iter().take_while(|a| *a != "--");
+    while let Some(a) = it.next() {
+        if a == "--help" || a == "-h" {
+            return true;
+        }
+        if a.strip_prefix("--").and_then(|f| of.opt(f)).is_some_and(|o| !o.value.is_empty()) {
+            it.next();
+        }
+    }
+    false
+}
+
+// The help these words ask for, if they do: everything's, a group's or a
+// command's
+fn help(args: &[String]) -> Option<String> {
+    let asks = |a: &String| a == "--help" || a == "-h";
+    let group = args.first()?;
+    if asks(group) || (group == "help" && args.len() == 1) {
+        return Some(commands::usage());
+    }
+    let verb = args.get(1)?;
+    if asks(verb) {
+        let help = commands::help(&[group]);
+        return (!help.is_empty()).then_some(help);
+    }
+    let c = commands::find(group, verb)?;
+    // what follows the name is ssh's own
+    let own = if (c.group, c.verb) == ("computer", "ssh") { args.get(2..3).unwrap_or(&[]) } else { args.get(2..).unwrap_or(&[]) };
+    wants_help(own, c).then(|| c.help())
 }
 
 // the row of `group` that these words name; the help when there is none
@@ -165,7 +240,7 @@ fn git(args: &[String]) -> Result<(), String> {
             let mut c = Client::connect(Service::Git)?;
             let v = c.call(&req)?;
             let size = v["size"].as_u64().unwrap_or(0);
-            let mut out = std::io::stdout().lock();
+            let mut out = Bytes::new();
             if c.take(&mut out, size)? != size {
                 return Err("the output ended early".into());
             }
@@ -181,17 +256,20 @@ fn git(args: &[String]) -> Result<(), String> {
     let mut c = Client::connect(Service::Git)?;
     let v = c.call(&req)?;
     match v.as_array() {
+        Some(list) if what == "secrets" => list.iter().for_each(|k| say!("{}", safe(k["name"].as_str().unwrap_or("")))),
+        // none is Commonty's own choice
+        _ if what == "on-failure" => say!("{}", v["onFailure"].as_str().unwrap_or("default")),
         _ if v["waiting"].is_number() => {
             let (waiting, boxes) = (v["waiting"].as_u64().unwrap_or(0), v["boxes"].as_u64().unwrap_or(0));
             if waiting > 0 {
-                println!("No longer listed. {waiting} of {boxes} boxes have not answered yet: each removes it when it does.");
+                say!("No longer listed. {waiting} of {boxes} boxes have not answered yet: each removes it when it does.");
             }
             if v["finished"] == false {
-                println!("No longer listed. Removing it is not finished: it goes on at your next look.");
+                say!("No longer listed. Removing it is not finished: it goes on at your next look.");
             }
         }
-        Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
-        None if v.is_object() => println!("{}", show_repo(&v)),
+        Some(list) => list.iter().for_each(|m| say!("{}", show_repo(m))),
+        None if v.is_object() => say!("{}", show_repo(&v)),
         None => {}
     }
     Ok(())
@@ -210,7 +288,7 @@ fn releases(repo: &str) -> Result<(), String> {
         if r["prerelease"] == true {
             marks.push("prerelease");
         }
-        println!(
+        say!(
             "{}  {}  {}  {}",
             safe(r["tag"].as_str().unwrap_or("")),
             when(r["created"].as_u64().unwrap_or(0)),
@@ -218,7 +296,7 @@ fn releases(repo: &str) -> Result<(), String> {
             marks.join(",")
         );
         for a in r["assets"].as_array().into_iter().flatten() {
-            println!("    {:>12}  {}", a["size"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
+            say!("    {:>12}  {}", a["size"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
         }
     }
     Ok(())
@@ -273,7 +351,7 @@ fn packages(repo: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     for p in v.as_array().into_iter().flatten() {
-        println!(
+        say!(
             "{}  {}  {}  {}",
             safe(p["kind"].as_str().unwrap_or("")),
             safe(p["name"].as_str().unwrap_or("")),
@@ -281,7 +359,7 @@ fn packages(repo: &str) -> Result<(), String> {
             when(p["published"].as_u64().unwrap_or(0)),
         );
         for f in p["files"].as_array().into_iter().flatten() {
-            println!("    {:>12}  {}", f["size"].as_u64().unwrap_or(0), safe(f["name"].as_str().unwrap_or("")));
+            say!("    {:>12}  {}", f["size"].as_u64().unwrap_or(0), safe(f["name"].as_str().unwrap_or("")));
         }
     }
     Ok(())
@@ -304,7 +382,7 @@ fn package_publish(plain: &[String], named: &std::collections::BTreeMap<String, 
     };
     req.check()?;
     let v = Client::connect(Service::Git)?.call_with(&req, &mut f)?;
-    println!("{} {} {}", safe(v["kind"].as_str().unwrap_or("")), safe(v["name"].as_str().unwrap_or("")), safe(v["version"].as_str().unwrap_or("")));
+    say!("{} {} {}", safe(v["kind"].as_str().unwrap_or("")), safe(v["name"].as_str().unwrap_or("")), safe(v["version"].as_str().unwrap_or("")));
     Ok(())
 }
 
@@ -342,18 +420,23 @@ fn save(req: Request, to: &str) -> Result<(), String> {
     let v = c.call(&req)?;
     let size = v["size"].as_u64().unwrap_or(0);
     if to == "-" {
-        let mut out = std::io::stdout().lock();
+        let mut out = Bytes::new();
         if c.take(&mut out, size)? != size {
             return Err("the file came short".into());
         }
         return out.flush().map_err(|e| e.to_string());
     }
+    whole(&mut c, size, &to)
+}
+
+// a file's bytes to `to`, whole or not at all, over one already there
+fn whole(c: &mut Client, size: u64, to: &str) -> Result<(), String> {
     let tmp = format!("{to}.commonty-part");
     let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
     let got = c.take(&mut f, size);
     drop(f);
     if got.as_ref().is_ok_and(|&n| n == size) {
-        std::fs::rename(&tmp, &to).map_err(|e| format!("{to}: {e}"))
+        std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))
     } else {
         let _ = std::fs::remove_file(&tmp);
         Err(got.err().unwrap_or("the file came short".into()))
@@ -370,9 +453,9 @@ fn actions(repo: &str, updates: bool) -> Result<(), String> {
     for p in pins.into_iter().flatten() {
         let s = |k: &str| safe(p[k].as_str().unwrap_or(""));
         if updates {
-            println!("{}  {} -> {}", s("uses"), s("commit"), s("latest"));
+            say!("{}  {} -> {}", s("uses"), s("commit"), s("latest"));
         } else {
-            println!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
+            say!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
         }
     }
     Ok(())
@@ -383,7 +466,7 @@ fn pin(req: Request) -> Result<(), String> {
     req.check()?;
     let p = Client::connect(Service::Git)?.call(&req)?;
     let s = |k: &str| safe(p[k].as_str().unwrap_or(""));
-    println!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
+    say!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
     Ok(())
 }
 
@@ -393,7 +476,7 @@ fn caches(repo: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     for e in v.as_array().into_iter().flatten() {
-        println!(
+        say!(
             "{:>12}  {}  {}  {}",
             e["size"].as_u64().unwrap_or(0),
             when(e["created"].as_u64().unwrap_or(0)),
@@ -411,7 +494,7 @@ fn checks(repo: &str, commit: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     for c in v["checks"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "{}  {}  {}  run {} attempt {}  runner {}",
             c["conclusion"].as_str().unwrap_or(""),
             c["workflow"].as_str().unwrap_or(""),
@@ -422,7 +505,7 @@ fn checks(repo: &str, commit: &str) -> Result<(), String> {
         );
     }
     for r in v["required"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "required check {}: {}",
             r["name"].as_str().unwrap_or(""),
             if r["passed"] == true { "passes" } else { "does not pass" }
@@ -440,7 +523,7 @@ fn runs(repo: &str) -> Result<(), String> {
     let mut list: Vec<&Value> = v.as_array().into_iter().flatten().collect();
     list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
     for r in list {
-        println!(
+        say!(
             "{}  {}  {}  {}",
             r["run"].as_str().unwrap_or(""),
             r["conclusion"].as_str().unwrap_or(""),
@@ -448,7 +531,7 @@ fn runs(repo: &str) -> Result<(), String> {
             r["job"].as_str().unwrap_or("")
         );
         for o in r["outputs"].as_array().into_iter().flatten() {
-            println!("    {:>12}  {}", o["size"].as_u64().unwrap_or(0), o["name"].as_str().unwrap_or(""));
+            say!("    {:>12}  {}", o["size"].as_u64().unwrap_or(0), o["name"].as_str().unwrap_or(""));
         }
     }
     Ok(())
@@ -463,7 +546,7 @@ fn files(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Files)?.call(&req)?;
             for f in v.as_array().into_iter().flatten() {
-                println!(
+                say!(
                     "{:>12}  {}  {}",
                     f["size"].as_u64().unwrap_or(0),
                     when(f["time"].as_u64().unwrap_or(0)),
@@ -474,28 +557,23 @@ fn files(args: &[String]) -> Result<(), String> {
         }
         "get" => {
             let name = plain.first().ok_or("which file?")?.clone();
-            let req = Request::FilesGet { name: name.clone() };
-            req.check()?;
-            let mut c = Client::connect(Service::Files)?;
-            let v = c.call(&req)?;
-            let size = v["size"].as_u64().unwrap_or(0);
             let dest = plain.get(1).cloned().unwrap_or_else(|| name.rsplit('/').next().unwrap_or(&name).to_string());
+            let force = named.contains_key("force");
+            let req = Request::FilesGet { name };
+            req.check()?;
+            if dest != "-" && !force && std::path::Path::new(&dest).symlink_metadata().is_ok() {
+                return Err(there(std::path::Path::new(&dest)));
+            }
+            let mut c = Client::connect(Service::Files)?;
+            let size = c.call(&req)?["size"].as_u64().unwrap_or(0);
             if dest == "-" {
-                let mut out = std::io::stdout().lock();
+                let mut out = Bytes::new();
                 c.take(&mut out, size)?;
                 out.flush().map_err(|e| e.to_string())
+            } else if force {
+                whole(&mut c, size, &dest)
             } else {
-                let tmp = format!("{dest}.commonty-part");
-                let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
-                let got = c.take(&mut f, size);
-                if got.as_ref().is_ok_and(|&n| n == size) {
-                    drop(f);
-                    std::fs::rename(&tmp, &dest).map_err(|e| format!("{dest}: {e}"))
-                } else {
-                    drop(f);
-                    let _ = std::fs::remove_file(&tmp);
-                    Err(got.err().unwrap_or("the file came short".into()))
-                }
+                take_to(&mut c, size, std::path::Path::new(&dest), false)
             }
         }
         "put" => {
@@ -517,7 +595,7 @@ fn files(args: &[String]) -> Result<(), String> {
             if named.contains_key("dry-run") {
                 let v = Client::connect(Service::Files)?.call(&Request::FilesList { prefix: Some(name.clone()) })?;
                 let file = v.as_array().into_iter().flatten().find(|f| f["name"] == name.as_str()).ok_or(format!("{name}: no such file"))?;
-                println!("would delete {} ({} bytes)", safe(&name), file["size"].as_u64().unwrap_or(0));
+                say!("would delete {} ({} bytes)", safe(&name), file["size"].as_u64().unwrap_or(0));
                 return Ok(());
             }
             Client::connect(Service::Files)?.call(&req)?;
@@ -543,7 +621,7 @@ fn mail(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Mail)?.call(&req)?;
             for m in v["entries"].as_array().into_iter().flatten() {
-                println!(
+                say!(
                     "{} {}  {}  {:<24}  {}",
                     if m["read"].as_bool() == Some(false) { "*" } else { " " },
                     safe(m["id"].as_str().unwrap_or("")),
@@ -560,13 +638,13 @@ fn mail(args: &[String]) -> Result<(), String> {
             let v = Client::connect(Service::Mail)?.call(&req)?;
             let e = &v["entry"];
             let one = |v: &Value| safe(v.as_str().unwrap_or("")).replace('\n', " ");
-            println!("From: {}", one(if e["fromAddress"].is_string() { &e["fromAddress"] } else { &e["from"] }));
-            println!("To: {}", one(&e["to"]));
-            println!("Date: {}", one(&e["date"]));
-            println!("Subject: {}\n", one(&e["subject"]));
-            println!("{}", safe(v["text"].as_str().unwrap_or("")));
+            say!("From: {}", one(if e["fromAddress"].is_string() { &e["fromAddress"] } else { &e["from"] }));
+            say!("To: {}", one(&e["to"]));
+            say!("Date: {}", one(&e["date"]));
+            say!("Subject: {}\n", one(&e["subject"]));
+            say!("{}", safe(v["text"].as_str().unwrap_or("")));
             for a in v["attachments"].as_array().into_iter().flatten() {
-                println!("[attached: {}]", one(&a["name"]));
+                say!("[attached: {}]", one(&a["name"]));
             }
             Ok(())
         }
@@ -673,10 +751,14 @@ fn create(dest: &std::path::Path, overwrite: bool) -> std::io::Result<std::fs::F
     o.open(dest)
 }
 
-// one photo's bytes into `dest` whole, or nothing left there
+fn there(dest: &std::path::Path) -> String {
+    format!("{}: already there (--force to replace it)", dest.display())
+}
+
+// one file's bytes into `dest` whole, or nothing left there
 fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -> Result<(), String> {
     let mut f = create(dest, overwrite).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => format!("{}: already there (--force to replace it)", dest.display()),
+        std::io::ErrorKind::AlreadyExists => there(dest),
         _ => format!("{}: {e}", dest.display()),
     })?;
     let got = c.take(&mut f, size);
@@ -685,7 +767,7 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
         Ok(())
     } else {
         let _ = std::fs::remove_file(dest);
-        Err(got.err().unwrap_or("the photo came short".into()))
+        Err(got.err().unwrap_or("the file came short".into()))
     }
 }
 
@@ -709,7 +791,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             for p in v["photos"].as_array().into_iter().flatten() {
-                println!("{}  {}  {:5}  {}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64),
+                say!("{}  {}  {:5}  {}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64),
                     p["media"].as_str().unwrap_or(""), safe(p["name"].as_str().unwrap_or("")));
             }
             if v["more"] == true {
@@ -727,7 +809,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             let size = v["size"].as_u64().unwrap_or(0);
             let dest = plain.get(1).cloned().unwrap_or_else(|| safe_name(v["name"].as_str().unwrap_or("")));
             if dest == "-" {
-                let mut out = std::io::stdout().lock();
+                let mut out = Bytes::new();
                 c.take(&mut out, size)?;
                 return out.flush().map_err(|e| e.to_string());
             }
@@ -760,7 +842,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                     }
                 }
             }
-            println!("{added} added, {already} already there, of {}", files.len());
+            say!("{added} added, {already} already there, of {}", files.len());
             if failed > 0 { Err(format!("{failed} not imported")) } else { Ok(()) }
         }
         "export" => {
@@ -796,13 +878,13 @@ fn photos(args: &[String]) -> Result<(), String> {
                 eprint!("\r{} of {}", n + 1, ids.len());
             }
             eprintln!();
-            println!("{} exported to {}", ids.len(), folder.display());
+            say!("{} exported to {}", ids.len(), folder.display());
             Ok(())
         }
         "albums" => {
             let v = Client::connect(Service::Photos)?.call(&Request::PhotosAlbums)?;
             for a in v.as_array().into_iter().flatten() {
-                println!("{}  {:>6}  {}", a["id"].as_str().unwrap_or(""), a["count"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
+                say!("{}  {:>6}  {}", a["id"].as_str().unwrap_or(""), a["count"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
             }
             Ok(())
         }
@@ -818,7 +900,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             let req = Request::PhotosTrash { ids: plain.clone() };
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
-            println!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
             Ok(())
         }
         _ => Err(commands::usage()),
@@ -833,7 +915,7 @@ fn computer(args: &[String]) -> Result<(), String> {
         Some("list") => {
             let v = Client::connect(Service::Computers)?.call(&Request::ComputersList)?;
             for c in v.as_array().into_iter().flatten() {
-                println!("{:<20} {:<9} {}@{}", safe(c["name"].as_str().unwrap_or("")), safe(c["state"].as_str().unwrap_or("")),
+                say!("{:<20} {:<9} {}@{}", safe(c["name"].as_str().unwrap_or("")), safe(c["state"].as_str().unwrap_or("")),
                     safe(c["user"].as_str().unwrap_or("")), safe(c["address"].as_str().unwrap_or("")));
             }
             Ok(())
@@ -1090,22 +1172,37 @@ fn talk(what: &str, args: &[String]) -> ExitCode {
             let req = Request::GitTalk { action };
             req.check()?;
             let v = Client::connect(Service::Git)?.call(&req)?;
-            println!("{}", safe(&narrow(v, &named).to_string()));
+            say!("{}", safe(&narrow(v, &named).to_string()));
         }
         Ok(())
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            let exit = failure(&e);
             eprintln!("{}", safe(&json!({ "error": { "code": code(&e), "message": e } }).to_string()));
-            ExitCode::FAILURE
+            exit
         }
+    }
+}
+
+// a service switched off has its own exit code (cli.md), so a script tells
+// it from a no or a lock
+fn failure(e: &str) -> ExitCode {
+    if e.contains("off for programs on this computer") || e.contains("off in the Commonty app: Settings, Apps") {
+        ExitCode::from(3)
+    } else {
+        ExitCode::FAILURE
     }
 }
 
 fn main() -> ExitCode {
     commonty_agent::mark();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(help) = help(&args) {
+        say!("{help}");
+        return ExitCode::SUCCESS;
+    }
     // nothing runs that is not in the table, so not in the help
     let known = |g: &str| args.get(1).is_some_and(|v| commands::find(g, v).is_some());
     let r = match args.first().map(String::as_str) {
@@ -1122,13 +1219,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty: {e}");
-            // a service switched off has its own code (cli.md), so a script
-            // tells it from a no or a lock
-            if e.contains("off for programs on this computer") || e.contains("off in the Commonty app: Settings, Apps") {
-                ExitCode::from(3)
-            } else {
-                ExitCode::FAILURE
-            }
+            failure(&e)
         }
     }
 }

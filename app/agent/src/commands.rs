@@ -146,8 +146,8 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "git", verb: "secret-delete", usage: "<repo> <NAME>", note: "", about: "Deletes a secret.", opts: &[], does: Does::Asks, prints: NOTHING },
     Command {
         group: "git", verb: "on-failure", usage: "<repo> [finish|stop|default]", note: "(what a failed job does to the others)",
-        about: "Sets what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.",
-        opts: &[], does: Does::Changes, prints: "Nothing to rely on. The repository's settings in the app show the choice.",
+        about: "Shows, or sets, what a failed job does to a run's other jobs: `finish` lets them go on, `stop` stops them, `default` goes back to Commonty's choice.",
+        opts: &[], does: Does::Changes, prints: "The choice now: `finish`, `stop` or `default`.",
     },
     Command {
         group: "git", verb: "actions", usage: "<repo>", note: "(the actions its workflows use, pinned)", about: "Lists the actions its workflows use, each pinned to a commit.", opts: &[], does: Does::Reads,
@@ -272,7 +272,7 @@ pub const COMMANDS: &[Command] = &[
         prints: "One file a line: size in bytes, date (UTC) and name.",
     },
     Command {
-        group: "files", verb: "get", usage: "<name> [<file> | -]", note: "", about: "Saves a file from Commonty: under its own name here, as `<file>`, or to standard output with `-`. A file already there is replaced.", opts: &[], does: Does::Reads,
+        group: "files", verb: "get", usage: "<name> [<file> | -] [--force]", note: "(never over a file unless --force)", about: "Saves a file from Commonty: under its own name here, as `<file>`, or to standard output with `-`.", opts: &[flag("force", "Replace a file already there.")], does: Does::Reads,
         prints: "Nothing, or the file's bytes with `-`.",
     },
     Command {
@@ -368,6 +368,17 @@ impl Command {
     /// Its option of this name, or none
     pub fn opt(&self, name: &str) -> Option<&'static Opt> {
         self.opts.iter().find(|o| o.name == name)
+    }
+
+    /// Its own help: the line, what it does, its options, what it prints
+    pub fn help(&self) -> String {
+        let mut s = if self.note.is_empty() { self.line() } else { format!("{}   {}", self.line(), self.note) };
+        s += &format!("\n\n{}\n", self.about);
+        for o in self.opts {
+            let shown = if o.value.is_empty() { format!("--{}", o.name) } else { format!("--{} {}", o.name, o.value) };
+            s += &format!("\n  {shown}: {}", o.about);
+        }
+        s + &format!("{}Prints: {}", if self.opts.is_empty() { "\n" } else { "\n\n" }, self.prints)
     }
 
     /// "commonty git delete <repo>"

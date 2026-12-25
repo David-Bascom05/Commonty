@@ -39,6 +39,7 @@ crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: A
 crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Changes
 crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Reads
 crate::commands: impl Command
+crate::commands: impl Command :: pub fn help(&self) -> String
 crate::commands: impl Command :: pub fn line(&self) -> String
 crate::commands: impl Command :: pub fn opt(&self, name: &str) -> Option<&'static Opt>
 crate::commands: pub const COMMANDS: &[Command]

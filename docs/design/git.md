@@ -507,7 +507,8 @@ commonty git checks <repo> <commit>
 ```
 
 Merging, queueing and the queue's setting are asked in the app each time. A
-failure exits 1 and prints `{"error":{"code","message"}}` on standard error;
+failure exits 1 (3 while Git is off for programs, cli.md) and prints
+`{"error":{"code","message"}}` on standard error;
 the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 `failed`. Codes stay; messages may change.
 

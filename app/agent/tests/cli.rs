@@ -3,11 +3,12 @@
 use commonty_agent::commands::COMMANDS;
 use commonty_agent::ipc::Listener;
 use commonty_agent::peer::{self, Known};
-use commonty_agent::proto::{Grant, Request, Risk};
+use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Answers = Box<dyn Fn(&Request) -> Result<Value, String> + Send + Sync>;
@@ -15,6 +16,7 @@ type Answers = Box<dyn Fn(&Request) -> Result<Value, String> + Send + Sync>;
 struct App {
     answers: Answers,
     asked_of_it: Mutex<Vec<String>>,
+    off: AtomicBool,
 }
 
 impl Backend for App {
@@ -30,7 +32,17 @@ impl Backend for App {
     }
     fn serve(&self, req: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         self.asked_of_it.lock().unwrap().push(req.name().to_string());
-        (self.answers)(&req).map(Reply::Json)
+        let v = (self.answers)(&req)?;
+        // a file's bytes follow its size
+        Ok(match (&req, v["bytes"].as_str()) {
+            (Request::FilesGet { .. } | Request::GitRunOutput { .. }, Some(b)) => {
+                Reply::Then(json!({ "size": b.len() }), vec![Box::new(std::io::Cursor::new(b.as_bytes().to_vec()))])
+            }
+            _ => Reply::Json(v),
+        })
+    }
+    fn service_on(&self, _: Service) -> Result<(), String> {
+        if self.off.load(Ordering::SeqCst) { Err("Git is off for programs on this computer. Turn it on in the Commonty app: Settings, Developer settings".into()) } else { Ok(()) }
     }
 }
 
@@ -46,7 +58,7 @@ impl World {
     fn new(answers: impl Fn(&Request) -> Result<Value, String> + Send + Sync + 'static) -> World {
         peer::init_known(Known::system().with([PathBuf::from(CLI)]));
         let tmp = tempfile::tempdir().unwrap();
-        let app = Arc::new(App { answers: Box::new(answers), asked_of_it: Mutex::default() });
+        let app = Arc::new(App { answers: Box::new(answers), asked_of_it: Mutex::default(), off: AtomicBool::new(false) });
         let server = Server::start(app.clone(), Listener::bind(&tmp.path().join("agent").join("agent.sock")).unwrap(), &tmp.path().join("in"));
         World { tmp, app, server }
     }
@@ -125,4 +137,119 @@ fn a_dry_run_of_a_delete_names_the_file_and_deletes_nothing() {
     assert_eq!(w.asked().iter().filter(|r| *r != "files.list").count(), 0);
     assert!(w.run(&["files", "delete", "plans/may.txt"]).status.success());
     assert_eq!(w.asked(), ["files.delete"]);
+}
+
+// what reads the command's output takes one line and goes, as `head -n 1`
+fn first_line(mut c: Command) -> (String, Output) {
+    use std::io::{BufRead, BufReader};
+    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::with_capacity(16, child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    (line, child.wait_with_output().unwrap())
+}
+
+#[test]
+fn a_reader_that_goes_early_ends_the_command_quietly() {
+    let w = World::new(|req| {
+        Ok(match req {
+            // far more than a pipe holds
+            Request::GitRuns { .. } => (0..20_000).map(|n| json!({ "run": format!("{n:064x}"), "conclusion": "success", "workflow": "ci.yml", "job": "test", "started": 20_000 - n })).collect(),
+            Request::GitRunOutput { .. } => json!({ "bytes": "beans\n".repeat(200_000) }),
+            _ => json!({ "done": "x".repeat(200_000) }),
+        })
+    });
+    // the first use waits for the person, and says so
+    assert!(w.run(&["git", "list"]).status.success());
+    let (line, o) = first_line(w.command(&["git", "runs", "tool"]));
+    assert!(line.ends_with("success  ci.yml  test\n"), "{line}");
+    assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(0), ""));
+    let (line, o) = first_line(w.command(&["git", "run-output", "tool", "1"]));
+    assert_eq!((line.as_str(), o.status.code(), text(&o.stderr).as_str()), ("beans\n", Some(0), ""));
+    // a command of several changes makes them all, read or not
+    w.asked();
+    let mut c = w.command(&["pr", "edit", "tool", "4", "--title", "T", "--body", "B", "--state", "done"]);
+    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(child.stdout.take());
+    let o = child.wait_with_output().unwrap();
+    assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(0), ""));
+    assert_eq!(w.asked().len(), 3);
+}
+
+#[test]
+fn help_goes_to_standard_output_and_asks_nothing_of_the_app() {
+    let w = World::new(files);
+    for (words, says) in [
+        (&["--help"][..], "commonty files delete <name>"),
+        (&["help"], "commonty git list"),
+        (&["files", "--help"], "commonty files put"),
+        (&["queue", "-h"], "commonty queue <repo>"),
+        (&["files", "delete", "--help"], "--dry-run: Say what"),
+        (&["files", "delete", "plans/may.txt", "-h"], "Deletes a file."),
+        (&["pr", "edit", "tool", "4", "--title", "T", "--help"], "Changes a pull request."),
+        (&["computer", "ssh", "--help"], "Opens a shell"),
+    ] {
+        let o = w.run(words);
+        assert_eq!((o.status.code(), text(&o.stderr).as_str()), (Some(0), ""), "{words:?}");
+        assert!(text(&o.stdout).contains(says), "{words:?}: {}", text(&o.stdout));
+        assert_eq!(w.asked(), Vec::<String>::new(), "{words:?}");
+    }
+    // as another option's value, or after `--`, it is a word
+    assert!(w.run(&["pr", "comment", "tool", "4", "--body", "--help"]).status.success());
+    assert!(w.run(&["files", "delete", "--", "--help"]).status.success());
+    assert_eq!(w.asked(), ["git.talk", "files.delete"]);
+    // and what is no command still says so on standard error
+    for words in [&[][..], &["nothing", "--help"], &["files", "rename", "--help"]] {
+        let o = w.run(words);
+        assert_eq!((o.status.code(), text(&o.stdout).as_str()), (Some(1), ""), "{words:?}");
+    }
+}
+
+#[test]
+fn every_command_ends_with_3_while_its_service_is_off() {
+    let w = World::new(files);
+    w.app.off.store(true, Ordering::SeqCst);
+    for words in [&["git", "list"][..], &["pr", "list", "tool"], &["issue", "view", "tool", "4"], &["queue", "tool"], &["files", "list"]] {
+        let o = w.run(words);
+        assert_eq!(o.status.code(), Some(3), "{words:?}: {}", text(&o.stderr));
+        assert!(text(&o.stderr).contains("off for programs on this computer"), "{words:?}");
+    }
+    let o = w.run(&["pr", "list", "tool"]);
+    let said: Value = serde_json::from_slice(&o.stderr).unwrap();
+    assert_eq!(said["error"]["code"], "denied");
+    w.app.off.store(false, Ordering::SeqCst);
+    assert!(w.run(&["pr", "list", "tool"]).status.success());
+}
+
+#[test]
+fn files_get_is_never_over_a_file_there_unless_forced() {
+    let w = World::new(|req| if matches!(req, Request::FilesGet { .. }) { Ok(json!({ "bytes": "new" })) } else { files(req) });
+    let mine = w.tmp.path().join("may.txt");
+    std::fs::write(&mine, "mine").unwrap();
+    for words in [&["files", "get", "plans/may.txt"][..], &["files", "get", "plans/june.txt", "may.txt"]] {
+        let o = w.run(words);
+        assert_eq!(o.status.code(), Some(1));
+        assert!(text(&o.stderr).contains("already there (--force to replace it)"), "{}", text(&o.stderr));
+    }
+    assert_eq!((std::fs::read_to_string(&mine).unwrap().as_str(), w.asked()), ("mine", vec![]));
+    assert!(w.run(&["files", "get", "plans/may.txt", "--force"]).status.success());
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "new");
+    assert!(w.run(&["files", "get", "plans/june.txt"]).status.success());
+    assert_eq!(std::fs::read_to_string(w.tmp.path().join("june.txt")).unwrap(), "new");
+    assert_eq!(text(&w.run(&["files", "get", "plans/may.txt", "-"]).stdout), "new");
+}
+
+#[test]
+fn secrets_and_on_failure_print_the_name_and_the_choice() {
+    let w = World::new(|req| {
+        Ok(match req {
+            Request::GitSecrets { .. } => json!([{ "name": "DEPLOY_TOKEN", "branches": ["main"], "workflows": [], "set": 1 }, { "name": "KEY", "branches": [], "workflows": [], "set": 2 }]),
+            Request::GitOnFailure { choice: Some(c), .. } if c == "stop" => json!({ "onFailure": "stop" }),
+            Request::GitOnFailure { .. } => json!({ "onFailure": null }),
+            _ => Value::Null,
+        })
+    });
+    let said = |words: &[&str]| text(&w.run(words).stdout);
+    assert_eq!(said(&["git", "secrets", "tool"]), "DEPLOY_TOKEN\nKEY\n");
+    assert_eq!(said(&["git", "on-failure", "tool"]), "default\n");
+    assert_eq!(said(&["git", "on-failure", "tool", "stop"]), "stop\n");
 }
