@@ -70,6 +70,9 @@ pub fn read_search(answer: &str) -> Result<Vec<Item>, String> {
 
 pub fn metadata_url(id: &str) -> Option<String> { ok_id(id).then(|| format!("https://archive.org/metadata/{id}")) }
 
+/// The address of an item's own picture (the Archive's tile for it).
+pub fn cover_url(id: &str) -> Option<String> { ok_id(id).then(|| format!("https://archive.org/services/img/{id}")) }
+
 /// The address of one file of an item.
 pub fn file_url(id: &str, name: &str) -> Option<String> {
     (ok_id(id) && ok_file(name)).then(|| format!("https://archive.org/download/{id}/{}", name.split('/').map(encode).collect::<Vec<_>>().join("/")))

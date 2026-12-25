@@ -55,6 +55,7 @@ crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
 crate::music_remote: impl RangeSource for Remote
 crate::music_remote: impl Remote
 crate::music_remote: impl Remote :: pub fn open(url: &str) -> io::Result<Remote>
+crate::music_remote: impl Remote :: pub fn prefetch(&self, bytes: u64)
 crate::music_remote: pub const BLOCK: u64
 crate::music_remote: pub const MOST_SIZE: u64
 crate::music_remote: pub fn local_host(url: &str) -> bool

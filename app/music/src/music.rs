@@ -269,7 +269,7 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
     let snap = p.snapshot();
     // a podcast episode playing: what the bar shows of it
     let podcast = s.track.as_ref().filter(|t| t.space == crate::music_podcast::SPACE).and_then(|t| ready.and_then(|s| crate::music_podcast::who(&t.id, s)))
-        .map(|w| json!({ "title": w.title, "show": w.show, "feed": w.feed, "episode": w.episode }));
+        .map(|w| json!({ "title": w.title, "show": w.show, "feed": w.feed, "episode": w.episode, "key": w.key, "art": w.art }));
     json!({
         "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
@@ -565,6 +565,8 @@ impl MusicExt for Device {
         let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
         match action["do"].as_str() {
             Some("open") => {
+                // the sound output is opened now, behind the page, so the first press does not wait for it
+                self.behind("music", |_| { let _ = player(); });
                 let mut v = library_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token);
                 v["import"] = self.music_import_state();
                 v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)));
@@ -742,7 +744,19 @@ impl MusicExt for Device {
             }
             // the Internet Archive's audio: searched by the words alone, played by ranges
             Some("archiveSearch") => crate::music_archive::search(&crate::music_podcast::Web, action["words"].as_str().ok_or("no words")?),
-            Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?),
+            Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, &sitting, action["id"].as_str().ok_or("no item")?),
+            // a file asked for ahead (the pointer is over it, or it is the next one): opened, its first seconds fetched, nothing played
+            Some("archiveWarm") => {
+                let (id, file) = (action["id"].as_str().ok_or("no item")?.to_string(), action["file"].as_str().ok_or("no file")?.to_string());
+                let began = self.behind("music", move |s| { let _ = crate::music_archive::warm(&crate::music_podcast::Web, &id, &file, &crate::music_remote::Remote::open, s); });
+                Ok(json!({ "ok": began }))
+            }
+            // an item's own picture, fetched once for the sitting and then shown as `mu/ia-<item>`
+            Some("archiveCover") => {
+                let id = action["id"].as_str().ok_or("no item")?.to_string();
+                crate::music_archive::cover(&crate::music_podcast::Web, &sitting, &id)?;
+                Ok(json!({ "name": crate::music_archive::cover_name(&id) }))
+            }
             Some("archivePlay") => {
                 let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open, &sitting)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
@@ -849,6 +863,7 @@ impl MusicExt for Device {
         let o = open().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).filter(|o| o.token == token).cloned().ok_or("not open")?;
         if parts.next() != Some("mu") { return Err("no such picture".into()); }
         let name = parts.next().unwrap_or_default();
+        if let Some(a) = self.this_sitting().and_then(|s| crate::music_podcast::Ready::picture(&s, name)) { return Ok(a.to_vec()); }
         let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
         if let Some(a) = lib.art_local(name) { return Ok(a.to_vec()); }
         Ok(lib.art(&Store(self), name)?.to_vec())
@@ -1114,5 +1129,38 @@ mod tests {
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
         assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
+    }
+
+    // from the press to the first sound, for a song of one's own: the queue made, the
+    // player given it, the first sample out. (The IPC call and the sound device's own
+    // start are not in it; the device is opened once, when the player is made.)
+    #[test]
+    fn a_song_of_ones_own_gives_sound_within_a_tenth_of_a_second() {
+        let d = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("long.wav"), wav(44_100, 40, 0.05)).unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&lib, &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        assert_eq!(done.added.len(), 1, "{done:?}");
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
+        let (out, clock) = NullOutput::new(OutFormat { rate: 44_100, channels: 2 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        let refs = vec![TrackRef::new(ME, &done.added[0])];
+        let mut best = u128::MAX;
+        for _ in 0..3 {
+            let t0 = std::time::Instant::now();
+            let q = LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: None }, &refs).unwrap();
+            let built = t0.elapsed();
+            p.set_queue(q, 0).unwrap();
+            let first = loop {
+                let got = clock.take(441);
+                if got.iter().any(|s| s.abs() > 0.0) { break t0.elapsed(); }
+                assert!(t0.elapsed().as_secs() < 5, "no sound");
+            };
+            eprintln!("own song: queue built in {} ms, first sound after {} ms", built.as_millis(), first.as_millis());
+            best = best.min(first.as_millis());
+        }
+        assert!(best < 100, "first sound after {best} ms");
     }
 }

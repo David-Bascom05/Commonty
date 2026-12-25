@@ -25,6 +25,7 @@ const ask = (action) => {
 let lib = null;
 let base = null;
 export function forgetSession() {
+  itemFiles = null; warmed.clear(); haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; starting = 0;
   lib = null; base = null; status = null; panel = null; view = { kind: "home" }; query = ""; podcasts = []; servers = []; lookups = null;
   stopPolling();
 }
@@ -59,10 +60,36 @@ function cover(name, art_, shape = "") {
   const box = el("span", { className: `mu-art ${shape}`, ariaHidden: "true" });
   box.style.setProperty("--h", hue(name || ""));
   const url = art(art_);
-  if (url) box.append(el("img", { src: url, alt: "", decoding: "async" }));
+  // an item of the Internet Archive has its own picture, fetched behind the page and put in when it is here
+  if (url && art_.startsWith("ia-") && !haveCovers.has(art_)) {
+    box.append(el("b", { text: initials(name || "") }));
+    wantCover(art_, box);
+  } else if (url) box.append(el("img", { src: url, alt: "", decoding: "async" }));
   else box.append(el("b", { text: initials(name || "") }));
   return box;
 }
+const haveCovers = new Set();
+const waitingCovers = new Map();
+let fetchingCovers = 0;
+function wantCover(name, box) {
+  if (waitingCovers.has(name)) { waitingCovers.get(name).push(box); return; }
+  waitingCovers.set(name, [box]);
+  pumpCovers();
+}
+// four at a time, each once
+function pumpCovers() {
+  for (const name of waitingCovers.keys()) {
+    if (fetchingCovers >= 4) return;
+    if (fetching.has(name)) continue;
+    fetching.add(name);
+    fetchingCovers++;
+    ask({ do: "archiveCover", id: name.slice(3) }).then(() => {
+      haveCovers.add(name);
+      for (const box of waitingCovers.get(name) ?? []) if (box.isConnected) box.replaceChildren(el("img", { src: art(name), alt: "", decoding: "async" }));
+    }, () => {}).then(() => { waitingCovers.delete(name); fetching.delete(name); fetchingCovers--; pumpCovers(); });
+  }
+}
+const fetching = new Set();
 
 // ---- the page
 
@@ -98,8 +125,11 @@ function startPolling() {
           if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(fail); }
         }
       }
+      if (starting) return;
+      const was = status;
       status = s;
       drawBar();
+      followOn(was, s);
       // where the person has got to in a podcast episode, kept every 15 seconds
       if (s?.podcast && s.playing && ++ticks % 15 === 0) ask({ do: "podcastPlace" }).catch(() => {}); // its place is kept again in a moment
     }, () => {}); // asked again within the second; under Recent errors
@@ -293,15 +323,30 @@ function show(v) {
 
 // ---- the main panel
 
+// A press shows at once (the song is in the bar, playing), then the app is asked; a press the app
+// refuses puts the bar back and says why. The poll waits while one is being served.
+let starting = 0;
 function play(ids, start) {
   const t0 = performance.now();
+  const was = status;
+  const s0 = songs().get(ids[start]);
+  status = { ...(status ?? {}), track: ids[start], podcast: null, playing: true, ms: 0, length: s0?.ms ?? null, queue: ids, order: ids.map((_, i) => i), at: start, error: null };
+  outputError = "";
+  starting++;
+  drawBar();
   ask({ do: "play", tracks: ids, start }).then((s) => {
-    outputError = "";
     status = s;
-    drawBar();
-    drawMain();
     if (window.__music.play < 0) window.__music.play = performance.now() - t0;
-  }, (e) => { outputError = e; drawBar(); });
+  }, (e) => { status = was; outputError = e; }).then(() => { starting--; drawBar(); });
+}
+// the same for what streams: an episode, a file of the Archive, a song of another server
+function startStream(info, action) {
+  const was = status;
+  status = { ...(status ?? {}), track: "pending", podcast: info, playing: true, ms: 0, length: info.seconds ? info.seconds * 1000 : null, queue: [], order: [], at: 0, error: null };
+  outputError = "";
+  starting++;
+  drawBar();
+  return ask(action).then((s) => { status = s; }, (e) => { status = was; outputError = e; }).then(() => { starting--; drawBar(); });
 }
 
 function tile(item, onclick, round) {
@@ -373,9 +418,9 @@ function listing({ kind, title, byline, art_, ids, hueOf }) {
       el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play"))),
     el("table", { className: "mu-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))),
-      el("tbody", {}, ...rows.map((s, i) => el("tr", { className: s.id === playing ? "now" : "", dataset: { id: s.id }, tabIndex: 0, onclick: () => play(rows.map((r) => r.id), i),
+      el("tbody", {}, ...rows.map((s, i) => el("tr", { className: s.id === playing ? `now${status?.playing ? " playing" : ""}` : "", dataset: { id: s.id }, tabIndex: 0, onclick: () => play(rows.map((r) => r.id), i),
         onkeydown: (e) => { if (e.key === "Enter") play(rows.map((r) => r.id), i); } },
-        el("td", { className: "n", text: String(i + 1) }),
+        numCell(i + 1, s.title, () => play(rows.map((r) => r.id), i)),
         el("td", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })),
         el("td", { className: "r", text: clock(s.ms) }))))),
     rows.length ? null : el("p", { className: "mu-empty", text: "Nothing in here yet." })];
@@ -390,8 +435,8 @@ function podcastView() {
       el("span", { className: "by" }, el("b", { text: s.author || "" }), ` · ${plural(s.episodes.length, "episode")}`)));
     head.style.setProperty("--h", hue(s.title));
     const playing = status?.podcast?.episode;
-    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", dataset: { id: e.id }, tabIndex: 0, onclick: () => playEpisode(s.feed, e.id), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s.feed, e.id); } },
-      el("td", { className: "n", text: e.done ? "✓" : "" }),
+    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", dataset: { id: e.id }, tabIndex: 0, onclick: () => playEpisode(s, e), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s, e); } },
+      numCell(e.done ? "✓" : "", e.title, () => playEpisode(s, e)),
       el("td", {}, el("b", { text: e.title }), el("small", { text: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · ") })),
       el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
     body.replaceChildren(head,
@@ -410,7 +455,7 @@ function archiveView() {
       if (k.key !== "Enter" || !find.value.trim()) return;
       list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
       ask({ do: "archiveSearch", words: find.value }).then((r) => {
-        list.replaceChildren(...(r.items.length ? r.items.map((i) => tile({ name: i.title, sub: i.creator, art: null }, () => show({ kind: "archiveitem", id: i.id }))) : [el("p", { className: "mu-empty", text: "Nothing found." })]));
+        list.replaceChildren(...(r.items.length ? r.items.map((i) => tile({ name: i.title, sub: i.creator, art: `ia-${i.id}` }, () => show({ kind: "archiveitem", id: i.id }))) : [el("p", { className: "mu-empty", text: "Nothing found." })]));
       }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
     } });
   const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Free catalogue" }), el("h1", { text: "Internet Archive" })));
@@ -420,16 +465,53 @@ function archiveView() {
   return body;
 }
 
+// The files of the item on the page, for what follows the one that plays and for asking ahead
+let itemFiles = null;
+const warmed = new Set();
+const archiveKey = (id, name) => `archive\n${id}\n${name}`;
+// asked ahead: the file opened and its first seconds fetched, so the press has nothing to wait for
+function warm(id, name) {
+  const key = archiveKey(id, name);
+  if (warmed.has(key)) return;
+  warmed.add(key);
+  ask({ do: "archiveWarm", id, file: name }).catch(() => warmed.delete(key));
+}
+function playArchive(item, f) {
+  startStream({ title: f.title, show: item.creator || item.title, feed: "", episode: "", key: archiveKey(item.id, f.name), art: `ia-${item.id}`, seconds: f.seconds },
+    { do: "archivePlay", id: item.id, file: f.name });
+  // the next file is asked ahead while this one plays
+  const at = itemFiles?.files.findIndex((x) => x.name === f.name) ?? -1;
+  if (at >= 0 && itemFiles.files[at + 1]) warm(item.id, itemFiles.files[at + 1].name);
+}
+// a file of the Archive that has ended goes on to the next one of its item
+function followOn(was, now) {
+  const key = was?.podcast?.key;
+  if (!key?.startsWith("archive\n") || !was.playing || now?.playing || !was.length || was.ms < was.length - 2500 || !itemFiles) return;
+  const [, id, name] = key.split("\n");
+  const at = itemFiles.files.findIndex((x) => x.name === name);
+  if (itemFiles.item.id === id && at >= 0 && itemFiles.files[at + 1]) playArchive(itemFiles.item, itemFiles.files[at + 1]);
+}
+
 function archiveItemView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the Archive…" }));
   ask({ do: "archiveItem", id: view.id }).then((r) => {
-    const head = el("div", { className: "mu-hero" }, cover(r.item.title, null), el("div", {}, el("span", { className: "kind", text: "Internet Archive" }), el("h1", { text: r.item.title }), el("span", { className: "by", text: r.item.creator })));
+    if (view.kind !== "archiveitem" || view.id !== r.item.id) return;
+    itemFiles = r;
+    const art_ = `ia-${r.item.id}`;
+    const head = el("div", { className: "mu-hero" }, cover(r.item.title, art_), el("div", {}, el("span", { className: "kind", text: "Internet Archive" }), el("h1", { text: r.item.title }), el("span", { className: "by", text: r.item.creator })));
     head.style.setProperty("--h", hue(r.item.title));
-    const play = (f) => ask({ do: "archivePlay", id: r.item.id, file: f.name }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = e; drawBar(); });
-    const rows = r.files.map((f) => el("tr", { tabIndex: 0, onclick: () => play(f), onkeydown: (k) => { if (k.key === "Enter") play(f); } },
-      el("td", { className: "n", text: f.track ?? "" }), el("td", {}, el("b", { text: f.title }), el("small", { text: f.format })), el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" })));
+    const rows = r.files.map((f) => {
+      const press = () => playArchive(r.item, f);
+      let timer = 0;
+      return el("tr", { tabIndex: 0, dataset: { id: archiveKey(r.item.id, f.name) }, onclick: press, onkeydown: (k) => { if (k.key === "Enter") press(); },
+        onpointerenter: () => { timer = setTimeout(() => warm(r.item.id, f.name), 120); }, onpointerleave: () => clearTimeout(timer), onfocus: () => warm(r.item.id, f.name) },
+        numCell(f.track ?? "", f.title, press),
+        el("td", {}, el("div", { className: "mu-rowtitle" }, cover(r.item.title, art_, "small"), el("span", {}, el("b", { text: f.title }), el("small", { text: f.format })))),
+        el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" }));
+    });
     body.replaceChildren(head, rows.length ? el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows))
       : el("p", { className: "mu-empty", text: "This item has no audio files we can play." }));
+    markNow();
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The Archive did not answer: ${e}`)));
   return body;
 }
@@ -447,7 +529,7 @@ function serverView() {
     ask({ do: "serverBrowse", id, query }).then((r) => {
       list.replaceChildren(
         ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: null }, () => show({ kind: "serveralbum", id, album: a.id }))),
-        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: null }, () => serverPlay(id, null, so.id))));
+        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: null }, () => serverPlay(id, null, so))));
       if (!r.albums.length && !r.songs.length) list.replaceChildren(el("p", { className: "mu-empty", text: "Nothing found." }));
     }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
   };
@@ -468,15 +550,15 @@ function serverAlbumView() {
     const head = el("div", { className: "mu-hero" }, cover(r.album.name, null), el("div", {}, el("span", { className: "kind", text: "Album on a server" }), el("h1", { text: r.album.name }),
       el("span", { className: "by" }, el("b", { text: r.album.artist }), r.album.year ? ` · ${r.album.year}` : "")));
     head.style.setProperty("--h", hue(r.album.name));
-    const rows = r.songs.map((so) => el("tr", { tabIndex: 0, onclick: () => serverPlay(view.id, r.album.id, so.id), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so.id); } },
-      el("td", { className: "n", text: so.track ?? "" }), el("td", {}, el("b", { text: so.title }), el("small", { text: so.artist })), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
+    const rows = r.songs.map((so) => el("tr", { tabIndex: 0, dataset: { id: `${view.id}\n${so.id}` }, onclick: () => serverPlay(view.id, r.album.id, so), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so); } },
+      numCell(so.track ?? "", so.title, () => serverPlay(view.id, r.album.id, so)), el("td", {}, el("b", { text: so.title }), el("small", { text: so.artist })), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
     body.replaceChildren(head, el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
   return body;
 }
 
-function serverPlay(id, album, song) {
-  ask({ do: "serverPlay", id, album: album ?? "", song }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = e; drawBar(); });
+function serverPlay(id, album, so) {
+  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: `${id}\n${so.id}`, art: null, seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id });
 }
 
 // add a server: its address, the account and its password (checked once, then kept with the person's own records)
@@ -498,8 +580,8 @@ function serverAdd() {
   base.focus();
 }
 
-function playEpisode(feed, episode) {
-  ask({ do: "podcastPlay", url: feed, episode }).then((s) => { outputError = ""; status = s; drawBar(); drawMain(); }, (e) => { outputError = e; drawBar(); });
+function playEpisode(show, e) {
+  startStream({ title: e.title, show: show.title, feed: show.feed, episode: e.id, key: "", art: null, seconds: e.seconds }, { do: "podcastPlay", url: show.feed, episode: e.id });
 }
 
 // follow a podcast by its feed's address, or choose from an OPML list
@@ -573,10 +655,28 @@ function searchView(l) {
 
 // ---- the bar
 
-// the row of the song (or episode) playing is the one lit, whichever the list was drawn at
+// the row of the song (or episode, or file) playing is the one lit, whichever the list was drawn at;
+// its number's place is a pause button while it sounds
+const nowId = () => (status?.podcast ? (status.podcast.key || status.podcast.episode) : status?.track);
 function markNow() {
-  const id = status?.podcast ? status.podcast.episode : status?.track;
-  for (const row of page?.querySelectorAll(".mu-table tbody tr[data-id]") ?? []) row.classList.toggle("now", row.dataset.id === id);
+  const id = nowId();
+  for (const row of page?.querySelectorAll(".mu-table tbody tr[data-id]") ?? []) {
+    const now = row.dataset.id === id;
+    const sounding = now && Boolean(status?.playing);
+    row.classList.toggle("now", now);
+    row.classList.toggle("playing", sounding);
+    const b = row.querySelector(".mu-pc");
+    if (b) b.ariaLabel = `${sounding ? "Pause" : "Play"} ${b.dataset.label}`;
+  }
+}
+
+// the place of a row's number: the number, and over it, on hover and on focus, a play button,
+// and on the song that sounds a pause button; one press does what it says
+function numCell(n, label, onPlay) {
+  const b = el("button", { type: "button", className: "mu-pc", tabIndex: -1, dataset: { label }, ariaLabel: `Play ${label}`,
+    onclick: (e) => { e.stopPropagation(); if (b.closest("tr")?.classList.contains("now")) toggle(); else onPlay(); } },
+    icon("play"), icon("pause"));
+  return el("td", { className: "n" }, el("span", { className: "num", text: String(n ?? "") }), b);
 }
 
 // why nothing plays, when no sound output opened: shown on the player until a song plays
@@ -585,49 +685,90 @@ let outputError = "";
 let barFailure = null;
 const barError = (e) => (barFailure = barFailure?.text === String(e) ? barFailure : failure(e));
 
+// what the controls ask of the app: the speaker when one is played to
+function control(op, more = {}) {
+  if (castTo) {
+    const playingNow = Boolean(status?.playing);
+    const go = op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
+      : op === "seek" ? ask({ do: "castDo", op: "seek", ms: more.ms })
+      : op === "toggle" || op === "play" || op === "pause" ? ask({ do: "castDo", op: op === "toggle" ? (playingNow ? "pause" : "play") : op })
+      : ask({ do: "control", op, ...more });
+    return go.then(() => ask({ do: "status" })).then((n) => { status = n; drawBar(); }, fail);
+  }
+  return ask({ do: "control", op, ...more }).then((n) => { status = n; drawBar(); }, fail);
+}
+// Play and Pause: shown at once, then asked; what the app says after stands
+function toggle() {
+  if (!status) return;
+  const was = status;
+  status = { ...status, playing: !status.playing };
+  drawBar();
+  return control("toggle").then(() => {}, () => { status = was; drawBar(); });
+}
+
+// the bar is built when what it shows changes (the song, a panel, the speaker) and only
+// updated in place otherwise: the button under the pointer is never replaced by a new one
+let barShape = "";
+let barBits = null;
+let seeking = false;
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
   markNow();
   const s = status;
-  const cur = s?.podcast ? { title: s.podcast.title, artist: s.podcast.show, art: null, lyrics: false } : s?.track ? songs().get(s.track) : null;
+  const cur = s?.podcast ? { title: s.podcast.title, artist: s.podcast.show, art: s.podcast.art ?? null, lyrics: false } : s?.track ? songs().get(s.track) : null;
   const playing = Boolean(s?.playing);
   // a song no longer in the library: the bar is empty, unless it still sounds
   const on = Boolean(cur || (s?.track && playing));
   if (!on || (panel === "lyrics" && !cur?.lyrics)) panel = null;
-  const btn = (label, name, onclick, extra = "") => el("button", { type: "button", className: `mu-ctl ${extra}`, ariaLabel: label, onclick, disabled: !on }, icon(name));
-  const control = (op, more = {}) => () => {
-    if (castTo) {
-      // the speaker is what is played: the controls go to it
-      const playingNow = Boolean(status?.playing);
-      const go = op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
-        : op === "seek" ? ask({ do: "castDo", op: "seek", ms: more.ms })
-        : op === "toggle" || op === "play" || op === "pause" ? ask({ do: "castDo", op: op === "toggle" ? (playingNow ? "pause" : "play") : op })
-        : ask({ do: "control", op, ...more });
-      return go.then(() => ask({ do: "status" })).then((n) => { status = n; drawBar(); }, fail);
-    }
-    return ask({ do: "control", op, ...more }).then((n) => { status = n; drawBar(); }, fail);
-  };
-  const pct = on && s.length ? Math.min(100, (s.ms / s.length) * 100) : 0;
-  const seek = el("input", { type: "range", className: "mu-seek", min: 0, max: 1000, value: on && s.length ? Math.round((s.ms / s.length) * 1000) : 0, ariaLabel: "Position", disabled: !on || !s.length,
-    onchange: () => control("seek", { ms: Math.round((seek.value / 1000) * s.length) })() });
-  seek.style.setProperty("--p", `${pct}%`);
-  bar.replaceChildren(
-    el("div", { className: "mu-now" }, cur ? cover(cur.title, cur.art) : null,
-      el("span", {}, el("b", { text: cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing") }), el("small", { text: cur ? cur.artist || "Unknown artist" : "" }))),
-    el("div", { className: "mu-mid" },
-      el("div", { className: "mu-ctls" },
-        btn("Previous", "previous", control("previous")),
-        el("button", { type: "button", className: "mu-ctl big", ariaLabel: playing ? "Pause" : "Play", disabled: !on, onclick: control("toggle") }, icon(playing ? "pause" : "play")),
-        btn("Next", "next", control("next"))),
-      el("div", { className: "mu-prog" }, el("span", { text: on ? clock(s.ms) : "" }), seek, el("span", { text: on ? clock(s.length) : "" }))),
-    el("div", { className: "mu-right" },
-      el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => { panel = panel === "lyrics" ? null : "lyrics"; drawPanel(); } }),
-      el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !on || !s.queue?.length, onclick: () => { panel = panel === "queue" ? null : "queue"; drawPanel(); } }),
-      el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
-    ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));
-  drawPanel();
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, Boolean(s?.length), panel, castTo, s?.error || outputError || ""]);
+  if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
+    barShape = shape;
+    const btn = (label, name, onclick) => el("button", { type: "button", className: "mu-ctl", ariaLabel: label, onclick, disabled: !on }, icon(name));
+    const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
+    const t1 = el("span", { text: "" });
+    const t2 = el("span", { text: "" });
+    const seek = el("input", { type: "range", className: "mu-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position", disabled: !on || !s?.length,
+      onpointerdown: () => { seeking = true; }, onchange: () => { seeking = false; control("seek", { ms: Math.round((seek.value / 1000) * (status?.length ?? 0)) }); } });
+    barBits = { big, t1, t2, seek, playing: null };
+    bar.replaceChildren(
+      el("div", { className: "mu-now" }, cur ? cover(cur.title, cur.art) : null,
+        el("span", {}, el("b", { text: cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing") }), el("small", { text: cur ? cur.artist || "Unknown artist" : "" }))),
+      el("div", { className: "mu-mid" },
+        el("div", { className: "mu-ctls" }, btn("Previous", "previous", () => control("previous")), big, btn("Next", "next", () => control("next"))),
+        el("div", { className: "mu-prog" }, t1, seek, t2)),
+      el("div", { className: "mu-right" },
+        el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => togglePanel("lyrics") }),
+        el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !on || !s?.queue?.length, onclick: () => togglePanel("queue") }),
+        el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
+      ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));
+    drawPanel();
+  }
+  // what changes every second, in place
+  const { big, t1, t2, seek } = barBits;
+  if (barBits.playing !== playing) { barBits.playing = playing; big.ariaLabel = playing ? "Pause" : "Play"; big.replaceChildren(icon(playing ? "pause" : "play")); }
+  t1.textContent = on ? clock(s.ms) : "";
+  t2.textContent = on ? clock(s.length) : "";
+  if (!seeking) {
+    seek.value = String(on && s.length ? Math.round((s.ms / s.length) * 1000) : 0);
+    seek.style.setProperty("--p", `${on && s.length ? Math.min(100, (s.ms / s.length) * 100) : 0}%`);
+  }
 }
+
+// Queue and Lyrics: a press on the one open, a press anywhere outside it, and Esc close it
+function togglePanel(name) { panel = panel === name ? null : name; barShape = ""; drawBar(); }
+document.addEventListener("pointerdown", (e) => {
+  if (!panel || !page?.isConnected || e.target.closest?.(".mu-panel-over, .mu-tab")) return;
+  panel = null;
+  barShape = "";
+  drawBar();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !panel || !page?.isConnected) return;
+  panel = null;
+  barShape = "";
+  drawBar();
+});
 
 function drawPanel() {
   page.querySelector(".mu-panel-over")?.remove();
