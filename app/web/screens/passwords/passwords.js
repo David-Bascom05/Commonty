@@ -162,7 +162,7 @@ function sidebar(page) {
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
   const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: x.count })), active: kind });
-  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; picked = null; endEdit(); query = ""; redraw(page); nav.focusActive?.(); });
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
   const settings = el("c-button", { label: "Passwords settings", variant: "quiet", onclick: () => go("passwordsSettings") });
   settings.classList.add("pw-settings");
   return [nav, settings];
