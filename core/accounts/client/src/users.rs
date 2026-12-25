@@ -363,6 +363,21 @@ impl Users {
         self.state_with(names)
     }
 
+    /// The log as the Worker has it now, or an error: never what was held or
+    /// copied while the Worker is out of reach. For what a day-old log would
+    /// judge wrongly for good
+    pub fn state_now(&self) -> Result<State, String> {
+        let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        self.forked().map_or(Ok(()), |why| Err(format!("{FORKED} ({why})")))?;
+        let from = self.lock().records.len();
+        let (new, signed) = self.fetch_worker(from)?;
+        self.take(names, from, &new, signed.as_ref(), false)?;
+        self.decided(names, SHORTER)?;
+        *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
+        self.answered.fetch_add(1, Ordering::SeqCst);
+        self.decided(names, SHORTER)
+    }
+
     // `state`, with the names key a caller holds pinned for its whole check
     // (access.rs holds the lock meanwhile)
     pub(crate) fn state_with(&self, names: Option<Key>) -> Result<State, String> {

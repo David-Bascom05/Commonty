@@ -67,12 +67,15 @@ impl Kept {
         self.people.get(&hex::encode(account)).cloned().unwrap_or_default()
     }
 
-    // what says nothing any more: an end long past everything that was
-    // under way then, a link a month old
+    // What says nothing any more: a link a month old, someone whose ask came
+    // to nothing. What the person chose about somebody stays for good: another
+    // device writes its file only when something changes there, so it may say
+    // friend or blocked for years after this one ended it, and with the end
+    // gone that would count again
     fn tidy(&mut self, now: u64) {
         self.people.retain(|_, r| match r.state_at(now) {
             State::Friend | State::Blocked | State::Asked | State::Wants => true,
-            State::Nothing | State::Declined | State::Removed => now < r.at.max(r.chosen).max(r.floor).saturating_add(QUIET),
+            State::Nothing | State::Declined | State::Removed => r.chosen > 0 || now < r.at.max(r.floor).saturating_add(QUIET),
         });
         self.links.retain(|l| now < l.made.saturating_add(ASK_LIFE + DAY));
         self.out.retain(|o| now < o.send.item.at.saturating_add(ASK_LIFE));

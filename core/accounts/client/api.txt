@@ -175,6 +175,7 @@ crate::users: impl Users :: pub fn sign_up(&self, invite: &dyn Speaker, name: &s
 crate::users: impl Users :: pub fn signed(&self, act: &Act, by: &dyn Speaker) -> Signed
 crate::users: impl Users :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::users: impl Users :: pub fn state(&self) -> Result<State, String>
+crate::users: impl Users :: pub fn state_now(&self) -> Result<State, String>
 crate::users: impl Users :: pub fn submit(&self, entries: Vec<Signed>, extra: Value) -> Result<Vec<Record>, String>
 crate::users: impl Users :: pub fn tmdb_token(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Option<String>, String>
 crate::users: impl Users :: pub fn token_issue(&self, kind: &Kind, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String>
