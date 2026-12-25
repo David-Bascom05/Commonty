@@ -265,6 +265,10 @@ fn import_state(st: &Importing) -> Value {
     json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "adding": adding })
 }
 
+/// Writes down what 16 kHz sound says (the second argument is asked whether to go on): the language heard and the WebVTT.
+/// Dictation's, handed over by the window: one app never uses another.
+pub type Transcribe<'a> = &'a dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>;
+
 /// What movies.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait MoviesExt {
     fn movies_reader(&self, space: &str) -> Box<dyn Blobs + '_>;
@@ -283,7 +287,7 @@ pub trait MoviesExt {
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
     fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>;
     fn movies_token(&self) -> Result<String, String>;
-    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: &dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>) -> Result<Value, String>;
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: Transcribe) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
     fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
@@ -595,7 +599,7 @@ impl MoviesExt for Device {
     /// `transcribe` (the window's: Movies never uses Dictation), what comes back kept with
     /// the video. `transcribe` is given the samples and a check that the sitting still stands,
     /// and answers the language heard and the WebVTT
-    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: &dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>) -> Result<Value, String> {
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: Transcribe) -> Result<Value, String> {
         self.unlocked_here()?;
         let sitting = self.this_sitting().ok_or("locked")?;
         let space = self.movies_space();

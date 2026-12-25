@@ -105,6 +105,7 @@ THREADS = {
 KEEPS = {
     # none of a person's things is in them
     "app/files/src/mount.rs": (["HERE", "TURN"], "TURN no: a turn; HERE no: the folder's mount, and the numbers of the files read, for the system to forget them at the lock"),
+    "app/dictation/src/lib.rs": (["DECODER"], "no: the app's own function that decodes a recording's sound, handed over by the window"),
     "app/movies/src/movies.rs": (["OPENING"], "no: a turn, and nothing in it"),
     "app/photos/src/photos.rs": (["OPENING", "WRITERS"], "no: turns, and nothing in them"),
     "app/photos/src/photos_backup.rs": (["ONE"], "no: a turn, and nothing in it"),

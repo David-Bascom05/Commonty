@@ -76,3 +76,14 @@ impl<P: Platform> Host for Hosted<'_, P> {
         notice(self.device, plain(what));
     }
 }
+
+/// What the person is told when a recording cannot be recognised for lack of a model, the common first-use case
+fn plain(error: &str) -> String {
+    if error.contains("not downloaded") {
+        "Dictation's speech model is not on this device yet. Open Dictation and download it.".into()
+    } else if error.contains(commonty_voice_run::worker::NOT_ANSWERING) {
+        "The speech engine stopped answering and was started again twice. Your recording is kept in memory: press Try again on the Record page.".into()
+    } else {
+        error.to_string()
+    }
+}

@@ -886,6 +886,15 @@ fn sync_soon(app: &tauri::AppHandle) {
     });
 }
 
+/// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
+/// library of meetings and notes, recording. Movies' decoder is handed over
+/// here: one app never uses another, the window puts them together
+#[tauri::command(async)]
+pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    commonty_app_dictation::DictationExt::dictation(&*device, &action, commonty_app_movies::movies::decode_audio)
+})}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
@@ -1115,13 +1124,3 @@ mod sitting_tests {
         }
     }
 }
-
-/// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
-/// library of meetings and notes, recording. Movies' decoder is handed over
-/// here: one app never uses another, the window puts them together
-#[tauri::command(async)]
-pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
-    device.activity();
-    commonty_app_dictation::DictationExt::dictation(&*device, &action, commonty_app_movies::movies::decode_audio)
-}
-

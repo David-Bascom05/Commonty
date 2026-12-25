@@ -36,7 +36,7 @@ fn model() -> PathBuf {
 }
 
 fn jfk() -> Vec<f32> {
-    include_bytes!("data/jfk.wav")[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
+    include_bytes!("data/jfk.wav")[44..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect()
 }
 
 fn words(s: &str) -> String {

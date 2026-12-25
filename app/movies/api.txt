@@ -40,7 +40,7 @@ crate::movies: pub trait MoviesExt :: fn movie_bytes(&self, path: &str, start: u
 crate::movies: pub trait MoviesExt :: fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>
 crate::movies: pub trait MoviesExt :: fn movie_copy(&self, video: &str, how: Option<&str>) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub trait MoviesExt :: fn movie_file(&self, video: &str) -> Result<(u64, String), String>
-crate::movies: pub trait MoviesExt :: fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: &dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>) -> Result<Value, String>
+crate::movies: pub trait MoviesExt :: fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: Transcribe) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>
 crate::movies: pub trait MoviesExt :: fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movies(&self, action: &Value) -> Result<Value, String>
@@ -57,6 +57,7 @@ crate::movies: pub trait MoviesExt :: fn movies_unlocked(&self) -> Result<(), St
 crate::movies: pub trait MoviesExt :: fn movies_warm(&self, action: &Value)
 crate::movies: pub trait MoviesExt :: fn tmdb_token(&self) -> Option<String>
 crate::movies: pub trait MoviesExt :: fn with_movies<T>(&self, space: &str, writing: bool, f: impl FnOnce(&dyn Blobs, &Mine) -> Result<T, String>) -> Result<T, String>
+crate::movies: pub type Transcribe<'a> = &'a dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>
 crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired
 crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub me: Vec<u8>
 crate::movies_airplay: #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] pub struct Paired :: pub seed: [u8; 32]

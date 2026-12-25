@@ -56,7 +56,12 @@ fn run(sitting: &Sitting) {
         let chord = chord_of(device, &id);
         // held until the sitting ends or the person changes the shortcut (looked at every few seconds)
         let looked = std::cell::Cell::new(Instant::now());
+        // first asked when the shortcut is held: only then is it said to work
+        let held = std::cell::Cell::new(false);
         let still = || {
+            if !held.replace(true) {
+                hotkey_state(device, "on");
+            }
             if !sitting.now() {
                 return false;
             }
@@ -74,7 +79,7 @@ fn run(sitting: &Sitting) {
             dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
         });
         if let Err(e) = result {
-            eprintln!("dictation: {e}");
+            hotkey_state(device, &format!("{chord} is not available: {e}."));
             std::thread::sleep(Duration::from_secs(5));
         }
     }
