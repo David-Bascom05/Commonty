@@ -2043,3 +2043,341 @@ fn a_device_that_never_saw_the_others_catalogs_deletes_nothing_of_theirs() {
     assert_eq!(r.get("laptop's").unwrap(), theirs);
     assert_eq!(r.get("phone's").unwrap(), mine);
 }
+
+// Eight devices of one account, one saves: each other takes it in once, one
+// of them writes it too, as the second copy, and none reads more for there
+// being many.
+#[test]
+fn a_change_among_many_devices_is_written_twice_however_many_there_are() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let store = Arc::new(MemStore::default());
+    store.capacity.store(1 << 30, Ordering::SeqCst);
+    let attach = |c: &mut Client| c.attach(100, "claimed", "claimed", "box0", store.clone());
+    let (mut first, key) = Client::init(&t.path().join("0"), "d0").unwrap();
+    attach(&mut first);
+    first.sync().unwrap();
+    let mut ds = vec![first];
+    for i in 1..8 {
+        let mut c = Client::recover(&t.path().join(i.to_string()), &format!("d{i}"), &key).unwrap();
+        attach(&mut c);
+        c.sync().unwrap();
+        ds.push(c);
+    }
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    let catalogs = || store.list("index/").unwrap();
+    for who in [0usize, 5] {
+        let before = catalogs();
+        ds[who].put("note", format!("saved by {who}").as_bytes()).unwrap();
+        ds[who].flush().unwrap();
+        ds[who].sync().unwrap();
+        let told = catalogs();
+        assert_ne!(told, before);
+        let reads = store.reads.load(Ordering::SeqCst);
+        // what the first round leaves: one more catalog than the writer's
+        let mut kept = Vec::new();
+        for round in 0..2 {
+            for (i, d) in ds.iter_mut().enumerate() {
+                if i != who {
+                    d.sync().unwrap();
+                    assert_eq!(d.get("note").unwrap(), format!("saved by {who}").as_bytes(), "device {i}, round {round}");
+                }
+            }
+            if round == 0 {
+                kept = catalogs();
+            }
+        }
+        // a catalog written again has a new mark
+        let written = |from: &[String]| from.iter().filter(|n| !told.contains(n)).count();
+        assert_eq!(catalogs(), kept, "written again");
+        assert_eq!(written(&kept), 1, "one device that took it in writes its own, for the second copy: {kept:?}");
+        // each of seven: two catalogs, and in two syncs and opening the file
+        // the account, the settings and the piece's record, however many
+        // devices there are
+        let reads = store.reads.load(Ordering::SeqCst) - reads;
+        assert!(reads <= 7 * 13, "{reads} reads");
+    }
+    // the box loses the writer's catalog: the second copy has it, with no
+    // other device syncing
+    let catalog = format!("index/{:016x}", ds[5].cat.device);
+    let of = |n: &String, catalog: &str| n == catalog || n.starts_with(&format!("{catalog}."));
+    for n in catalogs().into_iter().filter(|n| of(n, &catalog)) {
+        store.delete(&n).unwrap();
+    }
+    let mut new = Client::recover(&t.path().join("new"), "new", &key).unwrap();
+    attach(&mut new);
+    new.sync().unwrap();
+    assert_eq!(new.get("note").unwrap(), b"saved by 5");
+}
+
+// devices of one account on one box in memory, all having heard of each other
+#[cfg(test)]
+fn household(t: &std::path::Path, n: usize, boxes: &[std::sync::Arc<commonty_storage::boxes::MemStore>]) -> Vec<Client> {
+    let mut ds: Vec<Client> = Vec::new();
+    let mut key = String::new();
+    for i in 0..n {
+        let dir = t.join(i.to_string());
+        let mut c = if i == 0 {
+            let (c, k) = Client::init(&dir, "d0").unwrap();
+            key = k;
+            c
+        } else {
+            Client::recover(&dir, &format!("d{i}"), &key).unwrap()
+        };
+        for (k, b) in boxes.iter().enumerate() {
+            c.attach(100 + k as u64, "claimed", &format!("home{k}"), &format!("box{k}"), b.clone());
+        }
+        c.sync().unwrap();
+        ds.push(c);
+    }
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    ds
+}
+
+#[cfg(test)]
+fn mem_box() -> std::sync::Arc<commonty_storage::boxes::MemStore> {
+    let store = std::sync::Arc::new(commonty_storage::boxes::MemStore::default());
+    store.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    store
+}
+
+// A ratio set to fewer pieces: the old pieces go once every device's own
+// catalog names the new ones, so none stays quiet over a move. Four devices:
+// two that could each wait for the other
+#[test]
+fn a_ratio_set_to_fewer_pieces_drops_the_old_ones_with_several_devices() {
+    use commonty_storage::boxes::PieceStore;
+    let t = TempDir::new().unwrap();
+    let boxes: Vec<_> = (0..6).map(|_| mem_box()).collect();
+    let mut ds = household(t.path(), 4, &boxes);
+    let pieces = || boxes.iter().flat_map(|b| b.list("pieces/").unwrap()).collect::<Vec<_>>();
+    ds[0].set_ratio("/", 3, 2).unwrap();
+    ds[0].put("f", &data(1_500_000, 41)).unwrap();
+    ds[0].flush().unwrap();
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    assert!(pieces().iter().any(|n| n.contains(".3-2.")), "{:?}", pieces());
+    ds[0].set_ratio("/", 2, 1).unwrap();
+    for _ in 0..6 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    let left = pieces();
+    assert!(left.iter().all(|n| n.contains(".2-1.")) && left.len() == 3, "old pieces stay: {left:?}");
+}
+
+// A box set back to an older state while the two that wrote the last change
+// are off: a third that has it says it again at its next sync
+#[test]
+fn a_box_set_back_is_told_by_a_third_device_at_its_next_sync() {
+    use commonty_storage::boxes::PieceStore;
+    let t = TempDir::new().unwrap();
+    let store = mem_box();
+    let mut ds = household(t.path(), 4, std::slice::from_ref(&store));
+    let index = || store.list("index/").unwrap().into_iter().map(|n| (n.clone(), store.get(&n).unwrap())).collect::<Vec<_>>();
+    let before = index();
+    ds[0].put("note", b"the change").unwrap();
+    ds[0].flush().unwrap();
+    ds[0].sync().unwrap();
+    for _ in 0..2 {
+        for d in ds.iter_mut().skip(1) {
+            d.sync().unwrap();
+        }
+    }
+    // one of the three that took it in wrote; `third` is one that did not
+    let new: Vec<String> = index().into_iter().filter(|x| !before.contains(x)).map(|x| x.0).collect();
+    let third = (1..4).find(|i| !new.iter().any(|n| n.contains(&format!("{:016x}", ds[*i].cat.device)))).unwrap();
+    for n in store.list("index/").unwrap() {
+        store.delete(&n).unwrap();
+    }
+    for (n, b) in &before {
+        store.put(n, b).unwrap();
+    }
+    ds[third].sync().unwrap();
+    let now = store.list("index/").unwrap();
+    let mine = format!("index/{:016x}.", ds[third].cat.device);
+    assert!(now.iter().any(|n| n.starts_with(&mine) && !before.iter().any(|b| &b.0 == n)), "not said again: {now:?}");
+}
+
+// Left to what two others say for a day at most: then it writes its own all the
+// same
+#[test]
+fn a_device_quiet_over_what_others_say_writes_its_own_after_a_day() {
+    use commonty_storage::boxes::PieceStore;
+    let t = TempDir::new().unwrap();
+    let store = mem_box();
+    let mut ds = household(t.path(), 4, std::slice::from_ref(&store));
+    let mut at = ds[0].now();
+    for d in &mut ds {
+        d.clock = Some(at);
+    }
+    let mark_of = |d: &Client| {
+        let mine = format!("index/{:016x}.", d.cat.device);
+        store.list("index/").unwrap().into_iter().find(|n| n.starts_with(&mine)).unwrap()
+    };
+    let before: Vec<String> = ds.iter().map(&mark_of).collect();
+    ds[0].put("note", b"the change").unwrap();
+    ds[0].flush().unwrap();
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    let quiet = (1..4).find(|i| mark_of(&ds[*i]) == before[*i]).expect("one that wrote nothing");
+    at += 86_400 - 60;
+    ds[quiet].clock = Some(at);
+    ds[quiet].sync().unwrap();
+    assert_eq!(mark_of(&ds[quiet]), before[quiet], "written inside the day");
+    at += 120;
+    ds[quiet].clock = Some(at);
+    ds[quiet].sync().unwrap();
+    assert_ne!(mark_of(&ds[quiet]), before[quiet], "nothing written after a day");
+}
+
+// Taking a file in step by step (take.rs). `bytes` of it are all different,
+// so none of it dedups against itself.
+fn film(bytes: usize) -> Vec<u8> {
+    let mut out = vec![0u8; bytes];
+    blake3::Hasher::new().update(b"film").finalize_xof().fill(&mut out);
+    out
+}
+
+// Stopped part way, as a lock or a crash stops it: no file. Taken in again,
+// what was stored or sent before is neither a second time; never taken in
+// again, cleanup takes it all once its pins have run out
+#[test]
+fn a_file_stopped_part_way_leaves_no_file_and_is_not_sent_again() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use commonty_storage::client::{take_reader, TakeStep, STEP};
+    use std::sync::{atomic::Ordering, Arc};
+    let data = film(80 << 20);
+    let t = tempfile::TempDir::new().unwrap();
+    let store = Arc::new(MemStore::default());
+    store.capacity.store(1 << 32, Ordering::SeqCst);
+    let attach = |c: &mut Client| c.attach(100, "claimed", "claimed", "box0", store.clone());
+    let sent = || -> u64 { store.list("pieces/").unwrap().iter().map(|n| store.get(n).unwrap().len() as u64).sum() };
+    let dir = t.path().join("a");
+    let (mut c, key) = Client::init(&dir, "a").unwrap();
+    attach(&mut c);
+    c.sync().unwrap();
+    // eight steps, each entering no more than one step's bytes, then the end
+    let mut steps = 0;
+    let out = take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| {
+        if steps == 8 {
+            return Err(commonty_storage::Error::Refused("locked".into()));
+        }
+        steps += 1;
+        let before = c.kept_bytes();
+        step(&mut c)?;
+        let entered = c.kept_bytes() - before;
+        assert!(entered <= (STEP + (2 << 20)) as u64, "{entered} bytes in one step");
+        Ok(())
+    });
+    assert!(out.is_err());
+    assert!(c.get("film").is_err(), "half a file");
+    let entered = c.kept_bytes();
+    assert!(entered > STEP as u64, "{entered}");
+    c.flush().unwrap();
+    let first = sent();
+    drop(c);
+    let mut c = Client::open(&dir).unwrap();
+    attach(&mut c);
+    assert!(c.get("film").is_err(), "half a file after opening again");
+    c.put_reader("film", &data[..]).unwrap();
+    c.flush().unwrap();
+    assert_eq!(c.get("film").unwrap(), data);
+    // no chunk twice: what is kept and what was sent are one file's worth
+    assert!(c.kept_bytes() < data.len() as u64 + (1 << 20), "{}", c.kept_bytes());
+    assert!(sent() < data.len() as u64 + (2 << 20), "{} after {first}", sent());
+
+    // another, stopped and never taken in again
+    let other = {
+        let mut d = data.clone();
+        d.iter_mut().for_each(|b| *b ^= 0x5a);
+        d
+    };
+    let before = c.kept_bytes();
+    let mut steps = 0;
+    assert!(take_reader("other", &other[..], &mut |step: &mut TakeStep<'_>| {
+        steps += 1;
+        if steps > 8 {
+            return Err(commonty_storage::Error::Refused("locked".into()));
+        }
+        step(&mut c)
+    })
+    .is_err());
+    assert!(c.kept_bytes() > before);
+    c.flush().unwrap();
+    c.clock = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 2 * commonty_storage::client::PIN_FOR);
+    c.gc().unwrap();
+    c.gc().unwrap();
+    assert_eq!(c.kept_bytes(), before, "space of a file that is not there");
+    drop(key);
+}
+
+// A save of the same name made while a file is taken in stays beside it
+#[test]
+fn a_save_made_while_a_file_is_taken_in_is_not_written_over() {
+    use commonty_storage::client::{take_reader, TakeStep};
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("a"), "a").unwrap();
+    let data = film(12 << 20);
+    let mut steps = 0;
+    take_reader("notes", &data[..], &mut |step: &mut TakeStep<'_>| {
+        steps += 1;
+        if steps == 3 {
+            c.put("notes", b"typed meanwhile").unwrap();
+        }
+        step(&mut c)
+    })
+    .unwrap();
+    let all: Vec<_> = c.list().into_iter().filter(|l| l.name.starts_with("notes")).map(|l| c.get(&l.name).unwrap()).collect();
+    assert!(all.contains(&data) && all.contains(&b"typed meanwhile".to_vec()), "{} of the two", all.len());
+}
+
+// Two devices sync while a file is being taken in, so both hear of what it
+// pins: a day on, no pin is left on either
+#[test]
+fn pins_of_a_file_taken_in_run_out_on_every_device() {
+    use commonty_storage::client::{take_reader, TakeStep};
+    let t = TempDir::new().unwrap();
+    let store = mem_box();
+    let mut ds = household(t.path(), 2, std::slice::from_ref(&store));
+    let (mut a, mut b) = (ds.remove(0), ds.remove(0));
+    let data = film(12 << 20);
+    let mut steps = 0;
+    take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| {
+        steps += 1;
+        // after some of it is entered, before the end
+        if steps == 5 {
+            a.sync().unwrap();
+            b.sync().unwrap();
+            assert!(!b.cat.pins.is_empty(), "the other has not heard of the pins");
+        }
+        step(&mut a)
+    })
+    .unwrap();
+    let at = a.now() + commonty_storage::client::PIN_FOR + 60;
+    for d in [&mut a, &mut b] {
+        d.clock = Some(at);
+    }
+    for _ in 0..3 {
+        a.sync().unwrap();
+        b.sync().unwrap();
+    }
+    assert_eq!((a.cat.pins.len(), b.cat.pins.len()), (0, 0), "pins left");
+    assert_eq!(b.get("film").unwrap(), data);
+}

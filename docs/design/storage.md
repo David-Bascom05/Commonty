@@ -170,6 +170,20 @@ independent expiry evidence.
   ratio is kept as the target, and bundles are re-encoded up to it as places
   are added.
 
+### Taking in a large file
+
+A file saved from a reader (a film, an import, a program's Files write) is
+taken in step by step (`store/src/take.rs`). It is read, cut and sealed with
+no client. The client is held only to ask which chunks are new, to enter at
+most 4 MiB of them at a time, each step on the disk when it ends, and at the
+end to add the file. In the app a step lets whoever waits for the device go
+first, so a save, a sync and a lock wait for one step at most.
+
+- A lock or a crash leaves no file. The chunks entered stay: taken in again,
+  the same file finds them, and none is stored or sent twice. Never taken in
+  again, they are pinned for a day and then cleanup takes them.
+- A save of the same name made meanwhile stays beside the file.
+
 ## Devices
 
 - Offline first. Each device keeps the file index and the files it has used,
@@ -1218,6 +1232,12 @@ measured through the relay, not checked. Numbers: core/storage/BENCHMARKS.md.
 | Listing 10,000 files | Under 100 ms, from the local index |
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |
+| A sync with nothing new | The same work however many files there are |
+
+What a sync works out from the whole catalog is kept until the catalog
+changes (`store/src/memo.rs`). Still growing with the files, but not at every
+sync: the catalog told again each hour, and the copy of it made at most once
+a minute, while the app reads it, to note when boxes last answered.
 
 ## Reading on the device
 
