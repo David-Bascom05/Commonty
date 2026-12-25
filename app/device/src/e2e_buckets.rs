@@ -1,7 +1,7 @@
 //! Buckets as the screen makes them (docs/design/buckets.md): a member's
 //! device signed up for real against the users Worker's own code and two
 //! boxes on this machine.
-use crate::buckets::{act, serve, Action};
+use crate::buckets::{act, serve as tick, Action};
 use crate::device::Device;
 use crate::signin::Config;
 use crate::testing::{commonty, pin, runtime, ssh_key};
@@ -133,7 +133,7 @@ fn questions_reach_the_other_device(laptop: &Arc<Device>, phone: &Arc<Device>, _
     assert_eq!(put(b"two"), 503, "replacing asks");
 
     // the laptop's own round writes the question; the phone reads it
-    serve(laptop, 0).unwrap();
+    tick(laptop, 0).unwrap();
     laptop.sync_now().unwrap().unwrap();
     phone.sync_now().unwrap().unwrap();
     assert_eq!(ask(phone, json!({ "do": "asked" })).unwrap(), json!(1));
@@ -149,7 +149,7 @@ fn questions_reach_the_other_device(laptop: &Arc<Device>, phone: &Arc<Device>, _
     assert_eq!(put(b"two"), 503, "the answer is not here yet");
     phone.sync_now().unwrap().unwrap();
     laptop.sync_now().unwrap().unwrap();
-    serve(laptop, 0).unwrap();
+    tick(laptop, 0).unwrap();
     assert_eq!(put(b"two"), 200);
 
     // and the question is gone from the phone
