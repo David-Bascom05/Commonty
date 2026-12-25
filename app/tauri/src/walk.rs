@@ -1285,8 +1285,8 @@ fn desktop() -> Vec<Step> {
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
-        s("MailCompose", "__w.click('.cmd.new')", ".compose textarea"),
-        s("MailAddresses", "__w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
+        s("MailCompose", "__w.click('.cmdbar .new button')", ".compose textarea"),
+        s("MailAddresses", "__w.click('.compose-bar button', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),
