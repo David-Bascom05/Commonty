@@ -25,41 +25,22 @@ pub struct Choice {
 
 pub type Choices = BTreeMap<String, Choice>;
 
-/// Whether a stored name is one Music or Projects gave a file of its own.
-/// Those show in the app alone; everything else under `music/` and
-/// `projects/` is the person's, who may have had such a folder before the
-/// app came. A copy two devices left of an app's file is the app's too.
-/// Kept to what core/music/core/src/names.rs and app/projects/src/log.rs
-/// write: tests there hold them together
+/// Whether a stored name is one an app gave a file of its own (names.rs has
+/// the shapes). Everything else is the person's, in a folder of any name
 pub fn own_file(name: &str) -> bool {
-    let name = match name.split_once(" (conflict from ") {
-        Some((base, from)) if from.ends_with(')') && !from.contains('/') => base,
-        Some(_) => return false,
-        None => name,
-    };
-    // an id the app made: never a word a person would name a file
-    let made = |s: &str| (16..=128).contains(&s.len()) && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
-    let word = |s: &str| !s.is_empty() && s.len() <= 64 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
-    let month = |s: &str| s.len() == 7 && s.bytes().enumerate().all(|(i, c)| if i == 4 { c == b'-' } else { c.is_ascii_digit() });
-    match name.split('/').collect::<Vec<_>>()[..] {
-        ["music", "settings"] | ["projects", "you"] => true,
-        ["music", "t" | "l" | "art" | "o" | "c" | "gone", id] => made(id),
-        ["music", "m", id] => id.len() == 36 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'),
-        ["music", "p", "podcasts" | "servers" | "radio" | "settings" | "queue"] => true,
-        ["music", "p", "pl", id] => made(id),
-        ["music", "p", "marks", space] => word(space),
-        ["music", "p", "h", device, m] => word(device) && month(m),
-        ["projects", "teams" | "money", team, peer, n] => {
-            !team.is_empty() && peer.len() == 16 && made(peer) && n.parse::<u64>().is_ok_and(|v| v.to_string() == n)
-        }
-        _ => false,
-    }
+    crate::names::keeper(name).is_some()
 }
 
-/// Whether Files leaves a name out: the inbox's files, the app's own
-/// settings, and what Music and Projects keep for themselves
+/// Before `app` writes `name`: it is one of those declared for it. An
+/// undeclared one would be taken for the person's, and the app never list it
+/// again, so it is refused, never lost sight of.
+pub fn declared(app: &str, name: &str) -> Result<(), String> {
+    if crate::names::keeper(name) == Some(app) { Ok(()) } else { Err(format!("{name} is not among the names {app} keeps (names.rs)")) }
+}
+
+/// Whether Files, search and programs leave it out
 pub fn hidden_from_files(name: &str) -> bool {
-    name.starts_with("mail/") || name.starts_with(FOLDER) || own_file(name)
+    own_file(name)
 }
 
 pub fn known(app: &str) -> bool {

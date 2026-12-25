@@ -130,6 +130,7 @@ impl Blobs for Store<'_> {
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.by("movies").save_file(name, bytes);
@@ -142,6 +143,7 @@ impl Blobs for Store<'_> {
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("movies").with_client_mut(|c| {
             let now = merged::update(c, name, join, change)?;
@@ -150,10 +152,13 @@ impl Blobs for Store<'_> {
         })
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        // its own names only: any other file there is the person's, never read,
+        // joined or freed as the app's
+        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix) && commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.by("movies").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
@@ -177,6 +182,7 @@ impl InShared<'_, '_> {
 impl Blobs for InShared<'_, '_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes, now_ms())?;
         self.wrote();
         Ok(())
@@ -189,11 +195,12 @@ impl Blobs for InShared<'_, '_> {
         Ok(())
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).entries().into_iter().filter(|e| e.name.starts_with(prefix))
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).entries().into_iter().filter(|e| e.name.starts_with(prefix) && commonty_app_core::apps::own_file(&e.name))
             .map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect())
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        commonty_app_core::apps::declared("movies", name)?;
         self.c.lock().unwrap_or_else(|e| e.into_inner()).put_reader(name, r, now_ms())?;
         self.wrote();
         Ok(())
@@ -211,13 +218,14 @@ struct Own<'c> {
 }
 impl Blobs for Own<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name).map_err(|e| e.to_string()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { commonty_app_core::apps::declared("movies", name)?; self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).delete(name).map(|_| ()).map_err(|e| e.to_string()) }
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_core::apps::declared("movies", name)?;
         merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list().into_iter().filter(|l| l.name.starts_with(prefix))
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list().into_iter().filter(|l| l.name.starts_with(prefix) && commonty_app_core::apps::own_file(&l.name))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> { self.age }
@@ -235,7 +243,7 @@ impl Blobs for Lazy<'_> {
     fn put(&self, _: &str, _: &[u8]) -> Result<(), String> { Err("not written from here".into()) }
     fn delete(&self, _: &str) -> Result<(), String> { Err("not written from here".into()) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.d.with_shared(family(&self.space)?, false, |c| Ok(c.entries().into_iter().filter(|e| e.name.starts_with(prefix)).map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect()))
+        self.d.with_shared(family(&self.space)?, false, |c| Ok(c.entries().into_iter().filter(|e| e.name.starts_with(prefix) && commonty_app_core::apps::own_file(&e.name)).map(|e| (e.name, format!("{}.{}", e.size, e.time))).collect()))
     }
     fn age(&self) -> Option<i64> { Some(0) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
@@ -1178,4 +1186,25 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     let b = agent().get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())?;
     if b.len() < 3 || b[..3] != [0xFF, 0xD8, 0xFF] { return Err("not a JPEG".into()); }
     Ok(b)
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod whose {
+    use super::*;
+
+    // a person may have a folder called movies: what is in it is no concern of
+    // the app's, which reads, joins and frees what it lists
+    #[test]
+    fn an_app_lists_its_own_files_alone() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let own = format!("movies/o/{id}", id = "a".repeat(32));
+        for n in [own.as_str(), "movies/o/film.mkv", "movies/film.mkv", "movies/s/one/1"] {
+            d.save_file(n, b"1").unwrap();
+        }
+        let names: Vec<String> = Store(&d).list("movies/").unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [own]);
+    }
 }
