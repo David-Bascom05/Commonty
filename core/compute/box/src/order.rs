@@ -270,7 +270,7 @@ pub mod tests {
         let mut c = Computers::default();
         let on = Candidate {
             id: p.box_id, key: "07".repeat(32), name: "home7".into(), active: true, ours: false, genuine: true,
-            capabilities: vec![], kvm: true, images: vec!["nixos".into()],
+            capabilities: vec![], kvm: true, images: vec!["nixos".into()], jobs: Default::default(),
         };
         let ask = Ask {
             id: "0123456789abcdef".into(), name: "dev".into(), os: String::new(), image: Some("commonty/nixos".into()), cpu_millis: 1000, memory: GIB,
@@ -303,7 +303,7 @@ pub mod tests {
         let mut c = Computers::default();
         let on = Candidate {
             id: p.box_id, key: "07".repeat(32), name: "home7".into(), active: true, ours: true, genuine: false,
-            capabilities: vec![], kvm: true, images: vec!["games".into()],
+            capabilities: vec![], kvm: true, images: vec!["games".into()], jobs: Default::default(),
         };
         let ask = GameAsk {
             id: "0123456789abcdef".into(), name: "craft".into(), game: "minecraft-vanilla".into(), cpu_millis: 2000, memory: 4 * GIB,
