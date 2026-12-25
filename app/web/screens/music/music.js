@@ -9,7 +9,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
-import { invoke, go, fail } from "../../app.js";
+import { invoke, go, fail, toast } from "../../app.js";
 import { suggestions } from "./search.js";
 import { playlists } from "./playlists.js";
 
@@ -326,7 +326,37 @@ function change(op, here) {
   return keep(ask({ do: "playlist", ...op })).then((r) => { if (made) { lib = here(whole(lib), r.id); redraw(); } return r; },
     (e) => { fail(e); reread().then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
 }
-const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v) });
+const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v), trash: toTrash });
+
+// a song to Trash and back: on the page at once, then kept; the library as it then is says the rest
+function trashed(action, here) {
+  const redraw = () => { if (!page?.isConnected) return; drawSide(whole(lib)); drawMain(); };
+  const again = () => reread().then((l) => { lib = l; redraw(); }, () => {}); // drawn as it stands until the next opening
+  if (here) { lib = here(whole(lib)); redraw(); }
+  return keep(ask(action)).then(() => { again(); return true; }, (e) => { fail(e); again(); return false; });
+}
+function toTrash(id) {
+  const title = songs().get(id)?.title;
+  const less = (x) => ({ ...x, tracks: x.tracks.filter((t) => t !== id) });
+  const some = (x) => x.tracks.length > 0;
+  trashed({ do: "remove", track: id }, (l) => ({ ...l, songs: l.songs.filter((s) => s.id !== id), albums: l.albums.map(less).filter(some), artists: l.artists.map(less).filter(some), trash: l.trash + 1 }))
+    .then((done) => { if (done) toast(`${title ?? "The song"} moved to Trash`, "", () => trashed({ do: "restore", track: id })); });
+}
+function trashView() {
+  const list = el("div", { className: "mu-gone" });
+  const body = el("div", { className: "mu-podcast" }, el("h1", { className: "mu-h1", text: "Trash" }), list);
+  const mine = view;
+  const none = { name: "none", draw: () => el("p", { className: "mu-empty", text: "Trash is empty." }) };
+  const read = () => ask({ do: "trash" }).then((r) => {
+    if (view !== mine) return;
+    fill(list, r.songs.length ? r.songs.map((s) => ({ name: s.id, of: [s.title, s.artist, s.art], draw: () => {
+      const back = el("c-button", { label: "Put back", variant: "secondary", size: "small", onclick: () => { back.disabled = true; trashed({ do: "restore", track: s.id }).then((done) => { back.disabled = done; read(); }); } });
+      return el("div", { className: "mu-gonerow" }, cover(s.title, s.art), el("span", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })), back);
+    } })) : [none]);
+  }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), e)));
+  body.__again = () => { read(); }; // the page is drawn: what is there now
+  return body;
+}
 
 function openMenu(button) {
   const run = (folders) => ask({ do: "importPick", folders }).then((s) => { lib = { ...lib, import: s }; if (s.running) followImport(); else drawMain(); }, fail);
@@ -417,9 +447,11 @@ function libraryPanel() {
     el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
       round("New playlist or folder", "plus", (e) => lists.plus(e.currentTarget), "mu-plus")),
     el("div", { className: "mu-chips" }, ...chips), items,
-    el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"));
+    el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
+    el("button", { type: "button", className: "mu-add mu-trash", onclick: () => show({ kind: "trash" }) }, icon("trash"), "Trash")); // a line of the sidebar, as the one above it
   let shown = null;
   box.__again = (l) => {
+    box.querySelector(".mu-trash").hidden = !l.trash && view.kind !== "trash";
     for (const c of chips) { const on = c.dataset.chip === chip; c.classList.toggle("on", on); c.ariaPressed = String(on); }
     const list = chip === "playlists" ? inFolders(l) : savedItems(l).map(sideItem);
     fill(items, list.length ? list : [{ name: "none", draw: () => el("p", { className: "mu-empty small", text: "Nothing saved here yet." }) }]);
@@ -525,7 +557,7 @@ function drawMain(l = lib ? whole(lib) : nothing(), fresh = false) {
   const main = page.querySelector(".mu-main");
   if (fresh || main.__view !== view || !main.__body?.isConnected) {
     main.__view = view;
-    main.__body = ({ home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView, library: libraryView }[view.kind] ?? homeView)(l);
+    main.__body = ({ home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView, library: libraryView, trash: trashView }[view.kind] ?? homeView)(l);
     main.replaceChildren(el("p", { className: "mu-note", role: "status" }), main.__body);
     main.scrollTop = 0;
   }

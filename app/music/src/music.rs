@@ -390,6 +390,13 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
     json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
+/// What is in Trash, the newest there first.
+fn trash_json(lib: &Music) -> Value {
+    let mut all = lib.trash();
+    all.sort_by_key(|(t, at)| (std::cmp::Reverse(*at), t.id.clone()));
+    json!({ "songs": all.into_iter().map(|(t, _)| song(t)).collect::<Vec<_>>() })
+}
+
 // ---- Import --------------------------------------------------------------
 
 #[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
@@ -733,6 +740,12 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).remove(&store, id, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
+            Some("restore") => {
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).restore(&store, action["track"].as_str().ok_or("no track")?)?;
+                Ok(json!({ "ok": true }))
+            }
+            Some("trash") => Ok(trash_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()))),
             // the library's own settings (the small copies Import makes) and what it holds
             Some("prefs") => {
                 if let Some(on) = action["smallCopies"].as_bool() {
@@ -1471,5 +1484,9 @@ mod tests {
         });
         // and what the refresh read, taken in over the change, left it as it was
         assert_eq!(library_json(&lib.read().unwrap(), "tok")["trash"], 1);
+        assert_eq!(trash_json(&lib.read().unwrap())["songs"][0]["id"], done.added[0].as_str());
+        lib.write().unwrap().restore(&*mem, &done.added[0]).unwrap();
+        assert_eq!(trash_json(&lib.read().unwrap()), json!({ "songs": [] }));
+        assert!(lib.read().unwrap().tracks().any(|t| t.id == done.added[0]), "put back, it is in the music again");
     }
 }

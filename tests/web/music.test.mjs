@@ -176,3 +176,17 @@ test("Pause pauses the speaker that is played to, and Play plays it", () => {
   b.big().onclick();
   assert.deepEqual(b.asked.map((a) => [a.do, a.op]), [["castDo", "pause"], ["castDo", "play"]]);
 });
+
+test("a song's menu takes it out of the music, in a playlist too", () => {
+  const all = readFileSync(new URL("../../app/web/screens/music/playlists.js", import.meta.url), "utf8");
+  const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
+  let items, gone;
+  const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
+    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; } });
+  for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
+    gone = null;
+    lists.ofSong(null, "s2", p, 0);
+    items.find((i) => i.label === "Move to Trash")?.onpick();
+    assert.equal(gone, "s2");
+  }
+});

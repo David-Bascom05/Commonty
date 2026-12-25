@@ -112,26 +112,31 @@ static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
 // shuffle and repeat, as the walk leaves them
 static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
+// the songs in Trash
+static TRASH: Mutex<Vec<String>> = Mutex::new(vec![]);
+
 fn library() -> Value {
+    let gone = TRASH.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let here = |ids: &[&str]| ids.iter().filter(|id| !gone.iter().any(|g| g == *id)).map(|id| id.to_string()).collect::<Vec<_>>();
     if EMPTY.load(Ordering::SeqCst) {
         return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "playlists": [], "loose": [], "trash": 0,
             "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": null });
     }
-    let songs: Vec<Value> = SONGS.iter().enumerate().map(|(i, (id, title, artist, album, ms, lyrics))|
+    let songs: Vec<Value> = SONGS.iter().enumerate().filter(|(_, s)| !here(&[s.0]).is_empty()).map(|(i, (id, title, artist, album, ms, lyrics))|
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": (*album == "Small Hours").then_some("mr/made/r5"), "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
         "token": "walk",
         "songs": songs,
         "albums": [
-            { "id": "a1", "title": "Night Ferry", "artist": "The Low Tide Choir", "year": 2019, "art": null, "ms": 693_000, "tracks": ["s1", "s2", "s3"], "added": 102 },
-            { "id": "a2", "title": "Small Hours", "artist": "Theo Brandt Trio", "year": 2021, "art": "mr/made/r5", "ms": 500_000, "tracks": ["s4", "s5"], "added": 104 },
+            { "id": "a1", "title": "Night Ferry", "artist": "The Low Tide Choir", "year": 2019, "art": null, "ms": 693_000, "tracks": here(&["s1", "s2", "s3"]), "added": 102 },
+            { "id": "a2", "title": "Small Hours", "artist": "Theo Brandt Trio", "year": 2021, "art": "mr/made/r5", "ms": 500_000, "tracks": here(&["s4", "s5"]), "added": 104 },
         ],
         "artists": [
-            { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": ["s1", "s2", "s3"] },
-            { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": ["s4", "s5"] },
+            { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": here(&["s1", "s2", "s3"]) },
+            { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": here(&["s4", "s5"]) },
         ],
         "playlists": LISTS.lock().unwrap_or_else(|e| e.into_inner()).0, "saved": SAVED.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|i| record(*i)).collect::<Vec<_>>(), "folders": LISTS.lock().unwrap_or_else(|e| e.into_inner()).1,
-        "loose": [], "trash": 0,
+        "loose": [], "trash": gone.len(),
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] },
         "player": status(),
     })
@@ -152,7 +157,18 @@ fn status() -> Value {
 pub fn music(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
-        "refresh" | "remove" => Ok(json!({ "ok": true })),
+        "refresh" => Ok(json!({ "ok": true })),
+        "remove" | "restore" => {
+            let id = action["track"].as_str().ok_or("no track")?.to_string();
+            let mut gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+            gone.retain(|g| *g != id);
+            if action["do"] == "remove" { gone.push(id); }
+            Ok(json!({ "ok": true }))
+        }
+        "trash" => {
+            let gone = TRASH.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(json!({ "songs": SONGS.iter().filter(|s| gone.iter().any(|g| g == s.0)).map(|s| json!({ "id": s.0, "title": s.1, "artist": s.2, "art": null })).collect::<Vec<_>>() }))
+        }
         "playlist" => change(action),
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),

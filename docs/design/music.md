@@ -454,7 +454,10 @@ Under `music/` in its space's storage, every object sealed by storage
   stored once (Movies' rule, after a byte-for-byte check).
 - Small copies (`music/c/<content>`): Opus, about 128 kbit/s, made at
   import (Quality, below).
-- Trash: removing moves to Music's Trash for 30 days. The clean-up is
+- Trash: a song's menu moves it to Music's Trash, and the page Trash (in the
+  sidebar while something is there) puts it back. After 30 days a song may be
+  freed; nothing in the app runs that clean-up yet, so what is in Trash
+  stays until it is put back. The clean-up is
   Photos' safe way, not a delete on what a device last read: it reads
   storage again first, then MARKS each track whose time is up
   (`music/gone/<id>`, the day and the Trash time it was marked for), and
