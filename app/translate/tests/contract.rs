@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Phone {
     memory: u64,
-    refuse: bool,
+    refuse: AtomicBool,
     mic: AtomicBool,
     earbuds: AtomicBool,
     missing: Option<Lang>,
@@ -46,7 +46,7 @@ impl Host for Shared {
         Ok(true)
     }
     fn mic_start(&self, _: bool) -> Result<(), String> {
-        if self.0.refuse {
+        if self.0.refuse.load(Ordering::SeqCst) {
             return Err("Allow the microphone to translate.".into());
         }
         self.0.mic.store(true, Ordering::SeqCst);
@@ -258,6 +258,23 @@ fn a_phone_with_too_little_memory_is_told_before_the_download() {
     assert!(!p.mic.load(Ordering::SeqCst));
 }
 
+// the engine is kept between two talks: a microphone refused for the second
+// must not leave it in a talk nobody can stop
+#[test]
+fn a_microphone_refused_once_is_no_talk_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan::default(), phone());
+    ask(&t, json!({ "do": "start" }));
+    ask(&t, json!({ "do": "stop" }));
+    p.refuse.store(true, Ordering::SeqCst);
+    assert_eq!(t.handle(&json!({ "do": "start" })).unwrap_err(), "Allow the microphone to translate.");
+    assert!(!t.running());
+    p.refuse.store(false, Ordering::SeqCst);
+    ask(&t, json!({ "do": "start" }));
+    hear_lines(&t, 1);
+}
+
 #[test]
 fn no_files_or_no_microphone_means_no_start() {
     let dir = tempfile::tempdir().unwrap();
@@ -265,7 +282,7 @@ fn no_files_or_no_microphone_means_no_start() {
     assert!(t.handle(&json!({ "do": "start" })).unwrap_err().contains("Download"));
     assert!(!p.mic.load(Ordering::SeqCst));
     with_files(dir.path());
-    let (t, _) = translator(dir.path(), Plan::default(), Phone { refuse: true, ..phone() });
+    let (t, _) = translator(dir.path(), Plan::default(), Phone { refuse: true.into(), ..phone() });
     assert!(t.handle(&json!({ "do": "start" })).unwrap_err().contains("microphone"));
     assert!(!t.running());
 }

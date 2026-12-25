@@ -221,7 +221,12 @@ impl Translate {
         };
         let talk = Talk { theirs: other(c.yours), mine: c.yours, listen_only: c.listen_only };
         let events = engine.start(talk).map_err(|e| e.to_string())?;
-        self.host.mic_start(c.speak)?;
+        if let Err(e) = self.host.mic_start(c.speak) {
+            // an engine kept from the last talk would stay in this one, and
+            // refuse every later start
+            engine.abandon();
+            return Err(e);
+        }
         let id = {
             let mut talk = lock(&self.talk);
             // a stop or a lock while the models loaded or the person was
