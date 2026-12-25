@@ -1042,6 +1042,7 @@ in
         cp ${./web/preview/shapes.mjs} web/preview/shapes.mjs
         cp ${./web/preview/pictures.mjs} web/preview/pictures.mjs
         cp ${./web/preview/kicad.mjs} web/preview/kicad.mjs
+        cp ${./web/preview/cshp.mjs} web/preview/cshp.mjs
         HOME=$TMPDIR node window/previews.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out

@@ -196,3 +196,34 @@ fn a_file_s_bytes_are_given_to_a_viewer() {
     let none = crate::git::action(json!({ "do": "bytes", "repo": "parts", "path": "src/none.stl" })).unwrap();
     assert!(w.run(none).is_err());
 }
+
+// A STEP file's shapes in its place: what the program that draws them gave, of
+// the file as it was pushed, apart from the file itself; and why there are none
+#[test]
+fn a_step_file_s_shapes_are_given_to_a_viewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "stand", "description": "", "public": false }));
+    w.push_example("stand").unwrap();
+    let step = |shapes: bool| crate::git::action(json!({ "do": "bytes", "repo": "stand", "path": "src/main.rs", "shapes": shapes })).unwrap();
+    let drawn = |file: &[u8]| Ok([b"drawn ", &file[..14]].concat());
+    // the first time from storage, then from this device's copy
+    for _ in 0..2 {
+        let d = w.run_with(w.local().with_shapes(drawn), step(true)).unwrap();
+        // "drawn // the planner", in base64
+        assert_eq!((d["size"].as_u64(), d["data"].as_str()), (Some(20), Some("ZHJhd24gLy8gdGhlIHBsYW5uZXI=")));
+        let plain = w.run_with(w.local().with_shapes(drawn), step(false)).unwrap();
+        assert!(plain["size"].as_u64() > Some(20) && plain["data"].as_str().unwrap().starts_with("Ly8gdGhlIHBsYW5uZXIK"));
+    }
+    // refused once, in the program's words, and not tried again another way
+    let tried = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = tried.clone();
+    let none = w.local().with_shapes(move |_| {
+        n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err("This file is too large.".into())
+    });
+    assert_eq!(w.run_with(none, step(true)).unwrap_err(), "This file is too large.");
+    assert_eq!(tried.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // no STEP file at all, with the program or without it: words, not a picture
+    assert!(!w.run(step(true)).unwrap_err().is_empty());
+}

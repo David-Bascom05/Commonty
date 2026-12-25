@@ -75,6 +75,7 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | PNG, JPEG, GIF, WebP, BMP, ICO | the picture, a moving one its first, an icon its largest | side by side, a divider between them, one faded over the other; all moved as one |
 | AVIF | not shown (see Threats), and offered to be saved, as every file here that has no text and can't be drawn | none |
 | SVG | the same, sharp at every scale | the same |
+| STEP, on Linux | faces with their colours, edges, and the assembly as a list to show or hide parts of | before and after, and one picture with what came and went |
 | .fg, ForgeCAD's language | its text in colour, what kind of file it is, its parameters, the files it names as links | its lines, as every text's |
 | KiCad: .kicad_sch, .kicad_pcb, .kicad_sym, .kicad_mod | in KiCad's colours: a sheet with its frame and the sheets under it as links; a board's layers, each to show or hide, zones, pads with their nets, vias, holes; a library's symbols by name; a footprint. Letters are our own strokes, set as KiCad sets its own | before and after side by side; one over the other, what stayed grey, by whole item (a part, a track, a symbol) |
 | CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
@@ -94,6 +95,41 @@ every type here.
 An SVG is still drawn by the browser on the page's own thread, as no worker
 can draw one: a stop comes between two slices, of at most 25 000 elements, not
 inside one.
+
+## STEP
+
+A STEP file says how its surfaces run, not where its triangles are. ForgeCAD
+(David's) works those out, in a program of its own beside the app, on Linux:
+`commonty-shapes` (core/shapes/program). `core/shapes` starts it for one file,
+hands the file over by a pipe and gets triangles, colours, names and places
+back; the page's worker reads those as it reads any other file, and believes
+none of it (`read/shapes.js`). Nothing is written to the disk.
+
+Before it looks at a byte of the file the program shuts itself in
+(`src/shut.rs`): 3 GiB of memory, 60 s of processor time, no file but the three
+it was handed, and a list of the system's calls it may still make. None of
+them opens a file or a connection, starts a program, signals the app or makes
+memory that can be run. Where that can't be had it reads nothing, and the
+picture isn't there: there is no weaker way.
+
+Elsewhere than on Linux, and where it can't be drawn, one line says why, with
+the text under it.
+
+`build.sh` is the one place that fetches, tries and builds it; every job that
+makes the app for Linux calls it (.github/tests/test_shapes.py), and it fails on a
+machine that can't shut the program in.
+ForgeCAD's ten crates come from one commit of its public repository
+(`fetch.sh`, checked by git against the commit's hash; for Nix a fixed output).
+They are not in the workspace, so only who builds that program needs them. Were
+the repository no longer public, the build says so.
+
+Measured on 2026-12-25 on a Ryzen 7 8745HX, four threads:
+
+| file | drawn in | memory |
+|---|---|---|
+| 604 of KiCad's 7 241 part models | all whole, the slowest 0.53 s | |
+| a part of 9.0 MB | 0.21 s | 73 MB |
+| a board of 6.5 MB with its parts | 0.08 s | 38 MB |
 
 ## Threats
 
@@ -119,6 +155,11 @@ and `tests/window/previews.mjs` (a real browser).
 | an answer that comes after its reader was ended | only the present reader is heard | a late answer draws nothing over the text |
 | a reader that lives on after its picture, for more cells or a closer look | ended when the file is left, at the lock, and when an answer takes 20 s | nothing held after a lock or once left; a table that answers no more gives way (window) |
 | a file that speaks through the sentence shown for it | each sentence is written out in the reader, none is put together | why a file can't be shown is never in the file's own words |
+| a STEP file that takes its reader over | the program that reads it has shut itself in before it reads: no file, network, other program or process | it can do nothing else (each tried from inside, core/shapes/program/tests/contained.rs) |
+| a STEP file that never ends, or fills the memory | 20 s, 60 s of processor time, 3 GiB, one file at a time, 64 MiB in and out | its memory and its time end; one that goes on is ended (core/shapes/tests/contract.rs) |
+| what that program writes, once taken over | read as a hostile file is, every number checked | what it can't be is refused; spoiled bytes are drawn or refused (tests/web/shapes.test.mjs) |
+| its source changed under us | fetched by its commit, which git and Nix check | the build stops |
+| a change of a 3D model too small to be drawn, or of its names or colours alone | "The same file" is said only of equal bytes. Else how fine the comparison was, and that only of closed surfaces that agree at every place and corner compared; a surface with openings has "No difference in shape found". Parts of another colour are marked, a changed name is said | a move below the limit, a pit too small to be drawn, an open surface, one face of another colour, a renamed part (tests/web/preview.test.mjs, tests/web/shapes.test.mjs, tests/window/previews.mjs) |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
 | a file seen after the app is locked, or its repository gone | the app holds the file it hands over in pieces in the device's memory, for its sitting only, and not past its last piece or 10 s with nobody asking on; after a move, rename or delete of any repository it is read again; the page ends the reader, the picture and the element at the lock, and 1 s after the file is left | `a_file_in_pieces_is_not_held_past_a_lock`; nothing held after a lock, once left, or locked while it is read (tests/window/previews.mjs) |
