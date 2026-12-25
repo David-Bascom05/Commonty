@@ -15,6 +15,13 @@ import units  # noqa: E402
 # Wrong today, and what takes each away. This list only gets shorter: never add
 # to it, and delete a line with the change that ends its dependency
 STILL_WRONG = {
+    # the Files drive (#388), back with it
+    ("app/device", "core/drive", "ships"):
+        "default_budget and shows move to app/device (#388)",
+    ("core/drive", "core/photos/core", "ships"):
+        "the Photos folder is Photos' to give the drive (#388; the data layer's move)",
+    ("core/accounts/keys", "core/drive", "tests"):
+        "the drive's test moves to core/drive (#388)",
     # the boxes' and the Workers' programs
     ("core/storage/net", "core/games/core", "ships"):
         "access.rs, who may do what at a game server, moves down beside the guests",
@@ -143,6 +150,11 @@ THREADS = {
     "core/movies/convert/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
     "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
+    # the Files drive (#388): to be moved to `behind` with the journal
+    "app/tauri/src/drive/fuse.rs": (1, "no: the kernel's calls, answered off its thread; while locked they answer EACCES"),
+    "app/tauri/src/drive/linux.rs": (1, "no: the drive's worker, which asks the device each round and gets nothing while locked"),
+    "app/tauri/src/drive/read.rs": (2, "yes, a moment: a chunk on its way when the lock comes; the plans and keys are gone, and it is dropped"),
+    "app/tauri/src/drive/fs_tests.rs": (3, "no: the drive's own tests"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),

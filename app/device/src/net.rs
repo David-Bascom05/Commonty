@@ -725,6 +725,13 @@ impl Net {
         })
     }
 
+    /// Whether any box answered this device when last tried: none is
+    /// offline, and a read of what is not on the device fails at once
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn answering_any(&self) -> bool {
+        self.reached().1.values().any(|r| !r.is_away())
+    }
+
     /// A member's always-on service placed from this device (docs/design/
     /// addresses.md, Copies across homes): from the boxes' reach book, the
     /// choice signed with the device key, handed to each box named over the

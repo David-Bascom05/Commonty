@@ -248,8 +248,8 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     for id in &ids { laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap(); }
     // what a read keeps is written behind it
     crate::photos::library_of(&laptop).unwrap().read().unwrap().flush_kept();
-    // "Keep recently viewed" now far below what the older version kept
-    laptop.set_setting("cacheMb", &serde_json::json!(1)).unwrap();
+    // "Space for recent things" now far below what the older version kept
+    laptop.set_setting("recentMb", &serde_json::json!(1)).unwrap();
     let cache = laptop.dir.join("photos/cache");
     let names = || -> std::collections::BTreeSet<String> { std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect() };
     let size = || -> u64 { std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum() };

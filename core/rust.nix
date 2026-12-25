@@ -11,7 +11,7 @@ let
   testOnly = {
     tokio = [ "test-util" ];
     # off in a release (core/storage/store/src/protection.rs)
-    commonty-storage = [ "home-loss-protection" ];
+    commonty-storage = [ "home-loss-protection" "counted" "seeded-chance" ];
   };
   # a package set for the tests of home-loss protection itself
   # (tests/default.nix, protected): every member that knows the feature

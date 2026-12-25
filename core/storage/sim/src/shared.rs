@@ -1,0 +1,107 @@
+//! A family space's Files: the one copy the members share, under the real
+//! drive's space store (core/drive/src/space.rs, its save targets, moves and
+//! deletions).
+use crate::content::Content;
+use crate::remote::{Files, Trouble};
+use commonty_accounts_core::access::Rung;
+use commonty_drive::space::{SharedFiles, Spaces, NO_FILE};
+use commonty_drive::VersionId;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
+
+pub const RECORD: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+pub const THING: &str = "files";
+
+#[derive(Clone, Debug, Default)]
+pub struct SpaceFiles {
+    pub files: BTreeMap<String, Content>,
+    /// raised on every change, so a device knows whether others wrote
+    pub changes: u64,
+}
+
+/// What one device's calls on the space go through
+pub struct Call<'a> {
+    pub space: RefCell<&'a mut SpaceFiles>,
+    pub own: RefCell<&'a mut dyn Files>,
+    pub trouble: RefCell<&'a mut Trouble>,
+    pub lost: RefCell<&'a mut u64>,
+    /// what this device's calls took out of the space
+    pub removed: RefCell<Vec<(String, Content)>>,
+    pub now: u64,
+    /// the device's rung as the gate knows it: what every call is held to
+    pub rung: Option<Rung>,
+}
+
+struct Open<'b, 'a>(&'b Call<'a>);
+
+impl SharedFiles for Open<'_, '_> {
+    fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+        Ok(self.0.space.borrow().files.get(name).map(|c| c.hash()))
+    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        self.0.space.borrow().files.get(name).map(|c| c.token()).ok_or_else(|| NO_FILE.into())
+    }
+    fn put(&mut self, name: &str, from: &mut dyn Read, _time: u64) -> Result<(), String> {
+        let mut b = Vec::new();
+        from.read_to_end(&mut b).map_err(|e| e.to_string())?;
+        let c = Content::of_token(&b).ok_or("not a token")?;
+        let mut s = self.0.space.borrow_mut();
+        s.files.insert(name.into(), c);
+        s.changes += 1;
+        Ok(())
+    }
+    fn remove(&mut self, name: &str) -> Result<(), String> {
+        let mut s = self.0.space.borrow_mut();
+        let c = s.files.remove(name).ok_or(NO_FILE)?;
+        s.changes += 1;
+        self.0.removed.borrow_mut().push((name.into(), c));
+        Ok(())
+    }
+    fn commit(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl Spaces for Call<'_> {
+    fn open(&self, _record: &str, _thing: &str, writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
+        let (down, lost) = self.trouble.borrow_mut().call();
+        if down {
+            return Err("offline".into());
+        }
+        match self.rung {
+            None => return Err("you may not open this".into()),
+            Some(Rung::Read | Rung::Comment) if writing => return Err("you may only read this".into()),
+            _ => {}
+        }
+        let r = run(&mut Open(self));
+        if lost {
+            **self.lost.borrow_mut() += 1;
+            return Err("the answer was lost".into());
+        }
+        r
+    }
+    fn new_thing(&self) -> Result<String, String> {
+        Ok(THING.into())
+    }
+    fn own_get(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.own.borrow().read(path).map(Content::token).ok_or_else(|| "no such file".into())
+    }
+    fn own_put(&self, path: &str, bytes: &[u8]) -> Result<VersionId, String> {
+        use commonty_drive::store::{Spot, StageId};
+        let c = Content::of_token(bytes).ok_or("not a token")?;
+        let staged = HashMap::from([(StageId(0), c)]);
+        let mut out = Err("not made".to_string());
+        self.own.borrow_mut().with_store(&staged, &mut |s| out = s.put_on(&Spot::own(path), StageId(0), None).map_err(|e| e.to_string()));
+        out
+    }
+    fn own_delete(&self, path: &str, folder: bool) -> Result<(), String> {
+        use commonty_drive::store::Spot;
+        let mut out = Err("not made".to_string());
+        self.own.borrow_mut().with_store(&HashMap::new(), &mut |s| out = s.delete(&Spot::own(path), folder).map_err(|e| e.to_string()));
+        out
+    }
+    fn now(&self) -> u64 {
+        self.now
+    }
+}

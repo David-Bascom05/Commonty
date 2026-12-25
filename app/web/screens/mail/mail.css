@@ -67,7 +67,7 @@
 .sender .line { display: flex; align-items: center; gap: 10px; font-size: 15px; flex-wrap: wrap; }
 .sender .route { font-family: var(--mono); font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .sender .time { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
-.tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.mail .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
 .file-chip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip .icon { width: 16px; height: 16px; }

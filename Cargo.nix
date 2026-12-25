@@ -393,6 +393,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-drive" = rec {
+      packageId = "commonty-drive";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-drive";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -773,6 +783,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sim" = rec {
+      packageId = "commonty-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -797,6 +817,16 @@ rec {
       packageId = "commonty-storage-net";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-storage-net";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-storage-sim" = rec {
+      packageId = "commonty-storage-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-storage-sim";
       };
 
       # Debug support which might change between releases.
@@ -4978,6 +5008,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -5368,6 +5402,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -5447,6 +5485,12 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "fuser";
+            packageId = "fuser";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "futures-util";
@@ -5953,6 +5997,10 @@ rec {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];
+          }
+          {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
           }
           {
             name = "commonty-feed";
@@ -7777,6 +7825,59 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-drive" = rec {
+        crateName = "commonty-drive";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/drive; };
+        libName = "commonty_drive";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -9623,6 +9724,14 @@ rec {
         ];
 
       };
+      "commonty-sim" = rec {
+        crateName = "commonty-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sim; };
+        libName = "commonty_sim";
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -9738,7 +9847,7 @@ rec {
         ];
         features = {
         };
-        resolvedDefaultFeatures = [ "home-loss-protection" ];
+        resolvedDefaultFeatures = [ "counted" "home-loss-protection" "seeded-chance" ];
       };
       "commonty-storage-core" = rec {
         crateName = "commonty-storage-core";
@@ -9944,6 +10053,52 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "test-util" ];
+          }
+        ];
+        features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
+      };
+      "commonty-storage-sim" = rec {
+        crateName = "commonty-storage-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/storage/sim; };
+        libName = "commonty_storage_sim";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
+            name = "commonty-sim";
+            packageId = "commonty-sim";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+            features = [ "counted" "seeded-chance" ];
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
         features = {
@@ -14618,6 +14773,59 @@ rec {
           }
         ];
 
+      };
+      "fuser" = rec {
+        crateName = "fuser";
+        version = "0.23.0";
+        edition = "2024";
+        sha256 = "1a678y5d05mq68ls8smq6zbw77smxfci6p699h0nhvvffmlbnaii";
+        authors = [
+          "Christopher Berner <me@cberner.com>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "nix";
+            packageId = "nix 0.32.0";
+            features = [ "feature" "fs" "user" "poll" "socket" "uio" "mount" "process" "ioctl" "resource" "signal" ];
+          }
+          {
+            name = "parking_lot";
+            packageId = "parking_lot 0.12.5";
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+          }
+          {
+            name = "zerocopy";
+            packageId = "zerocopy";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "nix";
+            packageId = "nix 0.32.0";
+            features = [ "pthread" "signal" ];
+          }
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+          "serializable" = [ "serde" ];
+          "tokio" = [ "dep:tokio" ];
+        };
       };
       "futures" = rec {
         crateName = "futures";
@@ -27011,7 +27219,7 @@ rec {
         ];
 
       };
-      "nix" = rec {
+      "nix 0.31.4" = rec {
         crateName = "nix";
         version = "0.31.4";
         edition = "2021";
@@ -27055,6 +27263,56 @@ rec {
           "zerocopy" = [ "fs" "uio" ];
         };
         resolvedDefaultFeatures = [ "default" "feature" "fs" ];
+      };
+      "nix 0.32.0" = rec {
+        crateName = "nix";
+        version = "0.32.0";
+        edition = "2021";
+        sha256 = "1p0vb0zv2aam7kw6qfd6p7xcdszc2p3zwrzan869kx019z9hwwvp";
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            features = [ "extra_traits" ];
+          }
+          {
+            name = "memoffset";
+            packageId = "memoffset";
+            optional = true;
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        features = {
+          "aio" = [ "pin-project-lite" ];
+          "dir" = [ "fs" ];
+          "event" = [ "poll" ];
+          "memoffset" = [ "dep:memoffset" ];
+          "mount" = [ "uio" ];
+          "mqueue" = [ "fs" ];
+          "net" = [ "socket" ];
+          "pin-project-lite" = [ "dep:pin-project-lite" ];
+          "ptrace" = [ "process" ];
+          "sched" = [ "process" ];
+          "signal" = [ "process" ];
+          "socket" = [ "memoffset" ];
+          "ucontext" = [ "signal" ];
+          "user" = [ "feature" ];
+          "zerocopy" = [ "fs" "uio" ];
+        };
+        resolvedDefaultFeatures = [ "default" "feature" "fs" "ioctl" "memoffset" "mount" "poll" "process" "resource" "signal" "socket" "uio" "user" ];
       };
       "nom" = rec {
         crateName = "nom";
@@ -30770,7 +31028,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix";
+            packageId = "nix 0.31.4";
             target = { target, features }: (("aix" == target."os" or null) || ("dragonfly" == target."os" or null) || ("freebsd" == target."os" or null) || ("illumos" == target."os" or null) || ("linux" == target."os" or null) || ("macos" == target."os" or null) || ("netbsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("cygwin" == target."os" or null) || ("hurd" == target."os" or null));
             features = [ "feature" ];
           }
@@ -49198,7 +49456,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix";
+            packageId = "nix 0.31.4";
             usesDefaultFeatures = false;
             target = { target, features }: (("macos" == target."os" or null) || ("freebsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("netbsd" == target."os" or null) || ("dragonfly" == target."os" or null));
             features = [ "fs" ];

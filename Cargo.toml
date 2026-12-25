@@ -16,9 +16,12 @@ members = [
     "core/storage/core",
     "core/storage/store",
     "core/storage/net",
+    "core/sim",
+    "core/storage/sim",
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/drive",
     "core/monty/api",
     "core/monty/all",
 

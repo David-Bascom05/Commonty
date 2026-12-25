@@ -59,6 +59,9 @@ LAYERS = {
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
+    # the simulators: they drive the real code from outside, and nothing ships them
+    "core/sim": TESTS,
+    "core/storage/sim": TESTS,
     "core/ci": "ci",
     "core/drive": "files",
     "core/games": "games",

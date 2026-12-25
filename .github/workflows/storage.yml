@@ -95,6 +95,13 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # two words, or none
           python3 -B .github/test-run.py --locked $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
+      # the simulator's fixed and fresh seeds and what a year costs,
+      # optimised. A failing seed is printed, and is a real bug
+      # (docs/design/storage-sim.md)
+      - name: Storage simulator
+        run: |
+          # shellcheck disable=SC2086 # words, or none
+          cargo test --release --locked -p commonty-sim -p commonty-storage-sim ${{ matrix.protection && '--features commonty-storage-sim/home-loss-protection --test silent --test years' || '' }} -- --nocapture
       - name: Clippy
         if: "!matrix.protection"
         run: cargo clippy --locked --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -- -D warnings

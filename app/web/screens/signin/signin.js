@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, $, take, status, go, refresh, toast } from "../../app.js";
+import { driveNotes, onDriveNotes, answer } from "../../drive.js";
 
 // the logo, a card, and what goes below it
 function gate(card, below = [], wide = false) {
@@ -488,12 +489,15 @@ export const recoveryCheck = {
 // one card. `unlock(pin)` gets the PIN taken from the field (emptied before
 // it is awaited, so nothing in the page keeps it) and throws to show why
 // not; `below` are links under the button
-export function lockCard({ id, state, unlock, below = [] }) {
+// `above`: shown over the PIN, `after`: under the form in the card,
+// `button`: the Unlock button when the caller words it itself
+export function lockCard({ id, state, unlock, below = [], above = [], after = [], button = null }) {
   const who = status?.username ?? "";
   const problem = el("c-notice", { tone: "warn", hidden: true });
   const f = el("form", { noValidate: true },
+    ...above,
     needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
-    el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
+    button ?? el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
     problem,
     ...below);
   f.addEventListener("submit", async (e) => {
@@ -511,12 +515,26 @@ export function lockCard({ id, state, unlock, below = [] }) {
     el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
     el("div", { className: "who" }, el("h1", { text: who }),
       el("span", { className: "state" }, icon("lock"), state)),
-    f);
+    f, ...after);
 }
 
 export const locked = {
   frame: "locked",
   render() {
+    // the drive: a file opened while locked opens once unlocked; files still
+    // open in programs at the lock leave the disk when closed (files-drive.md, Locked)
+    const opening = el("div", { className: "opening", hidden: true });
+    const still = el("c-notice", { hidden: true });
+    const unlockB = el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() });
+    const drawDrive = (n) => {
+      opening.hidden = !n?.lockedOpen;
+      if (n?.lockedOpen) opening.replaceChildren(icon("file"), el("span", { text: n.lockedOpen }));
+      unlockB.label = n?.lockedOpen != null ? "Unlock and open" : "Unlock";
+      still.hidden = !n?.openAtLock?.length;
+      if (n?.openAtLock?.length) still.text = `Still open: ${n.openAtLock.join(", ")}. Removed when closed.`;
+    };
+    drawDrive(driveNotes());
+    const stop = onDriveNotes((n) => { if (opening.isConnected) drawDrive(n); else stop(); });
     // the app closed itself: something did not finish locking (hooks.rs)
     const ended = (status?.endedFor ?? []).map((n) => n[0].toUpperCase() + n.slice(1));
     const forgot = needsPin() || status?.keyGone
@@ -525,13 +543,17 @@ export const locked = {
     return el("div", { className: "locked" }, lockCard({
       id: "pin",
       state: "Locked",
+      above: [opening],
+      button: unlockB,
       below: [
         ended.length ? el("c-notice", { tone: "warn", text: `Commonty closed itself because ${ended.join(" and ")} did not finish locking. Your changes are kept.` }) : null,
         forgot,
       ],
+      after: [still],
       unlock: async (pin) => {
         try {
           await invoke("unlock", { pin });
+          if (driveNotes()?.lockedOpen != null) answer("unlocked");
           await refresh();
         } catch (err) {
           // the key cannot be opened here any more: straight to signing in again

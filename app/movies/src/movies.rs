@@ -855,9 +855,9 @@ impl MoviesExt for Device {
     }
 }
 
-// Movies' share of "Keep recently viewed" (one budget with Photos and the map)
+// Movies' share of "Space for recent things" (one budget for all, recent.rs)
 fn recent_cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(commonty_app_device::hooks::held_except(device, &["movies"]))
+    commonty_app_device::recent::share(device, "movies")
 }
 
 /// What Movies' recent caches hold now, every library open here.
@@ -866,7 +866,7 @@ pub fn recent_held(device: &Device) -> u64 {
     libs.iter().map(|l| l.read().unwrap_or_else(|e| e.into_inner()).recent_bytes()).sum()
 }
 
-/// "Keep recently viewed" changed: every open library's cache follows.
+/// "Space for recent things" changed: every open library's cache follows.
 pub fn recap(device: &Device) {
     let libs: Vec<_> = mem(device, |m| m.open.values().map(|o| o.lib.clone()).collect()).unwrap_or_default();
     for l in libs { l.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }

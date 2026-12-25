@@ -421,7 +421,14 @@ pub fn canonical_sig(key: &[u8; 32], signature: &[u8; 64]) -> bool {
     canonical(key) && canonical(&r)
 }
 
+/// Signatures checked in this process, so a test can hold how much work a
+/// call does without a clock
+#[cfg(feature = "counted")]
+pub static CHECKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+    #[cfg(feature = "counted")]
+    CHECKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if !canonical_sig(owner, signature) {
         return false;
     }

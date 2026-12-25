@@ -19,6 +19,10 @@ pub use arrival::Read as FileRead;
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
+#[path = "drive.rs"]
+mod drive;
+pub use drive::StagedSpace;
+use drive::is_folder_entry;
 #[path = "based.rs"]
 mod based;
 #[path = "last_word.rs"]
@@ -105,6 +109,8 @@ pub struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub version: VersionId,
+    // where it was: the path asked for, or an earlier name before a rename
+    pub path: String,
     pub time: u64,
     pub size: u64,
     pub deleted: bool,
@@ -233,6 +239,10 @@ const TELL_AGAIN: u64 = 3600;
 // a sync signs every stripe's keep record at least this often (sign_changed_keeps)
 const KEEPS_AGAIN: u64 = 3600;
 const KEEPS_SIGNED: &str = "keeps-signed";
+// a copy that did not answer is asked for again at this many syncs in a row,
+// then with all the others (KEEPS_AGAIN): a box that never answers costs a
+// device no more than one that is off
+const KEEPS_ASKED: u32 = 3;
 
 // what a stripe's catalog record was when its keep record was last worked out
 fn keep_mark(st: &Stripe) -> String {
@@ -1048,6 +1058,12 @@ impl Client {
     // later; those after it are still taken. Only the device's own trouble (a
     // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
+        Ok(self.take_inbox_items()? + self.take_staged()?)
+    }
+
+    /// The inbox's small items alone: the drive takes its staged saves in
+    /// itself, in order with the changes they belong to
+    pub fn take_inbox_items(&mut self) -> Result<usize, Error> {
         let mut n = 0;
         inbox::set_apart(&self.dir)?;
         for name in inbox::items(&self.dir)? {
@@ -4069,7 +4085,8 @@ impl Client {
     // device (or from another of the same name) has its version's number too,
     // else only the first could be opened or deleted
     fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
-        let rows = listing(idx);
+        // the drive's empty folders (a folder entry) are not files
+        let rows: Vec<_> = listing(idx).into_iter().filter(|e| !is_folder_entry(&idx.versions[e.at as usize].path)).collect();
         let mut taken: HashSet<String> =
             rows.iter().filter(|e| !e.conflict).map(|e| String::from_utf8_lossy(&idx.versions[e.at as usize].path).into_owned()).collect();
         rows.into_iter()
@@ -4691,7 +4708,11 @@ impl Client {
             (b - a) as usize,
         )?;
         let from = (offset - a) as usize;
-        Ok(data[piece as usize][from..from + len as usize].to_vec())
+        // a location past the end of its stripe is a damaged catalog, not a crash
+        data.get(piece as usize)
+            .and_then(|d| d.get(from..from + len as usize))
+            .map(<[u8]>::to_vec)
+            .ok_or(Error::Corrupt("chunk past its stripe"))
     }
 
     fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
@@ -4777,11 +4798,14 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let mut out: Vec<HistoryEntry> = self.cat.index.versions[self.path_range(&path)]
+        let here = &self.cat.index.versions[self.path_range(&path)];
+        let mut out: Vec<HistoryEntry> = here
             .iter()
+            .chain(self.renamed_from(here))
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
+                path: String::from_utf8_lossy(&v.path).into_owned(),
                 time: v.time,
                 size: v.size,
                 deleted: v.deleted,
@@ -5326,6 +5350,27 @@ impl Client {
                 left.push(x);
                 continue;
             }
+            // its box says which pieces the record there lists; until it does,
+            // nothing is known of what repair put back there
+            // The record it sent decides, checked as the owner's and of this
+            // very stripe; one that is not says nothing
+            let known = self.cat.bundles.get(&x.bundle).and_then(|b| [&b.stripe, &b.old].into_iter().flatten().find(|st| (st.k, st.m) == (x.k, x.m)).cloned());
+            // A bundle this catalog does not hold was never stored (ids are
+            // random): its record on a box is the given-up attempt's own,
+            // lists these pieces for ever, and nothing will read them
+            let lets_go = !self.cat.bundles.contains_key(&x.bundle) || match store.get(&stripe_name(&x.bundle, x.k, x.m)) {
+                Err(e) => crate::boxes::says_absent(&e),
+                Ok(bytes) => Stripe::decode(&bytes).is_ok_and(|st| {
+                    st.valid(&self.signers())
+                        && (st.bundle, st.k, st.m) == (x.bundle, x.k, x.m)
+                        && known.as_ref().is_none_or(|k| k.fingerprints == st.fingerprints)
+                        && !st.holders.iter().any(|h| h.piece == x.piece as u64 && h.place == x.place)
+                }),
+            };
+            if !lets_go {
+                left.push(x);
+                continue;
+            }
             // still listed (repair may have put a piece back there): it stays
             let listed = self.cat.bundles.get(&x.bundle).is_some_and(|b| {
                 [&b.stripe, &b.old].into_iter().flatten().any(|st| {
@@ -5378,9 +5423,11 @@ impl Client {
             .filter(|kp| (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m))
             .collect();
         let top = all.iter().map(|kp| kp.rev).max().unwrap_or(0);
+        // every upload asks this of every bundle there is
+        let checked = &mut self.recovery_facts.lock().unwrap().keeps;
         let valid = all
             .into_iter()
-            .filter(|kp| kp.valid(&signers))
+            .filter(|kp| kp.valid_remembered(&signers, checked))
             .max_by_key(|kp| kp.rev);
         (valid, top)
     }
@@ -5401,10 +5448,16 @@ impl Client {
             .values()
             .filter_map(|b| b.stripe.clone())
             .collect();
-        let signed = stripes.iter().filter(|st| self.sign_keep(st)).count();
+        let mut signed = 0;
+        let mut done = BTreeMap::new();
+        for st in &stripes {
+            let (new, sure) = self.sign_keep(st);
+            signed += new as usize;
+            let mark = keep_mark(st);
+            done.insert(keep_name(&st.bundle, st.k, st.m), if sure { mark } else { format!("{mark}?1") });
+        }
         let at = self.now();
         let places = self.keeps_context();
-        let done = stripes.iter().map(|st| (keep_name(&st.bundle, st.k, st.m), keep_mark(st))).collect();
         self.write_keeps_signed(at, &places, &done);
         signed
     }
@@ -5428,10 +5481,17 @@ impl Client {
         for st in &stripes {
             let name = keep_name(&st.bundle, st.k, st.m);
             let mark = keep_mark(st);
-            if done.get(&name) != Some(&mark) && self.sign_keep(st) {
-                signed += 1;
-            }
-            current.insert(name, mark);
+            let was = done.get(&name).filter(|m| m.starts_with(&mark));
+            // how often a copy of it did not answer since all were asked
+            let asked = was.map_or(0, |m| m[mark.len()..].strip_prefix('?').map_or(KEEPS_ASKED, |n| n.parse().unwrap_or(KEEPS_ASKED)));
+            let now_is = if asked >= KEEPS_ASKED {
+                was.cloned().unwrap_or(mark)
+            } else {
+                let (new, sure) = self.sign_keep(st);
+                signed += new as usize;
+                if sure { mark } else { format!("{mark}?{}", asked + 1) }
+            };
+            current.insert(name, now_is);
         }
         done = current;
         self.write_keeps_signed(at, &places, &done);
@@ -5468,9 +5528,13 @@ impl Client {
         }
     }
 
-    // One stripe's keep record (sign_keeps); whether a box took a new one
-    fn sign_keep(&self, known: &Stripe) -> bool {
+    // One stripe's keep record (sign_keeps): whether a box took a new one, and
+    // whether every copy it asked for said it is whole or not. One that did
+    // not (a busy box) is kept as one away is, and the stripe is looked at
+    // again at the next sync
+    fn sign_keep(&self, known: &Stripe) -> (bool, bool) {
         let st = self.freshest_stripe(known);
+        let mut sure = true;
         let (last, top) = self.last_keep(&st);
         let mut kept: Vec<Holder> = Vec::new();
         let mut seen: Vec<u64> = Vec::new();
@@ -5520,12 +5584,16 @@ impl Client {
             let chosen = if all.len() < 2 {
                 None
             } else {
+                let silent = std::cell::RefCell::new(BTreeSet::new());
                 let whole = |p: &u64| {
                     self.stores.get(p).is_some_and(|s| {
-                        repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                        repair::held_whole(s.as_ref(), &st, i as u32).unwrap_or_else(|| {
+                            silent.borrow_mut().insert(*p);
+                            false
+                        })
                     })
                 };
-                let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
+                let away = |p: &u64| silent.borrow().contains(p) || self.stores.get(p).is_none_or(|s| s.free().is_err());
                 // a place already keeping another piece of the stripe comes
                 // last: two pieces kept on one box is no spread, and the
                 // recovery commit would place the piece elsewhere again,
@@ -5549,14 +5617,17 @@ impl Client {
                                 .find(|p| !before.contains(p) && (!free_only || !others.contains(p)) && whole(p))
                         })
                 };
-                pick(true)
+                let chosen = pick(true)
                     .or_else(|| pick(false))
                     .map(|c| {
                         let mut keep: BTreeSet<u64> =
                             before.iter().copied().filter(|p| away(p)).collect();
                         keep.insert(c);
                         keep
-                    })
+                    });
+                // one away is looked at again when it is back (keeps_context)
+                sure &= !silent.borrow().iter().any(|p| self.stores.get(p).is_some_and(|s| s.free().is_ok()));
+                chosen
             };
             kept.extend(chosen.unwrap_or(all).into_iter().map(|p| Holder {
                 piece: i,
@@ -5565,7 +5636,7 @@ impl Client {
             }));
         }
         let rev = top.saturating_add(1);
-        self.put_keep(&st, &kept, rev, seen)
+        (self.put_keep(&st, &kept, rev, seen), sure)
     }
 
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
@@ -6641,7 +6712,10 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: listing(&self.cat.index).len(),
+            files: listing(&self.cat.index)
+                .iter()
+                .filter(|e| !is_folder_entry(&self.cat.index.versions[e.at as usize].path))
+                .count(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,

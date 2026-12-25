@@ -399,12 +399,14 @@ impl Device {
     }
 
     pub fn status(&self) -> Status {
-        let (unlocked, settings) = {
+        let (unlocked, mut settings) = {
             let mut inner = self.inner();
             let why = inner.lock.tick(now());
             self.locked_now(&mut inner, why);
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
+        // "Space for recent things" as it is, the default until chosen
+        settings.recent_mb.get_or_insert_with(|| crate::recent::default_mb(self));
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
@@ -604,10 +606,14 @@ impl Device {
             self.net.locate(client);
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
+            crate::hooks::client_synced(self, client);
             if content {
-                if let Err(e) = client.take_inbox() {
+                if let Err(e) = client.take_inbox_items() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
+                // big saves: the drive's own from this sitting it commits in
+                // order with its other changes; those from before, now
+                crate::hooks::take_staged(client);
             }
             self.note_lost(client);
         });
@@ -923,6 +929,7 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
+            crate::hooks::revoked();
             // its notify key and every preview key go with it
             #[cfg(target_os = "android")]
             crate::notify::forget();
@@ -934,6 +941,7 @@ impl Device {
         self.net.connect(client);
         self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         crate::plans::renew(self, client);
+        crate::hooks::client_synced(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
@@ -1075,6 +1083,7 @@ impl Device {
                     let finished = self.client_away(true, |client| {
                         let r = client.sync_finish(t);
                         crate::plans::renew(self, client);
+                        crate::hooks::client_synced(self, client);
                         r
                     });
                     crate::hooks::client_synced(self);
@@ -1461,13 +1470,14 @@ impl Device {
             Ok(c.list()
                 .into_iter()
                 // the inbox's own files show in the inbox, the app's own
-                // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                // settings nowhere: the drive's filter, so both show the same
+                .filter(|l| commonty_drive::tree::shows(&l.name))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,
                     size: l.size,
                     time: l.time,
+                    conflict: l.conflict,
                 })
                 .collect())
         })

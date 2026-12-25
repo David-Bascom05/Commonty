@@ -1,0 +1,21 @@
+[package]
+name = "commonty-drive"
+description = "The Files drive's shared core: the tree, names across systems, differences, pins and eviction, staged changes, the Photos folder's edits (docs/design/files-drive.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-storage-core = { path = "../storage/core" }
+commonty-storage = { path = "../storage/store" }
+commonty-photos-core = { path = "../photos/core" }
+commonty-accounts-core = { path = "../accounts/core" }
+blake3 = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"

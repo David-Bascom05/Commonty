@@ -89,6 +89,8 @@ pub(super) struct RecoveryFacts {
     requirements: HashMap<Hash,RequiredGroup>,
     plaintext: HashSet<Hash>,
     admitted: HashSet<(String,Hash)>,
+    // keep-record signatures that held (Keep::valid_remembered)
+    pub(super) keeps: HashSet<Hash>,
     piece_bytes: usize,
     requirement_bytes: usize,
     key_state:Option<Hash>,
@@ -129,6 +131,9 @@ struct Checked {
     holders: BTreeMap<Hash, Vec<Holder>>,
     rebuildable: bool,
     home_safe: bool,
+    // by bundle, the listed copies on boxes that are there and did not say
+    // whether they hold them whole
+    unsaid: BTreeMap<Hash,Vec<Holder>>,
 }
 
 #[derive(Serialize,Deserialize)]
@@ -893,7 +898,7 @@ impl Client {
     }
 
     fn check_recovery(&self, snapshot: &Snapshot, places: &[Place], require_authority: bool, reuse:bool) -> Result<Checked, Error> {
-        let mut checked = Checked { dependencies: HashMap::new(), holders: BTreeMap::new(), rebuildable: true, home_safe: true };
+        let mut checked = Checked { dependencies: HashMap::new(), holders: BTreeMap::new(), rebuildable: true, home_safe: true, unsaid: BTreeMap::new() };
         let mut needed = BTreeSet::new();
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let refs = snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest missing"))?;
@@ -935,9 +940,24 @@ impl Client {
             if let Some((known,deps))=cached {holders=known;dependencies=deps;} else {
             for h in &candidates {
                 let Some(store) = self.stores.get(&h.place) else { continue };
-                if require_authority && !store.retention_capability().unwrap_or(false) { continue; }
+                if require_authority {
+                    match store.retention_capability() {
+                        Ok(true) => (),
+                        Ok(false) => continue,
+                        Err(_) => {
+                            if store.free().is_ok() { checked.unsaid.entry(id).or_default().push(*h); }
+                            continue;
+                        }
+                    }
+                }
                 let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
-                let Ok(bytes) = store.get(&name) else { continue };
+                let bytes = match store.get(&name) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        if !crate::boxes::says_absent(&e) && store.free().is_ok() { checked.unsaid.entry(id).or_default().push(*h); }
+                        continue;
+                    }
+                };
                 if recovery::verified_piece(st, h.piece as usize, &bytes).is_err() { continue; }
                 dependencies.push((h.place,name,*blake3::hash(&bytes).as_bytes()));
                 holders.push(*h);
@@ -964,8 +984,10 @@ impl Client {
 
     fn repair_recovery(&mut self, snapshot: &mut Snapshot, places: &[Place]) -> Result<(), Error> {
         let mut eligible = places.to_vec();
+        // a box that is there and does not say whether it retains is asked
+        // about its copies below, not taken for one that does not
         for p in &mut eligible {
-            p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
+            p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or_else(|_|s.free().is_ok()));
         }
         // where an earlier part of this move already put them
         for (id, rec) in &mut snapshot.catalog.bundles {
@@ -975,10 +997,33 @@ impl Client {
             }
         }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
-        for (id, holders) in checked.holders {
+        let now=self.now();
+        let quiet=crate::repair::Quiet::open(&self.dir,"recovery-quiet.json",1);
+        for (id, holders) in &checked.holders {
+            let Some(st)=snapshot.catalog.bundles.get(id).and_then(|b|b.stripe.as_ref()) else {continue};
+            for h in holders {quiet.answered(&crate::repair::Quiet::key(&self.account.owner,h.place,st,h.piece as u32));}
+        }
+        let placed=self.place_snapshot_again(snapshot,&eligible,&checked,&quiet,now);
+        let _=quiet.save(now);
+        placed
+    }
+
+    fn place_snapshot_again(&mut self, snapshot: &mut Snapshot, eligible: &[Place], checked: &Checked, quiet: &crate::repair::Quiet, now: u64) -> Result<(), Error> {
+        for (id, holders) in checked.holders.clone() {
             let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
             let st = rec.stripe.as_ref().unwrap();
-            if commonty_storage_core::durable::survives_home_loss(&holders, &eligible, st.k as u64, st.m as u64) { continue; }
+            if commonty_storage_core::durable::survives_home_loss(&holders, eligible, st.k as u64, st.m as u64) { continue; }
+            // A box too busy to serve its copy has not lost it: the next
+            // commit asks again, up to repair's short wait from the first
+            // time it did not say. Past it the piece is placed as if the box
+            // were off, its copy still kept in the record: a box that never
+            // answers holds nothing back for longer
+            let unsaid=checked.unsaid.get(&id).map(Vec::as_slice).unwrap_or_default();
+            let waited=unsaid.iter().map(|h|quiet.unanswered(crate::repair::Quiet::key(&self.account.owner,h.place,st,h.piece as u32),now)).min();
+            if waited.is_some_and(|w|w<commonty_storage_core::repair::URGENT_AFTER) { continue; }
+            let mut eligible=eligible.to_vec();
+            for p in &mut eligible {p.up&=!unsaid.iter().any(|h|h.place==p.id);}
+            let eligible=&eligible;
             eprintln!("commonty-storage: {} short of home-loss spread: pinned {:?}, listed {:?}, up {:?}",crate::stripe::hex(&id),
                 holders.iter().map(|h|(h.piece,h.place)).collect::<Vec<_>>(),st.holders.iter().map(|h|(h.piece,h.place)).collect::<Vec<_>>(),
                 eligible.iter().filter(|p|p.up).map(|p|p.id).collect::<Vec<_>>());
@@ -1017,7 +1062,7 @@ impl Client {
             }
             next_holders.sort_by_key(|h|h.piece);
             for piece in 0..k+m {
-                if commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){break;}
+                if commonty_storage_core::durable::survives_home_loss(&next_holders,eligible,k,m){break;}
                 let home=eligible.iter().find(|p|p.id==next_holders.iter().find(|h|h.piece==piece).unwrap().place).unwrap().home;
                 let copy=homes.iter().find(|p|p.home!=home).ok_or(Error::NoRoom{pieces:k+m})?;
                 next_holders.push(Holder{piece,place:copy.id,gen:0});
@@ -1031,8 +1076,8 @@ impl Client {
             // but the spread wins over the old record: it may let go the very
             // copy that now goes to another house, and the record signed below
             // keeps that one, so its box does not drop it
-            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){next_holders=spread;}
-            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,eligible,k,m){next_holders=spread;}
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
             // a verified copy already there (pinned, or written for another
@@ -1073,7 +1118,8 @@ impl Client {
             let (last,top)=self.last_keep(&next);
             let mut kept=next.holders.clone();
             for h in last.iter().flat_map(|k|k.kept.iter()) {
-                let away=self.stores.get(&h.place).is_none_or(|s|s.free().is_err());
+                let away=self.stores.get(&h.place).is_none_or(|s|s.free().is_err())
+                    || unsaid.iter().any(|x|x.piece==h.piece&&x.place==h.place);
                 if away && !kept.iter().any(|x|x.piece==h.piece&&x.place==h.place){kept.push(*h);}
             }
             let seen=last.map(|k|k.seen).filter(|s|s.len()==next.n() as usize).unwrap_or_else(||vec![0;next.n() as usize]);

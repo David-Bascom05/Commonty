@@ -132,8 +132,14 @@ jobs:
         if: env.CARGO_CACHE_FRESH != 'true'
         uses: ./.github/actions/apt
         with:
-          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables fuse3
           save: "true"
+      # the Files drive's real mount (fs_tests, a_real_mount_serves_the_kernel)
+      - name: FUSE is there
+        if: env.CARGO_CACHE_FRESH != 'true'
+        run: |
+          test -c /dev/fuse
+          command -v fusermount3
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 60
@@ -214,6 +220,9 @@ jobs:
           COMMONTY_OTHER_USER: "1"
           # Passwords' contract test against the pinned Bitwarden command line: required here
           COMMONTY_CLI_TEST: "1"
+          # the Files drive mounted for real on the runner's kernel, a round
+          # trip through it and the unmount (files-drive.md, Tests)
+          COMMONTY_DRIVE_MOUNT: required
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
