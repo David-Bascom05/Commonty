@@ -9,6 +9,7 @@ library = []
 crate-type = ["cdylib", "rlib"]
 [dependencies]
 commonty-accounts-core = { path = "../../accounts/core" }
+commonty-status = { path = "../../status" }
 commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 commonty-control-core = { path = "../core" }
 commonty-ci-core = { path = "../../ci/core" }

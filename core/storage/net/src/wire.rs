@@ -72,6 +72,9 @@ pub enum Op {
     // Never taken through the Cloudflare relay: which boxes hold copies of
     // one thing is not Cloudflare's to see
     Place = 29,
+    // how this box sees the services (docs/design/uptime.md): asked by a
+    // device while the controller cannot be reached
+    Seen = 30,
 }
 
 impl Op {
@@ -106,6 +109,7 @@ impl Op {
             27 => Op::RecoveryCommitListed,
             28 => Op::Home,
             29 => Op::Place,
+            30 => Op::Seen,
             _ => return None,
         })
     }

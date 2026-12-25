@@ -464,6 +464,8 @@ in
     shellcheck --shell=bash ${../workers/site/deploy.sh}
     shellcheck --shell=bash ${../app/sign-sums.sh}
     shellcheck --shell=bash ${./ci/queue.sh}
+    shellcheck --shell=bash ${../os/services/control/status.sh} ${./status-instance.sh}
+    bash ${./status-instance.sh} ${../os/services/control/status.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -810,6 +812,8 @@ in
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies
         cp -r ${../app/web/fonts} site/app/web/fonts
+        cp -r ${../app/web/status} site/app/web/status
+        cp -r ${../app/web/kit} site/app/web/kit
         mkdir -p site/app/tauri site/app/android
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         # /add leads into the app: the Android links file, one copy
@@ -817,6 +821,7 @@ in
         cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
         chmod -R u+w site
         HOME=$TMPDIR REQUIRE_MINISIGN=1 node --test site/workers/site/worker.test.mjs
+        node --test site/app/web/status/answer.test.mjs
         # crash reports (docs/design/app.md, Crash reports): the shape the app
         # holds them to, never an IP address kept, gone before 90 days
         mkdir -p crash/workers/crash crash/workers/unlock crash/app/core/src

@@ -26,6 +26,7 @@ commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
 # the device, and each service of the app on it (src/services.rs)
 commonty-app-device = { path = "../device" }
+commonty-status = { path = "../../core/status" }
 commonty-app-org = { path = "../org" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }

@@ -25,6 +25,7 @@ let
       BOX = config.networking.hostName;
       POOLS = toString config.commonty.disks.pools;
       ALERTS = url;
+      CHECKS_FILE = "/run/commonty-checks.json";
       PCR_BANK = config.commonty.unlock.pcrBank;
       TUNNEL_READY = lib.optionalString config.commonty.tunnel.enable "http://${config.commonty.tunnel.metrics}/ready";
       STORAGE = lib.optionalString config.commonty.storage.enable "1";

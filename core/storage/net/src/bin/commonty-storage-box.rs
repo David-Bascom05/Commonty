@@ -285,7 +285,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,
                 };
-                servers.push((d, Some(s)));
+                servers.push((d, Some(s.with_status_file(std::path::Path::new("/run/commonty-status/seen.json")))));
                 repairers.push((d, dcfg, repairer, state));
             }
             // each disk's repair sees the box's other disks as places of their own

@@ -9,12 +9,16 @@ pub enum Adapter {
     Storage,
     SealedMail,
     Ci,
+    /// looks at how the services are and says so (docs/design/uptime.md)
+    Status,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Mode {
     PerBox,
     Replicated,
     Job,
+    /// as many as its scaling says, placed by the controller, one a box
+    Fixed,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum DataClass {
@@ -102,6 +106,7 @@ impl ServiceContract {
             Adapter::Storage => 2,
             Adapter::SealedMail => 3,
             Adapter::Ci => 4,
+            Adapter::Status => 5,
         };
         if self.schema != SCHEMA
             || self.id != registry_id
@@ -157,6 +162,7 @@ impl ServiceContract {
             || (self.adapter == Adapter::Ci
                 && (self.mode != Mode::Job || self.data != DataClass::PublicVerified))
             || (self.adapter == Adapter::Storage && self.mode != Mode::PerBox)
+            || (self.adapter == Adapter::Status && self.mode != Mode::Fixed)
             || (self.adapter == Adapter::SealedMail && self.data != DataClass::Sealed)
             || (self.adapter == Adapter::PublicGit
                 && self.verifier != OutputVerifier::ContentDigest)

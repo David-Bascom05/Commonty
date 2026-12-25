@@ -312,6 +312,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("apps", &["read", "set", "order", "stop"]),
+        ("service_status", &["kept", "fetch", "boxes", "note"]),
         ("crash", &["next", "send", "discard", "always"]),
         ("network", &["status", "forward", "unforward", "system", "invites"]),
         ("computers", &["list", "known", "create", "now", "terminal", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),

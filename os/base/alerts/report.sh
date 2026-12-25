@@ -276,6 +276,12 @@ checks() {
 }
 
 checks | jq -cs . | tr -d '\n' >"$work/report"
+# for the status instance on this box (os/services/control/status.sh): which
+# checks pass, and nothing said about why
+if [ -n "${CHECKS_FILE:-}" ]; then
+  jq -c 'map({name, ok} + (if .name == "storage" then {stuck: (.detail | test("cannot be rebuilt"))} else {} end))' \
+    "$work/report" >"$CHECKS_FILE.new" && chmod 644 "$CHECKS_FILE.new" && mv "$CHECKS_FILE.new" "$CHECKS_FILE"
+fi
 at=$(date +%s)
 # HEARTBEAT (the timer's runs): a report the same as the last one taken this
 # boot, sent less than HEARTBEAT seconds ago, is not sent again

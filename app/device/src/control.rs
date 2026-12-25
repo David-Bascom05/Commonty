@@ -156,6 +156,10 @@ pub struct AdminBox {
     /// the owner's username, or why it could not be read
     pub owner: Option<String>,
     pub problem: Option<String>,
+    /// when the controller last heard the box (0: never), and which of the
+    /// box's own checks fail
+    pub heard: u64,
+    pub unwell: Vec<String>,
 }
 
 const ADDED: &str = "control-boxes";
@@ -659,7 +663,11 @@ impl Device {
                     reseal.insert(key.clone(), s);
                 }
             }
-            out.push(AdminBox { key, lifecycle: lifecycle(&b["lifecycle"]), owner, problem });
+            out.push(AdminBox {
+                key, lifecycle: lifecycle(&b["lifecycle"]), owner, problem,
+                heard: b["heard"].as_u64().unwrap_or(0),
+                unwell: serde_json::from_value(b["unwell"].clone()).unwrap_or_default(),
+            });
         }
         if let Err(e) = &targets {
             eprintln!("box records not re-sealed: {e}");

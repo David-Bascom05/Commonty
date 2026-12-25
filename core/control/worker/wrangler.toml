@@ -14,7 +14,14 @@ routes = [
 ]
 
 [durable_objects]
-bindings = [{ name = "CONTROLLER", class_name = "Controller" }]
+bindings = [
+  { name = "CONTROLLER", class_name = "Controller" },
+  # the status question (docs/design/uptime.md): each service's object asked
+  # directly, which counts as an object request and no Worker request
+  { name = "SIGN_IN", class_name = "Users", script_name = "commonty-users" },
+  { name = "MAIL_QUEUE", class_name = "Hold", script_name = "commonty-mail-v2" },
+  { name = "BOX_LIST", class_name = "Storage", script_name = "commonty-os-storage" },
+]
 
 [[migrations]]
 tag = "v1"

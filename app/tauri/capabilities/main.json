@@ -39,6 +39,7 @@
     "allow-guests",
     "allow-network",
     "allow-computers",
+    "allow-service-status",
     "allow-crash",
     "allow-buckets",
     "allow-projects",

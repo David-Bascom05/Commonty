@@ -146,6 +146,24 @@ pub struct Report {
     /// what the box sees on itself, when it reports it (protocol::Observed)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<crate::protocol::Observed>,
+    /// a status instance's: how the services look from this box. Absent when
+    /// it cannot check (or is no instance)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<Vec<serde_json::Value>>,
+    /// which of the box's own checks fail (os/base/alerts/report.sh), for
+    /// the admins' list of boxes
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwell: Vec<String>,
+    /// what the box saw while it could not reach the controller
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late: Vec<Late>,
+}
+/// How the services looked to a box at a time the controller was not there
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Late {
+    pub at: u64,
+    pub seen: Vec<serde_json::Value>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BoxPlan {
@@ -1087,9 +1105,10 @@ impl Engine {
                         let order: crate::fleet::AdminOrder = serde_json::from_str(&req.payload).map_err(|_| "admin order encoding")?;
                         if hex::encode(order.command.by) != req.subject { return Err("admin order signed by another device".into()); }
                         // refused orders say so as a 403, never as a fault
-                        let answer = engine.fleet.admin(&order, accounts, count, &fleet, now)
+                        let mut answer = engine.fleet.admin(&order, accounts, count, &fleet, now)
                             .map_err(|e| crate::admin::refuse(403, "refused", &e))?;
                         for b in &order.remove { engine.apply_registry(b)?; }
+                        engine.state.box_health(&mut answer);
                         serde_json::to_string(&answer).map_err(|e| e.to_string())?
                     }
                     // a current admin's order, checked against the names log
@@ -1737,6 +1756,8 @@ impl Engine {
                 node.reports = 0;
             }
             node.reports = node.reports.saturating_add(1);
+            engine.state.saw(req.sender, report.seen.as_deref());
+            engine.state.ails(req.sender, &report.unwell);
             if let Some(mut observed) = report.observed.clone() {
                 match take_power(&mut observed) {
                     Some(left) => engine.on_battery.insert(req.sender, left),
@@ -1864,11 +1885,20 @@ impl Engine {
         let Ok(report) = serde_json::from_str::<Report>(payload) else {
             return false;
         };
+        // what was seen while the controller was away is kept
+        if !report.late.is_empty() {
+            return false;
+        }
         // new observations go through the durable path
         if report.observed.clone().is_some_and(|mut o| {
             take_power(&mut o) != self.on_battery.get(&box_id).copied()
                 || self.state.nodes.get(&box_id).is_none_or(|n| n.observed != o)
         }) {
+            return false;
+        }
+        if self.state.would_see(box_id, report.seen.as_deref()).as_ref() != self.state.seen.get(&box_id)
+            || crate::status::checks(&report.unwell) != *self.state.unwell.get(&box_id).map_or(&[][..], Vec::as_slice)
+        {
             return false;
         }
         // a stop already taken (its assignment kept, neither desired nor

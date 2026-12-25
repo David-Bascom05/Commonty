@@ -1386,3 +1386,13 @@ test('a removal closes the box\'s socket at once, and past sixteen boxes the nam
   assert.equal(answer.fetchers[0], annBox2.pub);
   assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: 'x', at: 1, removed: false }] }))[0], 400);
 });
+
+test('the status question says whether a queue can be read, and writes nothing', async () => {
+  const { env } = service();
+  const hold = env.HOLD.get('health');
+  const ask = async () => (await hold.fetch('https://internal/internal/health')).json();
+  assert.deepEqual(await ask(), { errors: [] });
+  assert.deepEqual([...hold.kept.keys()], []);
+  // the public front never forwards it
+  assert.equal((await worker.fetch(new Request('https://mail/internal/health'), env)).status, 405);
+});

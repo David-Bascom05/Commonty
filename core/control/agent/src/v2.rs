@@ -2,7 +2,7 @@
 //! authorization of private inputs and effects remains at their recipients.
 use commonty_control_worker::{
     contracts::{Adapter, ServiceContract},
-    engine::{BoxPlan, FailedAttempt, Report},
+    engine::{BoxPlan, FailedAttempt, Late, Report},
     protocol::{AttemptResult, JobAssignment, ResourceRequest},
     scheduler::Assignment,
     wire::{Envelope, digest},
@@ -291,7 +291,7 @@ pub fn verify(
                     return Err("attempt mutated after admission".into());
                 }
             }
-            (None, Adapter::PublicGit | Adapter::Storage | Adapter::SealedMail) => {}
+            (None, Adapter::PublicGit | Adapter::Storage | Adapter::SealedMail | Adapter::Status) => {}
             _ => return Err("adapter/job mismatch".into()),
         }
     }
@@ -444,6 +444,8 @@ pub fn report(
         stopped: journal.stopped.clone(),
         candidates: journal.candidates.clone(),
         acknowledged_events: journal.events.clone(),
+        seen: seen(Path::new(SEEN)), unwell: unwell(Path::new(CHECKS)),
+        late: late(Path::new(LATE)),
         pressure,
         emergency,
         observed: Some(crate::observe::observe(
@@ -519,6 +521,46 @@ fn remembered(config: &Config, journal: &Journal, plan: &BoxPlan) -> (Vec<common
 /// A cooperative observation only: the controller cannot use it as ownership,
 /// release or demand authority. Kernel full-stall pressure plus critically low
 /// available memory signals that reclaim is already failing to keep up.
+/// what the status instance on this box last saw (os/services/control/status.sh)
+/// which of the box's own checks fail, while its report script says so
+pub fn unwell(path: &Path) -> Vec<String> {
+    let checks = seen(path).unwrap_or_default();
+    checks.iter().filter(|c| c["ok"] == serde_json::json!(false)).filter_map(|c| c["name"].as_str().map(String::from)).collect()
+}
+
+/// where os/base/alerts/report.sh says which checks pass
+pub const CHECKS: &str = "/run/commonty-checks.json";
+
+/// what was seen while the controller could not be reached, not yet taken
+pub fn late(path: &Path) -> Vec<Late> {
+    let held = commonty_storage::kept::read(path).ok().flatten();
+    held.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// One more sight of the services at `at`, kept when it differs from the last;
+/// the oldest goes when the list is full
+pub fn keep_late(path: &Path, at: u64, seen: Option<Vec<serde_json::Value>>) -> Result<(), String> {
+    let Some(seen) = seen else { return Ok(()) };
+    let mut kept = late(path);
+    if kept.last().is_some_and(|l| l.seen == seen) {
+        return Ok(());
+    }
+    if kept.len() >= commonty_control_worker::status::LATE_MOST {
+        kept.remove(0);
+    }
+    kept.push(Late { at, seen });
+    commonty_storage::kept::write(path, &serde_json::to_vec(&kept).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+pub const LATE: &str = "/run/commonty-status-late.json";
+
+pub const SEEN: &str = "/run/commonty-status/seen.json";
+/// Its file, while the instance still writes it: none when it cannot check,
+/// when it is stopped, or when this box is no instance
+pub fn seen(path: &Path) -> Option<Vec<serde_json::Value>> {
+    let age = std::fs::metadata(path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    (age.as_secs() <= 15 * 60).then(|| serde_json::from_slice(&commonty_storage::kept::read(path).ok()??).ok())?
+}
 fn local_pressure(headroom: &ResourceRequest) -> (bool, bool) {
     let Ok(memory) = std::fs::read_to_string("/proc/meminfo") else {
         return (false, false);
@@ -575,4 +617,36 @@ pub fn copies_wanted(contracts: &[ServiceContract], text: &[u8], now: u64) -> Op
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn what_was_seen_alone_is_kept_when_it_changes_and_never_without_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("late.json");
+        let seen = |n: u64| Some(vec![serde_json::json!({ "service": "mail", "n": n })]);
+        super::keep_late(&file, 1, None).unwrap();
+        super::keep_late(&file, 2, seen(0)).unwrap();
+        super::keep_late(&file, 3, seen(0)).unwrap();
+        assert_eq!(super::late(&file).iter().map(|l| l.at).collect::<Vec<_>>(), [2]);
+        for n in 1..40 {
+            super::keep_late(&file, 3 + n, seen(n)).unwrap();
+        }
+        let kept = super::late(&file);
+        assert_eq!((kept.len(), kept[23].at), (24, 42), "the newest stay");
+    }
+
+    #[test]
+    fn a_box_passes_on_only_what_its_instance_still_writes() {
+        let dir = std::env::temp_dir().join(format!("commonty-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("seen.json");
+        assert_eq!(super::seen(&file), None, "no instance here");
+        std::fs::write(&file, r#"[{"service":"mail","errors":[]}]"#).unwrap();
+        assert_eq!(super::seen(&file).map(|s| s.len()), Some(1));
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        assert_eq!(super::seen(&file), None, "an instance that stopped writing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

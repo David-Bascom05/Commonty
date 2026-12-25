@@ -333,6 +333,11 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
     assert.match(html, /<html lang="en">/);
     assert.match(html, /<main[^>]*id="main"/, `${f}: main landmark`);
   }
+  // the status page's modules find each other in their folder
+  for (const f of files.filter((x) => /^\/assets\/status\.\w+\/.*\.js$/.test(x))) {
+    for (const [, name] of readFileSync(join(out, f), "utf8").matchAll(/from '\.\/([\w.]+)'/g)) assert.ok(files.includes(join(f, "..", name)), `${f}: ${name}`);
+  }
+  assert.ok(files.includes("/status/index.html"));
   const dl = readFileSync(join(out, "download", "index.html"), "utf8");
   for (const k of Object.values(rel.files)) {
     assert.ok(dl.includes(`href="${k.url}"`), `download page links ${k.name}`);

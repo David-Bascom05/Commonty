@@ -718,6 +718,7 @@ crate::remote: impl RemoteStore :: pub fn new(key: Key, signer: Arc<dyn KeySigne
 crate::remote: impl RemoteStore :: pub fn on_disk(mut self, disk: u64) -> RemoteStore
 crate::remote: impl RemoteStore :: pub fn route_used(&self) -> Option<&Route>
 crate::remote: impl RemoteStore :: pub fn routes(&self) -> &[Route]
+crate::remote: impl RemoteStore :: pub fn seen(&self) -> io::Result<Option<Vec<u8>>>
 crate::remote: impl RemoteStore :: pub fn spot(&self, stripe: &str, piece: u32, leaf: u64) -> io::Result<spot::Answer>
 crate::remote: impl RemoteStore :: pub fn urgency(mut self, urgency: Urgency) -> RemoteStore
 crate::remote: impl RemoteStore :: pub fn users_log(&self, from: u64) -> io::Result<Vec<u8>>
@@ -942,6 +943,7 @@ crate::server: impl PieceServer :: pub fn with_removed(mut self, removed: Arc<cr
 crate::server: impl PieceServer :: pub fn with_request_room(self, room: usize) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer
 crate::server: impl PieceServer :: pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer
+crate::server: impl PieceServer :: pub fn with_status_file(mut self, file: &std::path::Path) -> PieceServer
 crate::server: impl ReplayCache
 crate::server: pub const SKEW: u64
 crate::server: pub const STAGED_FOR: u64
@@ -1091,6 +1093,7 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum O
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionAuthority = 16
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetentionCapability = 12
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: RetirementProof = 22
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Seen = 30
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedAuthorization = 24
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: SharedChallenge = 23
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Spot = 8

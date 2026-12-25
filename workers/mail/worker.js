@@ -947,6 +947,16 @@ export class Hold {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    // the status service's question (docs/design/uptime.md), asked through its
+    // binding to these objects alone: can a queue be read. Writes nothing
+    if (path === '/internal/health') {
+      try {
+        await this.storage.list({ limit: 1 });
+        return json({ errors: [] });
+      } catch {
+        return json({ errors: [{ kind: 'own', of: 'database-unreachable' }] });
+      }
+    }
     this.purged ||= !!await this.storage.get('terminal-purge');
     const account = JSON.parse(request.headers.get('x-account') ?? 'null');
     if (path === '/internal/policy') {

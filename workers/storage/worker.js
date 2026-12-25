@@ -1269,6 +1269,16 @@ export class Storage {
   }
 
   async fetch(request) {
+    // the status service's question (docs/design/uptime.md), asked through its
+    // binding to this object alone: can the list of boxes be read
+    if (new URL(request.url).pathname === '/internal/health') {
+      try {
+        const known = Object.keys(await this.boxes()).length;
+        return json({ errors: known ? [] : [{ kind: 'own', of: 'too-few-boxes' }] });
+      } catch {
+        return json({ errors: [{ kind: 'own', of: 'database-unreachable' }] });
+      }
+    }
     // the first request starts the spot checks
     if ((await this.storage.getAlarm()) === null) {
       await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);

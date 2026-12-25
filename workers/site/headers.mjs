@@ -7,7 +7,8 @@ export const CSP = [
   "style-src 'self'",
   "img-src 'self'",
   "font-src 'self'",
-  "connect-src 'self'",
+  // the status page asks the controller how the services are
+  "connect-src 'self' https://controller.commonty.org",
   "base-uri 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",

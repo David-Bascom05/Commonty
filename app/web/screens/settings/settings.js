@@ -264,6 +264,18 @@ const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired
 
 // for admins: the fleet's joined boxes, whose each is read from the record
 // sealed to this admin's key (published first), and taking one out
+// each box's own check, as an admin reads it (os/base/alerts/report.sh)
+const CHECKS = {
+  disks: "a disk or its pool is not healthy", storage: "stored files need a look", tunnel: "not reachable from outside",
+  restarting: "a service keeps restarting", restart: "restarted after a fault", "boxes-list": "cannot read the list of boxes",
+};
+function boxTrouble(b) {
+  if (b.lifecycle === "removed" || b.lifecycle === "retired" || !b.heard) return "";
+  const silent = Math.floor(Date.now() / 1000) - b.heard;
+  if (silent > 20 * 60) return silent > 2 * 3600 ? `Not heard for ${Math.floor(silent / 3600)} hours` : `Not heard for ${Math.floor(silent / 60)} minutes`;
+  return (b.unwell ?? []).map((n) => CHECKS[n] ?? `${n} fails`).join(", ");
+}
+
 function fleetBoxes() {
   const key = rows(el("div", { className: "empty", text: "Loading…" }));
   const list = el("div", { className: "card rows fleet-boxes" }, el("div", { className: "empty", text: "Loading…" }));
@@ -298,6 +310,9 @@ function fleetBoxes() {
         meta: b.owner ? `Added by ${b.owner}` : b.problem,
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
+      // what is wrong with it goes first
+      const wrong = boxTrouble(b);
+      if (wrong) r.update({ meta: b.owner ? `${wrong} · added by ${b.owner}` : wrong, badge: "Needs a look", badgeTone: "amber" });
       // added by a stick's ticket from a box nobody saw before: said plainly
       if (b.notice) r.update({ meta: b.notice });
       if (b.lifecycle !== "removed" && b.lifecycle !== "retired") {

@@ -38,7 +38,11 @@ version="$(cat "$build"/*.wasm | sha256sum | cut -c1-16)-$(date +%s)"
 metadata=$(printf '%s' "$settings" | python3 -c '
 import json, sys
 s = json.load(sys.stdin)["result"]
-bindings = [b for b in s["bindings"] if b["type"] != "secret_text" and b["name"] not in ("VERSION", "ROUTES")]
+# the objects asked how their service is (docs/design/uptime.md)
+asked = [("SIGN_IN", "Users", "commonty-users"), ("MAIL_QUEUE", "Hold", "commonty-mail-v2"), ("BOX_LIST", "Storage", "commonty-os-storage")]
+ours = ("VERSION", "ROUTES") + tuple(name for name, _, _ in asked)
+bindings = [b for b in s["bindings"] if b["type"] != "secret_text" and b["name"] not in ours]
+bindings += [{"type": "durable_object_namespace", "name": n, "class_name": c, "script_name": w} for n, c, w in asked]
 bindings.append({"type": "plain_text", "name": "VERSION", "text": sys.argv[1]})
 bindings.append({"type": "kv_namespace", "name": "ROUTES", "namespace_id": sys.argv[2]})
 print(json.dumps({

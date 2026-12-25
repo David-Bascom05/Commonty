@@ -2535,3 +2535,17 @@ test('a new account asked about too soon is told to ask again, then taken', asyn
   assert.equal((await take()).status, 200);
   assert.equal(reads, before + 1);
 });
+
+test('the status question says whether the list of boxes can be read, and writes nothing', async () => {
+  const { env } = await service();
+  const fleet = env.STORAGE.get('fleet');
+  const ask = async () => (await fleet.fetch('https://internal/internal/health')).json();
+  const before = [...fleet.kept.keys()];
+  assert.deepEqual(await ask(), { errors: [] });
+  assert.deepEqual([...fleet.kept.keys()], before);
+  const nobody = await service({ only: [] });
+  assert.deepEqual(await (await nobody.env.STORAGE.get('fleet').fetch('https://internal/internal/health')).json(),
+    { errors: [{ kind: 'own', of: 'too-few-boxes' }] });
+  // the public front never forwards it
+  assert.equal((await worker.fetch(new Request('https://storage/internal/health', { method: 'POST' }), env)).status, 404);
+});

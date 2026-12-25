@@ -1046,6 +1046,32 @@ impl Net {
         }
     }
 
+    /// What each box known says it sees of the services (docs/design/uptime.md),
+    /// all asked at once; one that does not answer, or saw nothing, is left out
+    pub fn boxes_see(&self, c: &Client) -> Vec<Vec<u8>> {
+        let signer = c.access().signer.clone();
+        let boxes: Vec<RemoteStore> = c
+            .cat
+            .boxes
+            .iter()
+            .filter_map(|b| parse_spec(&b.path))
+            .map(|(key, mut routes)| {
+                if let Some(via) = self.via() {
+                    with_relays(&mut routes, &key, &via);
+                }
+                let remote = RemoteStore::new(key, signer.clone(), routes);
+                match self.link() {
+                    Some((link, _)) => remote.with_link(link),
+                    None => remote,
+                }
+            })
+            .collect();
+        std::thread::scope(|s| {
+            let asked: Vec<_> = boxes.iter().map(|b| s.spawn(|| b.seen().ok().flatten())).collect();
+            asked.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+        })
+    }
+
     /// Every box tried at once, so the away ones are known before a sync
     /// and each costs at most one connect timeout, side by side. How many answered
     pub fn probe(&self) -> usize {

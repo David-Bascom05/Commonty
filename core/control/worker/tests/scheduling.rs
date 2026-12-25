@@ -2718,6 +2718,74 @@ fn slow_mode_reaches_the_plan_and_writes_nothing_optional() {
     assert!(!r.payload.contains("slow_until"));
 }
 
+// docs/design/uptime.md: status is a service the controller places
+#[test]
+fn three_status_instances_are_placed_and_only_their_word_counts() {
+    use commonty_status::{Service as Watched, State};
+    let (mut e, _) = setup();
+    let mut c = contract(4);
+    (c.id, c.adapter, c.mode) = (5, Adapter::Status, Mode::Fixed);
+    c.scaling = Scaling { minimum: 3, maximum: 3, demand_per_instance: 0, trusted_ingress: false };
+    c.required_features = vec![];
+    c.validate().unwrap();
+    let mut service = e.state.services[&1].clone();
+    (service.contract, service.digest, service.desired) = (c, hash(5), 3);
+    e.state.services.insert(5, service);
+    let mut fourth = e.state.nodes[&1].clone();
+    (fourth.id, fourth.key) = (4, "04".repeat(32));
+    e.state.nodes.insert(4, fourth);
+    for n in e.state.nodes.values_mut() {
+        n.seen = 100;
+        n.installed.insert(5, hash(5));
+    }
+    let placed = |e: &Engine| -> Vec<u64> { e.state.assignments.values().filter(|a| a.desired && a.service == 5).map(|a| a.box_id).collect() };
+    e.state.reconcile(100).unwrap();
+    assert_eq!(placed(&e), [1, 2, 3], "one a box, three of them");
+
+    let down = serde_json::json!({ "service": "website", "errors": [{ "kind": "unreachable" }] });
+    let up = serde_json::json!({ "service": "website", "errors": [] });
+    let state = |e: &Engine| e.state.verdict(Watched::Website, &[], e.state.nodes[&2].seen).map(|v| v.state);
+    e.state.saw(4, Some(std::slice::from_ref(&down)));
+    assert_eq!(state(&e), None, "no instance there");
+    // for the admins: which of a box's checks fail
+    e.state.ails(4, &["disks".into(), "Not a check".into()]);
+    assert_eq!(e.state.unwell[&4], ["disks"]);
+    e.state.ails(4, &[]);
+    assert!(e.state.unwell.is_empty());
+    // a box says how the services it runs are, instance or not
+    let git = serde_json::json!({ "service": "git", "errors": [{ "kind": "own", "of": "repository-unreachable" }] });
+    e.state.saw(4, Some(&[down.clone(), git]));
+    assert_eq!(state(&e), None);
+    assert_eq!(e.state.verdict(Watched::Git, &[], 100).map(|v| v.state), Some(State::Down));
+    assert_eq!(e.state.verdict(Watched::Git, &[], 500), None, "not heard for too long");
+    e.state.saw(1, Some(std::slice::from_ref(&down)));
+    e.state.saw(2, Some(std::slice::from_ref(&up)));
+    e.state.saw(3, Some(&[up.clone(), serde_json::json!({ "service": "no-such" })]));
+    assert_eq!(state(&e), Some(State::Working), "one of three, and what no type names is dropped");
+
+    // a service that answers a connection and does not work inside says so
+    use commonty_control_worker::status::answered;
+    let own = |status, body| answered(Watched::SignIn, status, body).into_iter().collect::<Vec<_>>();
+    let at = e.state.nodes[&2].seen;
+    let signs_in = |said: &[commonty_status::Seen]| e.state.verdict(Watched::SignIn, said, at).map(|v| v.state);
+    assert_eq!(signs_in(&own(Some(200), r#"{"errors":[]}"#)), Some(State::Working));
+    assert_eq!(signs_in(&own(Some(200), r#"{"errors":[{"kind":"own","of":"database-unreachable"}]}"#)), Some(State::Down));
+    for broken in [own(None, ""), own(Some(503), ""), own(Some(200), "page"), own(Some(200), r#"{"errors":[{"kind":"new"}]}"#)] {
+        assert_eq!(signs_in(&broken), Some(State::Down));
+    }
+    assert_eq!(signs_in(&own(Some(404), "not found")), None, "a Worker from before the question");
+
+    // box 1 falls silent: its place goes to box 4, and what it said counts no more
+    for n in e.state.nodes.values_mut().filter(|n| n.id != 1) {
+        n.seen = 1000;
+    }
+    e.state.reconcile(1000).unwrap();
+    assert_eq!(placed(&e), [2, 3, 4]);
+    e.state.saw(2, Some(std::slice::from_ref(&down)));
+    e.state.saw(3, None);
+    assert_eq!(state(&e), Some(State::Down), "the one left that can check");
+}
+
 #[test]
 fn a_box_on_battery_is_kept_apart_from_what_it_observed() {
     let (mut e, c) = setup();

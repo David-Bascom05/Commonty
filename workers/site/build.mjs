@@ -214,6 +214,20 @@ export function build(out, rel, { root = ROOT } = {}) {
   // where a signed-in device's QR code leads when the app did not open it
   page("/add/", "add", { title: "Add a device · Commonty", description: "Add this device to your Commonty.", theme: "#070D18" });
 
+  // how the services are (docs/design/uptime.md), drawn by the app's own
+  // code: one folder named by what is in it, so its imports stay as they are
+  const app = join(root, "app", "web");
+  const parts = [
+    ...["types.js", "words.js", "view.js", "answer.js", "status.css", "dark.css"].map((f) => [f, readFileSync(join(app, "status", f))]),
+    ...["page.js", "page.css"].map((f) => [f, readFileSync(join(HERE, "status", f))]),
+    ["kit.css", Buffer.from(readFileSync(join(app, "kit", "kit.css"), "utf8").replaceAll('url("../fonts/', 'url("/assets/'))],
+  ];
+  const status = `status.${fingerprint(Buffer.concat(parts.map(([, bytes]) => bytes)))}`;
+  mkdirSync(join(out, "assets", status));
+  for (const [f, bytes] of parts) writeFileSync(join(out, "assets", status, f), bytes);
+  pages.status = readFileSync(join(HERE, "status", "index.html"), "utf8");
+  page("/status/", "status", { title: "Status · Commonty", status });
+
   // the policy
   const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
   const pol = frontMatter(policySrc);
