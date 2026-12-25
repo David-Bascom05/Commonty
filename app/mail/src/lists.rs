@@ -79,21 +79,23 @@ fn load_last(c: &Client, file: &Path) -> Last {
         .unwrap_or_default()
 }
 
-fn save_last(c: &Client, file: &Path, last: &Last) {
+// whether it was kept
+fn save_last(c: &Client, file: &Path, last: &Last) -> bool {
     let sealed = serde_json::to_vec(last)
         .map_err(|e| e.to_string())
         .and_then(|b| seal_to(&c.device_key().seal_public(), &b).map_err(|e| e.to_string()));
     // whole or not at all: a half-written copy would be none
     let part = file.with_extension("part");
-    if let Err(e) = sealed.and_then(|b| std::fs::write(&part, b).and_then(|()| std::fs::rename(&part, file)).map_err(|e| e.to_string())) {
-        eprintln!("mail: this device's copy of the list not kept: {e}");
-    }
+    sealed
+        .and_then(|b| std::fs::write(&part, b).and_then(|()| std::fs::rename(&part, file)).map_err(|e| e.to_string()))
+        .inspect_err(|e| eprintln!("mail: this device's copy of the list not kept: {e}"))
+        .is_ok()
 }
 
 /// The list to show: every version merged, else (not readable here yet) the
 /// last one this device had. True when it is that older one
 pub(crate) fn shown(c: &Client, file: &Path) -> (Index, bool) {
-    let (list, behind) = show(c, file, read_index(c).map(|r| Arc::new(List(r.0))));
+    let (list, behind, _) = show(c, file, read_index(c).map(|r| Arc::new(List(r.0))));
     (Arc::unwrap_or_clone(list).0, behind)
 }
 
@@ -133,11 +135,9 @@ pub(crate) fn here(d: &Device, file: &Path) -> Result<(Arc<List>, bool), String>
             Ok((list, false))
         }
         (read, _) => sitting.memory(|_: &mut Writing| {
-            let shown = show(c, file, read);
-            let last = load_last(c, file);
-            let at = (!shown.1 && last.pending.is_empty()).then_some(last.at);
+            let (list, behind, at) = show(c, file, read);
             sitting.memory(|s: &mut Copied| s.at = at);
-            shown
+            (list, behind)
         }).ok_or_else(|| "locked".into()),
     })
 }
@@ -213,19 +213,22 @@ fn changed<T: Mergeable + Send + Sync + 'static, R>(d: &Device, name: &str, f: i
     }
 }
 
-fn show(c: &Client, file: &Path, read: Result<Arc<List>, String>) -> (Arc<List>, bool) {
+// the versions the sealed copy holds too, unless something is held in it
+fn show(c: &Client, file: &Path, read: Result<Arc<List>, String>) -> (Arc<List>, bool, Option<String>) {
     let mut last = load_last(c, file);
+    let mut whole = last.pending.is_empty();
     let (mut list, behind) = match read {
         Ok(list) => {
             let at = heads(c);
             if last.at != at {
                 (last.at, last.index) = (at, list.0.clone());
-                save_last(c, file, &last);
+                whole &= save_last(c, file, &last);
             }
             (list, false)
         }
         Err(_) => (Arc::new(List(std::mem::take(&mut last.index))), true),
     };
+    let at = (whole && !behind).then_some(last.at);
     if !last.pending.is_empty() {
         let index = &mut Arc::make_mut(&mut list).0;
         for e in last.pending {
@@ -233,7 +236,7 @@ fn show(c: &Client, file: &Path, read: Result<Arc<List>, String>) -> (Arc<List>,
         }
     }
     drop_deleted(c, &mut list);
-    (list, behind)
+    (list, behind, at)
 }
 
 /// Kept on this device until the list can be written: `keep` adds them then

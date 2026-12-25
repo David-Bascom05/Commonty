@@ -2,9 +2,7 @@
 // app takes them, or says that it cannot now (they stay here and go again), that
 // its disk has not got them yet (it holds them: only writing is asked for again,
 // never the edit), or that one of them can never be taken (that one is set aside
-// with its text). While it cannot, it keeps a copy of all that waits here on its
-// disk if it says so (`hold`), and puts that in itself should the window end.
-// A lock empties all of it
+// with its text). A lock empties all of it
 "use strict";
 import { change } from "./take.js";
 
@@ -24,13 +22,11 @@ const typedOn = (a, edit, was) => edit.do === "set_text" && a.block === edit.blo
 
 // `ask` sends one command, `show` is told how things stand whenever that changes
 export function sender(ask, show, later = setTimeout) {
-  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0, held = -1;
-  // everything that waits is on the app's disk too
-  const kept = () => held === made;
-  const state = () => ({ waiting: queue.length, unwritten: unwritten !== null, why, aside, ...(queue.length && kept() && { kept: true }) });
+  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0;
+  const state = () => ({ waiting: queue.length, unwritten: unwritten !== null, why, aside });
   let told = JSON.stringify(state());
   const tell = () => { const now = JSON.stringify(state()); if (now !== told) { told = now; show(state()); } };
-  const empty = () => { life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; held = -1; };
+  const empty = () => { life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; };
   async function run() {
     while (queue.length || unwritten !== null) {
       const page = queue[0]?.page ?? unwritten;
@@ -47,17 +43,7 @@ export function sender(ask, show, later = setTimeout) {
       // emptied meanwhile: the answer is about edits that are no longer here, and
       // what was made since goes by itself
       if (mine !== life) return;
-      if (r.wait) {
-        why = r.wait;
-        if (r.hold) {
-          const all = made;
-          const now = await ask({ do: "hold", edits: queue.map((q) => ({ page: q.page, edit: q.edit })) }).catch((e) => String(e) === "locked" ? null : {});
-          if (mine !== life) return;
-          if (!now) { empty(); break; }
-          held = now.kept ? all : -1;
-        }
-        break;
-      }
+      if (r.wait) { why = r.wait; break; }
       for (const { edit, was } of queue.splice(0, r.done)) aside = aside.filter((a) => !typedOn(a, edit, was));
       unwritten = r.unwritten ? page : null;
       why = r.unwritten ?? "";
@@ -95,7 +81,7 @@ export function sender(ask, show, later = setTimeout) {
     made: () => made,
     pending: () => queue.length > 0 || unwritten !== null,
     // whether a lock takes something with it that no page has
-    holds: () => (queue.length > 0 && !kept()) || unwritten !== null || aside.length > 0,
+    holds: () => queue.length > 0 || unwritten !== null || aside.length > 0,
     drop() { aside = []; tell(); },
     // at a lock: nothing a person wrote stays in the window
     empty() { empty(); tell(); },
@@ -104,11 +90,10 @@ export function sender(ask, show, later = setTimeout) {
 
 // what the line above the page says, or nothing. `held`: why the app takes no
 // edit now, when it does not
-export function unsaved({ waiting, unwritten, why, kept }, held) {
+export function unsaved({ waiting, unwritten, why }, held) {
   const after = "If you lock or close the app before that, it is gone.";
   const stop = (t) => t.replace(/[.\s]*$/, ".");
   if (unwritten) return `Not saved yet: this device's disk does not take it. Free some space, and it is saved by itself. ${after}`;
-  if (waiting && kept) return `Not in your pages yet: this device cannot change them now. ${stop(why || held)} What you type is kept on this device and goes into them by itself as soon as it can.`;
   if (waiting) return `Not saved: this device cannot change pages now. ${stop(why || held)} What you type is kept in this window and saved by itself as soon as it can be. ${after}`;
   return held ? `This device cannot change pages now. ${stop(held)}` : "";
 }

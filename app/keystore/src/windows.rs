@@ -126,7 +126,7 @@ impl KeyStore for PlatformStore {
     }
     fn put(&self, name: &str, secret: &[u8], _pin: Option<&str>) -> Result<()> {
         check_name(name)?;
-        let sealed = rsa(&platform_key()?, secret, true)?;
+        let sealed = crate::long::seal(name, secret, |s| Ok(rsa(&platform_key()?, s, true)?.to_vec()))?;
         write_private(&self.path(name), &sealed)
     }
     fn get(&self, name: &str, _pin: Option<&str>) -> Result<Option<Secret>> {
@@ -134,8 +134,7 @@ impl KeyStore for PlatformStore {
         let Some(sealed) = read_if_there(&self.path(name))? else {
             return Ok(None);
         };
-        let open = rsa(&platform_key()?, &sealed, false).map_err(|_| Error::Refused)?;
-        Ok(Some(Zeroizing::new(open.to_vec())))
+        crate::long::open(name, &sealed, |b| rsa(&platform_key()?, b, false).map_err(|_| Error::Refused)).map(Some)
     }
 }
 
@@ -248,5 +247,7 @@ mod tests {
         };
         s.put("device-key", &[6u8; 32], None).unwrap();
         assert_eq!(s.get("device-key", None).unwrap().unwrap().as_slice(), &[6u8; 32]);
+        s.put("passwords", &[9u8; 1500], None).unwrap();
+        assert_eq!(s.get("passwords", None).unwrap().unwrap().as_slice(), &[9u8; 1500]);
     }
 }

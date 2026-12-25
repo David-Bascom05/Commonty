@@ -370,14 +370,6 @@ Risks, and what meets them:
   a storage write and a feed signal (feed.md). The journal and the documents
   kept in the app's folder are a second copy, to open from with no box to be
   had; they say of an object storage lacks only that it is still to be sent.
-- A device that lists an object of its own which it cannot read, with
-  nothing here of what is in it, makes no edit yet: the edit would carry a
-  number that object has used. What is typed meanwhile is in the device's
-  saves and goes in, once and in order, when the wait is over. After ten
-  syncs that reached the boxes, over a day at least, the object is given up
-  and the person told. A name more than 2^24 past the device's last own
-  number (most of a year of objects, two seconds apart) is damaged and
-  counts for nothing.
 - Live co-editing goes faster than storage. A new feed frame, `live`,
   carries a sealed update or a cursor (at most 16 KB) from a device to its
   box, which passes it to the followers of that space it already lets read

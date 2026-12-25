@@ -31,13 +31,21 @@ impl Settings {
 
     // the repository record's number this device has now seen, never lowered
     pub fn remember(dir: &Path, repo: &str, seq: u64) -> Result<(), String> {
+        Settings::change(dir, |s| {
+            let e = s.seen_meta.entry(commonty_git_core::name::repo_key(repo)).or_insert(0);
+            let newer = seq > *e;
+            *e = seq.max(*e);
+            newer
+        })
+    }
+
+    // Read, changed and written with no other change of this process between:
+    // reads beside each other note what they saw. Written when `f` says so
+    pub fn change(dir: &Path, f: impl FnOnce(&mut Settings) -> bool) -> Result<(), String> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = Settings::read(dir)?;
-        let e = s.seen_meta.entry(commonty_git_core::name::repo_key(repo)).or_insert(0);
-        if seq <= *e {
-            return Ok(());
-        }
-        *e = seq;
-        s.write(dir)
+        if f(&mut s) { s.write(dir) } else { Ok(()) }
     }
 
     pub fn write(&self, dir: &Path) -> Result<(), String> {

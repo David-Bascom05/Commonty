@@ -51,7 +51,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
         let dir = tmp.path().join(name);
         let d = Device::with_parts(
             &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
                 transport: Arc::new(Http::new(&url)),
                 owner: Some(owner_key),

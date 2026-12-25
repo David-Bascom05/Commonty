@@ -54,39 +54,6 @@ for (const mode of ["behind", "breaks"]) test(`${mode}: all stay in order, over 
   assert.equal(a.took.length, 3);
 });
 
-test("edits that wait are kept by the app: all of them, in order, and again after each change", async () => {
-  const a = app(), kept = [];
-  let room = true;
-  const s = sender(async (c) => {
-    if (c.do !== "hold") return a.mode === "behind" ? { wait: "One of your pages cannot be read", hold: true } : { done: c.edits.length };
-    if (!room) throw "No space left on device";
-    kept.push(c.edits.map((e) => `${e.page} ${e.edit.block} ${e.edit.text ?? e.edit.do}`));
-    return { kept: true };
-  }, (now) => { a.shown = now; }, () => 1);
-  a.mode = "behind";
-  s.push("p", { do: "split", block: "1", new: "n" });
-  s.push("q", text("9", "z"));
-  await s.flush();
-  assert.deepEqual(kept, [["p 1 split", "q 9 z"]]);
-  assert.ok(s.pending() && !s.holds(), "a lock takes nothing with it");
-  assert.match(unsaved(a.shown), /kept on this device/);
-  assert.doesNotMatch(unsaved(a.shown), /it is gone/);
-  // one more, not told yet, then one the disk refuses: only in the window
-  s.push("p", text("n", "a"), undefined, "");
-  assert.ok(s.holds());
-  room = false;
-  await s.flush();
-  assert.ok(s.holds());
-  assert.match(unsaved(a.shown), /kept in this window/);
-  room = true;
-  await s.flush();
-  assert.deepEqual(kept.at(-1), ["p 1 split", "q 9 z", "p n a"]);
-  a.mode = "ok";
-  await s.flush();
-  assert.ok(!s.pending() && !s.holds());
-  assert.equal(unsaved(a.shown), "");
-});
-
 test("a full disk: the app has the edits, only writing is asked for again", async () => {
   const a = app();
   a.mode = "full";

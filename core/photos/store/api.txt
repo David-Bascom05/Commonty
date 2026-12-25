@@ -98,6 +98,7 @@ crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open:
 crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
 crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String>
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
+crate::library: impl Photos :: pub fn original_at(&self, id: &[u8; 32], open: bool) -> Result<String, String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
 crate::library: impl Photos :: pub fn pictureless(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String>
@@ -127,7 +128,6 @@ crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64)
 crate::library: impl Ready
 crate::library: impl Ready :: pub fn may_match(&self, m: &Made) -> bool
 crate::library: impl Ready :: pub fn name(&self) -> &str
-crate::library: impl Since
 crate::library: impl<R: std::io::Read> std::io::Read for Checked<R>
 crate::library: impl<R: std::io::Read> std::io::Read for Watched<R>
 crate::library: impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T
@@ -141,6 +141,7 @@ crate::library: pub fn head_len(total: u64, duration_ms: u64) -> u64
 crate::library: pub fn import_pool() -> &'static rayon::ThreadPool
 crate::library: pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static>
 crate::library: pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<Made<'a>, String>
+crate::library: pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8>, String>
 crate::library: pub fn screen_name(id: &[u8; 32]) -> String
 crate::library: pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String>
 crate::library: pub struct Made<'a>

@@ -123,41 +123,35 @@ pub fn forget() {
 }
 
 struct Store<'a>(&'a Device);
-impl Store<'_> {
-    fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("movies") }
-}
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-        match self.saves().kept(name)? {
-            Some(kept) => kept.ok_or_else(|| format!("{name} is not there")),
-            None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
-        }
-    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
     // a small file by Device::save_file (plain screen state into the inbox
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.saves().write(name, bytes);
+            return self.0.by("movies").save_file(name, bytes);
         }
         self.0.by("movies").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.saves().delete(name)
+        self.0.by("movies").with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
-    // on this device's disk when it returns, a sync under way or not
+    // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.saves().update_joined(name, join, change)
+        self.0.by("movies").with_client_mut(|c| {
+            let now = merged::update(c, name, join, change)?;
+            c.save().map_err(|e| e.to_string())?;
+            Ok(now)
+        })
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        let mut all = self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))?;
-        self.saves().overlay(prefix, &mut all)?;
-        Ok(all)
+        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
+            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -165,8 +159,7 @@ impl Blobs for Store<'_> {
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -317,7 +310,7 @@ impl MoviesExt for Device {
             return f(&b, &Mine(&b));
         }
         let age = Store(self).age();
-        let run = |content: &mut Content<'_>, client: &mut commonty_storage::Client, _: &Arc<dyn commonty_storage::keys::DeviceKey>| {
+        self.with_shared_client(family(space)?, writing, |content, client, _| {
             let shared = InShared { c: Mutex::new(content), dirty: Default::default() };
             let own = Own { c: Mutex::new(client), age };
             let out = f(&shared, &Mine(&own));
@@ -325,8 +318,7 @@ impl MoviesExt for Device {
                 shared.c.into_inner().unwrap_or_else(|e| e.into_inner()).commit()?;
             }
             out
-        };
-        if writing { self.with_shared_waiting(family(space)?, run) } else { self.with_shared_client(family(space)?, false, run) }
+        })
     }
 
     /// What the person may do in an organisation's library: whether it is
@@ -923,7 +915,8 @@ pub fn close_libraries(device: &Device) {
 }
 
 /// The titles of `space` whose place has not reached storage.
-#[cfg(test)]
+// only the Linux test of a place not yet saved uses it (e2e.rs)
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
     opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
 }
@@ -1185,65 +1178,4 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     let b = agent().get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())?;
     if b.len() < 3 || b[..3] != [0xFF, 0xD8, 0xFF] { return Err("not a JPEG".into()); }
     Ok(b)
-}
-
-// What a sync holding the storage would have refused is kept by core's saves
-#[cfg(all(test, unix))]
-mod kept_when_busy {
-    use super::*;
-    use commonty_app_device::testing::{alone, hold_client, PIN};
-
-    #[test]
-    fn a_write_and_a_delete_are_kept_while_a_sync_holds_the_storage() {
-        crate::register();
-        let tmp = tempfile::tempdir().unwrap();
-        let d = alone(tmp.path());
-        d.unlock(Some(PIN)).unwrap();
-        let s = Store(&d);
-        let listed = || s.list("movies/x/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
-        s.put("movies/x/changed", b"one").unwrap();
-        s.put("movies/x/gone", b"old").unwrap();
-        assert_eq!(s.get("movies/x/changed").unwrap(), b"one");
-
-        let sync = hold_client(&d);
-        s.put("movies/x/changed", b"two").unwrap();
-        s.delete("movies/x/gone").unwrap();
-        assert_eq!(s.get("movies/x/changed").unwrap(), b"two", "read back at once");
-        assert!(s.get("movies/x/gone").is_err(), "deleted at once");
-        assert_eq!(listed(), ["movies/x/changed"]);
-        drop(sync);
-
-        // given to storage before the next change there
-        d.with_client_mut(|c| {
-            assert_eq!(c.get("movies/x/changed").map_err(|e| e.to_string())?, b"two");
-            assert!(c.heads_of("movies/x/gone").is_empty(), "the delete reached storage");
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(s.get("movies/x/changed").unwrap(), b"two");
-        assert!(s.get("movies/x/gone").is_err());
-        assert_eq!(listed(), ["movies/x/changed"]);
-    }
-
-    #[test]
-    fn a_later_write_is_not_undone_by_one_still_kept() {
-        crate::register();
-        let tmp = tempfile::tempdir().unwrap();
-        let d = alone(tmp.path());
-        d.unlock(Some(PIN)).unwrap();
-        let s = Store(&d);
-        s.put("movies/x/f", b"one").unwrap();
-        let sync = hold_client(&d);
-        s.put("movies/x/f", b"two").unwrap();
-        drop(sync);
-        // the storage is free again, and what was kept still waits
-        s.put("movies/x/f", b"three").unwrap();
-        assert_eq!(s.get("movies/x/f").unwrap(), b"three");
-        d.with_client_mut(|c| {
-            assert_eq!(c.get("movies/x/f").map_err(|e| e.to_string())?, b"three");
-            assert_eq!(c.heads_of("movies/x/f").len(), 1, "no copy beside it");
-            Ok(())
-        })
-        .unwrap();
-    }
 }

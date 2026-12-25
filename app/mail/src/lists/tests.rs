@@ -337,6 +337,28 @@ fn what_is_held_shows_though_the_list_is_in_memory() {
     assert!(here(&d, &file).is_err());
 }
 
+// a look says which versions the sealed copy holds, and nothing where the next
+// look must open it again: it could not be written, something is held in it, or
+// the list shown is the copy itself
+#[test]
+fn a_look_says_what_the_sealed_copy_holds() {
+    let (dir, mut d) = devices(1);
+    let entry = take(&mut d[0], 1);
+    let c = &d[0];
+    let file = dir.path().join("last");
+    let look = |file: &Path| show(c, file, read_index(c).map(|r| Arc::new(List(r.0)))).2;
+    assert_eq!(look(&dir.path().join("no folder/last")), None);
+    for _ in 0..2 {
+        assert_eq!(look(&file), Some(heads(c)));
+        assert_eq!(load_last(c, &file).at, heads(c));
+    }
+    assert_eq!(show(c, &file, Err(BEHIND.into())).2, None);
+    let mut last = load_last(c, &file);
+    last.pending.push(entry);
+    save_last(c, &file, &last);
+    assert_eq!(look(&file), None);
+}
+
 // the sealed copy, shown while the list cannot be read, follows it behind the
 // window, and what is held in it stays
 #[test]

@@ -85,6 +85,10 @@ THREADS = {
     "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
     "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
     "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
+    # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
+    "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),
+    "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
+    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (9, "a phone's lock itself; a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -105,7 +109,15 @@ KEEPS = {
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
+    "app/git/src/git.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/tauri/src/webprocess.rs": (["ENDS"], "no: when the page's own process ended, to load it again only so often"),
+    "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
+                               "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
+                               "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),
+    "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, while the player's queue is alive (`Alive`)"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
@@ -121,8 +133,8 @@ KEEPS = {
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
     "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
     # what stays after a lock
-    "core/git/remote/src/app.rs": (["LISTED", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
-                                   "yes: PUSHES and MOVED, the names of repositories pushed to; the others are emptied or hold no name"),
+    "core/git/remote/src/app.rs": (["LISTED", "LOCKS", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
+                                   "yes: PUSHES and MOVED, the names of repositories pushed to; LOCKS, turns by a number made anew at each start; the others are emptied or hold no name"),
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own
@@ -179,15 +191,16 @@ class Threads(unittest.TestCase):
 # the window still holds. This list may only get shorter
 WRITES = {
     # can be the only copy: to be moved, these first
-    "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of the documents and of the edits since, to open from: an edit is in core's saves before the call returns"),
+    "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
+    "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of its journal and documents, to open from with no box; core's saves have the edits"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
-    "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
+    "app/git/src/ci.rs": (4, 0, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
-    "app/photos/src/photos.rs": (0, 10, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos.rs": (0, 13, "yes: captions, albums and favourites, until storage has them; an import: no, its originals are at their source"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
-    "app/movies/src/movies.rs": (1, 7, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
-    "app/passwords/src/passwords.rs": (1, 3, "no: an import, or a large attachment, is still at its source until storage has it; the file: made from the keys"),
+    "app/movies/src/movies.rs": (1, 9, "yes: ratings and lists, until storage has them; the file: no, TMDB's token, asked again"),
+    "app/passwords/src/passwords.rs": (1, 6, "yes: an entry, until storage has it; the file: made from the keys"),
     "core/git/remote/src/notify.rs": (1, 0, "yes: which repositories are watched, on this device alone"),
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
     "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
@@ -196,12 +209,16 @@ WRITES = {
     "core/git/remote/src/pulls.rs": (2, 0, "yes: which pull requests had their jobs run"),
     "app/movies/src/movies_cast.rs": (1, 0, "yes: the TVs paired here; paired again if lost"),
     "app/tauri/src/agent_kept.rs": (1, 0, "yes: the Allows remembered; asked again if lost"),
-    "app/tauri/src/agent.rs": (1, 4, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
+    "app/tauri/src/agent.rs": (1, 3, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
     "app/computers/src/computers.rs": (3, 0, "yes: when this device last connected to each; the list and the terminal's script: no"),
+    "app/music/src/music_server.rs": (2, 0, "yes: the login of the server on this computer; made again if lost"),
     # storage or a box has it, and it is asked for again
-    "app/games/src/games.rs": (1, 1, "no: the controller's list, and backups the game's box has"),
+    "app/music/src/music.rs": (1, 5, "yes: playlists, settings and marks, until storage has them; a song: no, it is at its source; the file: made from the keys"),
+    "app/music/src/music_lookup.rs": (1, 0, "no: which songs were looked up already"),
+    "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
+    "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),
+    "app/games/src/games.rs": (1, 2, "no: the controller's list, and backups the game's box has"),
     "app/games/src/games_worlds.rs": (2, 0, "no: a backup on its way, and a world saved where the person picked"),
-    "app/git/src/git.rs": (0, 1, "no: git and the window keep what they push until it is answered"),
     "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
     "app/mail/src/fetchers.rs": (1, 0, "no: what the mail service was told"),
     "app/games/src/games_covers.rs": (2, 0, "no: pictures"),
@@ -209,7 +226,7 @@ WRITES = {
     "app/photos/src/map.rs": (2, 0, "no: public map files"),
     "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
-    "core/git/remote/src/app.rs": (4, 0, "no: lists and copies made from the repositories, and which delete a copy is from"),
+    "core/git/remote/src/app.rs": (4, 0, "no: lists and copies made from the repositories, and which delete they are from"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),
@@ -225,7 +242,7 @@ WRITES = {
 
 class Writes(unittest.TestCase):
     def test_an_app_saves_through_core(self):
-        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/gitworld.rs", "/testexit.rs"))}
+        found = {f: n for f, n in layers.writes().items() if not any(x in f for x in (*NOT_THE_APP, "/tests.rs", "/no_wait.rs", "/gitworld.rs", "/testexit.rs"))}
         named = {f: n[:2] for f, n in WRITES.items()}
         more = {f: n for f, n in found.items() if any(a > b for a, b in zip(n, named.get(f, (0, 0))))}
         self.assertEqual(more, {}, "save it with the device's `saves` (app/device/src/saves.rs, docs/design/layers-saving.md)")

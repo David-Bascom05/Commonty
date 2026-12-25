@@ -115,8 +115,8 @@ take a notice in holds up no other's.
 An app that is a library of `core/`, used by boxes too, holds what it keeps
 of a sitting in a `Held` (`core/held`), and empties it in its `forget`.
 
-`saves` is new: Mail, Pages, Photos, Passwords and Monty use it; the other apps
-still save in ways of their own, and are being moved to it. A new app starts with it.
+`saves` is new: Mail uses it; the other apps still
+save in ways of their own, and are being moved to it. A new app starts with it.
 
 ## Using it
 

@@ -154,6 +154,8 @@ fn two_devices_typing_on_one_draft_lose_neither_text() {
     save(&a, "start, laptop", Some(on_a));
     save(&b, "start, phone", Some(on_b));
     send(&mut a);
+    // it hears of the laptop's text while its own still waits
+    b.sync().unwrap();
     send(&mut b);
     a.sync().unwrap();
     b.sync().unwrap();

@@ -392,6 +392,17 @@ struct State {
     held: Option<Held>,
     // whether the thread that writes behind `later` runs
     writer: bool,
+    // the newest stamp given out: a name let go may leave nothing on the disk
+    // to say its own, and the clock can be set back
+    last: u64,
+}
+
+impl State {
+    // when a text is saved: now, and never what another text had
+    fn stamp(&mut self, least: u64) -> u64 {
+        self.last = now_ms().max(least).max(self.last + 1);
+        self.last
+    }
 }
 
 // What the boxes do not have, by app: an app's save, and whether something of
@@ -721,7 +732,7 @@ impl Folder {
         if newest.is_some_and(|at| on.is_none_or(|s| s.at != at)) {
             return Err(NotSaved::Changed);
         }
-        let at = now_ms().max(on.map_or(0, |s| s.at) + 1);
+        let at = s.stamp(on.map_or(0, |s| s.at) + 1);
         let t = s.turns.entry(file).or_default();
         let mut next = Next { app: app.into(), name: name.into(), bytes, on, at, grows, tell: vec![tx] };
         if let Some(was) = t.next.take() {
@@ -849,7 +860,7 @@ impl Folder {
             Some(k) => k,
             // never on the disk, and typed on nothing storage has
             None if waited.as_ref().is_some_and(|n| n.on.is_none_or(|s| s.base.is_none())) => return Ok(()),
-            None if stored || waited.is_some() => Kept { kind: Kind::Removed, how: How::Typed, app: app.into(), at: now_ms(), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
+            None if stored || waited.is_some() => Kept { kind: Kind::Removed, how: How::Typed, app: app.into(), at: guard(&self.state).stamp(0), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
             None => return Err(NotSaved::Changed),
         };
         if stored {
@@ -1203,7 +1214,7 @@ impl Folder {
             *read = stored.get().map(|id| (Stamp::stored(id), new.clone()));
             return Ok(Some(new));
         }
-        let at = now_ms().max(old.as_ref().map_or(0, |k| k.at + 1));
+        let at = guard(&self.state).stamp(old.as_ref().map_or(0, |k| k.at + 1));
         let mut old = old.unwrap_or_else(|| Kept::none(app));
         old.gone.extend(over);
         old.gone.retain(|v| Some(*v) != base);
@@ -1224,7 +1235,8 @@ fn newest(_: Option<&[u8]>, mine: &[u8], _: &[u8]) -> Option<Vec<u8>> {
 fn due(k: &Kept) -> bool {
     let (pause, most) = if k.how == How::Grows { (GROWS_PAUSE_MS, GROWS_MOST_MS) } else { (PAUSE_MS, MOST_MS) };
     let now = now_ms();
-    now >= k.at.saturating_add(pause) || now >= k.since.saturating_add(most)
+    // (saved before the clock was set back: there is no telling how long ago)
+    now >= k.at.saturating_add(pause) || now >= k.since.saturating_add(most) || k.at > now.saturating_add(most)
 }
 
 // a record as it was last read or made, and the text it is
@@ -1407,16 +1419,16 @@ impl Saves {
         self.told(name, self.folder().remove(self.app, name, upto))
     }
 
-    /// A whole file, the newest wins: into storage as `Device::save_file`
-    /// does, and where that would be refused because a sync holds the client,
-    /// kept here (`update_joined`). Not for a key, a counter, a grant or a
-    /// record of who may do what: those are refused (`save_file`)
+    /// A whole file, the newest wins: into storage if the client is free,
+    /// else kept here (`update_joined`), never waiting for a sync. Not for a
+    /// key, a counter, a grant or a record of who may do what: those wait
+    /// for storage itself (`save_file`)
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        if crate::reads::deferrable(name) || !self.device.away() {
-            match self.device.by(self.app).save_file(name, bytes) {
-                Err(e) if e == crate::device::BUSY => {}
-                other => return other,
-            }
+        if crate::reads::deferrable(name) {
+            return self.device.by(self.app).save_file(name, bytes);
+        }
+        if self.device.change_at_once(Some(self.app), |c| c.put(name, bytes).map_err(|e| self.device.write_failed(e)))?.is_some() {
+            return Ok(());
         }
         self.update_joined(name, newest, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ())
     }
@@ -1424,11 +1436,8 @@ impl Saves {
     /// A file deleted: in storage at once, or, a sync holding the client,
     /// every text of it let go here (`remove`) and in storage after
     pub fn delete(&self, name: &str) -> Result<(), String> {
-        if !self.device.away() {
-            match self.device.by(self.app).with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| self.device.write_failed(e))) {
-                Err(e) if e == crate::device::BUSY => {}
-                other => return other,
-            }
+        if self.device.change_at_once(Some(self.app), |c| c.delete(name).map_err(|e| self.device.write_failed(e)))?.is_some() {
+            return Ok(());
         }
         while let Some(stamp) = self.stamp(name)? {
             self.remove(name, stamp).map_err(|e| e.to_string())?;
@@ -1786,6 +1795,32 @@ mod tests {
         assert_eq!(at(&a).waiting(None).len(), 1);
     }
 
+    // what is typed on an older text is never taken for the newest
+    #[test]
+    fn no_two_texts_of_a_name_have_one_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let mut s = save(&a, "0", None).unwrap();
+        for i in 1..=1000 {
+            let next = save(&a, &i.to_string(), Some(s)).unwrap();
+            assert!(next.at > s.at, "{i}");
+            assert_eq!(save(&a, "typed on the one before", Some(s)), Err(NotSaved::Changed), "{i}");
+            s = next;
+        }
+        assert_eq!(read(&a).unwrap().0, "1000");
+        // the clock was an hour ahead, and is set right
+        let f = at(&a);
+        let k = f.kept(&file_of(N)).unwrap().unwrap();
+        f.write(&file_of(N), &Kept { at: k.at + 3_600_000, ..k }).unwrap();
+        let ahead = save(&a, "ahead", Some(Stamp { at: s.at + 3_600_000, ..s })).unwrap();
+        // let go, and nothing of it left on the disk
+        f.remove("mail", N, ahead).unwrap();
+        sent(&mut a);
+        assert!(f.kept(&file_of(N)).unwrap().is_none());
+        assert!(save(&a, "new", None).unwrap().at > ahead.at);
+        assert_eq!(save(&a, "typed on the one let go", Some(ahead)), Err(NotSaved::Changed));
+    }
+
     #[test]
     fn typing_never_waits_and_what_is_typed_meanwhile_is_one_write() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2111,7 +2146,7 @@ mod tests {
             assert_eq!(mine.read(N).unwrap(), None);
             let took = began.elapsed();
             drop(back);
-            assert!(took < crate::reads::WRITE_WAIT / 2, "{took:?}");
+            assert!(took < Duration::from_millis(2500), "{took:?}");
         });
         // the client is free again: a record goes straight into storage, unless
         // one of it still waits here, which it then joins
@@ -2181,5 +2216,22 @@ mod tests {
             assert!(text.parse::<u64>().unwrap() >= said, "kept {said}, found {text}");
             at(&a).remove("mail", N, t.stamp).unwrap();
         }
+    }
+
+    // Home's order and which apps are on: kept at once, and there after
+    #[test]
+    fn home_s_apps_wait_for_no_sync() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::device::tests::unlocked_device(tmp.path());
+        let read = || d.apps(&json!({"do": "read"})).unwrap();
+        crate::testing::with_a_sync_out(&d, || {
+            d.apps(&json!({"do": "order", "keys": ["photos", "mail"]})).unwrap();
+            d.apps(&json!({"do": "set", "app": "mail", "on": false})).unwrap();
+            assert_eq!(read()["apps"]["mail"]["on"], false);
+        });
+        let now = read();
+        assert_eq!(now["apps"]["mail"]["on"], false);
+        assert!(!now["homeOrder"].is_null());
     }
 }
