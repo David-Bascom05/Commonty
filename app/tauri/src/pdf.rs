@@ -178,7 +178,9 @@ mod tests {
         let out = handle(&d, &without_the_first(&json!(id))).unwrap();
         assert_eq!((&out["beside"], &out["pages"]), (&json!(false), &json!([{ "w": 595.0, "h": 842.0 }, { "w": 842.0, "h": 595.0 }])));
         let new = d.get_file(N).unwrap();
-        assert!(new.starts_with(&file) && new.len() > file.len());
+        // the page taken out is not in it, and is in the version before
+        let says = |f: &[u8], what: &str| f.windows(what.len()).any(|w| w == what.as_bytes());
+        assert!(says(&file, "(Page 1)") && !says(&new, "(Page 1)") && says(&new, "(Page 2)"));
         d.with_client(|c| {
             assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
             Ok(())
@@ -187,7 +189,8 @@ mod tests {
         assert!(handle(&d, &without_the_first(&json!(id))).is_err());
         let again = json!({ "do": "save", "session": out["session"], "pages": [{ "page": 1, "turn": 0 }] });
         assert_eq!(handle(&d, &again).unwrap()["beside"], json!(false));
-        assert!(d.get_file(N).unwrap().starts_with(&new));
+        let last = d.get_file(N).unwrap();
+        assert!(!says(&last, "(Page 2)") && says(&last, "(Page 3)"));
         assert_eq!(heads(&d), 1);
     }
 

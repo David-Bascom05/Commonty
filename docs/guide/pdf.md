@@ -2,7 +2,7 @@
 title: Change a PDF's pages
 section: Files
 order: 1
-description: Move, turn and delete the pages of a PDF in Files, and what stays in the file.
+description: Move, turn and delete the pages of a PDF in Files.
 ---
 
 Open a PDF in Files and choose **Pages**.
@@ -16,10 +16,14 @@ Open a PDF in Files and choose **Pages**.
 Commonty keeps the PDF as it was before the save as an earlier version. Files does not show earlier versions
 yet.
 
-## A deleted page is still inside the file
+## What goes with a deleted page
 
-Deleting a page takes it out of the document, but what was on it stays in the PDF file, where the right tool can
-find it. Do not delete a page to hide something from the person you send the PDF to.
+Once you save, the page is no longer in the PDF file: not its text and pictures, nor its notes, form fields and
+bookmarks. What other pages also use stays, such as a logo. So do files attached to the PDF and its title. The
+earlier version in Commonty still has the page.
+
+Deleting a page breaks a PDF's signature, as the file is no longer the one that was signed. Commonty says so
+first. Moving or turning a page adds to the file and leaves the signed part as it is.
 
 ## When a PDF cannot be changed
 

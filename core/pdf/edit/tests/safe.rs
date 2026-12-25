@@ -13,11 +13,18 @@ fn deleted(d: &Document) -> Result<Document, Refused> {
     save(d, &a, &c)
 }
 
+fn moved(d: &Document) -> Result<Document, Refused> {
+    let c = Cancel::new();
+    let mut a = Arrangement::of(d.pages(&c)?.len());
+    a.reorder(0, 1);
+    save(d, &a, &c)
+}
+
 #[test]
 fn a_save_cut_at_any_byte_leaves_the_original_whole() {
     for f in [table(&objects(4)), stream(&objects(4))] {
         let old = open(f.clone());
-        let new = deleted(&old).unwrap();
+        let new = moved(&old).unwrap();
         let (before, after) = (shown(&old), shown(&new));
         for cut in f.len()..new.data().len() {
             let part = &new.data()[..cut];
@@ -47,9 +54,11 @@ fn storage_keeps_the_last_good_version_until_the_new_one_is_whole() {
     let old = table(&objects(4));
     let v1 = c.put("lease.pdf", &old).unwrap();
     let new = deleted(&open(old.clone())).unwrap();
-    for cut in [0, 1, old.len(), old.len() + 40, new.data().len() - 1] {
-        assert!(c.put_reader_on("lease.pdf", Cut(&new.data()[..cut]), Some(v1)).is_err());
-        assert_eq!(c.get("lease.pdf").unwrap(), old);
+    for (new, some) in [(moved(&open(old.clone())).unwrap(), old.len()), (deleted(&open(old.clone())).unwrap(), 400)] {
+        for cut in [0, 1, some, some + 40, new.data().len() - 1] {
+            assert!(c.put_reader_on("lease.pdf", Cut(&new.data()[..cut]), Some(v1)).is_err());
+            assert_eq!(c.get("lease.pdf").unwrap(), old);
+        }
     }
     let v2 = c.put_reader_on("lease.pdf", new.data(), Some(v1)).unwrap();
     assert_eq!(c.get("lease.pdf").unwrap(), new.data());
@@ -58,8 +67,12 @@ fn storage_keeps_the_last_good_version_until_the_new_one_is_whole() {
     assert!(c.versions_of("lease.pdf").iter().any(|v| v.id == v1));
 }
 
+// both ways of saving refuse, and for the same reason
 fn why(f: Vec<u8>) -> Refused {
-    deleted(&open(f)).err().expect("refused")
+    let d = open(f);
+    let why = deleted(&d).err().expect("refused");
+    assert_eq!(moved(&d).err().as_ref(), Some(&why));
+    why
 }
 
 #[test]
@@ -139,7 +152,7 @@ fn past_the_size_limit_nothing_is_made() {
     let f = table(&objects(4));
     let limits = Limits { file_bytes: f.len() + 10, ..Limits::default() };
     let d = Document::open(f, limits, &Cancel::new()).unwrap();
-    assert_eq!(deleted(&d).err(), Some(Refused::Pdf(commonty_pdf::Error::Limit("file size"))));
+    assert_eq!(moved(&d).err(), Some(Refused::Pdf(commonty_pdf::Error::Limit("file size"))));
 }
 
 #[test]
@@ -151,7 +164,7 @@ fn a_file_changed_anywhere_is_saved_whole_or_refused() {
         x ^= x << 17;
         (x % n as u64) as usize
     };
-    let mut saved = 0;
+    let mut saved = [0, 0];
     for round in 0..2000 {
         let mut f = if round % 2 == 0 { table(&objects(4)) } else { stream(&objects(4)) };
         for _ in 0..1 + next(3) {
@@ -159,11 +172,15 @@ fn a_file_changed_anywhere_is_saved_whole_or_refused() {
             f[at] = b"0 <>[]/()R9\xff"[next(12)];
         }
         let Ok(d) = Document::open(f.clone(), Limits::default(), &Cancel::new()) else { continue };
-        if let Ok(new) = deleted(&d) {
+        if let Ok(new) = moved(&d) {
             assert!(new.data().starts_with(&f));
+            assert_eq!(shown(&new)[2..], shown(&d)[2..]);
+            saved[0] += 1;
+        }
+        if let Ok(new) = deleted(&d) {
             assert_eq!(shown(&new)[..], shown(&d)[1..]);
-            saved += 1;
+            saved[1] += 1;
         }
     }
-    assert!(saved > 200, "the test saves some: {saved}");
+    assert!(saved.iter().all(|n| *n > 200), "the test saves some: {saved:?}");
 }

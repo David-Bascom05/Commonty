@@ -28,6 +28,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   let picked = new Set();
   let saving = false;
   let closed = false;
+  let signed = null;         // whether the PDF is, once asked
   let tiles = new Map();     // page of the file -> its tile
 
   const holds = () => now.length !== sizes.length || now.some((p, i) => p.page !== i || p.turn);
@@ -124,11 +125,20 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
     change(now.map((p) => picked.has(p.page) ? { ...p, turn: (p.turn + 1) % 4 } : p));
   }
 
-  function remove() {
+  async function remove() {
     if (saving || !picked.size || picked.size >= now.length) return;
+    wrong.replaceChildren();
+    try {
+      signed ??= (await ask({ do: "delete" })).signed;
+    } catch (e) {
+      if (!closed) wrong.replaceChildren(el("c-notice", { tone: "warn", text: String(e) }));
+      return;
+    }
+    // the person may have gone on meanwhile
+    if (closed || saving || !picked.size || picked.size >= now.length || document.querySelector(".c-popup")) return;
     const at = now.findIndex((p) => picked.has(p.page));
     const what = picked.size === 1 ? `page ${at + 1}` : count(picked.size);
-    confirmPopup({ title: `Delete ${what}?`, text: "You can undo this until you save.", yes: "Delete",
+    confirmPopup({ title: `Delete ${what}?`, text: `${signed ? "This PDF is signed. Deleting a page breaks its signature. " : ""}You can undo this until you save.`, yes: "Delete",
       onyes: async () => {
         change(now.filter((p) => !picked.has(p.page)));
         picked.clear();
@@ -154,6 +164,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
       if (closed) return;
       onSaved(session, pages);
       sizes = pages;
+      signed = null;
       now = sizes.map((_, page) => ({ page, turn: 0 }));
       before = [];
       picked = new Set();

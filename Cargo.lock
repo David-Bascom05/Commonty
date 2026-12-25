@@ -2751,6 +2751,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-pdf",
  "commonty-storage",
+ "flate2",
  "tempfile",
 ]
 

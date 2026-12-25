@@ -40,6 +40,7 @@ crate: impl Viewer :: pub fn arranged(&self, pages: Vec<Placed>, cancel: &Cancel
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), Failure>
+crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
 crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>

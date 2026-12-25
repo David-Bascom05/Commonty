@@ -1,4 +1,5 @@
 //! Pages turned, taken out and put in another order.
+use crate::rewrite::rewrite;
 use crate::append::{append, check, may_append, Clean};
 use crate::Refused;
 use commonty_pdf::{Cancel, Dict, Document, Name, ObjId, Object, Page};
@@ -69,12 +70,17 @@ pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), Refused> {
 }
 
 /// `doc` with its pages as `to` has them, already read back: its `data()` is
-/// what to keep, and begins with every byte of `doc`
+/// what to keep. It begins with every byte of `doc`, unless a page was taken
+/// out: then it is written anew, without what only that page used
 pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused> {
     may_append(doc)?;
     let (root, pages) = whole_tree(doc, cancel)?;
     if to.of != pages.len() || to.pages.is_empty() {
         return Err(Refused::OtherFile);
+    }
+    // an update would leave what was on a page in the file
+    if to.pages.len() < pages.len() {
+        return rewrite(doc, root, &pages, &to.pages, cancel);
     }
     let changed = changes(doc, root, &pages, to, cancel)?;
     if changed.is_empty() {
@@ -91,7 +97,7 @@ pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Documen
     Ok(new)
 }
 
-fn turned(page: &Page, quarters: u8) -> i32 {
+pub fn turned(page: &Page, quarters: u8) -> i32 {
     (page.rotate + i32::from(quarters) * 90) % 360
 }
 
@@ -145,7 +151,7 @@ fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Refused> {
 
 // The root of the page tree and every page, only when no node was read
 // round: a reader skips a kid it cannot read, a writer would lose it for good
-fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused> {
+pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused> {
     const HOLE: Refused = Refused::Damaged("its page tree has a hole");
     let pages = doc.pages(cancel)?;
     let root = doc.catalog()?.as_dict().and_then(|d| d.get(&Name::new("Pages"))).and_then(Object::as_ref).ok_or(HOLE)?;

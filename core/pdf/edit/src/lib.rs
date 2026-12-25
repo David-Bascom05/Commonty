@@ -1,22 +1,22 @@
 //! Writing a PDF back (docs/design/pdf-edit.md).
 //!
-//! A save adds an update after the file's own bytes and changes none of
-//! them, so what was signed stays signed and a save cut short leaves the
-//! original whole. It is made in memory and read back with commonty-pdf's
-//! parser before the caller gets it: nothing here touches a disk.
+//! Pages turned or moved are an update after the file's own bytes, which stay
+//! as they are, so what was signed stays signed. A page taken out is not in
+//! the file any more: the file is written anew with what the others use.
+//! Either is made in memory and read back with commonty-pdf's parser before
+//! the caller gets it: nothing here touches a disk.
 //!
-//! A file is only added to when it reads without guessing. One that was
+//! A file is only changed when it reads without guessing. One that was
 //! repaired, whose page tree has holes, or that is encrypted is refused.
-//!
-//! Deleting a page takes it out of the document, not out of the file: its
-//! bytes are still there. It is no way to remove a secret.
 #![forbid(unsafe_code)]
 
 mod append;
 mod arrange;
+mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
+pub use rewrite::may_delete;
 
 use std::fmt;
 
