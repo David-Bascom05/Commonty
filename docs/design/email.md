@@ -170,7 +170,7 @@ it. Changed words make another message. The keys are new each time.
 |---|---|---|
 | before the service has it | the draft, said to be perhaps sent | sends it |
 | after, the answer unheard | the same | one message arrives |
-| after the Sent copy is kept | the draft | adds nothing |
+| after the Sent copy is kept | the draft | adds nothing, and lists the copy if it was not listed yet |
 | after the answer, before the draft is let go | marked sent | the next look lets it go |
 
 The Sent copy is kept before the draft is let go. A send with no draft (a

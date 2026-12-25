@@ -145,6 +145,28 @@ fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
     send(ann, &s).unwrap();
     once(&s.body);
 
+    // stopped after the copy was kept, before it was listed: tried again at
+    // once, and a second later, when the message has another date
+    for (id, wait) in [('6', 0), ('7', 1100)] {
+        let s = draft(ann, id, &format!("kept, not listed {id}"), None);
+        send(ann, &s).unwrap();
+        crate::lists::change(ann, |index| {
+            index.entries.retain(|e| e.subject != s.body);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(count(ann, true, &s.body), 0);
+        let copies = || crate::drafts::saves(ann).names("mail/").unwrap().into_iter().filter(|n| n.ends_with(".eml")).collect::<Vec<_>>();
+        let before = copies();
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        assert_eq!(send(ann, &s).unwrap(), json!({ "ok": true }));
+        once(&s.body);
+        assert_eq!(copies(), before, "no second copy");
+        let l = list(ann, MailFilter { sent: true, ..MailFilter::default() });
+        let listed = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == s.body.as_str()).unwrap()["id"].as_str().unwrap().to_string();
+        assert!(ann.mail(&Mail::Open { id: listed }).unwrap().to_string().contains(&s.body), "it opens");
+    }
+
     // words changed after an unheard answer: another message, and both arrive
     let s = draft(ann, '5', "first words", None);
     cut(&s, LOSE_ANSWER);
