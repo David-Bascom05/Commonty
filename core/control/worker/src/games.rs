@@ -661,7 +661,8 @@ mod tests {
         busy.jobs = Res { cpu_millis: 1000, memory: 63 * GIB };
         let mut c = Computers::default();
         let ask = ask("0123456789abcdef", "craft");
-        assert_eq!(c.choose_game(&hex::encode(A), &ask, std::slice::from_ref(&busy), &p).map(|b| b.id), Err("no box that may run it has room for it now".into()));
+        let refused = c.choose_game(&hex::encode(A), &ask, std::slice::from_ref(&busy), &p).map(|b| b.id).unwrap_err();
+        assert!(refused.starts_with("this server needs 2 GB of memory and 1 cores; the most free on one of your boxes is 0.7 GB"), "{refused}");
         c.create_game(&A, "alice", &ask, &free, 100).unwrap();
         let id = "0123456789abcdef";
         let mut change = |what: &str, size, on: &Candidate| c.change_game(&A, "alice", id, what, size, std::slice::from_ref(on), &p, 101).map(|_| ());
