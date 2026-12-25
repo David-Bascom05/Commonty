@@ -68,6 +68,10 @@ opened on any router.
 - A new server starts with its owner alone: it takes no name that still has people
   in the records (test:
   `a_new_server_takes_no_name_an_earlier_one_left_people_on`).
+- A server just made or moved has no signed placement on the device yet,
+  or one naming the box it left. Its page says it is starting or moving
+  and asks again by itself; after five minutes its box has not answered
+  (test: `a_server_not_placed_yet_starts_or_moves_and_is_asked_again`).
 - An organisation's servers use the organisation's grants (decided
   2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
   to join, as an invited member's; Manage is a manager's place: settings,

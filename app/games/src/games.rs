@@ -31,6 +31,13 @@ const KEPT_BEFORE: &str = "games.json";
 const LIVE_EVERY: u64 = 3;
 /// My servers asks each server's box at most this often
 const STATUS_EVERY: u64 = 30;
+/// a server with no signed placement yet, or one its box no longer has, is
+/// starting or moving this long, then one whose box has not answered
+const PLACING_FOR: u64 = 300;
+/// no placement of it has come to this device
+const NO_BOX: &str = "its box is not known yet";
+/// a box's word on a server that is not on it (commonty_storage_net::game)
+const NOT_HERE: &str = "no game server of yours on this box";
 /// a box's answer to a look at a server
 const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// a box's answer to a change: a stop is the game's minute, then its world
@@ -72,6 +79,8 @@ pub trait Source: Send + Sync {
     fn me(&self) -> Result<(String, [u8; 32]), String>;
     /// a call to the controller, signed by this device
     fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>;
+    /// the key the box of the member's own server `name` answers on
+    fn hosting(&self, name: &str) -> Option<[u8; 32]>;
     /// one ask of the box `carrier` over commonty/game/1: its `ok`, or why not
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>;
     /// the servers others invited this account to
@@ -139,6 +148,16 @@ pub struct Heard {
     pub worlds: Value,
     #[serde(default)]
     pub error: Option<String>,
+    /// where it runs is not known yet: since when, and whether it moves
+    #[serde(default)]
+    pub placing: Option<(u64, bool)>,
+}
+
+impl Heard {
+    fn placing(&self) -> Option<&'static str> {
+        let (_, moving) = self.placing.filter(|(since, _)| self.at < since.saturating_add(PLACING_FOR))?;
+        Some(if moving { "moving" } else { "starting" })
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -339,6 +358,9 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
         }
     }
     let Some(st) = heard.map(|h| &h.status).filter(|s| s.is_object()) else {
+        if let Some(word) = heard.and_then(Heard::placing) {
+            return out("starting", word, "working", None);
+        }
         return match c {
             Some(_) if joining => out("starting", "starting", "working", None),
             Some(_) => out("running", "running", "ok", None),
@@ -582,17 +604,17 @@ impl Games {
             id: id.into(),
             node: format!("{name}.{}", label(&me)),
             thing: commonty_accounts_guests::game_thing(&account, &name),
+            carrier: src.hosting(&name),
             name,
             game: c["game"].as_str().unwrap_or_default().into(),
             owner: None,
-            carrier: c["boxKey"].as_str().and_then(key32),
             place: Place::Owner,
             entry: Some(c),
         })
     }
 
     fn ask(&self, src: &dyn Source, k: &Known, ask: Value, wait: Duration) -> Result<Value, String> {
-        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let carrier = k.carrier.ok_or(NO_BOX)?;
         src.ask(&carrier, &ask, wait)
     }
 
@@ -601,7 +623,7 @@ impl Games {
     fn look_later(&'static self, src: &Arc<dyn Source>, id: &str, page: bool) {
         let now = src.now();
         let look = self.at(&**src, |st| {
-            let every = if page { LIVE_EVERY } else { STATUS_EVERY };
+            let every = if page || st.heard.get(id).is_some_and(|h| h.placing().is_some()) { LIVE_EVERY } else { STATUS_EVERY };
             let fresh = st.heard.get(id).is_some_and(|h| now < h.at.saturating_add(every) && (!page || !h.players.is_null() || h.error.is_some()));
             !fresh && st.looking.insert(id.to_string())
         });
@@ -613,8 +635,11 @@ impl Games {
             let heard = self.look(&*s, &id, page);
             let _ = self.at(&*s, |st| {
                 st.looking.remove(&id);
-                if let Some(h) = heard {
+                if let Some(mut h) = heard {
                     let old = st.heard.remove(&id).unwrap_or_default();
+                    if let (Some(p), Some(before)) = (&mut h.placing, old.placing) {
+                        p.0 = before.0;
+                    }
                     // a look at the status alone keeps what the page heard
                     let h = if page { h } else { Heard { players: old.players, mods: old.mods, settings: old.settings, ..h } };
                     st.heard.insert(id.clone(), h);
@@ -635,7 +660,10 @@ impl Games {
         let at = src.now();
         let status = match self.ask(src, &k, node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT) {
             Ok(s) => s,
-            Err(e) => return Some(Heard { at, error: Some(e), ..Heard::default() }),
+            Err(e) => {
+                let placing = [NO_BOX, NOT_HERE].contains(&e.as_str()).then_some((at, e == NOT_HERE));
+                return Some(Heard { at, error: Some(e), placing, ..Heard::default() });
+            }
         };
         let mut h = Heard { at, status, ..Heard::default() };
         if !page {
@@ -758,6 +786,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         Some(c) => c["address"].as_str().map(String::from).unwrap_or_else(|| format!("{}.internal", k.node)),
         None => format!("{}.internal", k.node),
     };
+    let placing = h.placing().filter(|_| c.is_none_or(|c| c["running"] == true || c["pending"].is_string()));
     let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
     json!({
         "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
@@ -788,7 +817,9 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "box": c.map(|c| c["box"].clone()),
         "heard": h.at,
         // its box did not answer: who plays, the mods and the worlds are not known
-        "unheard": h.error.is_some(),
+        "unheard": h.error.is_some() && placing.is_none(),
+        // nor yet, while it starts or moves
+        "placing": placing,
         "can": {
             "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
             "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
@@ -1472,6 +1503,10 @@ impl Source for Live {
         serde_json::from_str(&answer).map_err(|e| e.to_string())
     }
 
+    fn hosting(&self, name: &str) -> Option<[u8; 32]> {
+        self.on().ok()?.game_box(name)
+    }
+
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
         let d = self.on()?;
         let (addr, t, rt) = d.with_client(|cl| d.net.box_dial_key(cl, carrier).ok_or_else(|| "not connected to the fleet".to_string()))?;
@@ -1676,6 +1711,11 @@ mod tests {
     // A source for one sitting: a lock ends it wherever a test says
     #[derive(Default)]
     struct Fake {
+        // no placement has come, or its box no longer has the server
+        unplaced: std::sync::atomic::AtomicBool,
+        left: std::sync::atomic::AtomicBool,
+        // the keys asks went to
+        asked: Mutex<Vec<[u8; 32]>>,
         over: std::sync::atomic::AtomicBool,
         kept: Mutex<Option<Vec<u8>>>,
         // what the box says to a form, and the forms it was given
@@ -1735,7 +1775,12 @@ mod tests {
             }
             Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] }))
         }
-        fn ask(&self, _: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
+        fn hosting(&self, _: &str) -> Option<[u8; 32]> { (!self.unplaced.load(std::sync::atomic::Ordering::SeqCst)).then_some([9; 32]) }
+        fn ask(&self, to: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
+            self.asked.lock().unwrap().push(*to);
+            if self.left.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(NOT_HERE.into());
+            }
             self.at("ask");
             if let Some(what) = ask["req"]["do"].as_str() {
                 self.waited.lock().unwrap().push((what.into(), wait));
@@ -1830,6 +1875,60 @@ mod tests {
 
     fn empty(g: &Games) -> bool {
         g.state.with(|| Some(1), |st| !st.loaded && !st.taking && st.list.is_none() && st.heard.is_empty() && st.took.is_empty() && st.configuring.is_empty()).unwrap()
+    }
+
+    // just made: no placement yet. Moved: the box its placement still names
+    // has it no more. Neither is a box that does not answer, until it lasts
+    #[test]
+    fn a_server_not_placed_yet_starts_or_moves_and_is_asked_again() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true }] }))).unwrap();
+        let look = |at: u64| {
+            f.now.store(at, SeqCst);
+            g.look_later(&src, id, true);
+            let h = g.at(&*src, |st| st.heard[id].clone()).unwrap();
+            let p = page(&g.known(&*src, id).unwrap(), &h, false, &Value::Null, &BTreeMap::new(), &[]);
+            (p["state"]["label"].as_str().unwrap().to_string(), p["placing"].clone(), p["unheard"] == true)
+        };
+        f.unplaced.store(true, SeqCst);
+        assert_eq!(look(1_000), ("starting".into(), json!("starting"), false));
+        assert_eq!(look(1_000 + LIVE_EVERY), ("starting".into(), json!("starting"), false));
+        assert_eq!(look(1_000 + PLACING_FOR), ("running".into(), Value::Null, true), "then its box has not answered");
+        f.unplaced.store(false, SeqCst);
+        let asks = f.asked.lock().unwrap().len();
+        look(1_010 + PLACING_FOR);
+        assert!(f.asked.lock().unwrap().len() > asks, "asked by itself once it is placed");
+        assert!(g.at(&*src, |st| st.heard[id].placing.is_none()).unwrap());
+        f.left.store(true, SeqCst);
+        assert_eq!(look(5_000), ("moving".into(), json!("moving"), false));
+        // off is off, on its page and in the list, whatever is known of its box
+        g.at(&*src, |st| {
+            st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": false }] }));
+            st.asked = Some(6_000);
+        }).unwrap();
+        for unplaced in [true, false] {
+            f.unplaced.store(unplaced, SeqCst);
+            let (label, placing, _) = look(if unplaced { 6_000 } else { 6_030 });
+            assert_eq!((label.as_str(), placing), ("stopped", Value::Null));
+            assert_eq!(g.servers(&src).unwrap()["mine"][0]["state"]["label"], "stopped");
+        }
+    }
+
+    // the controller's boxKey is the box's control key, which nothing answers
+    // on and no signed record names: the box is asked by the key its signed
+    // placement gives
+    #[test]
+    fn the_box_is_asked_by_the_key_it_answers_on() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
+        let k = g.known(&*src, id).unwrap();
+        let _ = g.ask(&*src, &k, json!({ "node": k.node, "req": { "do": "status" } }), Duration::from_secs(1));
+        assert_eq!(*f.asked.lock().unwrap(), [[9u8; 32]]);
     }
 
     // A running server's game saves and stops before its VM is told to go

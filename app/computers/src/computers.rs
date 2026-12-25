@@ -153,6 +153,23 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     })
 }
 
+/// a box's word on a computer that is not on it (commonty_storage_net::compute_now)
+const NOT_HERE: &str = "no computer of yours on this box";
+
+/// Where it runs is not known yet: no signed placement has come to this
+/// device, or the one it has names the box it was moved from
+pub fn placing(moving: bool) -> Value {
+    json!({ "running": Value::Null, "placing": if moving { "moving" } else { "starting" } })
+}
+
+fn now_answered(v: &Value, connects: &[u64]) -> Result<Value, String> {
+    match v.get("error") {
+        Some(e) if e == NOT_HERE => Ok(placing(true)),
+        Some(e) => Err(e.as_str().unwrap_or("its box refused").to_string()),
+        None => Ok(now_shown(v, connects)),
+    }
+}
+
 /// What an AppImage's own launcher sets for the app's libraries, Python,
 /// Perl, GTK and GStreamer, and which would break any program started from
 /// it: Ubuntu's gnome-terminal is a Python script, and with the AppImage's
@@ -454,6 +471,7 @@ impl ComputersExt for Device {
                 // the page keeps its last look when this fails: said here, once per cause
                 let why = match &now {
                     Err(e) => format!("not known: {e}"),
+                    Ok(v) if v["placing"].is_string() => format!("not known yet: it is {}", v["placing"].as_str().unwrap_or_default()),
                     Ok(v) if v["running"] == true && (v["cpu"].is_null() || v["memory"]["used"].is_null()) => "its box gave no CPU or memory".into(),
                     Ok(_) => String::new(),
                 };
@@ -524,8 +542,7 @@ impl ComputersExt for Device {
         let c = self.computer_by_id(sitting, username, id)?;
         let name = c["name"].as_str().unwrap_or_default().to_string();
         let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
-        let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
-            .ok_or("its box is not known yet")?;
+        let Some(key) = self.computer_box(&name) else { return Ok(placing(false)) };
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
         let ask = json!({ "node": node }).to_string();
@@ -542,10 +559,7 @@ impl ComputersExt for Device {
             }).await.map_err(|_| "its box did not answer".to_string())?
         }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
-        if let Some(e) = v.get("error") {
-            return Err(e.as_str().unwrap_or("its box refused").to_string());
-        }
-        Ok(now_shown(&v, &mine))
+        now_answered(&v, &mine)
     }
 
     // one of the member's computers by name: its `.internal` address and login
@@ -1111,6 +1125,15 @@ mod tests {
         let what: Vec<&str> = n["events"].as_array().unwrap().iter().map(|e| e["what"].as_str().unwrap()).collect();
         assert_eq!(what, ["box-updated", "connected", "started"]);
         assert_eq!(n["cores"], 2.0);
+    }
+
+    // moved: the box its placement still names has it no more
+    #[test]
+    fn a_computer_its_box_no_longer_has_is_moving_and_any_other_refusal_is_one() {
+        assert_eq!(now_answered(&json!({ "error": "no computer of yours on this box" }), &[]).unwrap()["placing"], "moving");
+        assert_eq!(placing(false)["placing"], "starting");
+        assert_eq!(now_answered(&json!({ "error": "the computers service is not answering" }), &[]).unwrap_err(), "the computers service is not answering");
+        assert!(now_answered(&json!({ "running": true }), &[]).unwrap()["placing"].is_null());
     }
 
     #[test]

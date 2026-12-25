@@ -1353,6 +1353,23 @@ impl Device {
         self.privnet.keeper(&self.dir, signers)
     }
 
+    /// The key the box running this account's own game server `name` answers
+    /// on, from its signed placement. The controller's `boxKey` is the box's
+    /// control key, which is not it
+    pub fn game_box(&self, name: &str) -> Option<[u8; 32]> {
+        self.hosting_box(commonty_network::records::HostedKind::GameServer, name)
+    }
+
+    /// The same of this account's computer `name`
+    pub fn computer_box(&self, name: &str) -> Option<[u8; 32]> {
+        self.hosting_box(commonty_network::records::HostedKind::Computer, name)
+    }
+
+    fn hosting_box(&self, kind: commonty_network::records::HostedKind, name: &str) -> Option<[u8; 32]> {
+        let account = self.bound().filter(|b| !b.joining)?.key()?;
+        carrier_of(&self.privnet_keeper()?.facts(now()), &account, kind, name)
+    }
+
     // the notify-only key for this device key, its previews' keys as followed
     // now, and the handle the storage Worker seals both in
     #[cfg(target_os = "android")]
@@ -2219,8 +2236,25 @@ fn keep_missing(after: &Client) -> usize {
     read
 }
 
+fn carrier_of(f: &commonty_network::records::Facts, account: &[u8; 32], kind: commonty_network::records::HostedKind, name: &str) -> Option<[u8; 32]> {
+    f.hosted.iter().find(|h| h.kind == kind && &h.owner == account && h.name == name).map(|h| h.carrier.0)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    // a server and a computer of one name, another member's of that name
+    #[test]
+    fn a_placement_names_the_key_its_box_answers_on() {
+        use commonty_network::records::{Facts, Hosted, HostedKind};
+        use commonty_transport::NodeKey;
+        let on = |owner: u8, kind, carrier: u8| Hosted { owner: [owner; 32], name: "craft".into(), kind, carrier: NodeKey([carrier; 32]), thing: String::new() };
+        let f = Facts { hosted: vec![on(2, HostedKind::GameServer, 50), on(1, HostedKind::Computer, 51), on(1, HostedKind::GameServer, 52)], ..Facts::default() };
+        let of = |kind, name: &str| super::carrier_of(&f, &[1; 32], kind, name);
+        assert_eq!(of(HostedKind::GameServer, "craft"), Some([52; 32]));
+        assert_eq!(of(HostedKind::Computer, "craft"), Some([51; 32]));
+        assert_eq!(of(HostedKind::Computer, "other"), None);
+    }
+
     use super::*;
 
     // What the person chose outlives a damaged file and is never written

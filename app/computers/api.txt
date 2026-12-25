@@ -31,6 +31,7 @@ crate::computers: pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), Str
 crate::computers: pub fn now_shown(v: &Value, connects: &[u64]) -> Value
 crate::computers: pub fn open_terminal(name: &str) -> Result<(), String>
 crate::computers: pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String>
+crate::computers: pub fn placing(moving: bool) -> Value
 crate::computers: pub fn room(list: &Value) -> Value
 crate::computers: pub fn shown(c: &Value, username: &str) -> Value
 crate::computers: pub fn system_disk(disk: u64) -> u64

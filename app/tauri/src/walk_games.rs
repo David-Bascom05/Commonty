@@ -105,7 +105,15 @@ static SILENT: AtomicBool = AtomicBool::new(false);
 // or only after a while (`gamesSlow`)
 static SLOW: AtomicBool = AtomicBool::new(false);
 
+// midgard's placement: not here yet ("starting"), or still the box it left
+static PLACING: Mutex<Option<String>> = Mutex::new(None);
+
+fn placing(what: &str) -> bool {
+    PLACING.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(what)
+}
+
 pub fn set(value: &Value) {
+    if let Some(p) = value.get("gamesPlacing") { *PLACING.lock().unwrap_or_else(|e| e.into_inner()) = p.as_str().map(String::from); }
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
     if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
 }
@@ -181,9 +189,16 @@ impl Source for Stand {
         }
     }
 
+    fn hosting(&self, name: &str) -> Option<[u8; 32]> {
+        (name != "midgard" || !placing("starting")).then_some(HOME)
+    }
+
     fn ask(&self, carrier: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
         if *carrier != HOME {
             return Err("not the walk's box".into());
+        }
+        if ask["node"] == "midgard.david" && placing("moving") {
+            return Err("no game server of yours on this box".into());
         }
         if ask["req"]["do"] == "stop" && SLOW.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1500));
