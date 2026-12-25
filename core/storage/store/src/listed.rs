@@ -64,6 +64,26 @@ fn a_folder_and_a_name_are_read_as_the_whole_list_has_them() {
     assert!(conflicts > 500, "{conflicts} conflict copies: the names never met");
 }
 
+// an empty folder is an entry of its own, its path with a slash after it: it
+// is no file, in no listing, nor is a second one made elsewhere at once
+#[test]
+fn an_empty_folder_is_in_no_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = client(dir.path());
+    let like = c.put("trips/a.txt", b"x").and_then(|_| c.resolve("trips/a.txt").cloned()).unwrap();
+    for (device, path) in [(7, "empty/"), (8, "empty/"), (7, "trips/"), (7, "trips/empty/")] {
+        let id = VersionId { device, seq: 1000 + path.len() as u64 };
+        c.cat.apply(Entry::Version(Version { id, path: path.into(), parent: None, size: 0, ..like.clone() }));
+    }
+    c.find_coming();
+    assert_eq!(c.cat.index.listing(&BTreeSet::new()).len(), 5, "the entries are there");
+    let names = |l: Vec<Listed>| l.into_iter().map(|l| l.name).collect::<Vec<_>>();
+    assert_eq!(names(c.list()), ["trips/a.txt"]);
+    for (prefix, there) in [("", 1), ("trips", 1), ("trips/", 1), ("trips/e", 0), ("empty", 0), ("empty/", 0), ("empty/ (conflict", 0)] {
+        assert_eq!(c.list_under(prefix).len(), there, "under {prefix:?}");
+    }
+}
+
 // counted in versions looked at, however long the library is
 #[test]
 fn a_large_library_costs_a_folder_or_a_missing_name_nothing() {
