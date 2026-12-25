@@ -98,6 +98,15 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
+    // Trash and back, with a sync holding the storage: kept
+    // at once, refused nowhere, waiting for nothing
+    with_a_sync_out(&laptop, || {
+        for v in [
+            serde_json::json!({ "do": "trash", "id": id }),
+            serde_json::json!({ "do": "restore", "id": id }),
+        ] { ask(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}")); }
+    });
+
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();

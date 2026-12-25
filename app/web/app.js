@@ -379,35 +379,32 @@ function renderBanner() {
   }
 }
 
-// locking, closing or quitting while Pages holds something no page took: only
-// on the person's yes (the app asks the same way, leaving.rs)
+// closing or quitting while Pages holds something no page took: only on the
+// person's yes (the app asks, leaving.rs)
 function askLeaving(what, go) {
   let gone = false;
-  const word = { lock: "lock", close: "close", quit: "quit" }[what];
+  const word = { close: "close", quit: "quit" }[what];
   confirmPopup({ title: "Something you typed is not saved",
     text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: pagesScreens.holds() }).catch(fail); } });
 }
-// what was typed is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([pagesScreens.sendNow(), current?.screen.flush?.()]), 2000).catch(() => {});
-// closing, quitting or locking from outside the window waits for this
+// what was typed is with the app, or `ms` have passed
+const sent = (ms) => within(Promise.all([pagesScreens.sendNow(), current?.screen.flush?.()]), ms).catch(() => {});
+// closing, quitting and every lock from outside the window wait for this (a lock 300 ms, leaving.rs)
 window.addEventListener("commonty-ending", async () => {
-  await sent();
+  await sent(2000);
   invoke("leave", { holds: pagesScreens.holds(), go: "sent" }).catch(fail);
 });
-async function lockNow() {
+// the person's lock: what was typed is saved, 300 ms at most, then it locks
+export async function lock() {
+  await sent(300);
   await invoke("lock");
   await refresh();
 }
-export async function lock() {
-  await sent();
-  if (pagesScreens.holds()) askLeaving("lock", lockNow);
-  else await lockNow();
-}
 window.addEventListener("commonty-leaving", ({ detail }) =>
-  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
+  askLeaving(detail, () => invoke("leave", { holds: false, go: detail })));
 
 let toastTimer = 0;
 // a short word after an action, or what went wrong
@@ -430,16 +427,29 @@ export function size(n) {
   return `${i ? n.toFixed(1) : n} ${units[i]}`;
 }
 
+// how this device writes a time, a weekday and a date: making one of these
+// takes longer than a row of a list, so a list's rows share them; made again
+// a second later, for a device that is moved to another time zone
+let written = null;
+function write(kind, d) {
+  if (!written) {
+    const as = (o) => new Intl.DateTimeFormat([], o);
+    written = { time: as({ hour: "numeric", minute: "2-digit" }), weekday: as({ weekday: "short" }), day: as({ month: "short", day: "numeric" }),
+      date: as({ year: "numeric", month: "short", day: "numeric" }) };
+    setTimeout(() => { written = null; }, 1000);
+  }
+  return written[kind].format(d);
+}
+
 export function when(secs, withTime = true) {
   const d = new Date(secs * 1000);
   const now = new Date();
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 86400000);
-  if (days === 0) return withTime ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Today";
+  if (days === 0) return withTime ? write("time", d) : "Today";
   if (days === 1) return "Yesterday";
-  if (days > 1 && days < 7) return d.toLocaleDateString([], { weekday: "short" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: "short", day: "numeric" });
-  return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  if (days > 1 && days < 7) return write("weekday", d);
+  return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
 }
 
 export function isToday(secs) {

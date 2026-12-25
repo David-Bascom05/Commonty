@@ -229,12 +229,14 @@ crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) 
 crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl By<'_> :: pub fn with_client_waiting<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device
 crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
 crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
 crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool
 crate::device: impl Device :: pub fn activity(&self)
 crate::device: impl Device :: pub fn after_unlock(&self)
+crate::device: impl Device :: pub fn away(&self) -> bool
 crate::device: impl Device :: pub fn by(&self, app: &'static str) -> By<'_>
 crate::device: impl Device :: pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String>
 crate::device: impl Device :: pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String>
@@ -242,6 +244,7 @@ crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
 crate::device: impl Device :: pub fn client_inner(&self, wait: Option<std::time::Duration>) -> Result<std::sync::MutexGuard<'_, Inner>, String>
 crate::device: impl Device :: pub fn file_exists(&self, name: &str) -> Result<bool, String>
 crate::device: impl Device :: pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String>
+crate::device: impl Device :: pub fn idle_within(&self, most: std::time::Duration) -> bool
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
@@ -623,10 +626,13 @@ crate::saves: impl Held
 crate::saves: impl Kept
 crate::saves: impl Of
 crate::saves: impl Saves
+crate::saves: impl Saves :: pub fn delete(&self, name: &str) -> Result<(), String>
 crate::saves: impl Saves :: pub fn grow(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn here(&self, prefix: &str) -> Result<BTreeSet<String>, String>
+crate::saves: impl Saves :: pub fn kept(&self, name: &str) -> Result<Option<Option<Vec<u8>>>, String>
 crate::saves: impl Saves :: pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
 crate::saves: impl Saves :: pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String>
+crate::saves: impl Saves :: pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn record<T: Mergeable + Send + Sync + 'static>(&self, name: &str) -> Result<Option<Arc<T>>, String>
@@ -637,6 +643,7 @@ crate::saves: impl Saves :: pub fn update<T: Mergeable + Send + Sync + 'static>(
 crate::saves: impl Saves :: pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl Saves :: pub fn waits(&self) -> bool
+crate::saves: impl Saves :: pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::saves: impl Stamp
 crate::saves: impl Stamp :: pub fn stored(v: VersionId) -> Stamp
 crate::saves: impl Stamp :: pub fn version(&self) -> Option<VersionId>
@@ -675,6 +682,7 @@ crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Optio
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
+crate::shared: impl Device :: pub fn with_shared_waiting<T>(&self, namespace: Namespace, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Drop for PendingFile
 crate::shared: impl Speaker for Way
 crate::shared: pub const ORGANISATIONS: bool
@@ -747,6 +755,7 @@ crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: V046
 crate::testing: impl Authenticator for Plugged
+crate::testing: impl Drop for Held
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device
@@ -759,12 +768,14 @@ crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: 
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
 crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
+crate::testing: pub fn hold_client(d: &Device) -> Held
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8])
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
+crate::testing: pub struct Held(Option<std::sync::mpsc::Sender<()>>, Option<std::thread::JoinHandle<()>>)
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World
 crate::testing: pub struct World :: pub admins: Vec<String>

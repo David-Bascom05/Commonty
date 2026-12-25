@@ -60,9 +60,19 @@ impl Device {
     /// points at its adder's copy reads that copy's chunk keys from it).
     pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool,
         run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
+        self.shared_client(namespace, writing, Some(crate::reads::WRITE_WAIT), run)
+    }
+    /// `with_shared_client` for a person's change: a sync is waited out,
+    /// however long, and the change never refused for it
+    pub fn with_shared_waiting<T>(&self, namespace: Namespace,
+        run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
+        self.shared_client(namespace, true, None, run)
+    }
+    fn shared_client<T>(&self, namespace: Namespace, writing: bool, wait: Option<std::time::Duration>,
+        run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
         let users: Arc<Users> = self.users()?;
         let account = self.account_key()?;
-        self.with_client_lent(|client| {
+        self.lend(None, wait, |client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));

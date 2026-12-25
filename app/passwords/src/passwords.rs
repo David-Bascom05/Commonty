@@ -9,6 +9,7 @@ use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{Store, Stored};
 use commonty_passwords::Passwords;
+use commonty_app_device::device::BUSY;
 use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_BYTES};
 use commonty_storage::client::Client;
 use std::collections::HashMap;
@@ -263,7 +264,7 @@ impl Store for DeviceStore {
 
     // an attachment as it arrives: the member's storage takes it a piece at a time, one save at the end
     fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.with(|d| d.by("passwords").with_client_lent(|c| write_from(c, name, reader)))
+        self.with(|d| d.by("passwords").with_client_waiting(|c| write_from(c, name, reader)))
     }
 
     // a piece of a file: the storage is taken for that piece only, so a slow reader holds nothing up
@@ -285,21 +286,40 @@ impl Store for DeviceStore {
         for (name, bytes) in changes {
             todo.push((path(name)?, bytes.as_deref()));
         }
-        self.with(|d| {
-            d.by("passwords").with_client_lent(|c| {
-                for (path, bytes) in &todo {
-                    match bytes {
-                        Some(b) => {
-                            c.put(path, b).map_err(|e| e.to_string())?;
-                        }
-                        None => {
-                            c.delete(path).map_err(|e| e.to_string())?;
-                        }
+        let all = |c: &mut Client| {
+            for (path, bytes) in &todo {
+                match bytes {
+                    Some(b) => {
+                        c.put(path, b).map_err(|e| e.to_string())?;
+                    }
+                    None => {
+                        c.delete(path).map_err(|e| e.to_string())?;
                     }
                 }
-                c.save().map_err(|e| e.to_string())
-            })
-        })
+            }
+            c.save().map_err(|e| e.to_string())
+        };
+        if !self.with(|d| Ok(d.away()))? {
+            match self.with(|d| d.by("passwords").with_client_lent(all)) {
+                Err(e) if e == BUSY => {}
+                other => return other,
+            }
+        }
+        // a sync has the client: a large attachment waits for it, the rest
+        // is kept one record at a time
+        if changes.iter().any(|(_, b)| b.as_ref().is_some_and(|b| b.len() > MOST_BYTES)) {
+            return self.with(|d| d.by("passwords").with_client_waiting(all));
+        }
+        for (name, bytes) in changes {
+            match bytes {
+                Some(b) => self.put(name, b)?,
+                None => {
+                    let p = path(name)?;
+                    self.saves(|s| s.delete(&p))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn delete(&self, name: &str) -> Result<(), String> {
@@ -581,6 +601,31 @@ mod tests {
         let v = c.put_on(&path(name)?, bytes, on).map_err(|e| e.to_string())?;
         c.save().map_err(|e| e.to_string())?;
         Ok(Stamp::stored(v).to_string())
+    }
+
+    #[test]
+    fn an_import_and_a_large_attachment_are_not_refused_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let store = DeviceStore(Arc::new(OneDevice(d.clone())));
+        store.put("items/old", b"old").unwrap();
+
+        let sync = commonty_app_device::testing::hold_client(&d);
+        store.apply(&[("items/new".into(), Some(b"imported".to_vec())), ("items/old".into(), None)]).unwrap();
+        assert_eq!(store.get("items/new").unwrap(), b"imported");
+        assert!(store.get("items/old").is_err(), "let go at once");
+        // longer than a change waits for the client before it is refused
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(commonty_app_device::reads::WRITE_WAIT * 2);
+            drop(sync);
+        });
+        let large = vec![7u8; MOST_BYTES + 1];
+        store.put("files/large", &large).unwrap();
+        let_go.join().unwrap();
+        assert_eq!(store.get("files/large").unwrap().len(), large.len());
+        assert_eq!(store.get("items/new").unwrap(), b"imported");
     }
 
     impl Store for Mine {
