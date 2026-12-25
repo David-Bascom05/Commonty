@@ -29,16 +29,18 @@ let kept = new Map();
 function take(from) {
   const all = new Map();
   for (let t = from?.closest?.("[title]:not(iframe)"); t; t = t.parentElement?.closest("[title]:not(iframe)")) {
+    // an SVG element's title attribute has no property to write it by: left to the system
+    if (!(t instanceof HTMLElement)) continue;
     const now = t.getAttribute("title"), had = kept.get(t);
     // a button with no other name keeps this one meanwhile
     const names = had?.names ?? Boolean(now && !t.hasAttribute("aria-label") && !t.textContent.trim());
-    if (now) t.setAttribute("title", "");
-    if (now && names) t.setAttribute("aria-label", now);
+    if (now) t.title = "";
+    if (now && names) t.ariaLabel = now;
     if (now || had) all.set(t, { words: now || had.words, names });
   }
   for (const [t, { words, names }] of kept) {
     if (all.has(t)) continue;
-    if (t.getAttribute("title") === "") t.setAttribute("title", words);
+    if (t.getAttribute("title") === "") t.title = words;
     if (names) t.removeAttribute("aria-label");
   }
   kept = all;
