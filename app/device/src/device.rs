@@ -2220,6 +2220,17 @@ fn keep_missing(after: &Client) -> usize {
     read
 }
 
+// all this phone's memory, asked once; no question on a computer
+fn phone_memory() -> Option<u64> {
+    #[cfg(target_os = "android")]
+    {
+        static MEMORY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+        *MEMORY.get_or_init(crate::android::memory)
+    }
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -4620,15 +4631,4 @@ pub(crate) mod tests {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     }
-}
-
-// all this phone's memory, asked once; no question on a computer
-fn phone_memory() -> Option<u64> {
-    #[cfg(target_os = "android")]
-    {
-        static MEMORY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-        *MEMORY.get_or_init(crate::android::memory)
-    }
-    #[cfg(not(target_os = "android"))]
-    None
 }
