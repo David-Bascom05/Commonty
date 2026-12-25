@@ -86,10 +86,12 @@ for (const zoomed of [false, true]) {
   const size = (width, height) => p.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   await p.open(site.url);
   await p.until("document.querySelector('.home-page .app')", "Home");
-  await p.run(`import("./app.js").then((m) => m.go("photo", { view: "timeline", month: 202512, id: (202512).toString(16).padStart(32, "0") + "3".padStart(32, "0") }))`);
+  await go(p, "photo", { view: "timeline", month: 202512, id: (202512).toString(16).padStart(32, "0") + "3".padStart(32, "0") });
   await p.until("document.querySelector('.ph-pic img')?.naturalWidth > 300", "the photo, narrow");
   await size(1280, 800);
   await p.until("innerWidth === 1280 && document.querySelector('.ph-stage').clientWidth > 1200", "the wide window");
+  // the frame in which the photo learns of it is over
+  await p.run("window.__drawn = new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))");
   if (zoomed) await p.key("+", 187, "+");
   const fills = `(() => { const i = document.querySelector(".ph-pic").getBoundingClientRect(), t = document.querySelector(".ph-stage").getBoundingClientRect(); return Math.max(i.width / t.width, i.height / t.height); })()`;
   if (!zoomed) { const now = await p.run(fills); hold(now > 0.99, `${what}: the photo fills ${Math.round(now * 100)}% before its new picture is there`); }
