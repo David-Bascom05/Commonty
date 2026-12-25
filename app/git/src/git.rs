@@ -108,6 +108,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::SearchCode { .. }
         | Action::Last { .. }
         | Action::Paths { .. }
+        | Action::About { .. }
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }

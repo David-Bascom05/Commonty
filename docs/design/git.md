@@ -986,6 +986,11 @@ read back is refused. A key and a program on this computer cannot.
 
 ## Pages
 
+A repository's front page has its branch, clone addresses and commands, latest
+commit with its checks, files and README, and beside them the description,
+topics, licence, releases, languages (code only, by size) and contributors (one
+per author address), counted from the copy on the device.
+
 A repository's settings are a section each, listed beside them: General (name,
 description, topics, default branch), Access (who can see it), Branch and tag
 rules (the sets by name, one open at a time, saved whole), Actions, Deploy

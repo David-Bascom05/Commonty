@@ -61,6 +61,7 @@ crate::actions: pub struct Device<'a>
 crate::actions: pub struct Device<'a> :: pub c: &'a mut dyn Storage
 crate::actions: pub struct Device<'a> :: pub local: &'a Local
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: About { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionAdd { repo: String, uses: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdate { repo: String, uses: String, to: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdates { repo: String }

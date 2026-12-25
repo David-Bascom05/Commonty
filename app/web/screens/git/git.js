@@ -591,7 +591,8 @@ function cloneBox(p, host, repo) {
   if (repo.public) ways.push(["HTTPS", https]);
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
-      el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)))));
+      el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)),
+      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))));
   return popup(button, panel);
 }
 
@@ -687,7 +688,13 @@ function code(p, host, root) {
     tools.append(...[el("span", { className: "grow" }), goToFile(p, host, ref), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo)].filter(Boolean));
     const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
-    main.append(tools, files, readme);
+    // the front page of a repository says what it is beside its files
+    if (path) main.append(tools, files, readme);
+    else {
+      main.classList.add("front");
+      tools.querySelector(".count-link").after(tagCount(p, host));
+      main.append(el("div", { className: "front-main" }, tools, files, readme), aboutSide(p, host, repo, ref));
+    }
     if (!repo.commits && !repo.branches) { files.replaceWith(emptyRepo(p, host, repo)); return; }
     shown.then(([tree, log]) => {
       const head = log.commits?.[0];
@@ -705,8 +712,10 @@ function code(p, host, root) {
         const cut = path.lastIndexOf("/");
         rows.unshift(el("div", { className: "frow" }, link(to.tree(p.owner, p.repo, p.ref, cut > 0 ? path.slice(0, cut) : ""), { className: "fname up", ariaLabel: "Up one folder" }, icon("folder", 16), el("span", { text: ".." })), el("span"), el("span")));
       }
-      files.replaceChildren(lastBar(p, head, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
-        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") }))), ...rows);
+      const state = el("span", { className: "head-check" });
+      if (!path && head) checkState(p, host, head.id, state);
+      files.replaceChildren(lastBar(p, head, el("span", { className: "bar-end" }, state, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
+        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") })))), ...rows);
       host.data.last(p.owner, p.repo, ref, path).then((last) => {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];
@@ -720,6 +729,80 @@ function code(p, host, root) {
       getting.then((b) => { if (b && b.text !== null && b.text !== undefined) readme.replaceWith(readmeCard(p, host, ref, b)); }).catch(() => {});
     }).catch((e) => files.replaceChildren(wrong(e)));
   });
+}
+
+// the runs of one commit, as one word: failed if any did, else running if
+// any still is, else passed; nothing when it has none
+function checkState(p, host, commit, into) {
+  host.data.runs(p.owner, p.repo).then((all) => {
+    const runs = (all ?? []).filter((r) => r.commit === commit);
+    if (!runs.length) return;
+    const bad = runs.some((r) => !r.live && ["failure", "failed", "timed_out"].includes(r.conclusion));
+    const going = runs.some((r) => r.live);
+    const [word, tone] = bad ? ["Failed", "red"] : going ? ["Running", "blue"]
+      : runs.every((r) => ["success", "skipped", "neutral"].includes(r.conclusion)) ? ["Passed", "green"] : ["Cancelled", "grey"];
+    into.replaceChildren(link(to.actions(p.owner, p.repo), { ariaLabel: `Checks: ${word}` }, el("c-badge", { text: word, tone })));
+  }).catch(() => {});
+}
+
+function tagCount(p, host) {
+  const at = el("span", { className: "count-link tag-count" });
+  host.data.tags(p.owner, p.repo).then((t) => at.replaceChildren(icon("label", 15), el("span", { text: plural(t.length, "tag") }))).catch(() => {});
+  return at;
+}
+
+const LANGUAGE_NAMES = { rust: "Rust", python: "Python", javascript: "JavaScript", typescript: "TypeScript", c: "C", cpp: "C++", go: "Go", java: "Java",
+  kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", php: "PHP", csharp: "C#", shell: "Shell", nix: "Nix", lean: "Lean", html: "HTML", css: "CSS", scss: "SCSS",
+  sql: "SQL", haskell: "Haskell", ocaml: "OCaml", lua: "Lua", zig: "Zig", elixir: "Elixir", erlang: "Erlang", scala: "Scala", dart: "Dart", vue: "Vue",
+  svelte: "Svelte", tex: "TeX", r: "R", julia: "Julia", perl: "Perl", kicad: "KiCad", make: "Makefile", dockerfile: "Dockerfile" };
+
+// beside a repository's files: what it is, its releases, what it is written
+// in and who wrote it. A part with nothing to say is left out
+function aboutSide(p, host, repo, ref) {
+  const licence = el("div");
+  const releases = el("section");
+  const languages = el("section");
+  const contributors = el("section");
+  releases.hidden = languages.hidden = contributors.hidden = true;
+  host.data.tree(p.owner, p.repo, ref, "").then((t) => {
+    const named = t.entries.find((e) => e.kind === "file" && /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(e.name));
+    if (named) licence.append(link(to.blob(p.owner, p.repo, ref === repo.defaultBranch ? "" : ref, named.path), { className: "about-line" }, icon("file", 15), el("span", { text: "Licence" })));
+  }).catch(() => {});
+  host.data.releases(p.owner, p.repo).then((list) => {
+    if (!list?.length) return;
+    releases.hidden = false;
+    releases.append(el("h2", {}, link(to.releases(p.owner, p.repo), { text: "Releases" }), el("span", { className: "count", text: String(list.length) })),
+      link(to.releases(p.owner, p.repo), { className: "about-line" }, icon("label", 15), el("span", { text: list[0].name || list[0].tag })));
+  }).catch(() => {});
+  host.data.about(p.owner, p.repo, ref).then((a) => {
+    const all = (a?.languages ?? []).reduce((n, l) => n + l.bytes, 0);
+    if (all) {
+      // the five largest by name, the rest as one
+      const top = a.languages.slice(0, 5).map((l) => [LANGUAGE_NAMES[l.name] ?? l.name, l.bytes]);
+      const rest = all - top.reduce((n, [, b]) => n + b, 0);
+      if (rest > 0) top.push(["Other", rest]);
+      const part = (b) => `${(100 * b / all).toFixed(1)}%`;
+      const bar = el("div", { className: "lang-bar", ariaHidden: "true" }, top.map(([, b], i) => {
+        const s = el("span", { className: `lang-${i}` });
+        s.style.width = part(b);
+        return s;
+      }));
+      languages.hidden = false;
+      languages.append(el("h2", { text: "Languages" }), bar,
+        el("ul", { className: "lang-list" }, top.map(([name, b], i) => el("li", {}, el("span", { className: `dot lang-${i}` }), el("b", { text: name }), el("span", { text: part(b) })))));
+    }
+    if (a?.contributors?.length) {
+      contributors.hidden = false;
+      contributors.append(el("h2", {}, el("span", { text: "Contributors" }), el("span", { className: "count", text: String(a.contributors.length) })),
+        ...a.contributors.slice(0, 10).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))));
+    }
+  }).catch(() => {});
+  return el("aside", { className: "about-side", ariaLabel: "About" },
+    el("section", {}, el("h2", { text: "About" }),
+      el("p", { text: repo.description || "No description." }),
+      repo.topics?.length ? el("div", { className: "topics" }, repo.topics.map((t) => el("span", { className: "glabel", text: t }))) : null,
+      licence),
+    releases, languages, contributors);
 }
 
 function emptyRepo(p, host, repo) {
@@ -1877,6 +1960,8 @@ function publicData(get) {
     commit: (o, r, id) => get(`${R(o, r)}/commit/${enc(id)}`),
     last: (o, r, ref, path) => get(`${R(o, r)}/last`, { ref, path }),
     paths: (o, r, ref) => get(`${R(o, r)}/paths`, { ref }),
+    // the site's API counts no languages or contributors
+    about: async () => null,
     tags: (o, r) => get(`${R(o, r)}/tags`),
     runs: (o, r) => get(`${R(o, r)}/runs`).then((x) => x.runs ?? []),
     releases: (o, r) => get(`${R(o, r)}/releases`).then((x) => x.releases ?? []),
@@ -2001,6 +2086,7 @@ export function appData(call, me, onChange) {
       () => pub.commits(o, r, ref, path, limit, after))),
     commit: (o, r, id) => k.read(at(o, r, "commit", id), () => pick(o, () => call({ do: "commit", repo: r, id }), () => pub.commit(o, r, id)), Infinity),
     last: (o, r, ref, path) => k.read(at(o, r, "last", ref, path), () => pick(o, () => call({ do: "last", repo: r, ref: ref || null, path: path || null }), () => pub.last(o, r, ref, path))),
+    about: (o, r, ref) => pick(o, () => k.read(at(o, r, "about", ref), () => call({ do: "about", repo: r, ref: ref || null })), () => Promise.resolve(null)),
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),

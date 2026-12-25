@@ -95,6 +95,12 @@ pub enum Action {
         #[serde(rename = "ref", default)]
         reference: Option<String>,
     },
+    /// its code by language, and who wrote it
+    About {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
     Create {
         repo: String,
         #[serde(default)]
@@ -749,7 +755,8 @@ impl Local {
             | Action::Commit { repo, .. }
             | Action::Readme { repo, .. }
             | Action::Last { repo, .. }
-            | Action::Paths { repo, .. } => repo,
+            | Action::Paths { repo, .. }
+            | Action::About { repo, .. } => repo,
             _ => return None,
         };
         let began = std::time::Instant::now();
@@ -773,6 +780,7 @@ impl Local {
                 Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
                 Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
+                Action::About { reference, .. } => to_json(open()?.about(reference.as_deref(), d).map_err(view)?),
                 _ => Err("not a read".into()),
             }
         };
@@ -1134,6 +1142,9 @@ impl Local {
             }),
             Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
+            }),
+            Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
+                to_json(open(&repo)?.about(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
             Action::Create { repo, description, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
