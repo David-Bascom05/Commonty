@@ -17,12 +17,7 @@ import units  # noqa: E402
 # to it, and delete a line with the change that ends its dependency
 STILL_WRONG = {}
 # The same for the window's pages: (file, what it loads) in app/web
-PAGE_STILL_WRONG = {
-    ("screens/passwords/passwords.js", "screens/signin/signin.js"): "the lock card becomes a shared part",
-    ("screens/settings/passwords.js", "screens/signin/signin.js"): "the same",
-    ("screens/settings/programs.js", "screens/files/buckets.js"): "a key's row becomes a shared part",
-    ("screens/settings/settings.js", "screens/signin/signin.js"): "drawing a QR code becomes a shared part",
-}
+PAGE_STILL_WRONG = {}
 
 
 def said(edges):
@@ -64,6 +59,15 @@ class Screens(unittest.TestCase):
         self.assertEqual([f"{a} -> {b}" for a, b in now if (a, b) not in PAGE_STILL_WRONG], [],
                          "no app loads another, a shared part no app, the kit neither (docs/design/layers.md, Shared by apps)")
         self.assertEqual([e for e in PAGE_STILL_WRONG if e not in now], [], "fixed: delete these from PAGE_STILL_WRONG")
+
+    def test_a_shared_part_walks_every_app_that_loads_it(self):
+        files = layers.page_files()
+        for f, text in files.items():
+            for to in layers.loads(f, text):
+                if layers.page_layer(to) == layers.SHARED and layers.page_layer(f) not in (layers.SHELL, layers.SHARED):
+                    walked = units.SCREENS.get(os.path.dirname("app/web/" + to), [])
+                    app = units.SCREENS.get("app/web/" + os.path.dirname(f), [layers.page_layer(f)])
+                    self.assertLessEqual(set(app), set(walked), f"{to} is used by {f}: say so in SCREENS (.github/units.py)")
 
     def wrong(self, f, text):
         return [to for _, to in layers.page_wrong({f: text})]

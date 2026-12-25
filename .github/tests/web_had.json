@@ -49,13 +49,13 @@
     "app/web/screens/projects/links.js": 7,
     "app/web/screens/projects/projects.js": 56,
     "app/web/screens/projects/reports.js": 3,
-    "app/web/screens/projects/settings-extras.js": 9,
     "app/web/screens/projects/time.js": 22,
     "app/web/screens/projects/timeline.js": 2,
     "app/web/screens/settings/about.js": 2,
     "app/web/screens/settings/monty.js": 1,
     "app/web/screens/settings/music.js": 5,
     "app/web/screens/settings/org.js": 2,
+    "app/web/screens/settings/projects-extras.js": 9,
     "app/web/screens/settings/projects.js": 8,
     "app/web/screens/settings/settings.js": 4,
     "app/web/screens/signin/signin.js": 10,
@@ -77,7 +77,8 @@
     "app/web/screens/photos/photos.css": 18,
     "app/web/screens/projects/projects.css": 8,
     "app/web/screens/settings/org.css": 1,
-    "app/web/screens/signin/signin.css": 3,
+    "app/web/screens/signin/signin.css": 1,
+    "app/web/shared/lock/lock.css": 2,
     "app/web/shared/photo/viewer.css": 5
   },
   "size": {
@@ -98,7 +99,8 @@
     "app/web/screens/projects/projects.css": 109,
     "app/web/screens/settings/org.css": 3,
     "app/web/screens/settings/settings.css": 16,
-    "app/web/screens/signin/signin.css": 11,
+    "app/web/screens/signin/signin.css": 8,
+    "app/web/shared/lock/lock.css": 3,
     "app/web/shared/photo/viewer.css": 2
   }
 }

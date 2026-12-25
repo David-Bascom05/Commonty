@@ -5,7 +5,7 @@
 import { el, icon } from "../../shared/kit/dom.js";
 import { says } from "../../shared/kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
-import { drawQr } from "../signin/signin.js";
+import { drawQr } from "../../shared/qr/qr.js";
 import "../../shared/kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";

@@ -11,8 +11,8 @@ import "../../shared/kit/codebox.js";
 import { says } from "../../shared/kit/failure.js";
 import "../../shared/kit/pin.js";
 import { popup } from "../../shared/kit/popup.js";
-import { invoke, fail, toast, take, go } from "../../app.js";
-import { lockCard } from "../signin/signin.js";
+import { invoke, status, fail, toast, take, go } from "../../app.js";
+import { lockCard } from "../../shared/lock/lock.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -45,6 +45,8 @@ function pinStep({ id, app }) {
   const esc = (e) => { if (e.key === "Escape") cancel.click(); };
   veil = el("div", { className: "locked over", role: "dialog", ariaLabel: `Unlock Passwords for Bitwarden ${app}` }, lockCard({
     id: "passwords-pin",
+    who: status?.username ?? "",
+    needsPin: () => Boolean(status?.needsPin),
     state: `Passwords · Bitwarden ${app}`,
     below: [cancel],
     unlock: async (pin) => {

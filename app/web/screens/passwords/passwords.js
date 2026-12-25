@@ -8,8 +8,8 @@
 "use strict";
 
 import { el, icon } from "../../shared/kit/dom.js";
-import { invoke, fail, toast, go, take } from "../../app.js";
-import { lockCard } from "../signin/signin.js";
+import { invoke, status, fail, toast, go, take } from "../../app.js";
+import { lockCard } from "../../shared/lock/lock.js";
 import { passwordsSettings } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -408,6 +408,8 @@ function unlockOver(page, first = false) {
   document.querySelector(".locked.over")?.remove();
   const veil = el("div", { className: "locked over", role: "dialog", ariaLabel: first ? "Set up Passwords" : "Unlock Passwords" }, lockCard({
     id: "passwords-open-pin",
+    who: status?.username ?? "",
+    needsPin: () => Boolean(status?.needsPin),
     state: first ? "Set up Passwords" : "Passwords",
     action: first ? "Set up" : "Unlock",
     below: [el("button", { type: "button", className: "link", text: "Cancel", onclick: () => { veil.remove(); go("home"); } })],
