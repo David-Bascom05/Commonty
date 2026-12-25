@@ -792,7 +792,8 @@ the document model in JavaScript).
   - The window learns the file's name and never its place, and asks for it
     with the number the place was given (`app/tauri/src/page_export.rs`). A
     lock drops that. Before 2026-12-25 the window made a download of it,
-    which the desktop windows do nothing with: no file, and no word of it.
+    which on Linux went, without a word, to the folder the app was started
+    in (seen in the WebKitGTK window; not tried on a Mac or on Windows).
   - Planned beyond that:
 - Export, from a page or a section: Markdown (a zip with a folder per
   sub-page, a CSV per database, attachments beside), self-contained HTML,
