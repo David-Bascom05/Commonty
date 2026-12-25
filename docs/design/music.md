@@ -534,6 +534,12 @@ the tracks most likely next, downloads and the smart cache.
   Each file is read on the device: our own tag reader (ID3v1, ID3v2.3 and
   2.4, FLAC and Ogg Vorbis comments, Opus tags, MP4 `ilst`, APE), bounded
   and fuzzed, as Movies' probe. Embedded art and lyrics come with it.
+- A file without a title tag gets one from its name: the ending off,
+  underscores as spaces, and a leading track number and "Artist - Title"
+  taken apart where they are plain ("99 Problems" and a name with two
+  dashes stay whole). It is kept with the tags as read, so lists, the queue,
+  the player and search all show it. A song added before this kept no file
+  name: it stays "Untitled" until it is removed and added again.
 - The screen shows what was read, grouped into albums, with what
   MusicBrainz suggests (Metadata); the person can change it before adding.
 - Add streams the original in, makes the small copy, keeps the pictures
@@ -689,6 +695,111 @@ As Movies' TMDB, from the device only:
   library, cached like the library, marked as from elsewhere. That server
   sees what is played, as it always did; nothing from Commonty is sent to
   it.
+
+### The catalogue
+
+Music opens as a music service: Home is full of covers from the first
+visit, a search answers while it is typed. What is outside the library sits
+behind one interface (`app/music/src/catalogue/`, `Catalogue`): its rows for
+Home, its genres, search, album, artist, where a song is read, the cover's
+address. A source says what to ask and reads the answer. Asking, waiting,
+keeping and leaving out what is down is done once for all of them
+(`shelf.rs`).
+
+- **The Internet Archive** is the first source: its netlabel records with an
+  MP3, given under Creative Commons or the public domain. Not the rest of
+  its audio, much of which was put there by people with no right to. What
+  is for noncommercial use alone is left out (`NONCOMMERCIAL`): the Archive
+  counts access only subscribers have as commercial. The licence is read
+  again from the item before it is opened.
+- **Radio Browser** is written and tested, and switched off (`PLAYS_LIVE`):
+  the player reads files that have an end. Stations over https only; no
+  station's own picture is asked for, which would show the member's address
+  to that station's server.
+
+**Home** is drawn from what the last visit left on the device and asks
+nobody. Rows older than six hours are asked for behind it, one question at a
+time, and the page is told as each comes. A source that does not answer in 8
+seconds is left alone for 20, or for as long as it says (429, 503). Its rows
+stay as they were; with none kept they are not there. A row with fewer than
+four records, and a record already in a row above, are left out.
+
+**Popular** is what people kept. Plays are easily made by a program: some
+labels have as many plays this month as in all their years. So a record's
+score is its favourites, plus twice its reviews weighted by their stars,
+plus four times the logarithm of its plays without this month's, plus twice
+the logarithm of this week's, counted up to three times its usual week. One
+record of a maker and two of a label in a row. New is by the date it came,
+under the same limits. Left out of rows: speech, samples and tests, records
+made by a machine by the hundred, a label's number for a name, no maker.
+Titles are cleaned of the label's number and the maker's name.
+
+**Search** sends a source the words typed, after a pause of 250 ms and only
+if no letter was typed since. Each search carries a number that grows; an
+answer a newer one overtook says so and carries nothing. The last word may
+be half typed, and a word of four letters or more may have one wrong. The
+order is how well a record matches, then how popular it is.
+
+**Suggestions** come from the device alone: the library, playlists, recent
+searches, what was played and what the catalogues answered before. One
+letter wrong or two swapped in a word of four to six letters, two in a
+longer one ("bethoven", "beehtoven"). 62 ms for 50,000 songs and a wrong
+letter on the build machine (2026-12-25). Before anything is typed: the
+recent searches, each removable, and the genres.
+
+**Kept on the device**: answers, covers, the last 30 searches and the last
+100 records played, sealed under a key of this device, each file named by a
+keyed hash, bounded in number. They are not synced. Forgetting a search also
+forgets what was answered to it and to its first letters.
+
+**Playing** a record queues all its songs from the one pressed. Their sizes
+are in the listing, so nothing is asked before the first is heard.
+
+The commands: `catalogueHome`, `catalogueRow`, `catalogueSearch` (one source
+at a time, so a slow one holds up no other), `catalogueSuggest`,
+`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `cataloguePlay`. With
+`kept` a row, search, album or artist answers from the device alone. Covers
+are at `photo:` `/<token>/mr/<source>/<id>`.
+
+**On the screen** (David, 2026-12-25: built into the app and looked at
+there, no more pictures first). Home opens with the person's own quick
+tiles, what was played lately and rows of covers, each with a play button;
+adding music is under `+`, not on Home. Rows come in place: one that did not
+change stays where it was scrolled. The first time, their places are shown
+until they come; with no network and nothing of one's own, Home says how to
+add songs. A record can be saved: it is then among the albums of the sidebar, on Home
+and in the search, on every device (`music/p/saved`, by catalogue and id,
+the later word of each standing; its songs stay with the catalogue).
+A record opens with its cover, its songs, each with a play
+button in its number's place (under the pointer, always without one; pause for
+the one that plays), its maker, and at the foot
+its licence and where it is from. A press shows in the bar at once, and the
+newest press is the one that plays. Not yet:
+Music's own settings.
+
+On a phone the sidebar is the Library tab, beside Home and Search at the
+foot; a press on what plays opens the player over the page, with the order,
+the lyrics, the queue and where it plays; Esc or its button closes it.
+
+`+` beside "Your library" makes a
+playlist or a folder of playlists and nothing else; songs, podcasts and
+servers are added under "Add music". A song's row and an album have "Add to a
+playlist". A change is on the page at once and then kept; one refused is
+taken back and says why. Folders are one record of the person's own
+(`music/p/folders`): the folders by id, and for each playlist the folder it
+was last put in, the later word of each standing. The playlists do not name
+their folder, so an app from before folders cannot drop it by writing a
+playlist. A folder removed leaves its playlists, in none.
+
+Search (`app/web/screens/music/search.js`) stands under the header's own
+field. At each letter the results behind it follow (the person's own at once,
+the catalogues' records under them, so nothing already there moves) and a
+list of names from this device stands over them: Enter takes the one lit, the
+arrows move it, Esc closes it, a play button plays without opening. Enter
+before the list for the last letter is here waits for that list. With nothing
+typed it holds the searches made before, forgotten one at a time or all, and
+the genres. What is chosen or searched for with Enter is remembered; what is
+only typed is not.
 
 ## Playlist import
 
@@ -907,6 +1018,35 @@ T19 Lock-time playback widens what a stolen locked phone reveals.
     track, the Subsonic server beyond the queue); next, previous and seek
     stay within it; the keys are gone when the queue is cleared, the app
     quits or the device is locked out.
+T20 A catalogue learns who listens.
+    Met: asked from this device with the words or an item's id and the
+    app's name alone; no cookie, account, box or name. Accepted: it sees
+    the device's address, the words searched and what is played.
+    Test: every address asked in the catalogue's tests is the source's own
+    and holds only the words or the id.
+T21 A lost device, or another program on it, shows what was searched for.
+    Met: answers and recent searches sealed under the device's key, files
+    named by a keyed hash, the key let go at the lock.
+    Test: neither the words nor the answer is in the file or its name; a
+    forgotten search leaves no answer; a lock stops the refresh.
+T22 What a catalogue answers is hostile: a script for a cover, an address
+    of the person's own network, a file outside its item, a huge answer.
+    Met: a cover is a JPEG, PNG, GIF or WebP by its first bytes; https
+    only, after a redirect too, no address of this network; names checked; answers bounded.
+    Test: an SVG cover, a station at 192.168.1.2, `../` in an id or a file
+    name and a file of no size are refused; words typed stay words in the
+    question.
+T23 A catalogue plays what it may not.
+    Met: only licences known to allow it, read again from the item.
+    Test: noncommercial, unknown and missing licences, and an item only
+    lent, are refused.
+T24 A change to playlists on one device undoes another's: a song taken that
+    is not the one seen, a folder's removal that takes its playlists along.
+    Met: a song is taken by its place and its id together; folders are apart
+    from playlists, and each folder's and each place's later word stands.
+    Test: two devices change different things unseen and both stand; a wrong
+    song at a place is refused; a folder removed leaves its playlists; a
+    folders record that cannot be read is never written over.
 ```
 
 ## Libraries
@@ -1028,8 +1168,12 @@ Not yet, and what each waits for:
 
 ## Open
 
-None open: David answered the five questions on 2026-12-20 (Decided). New
-ones found while building go here.
+- Is Music free to everyone, subscriber or not? If so the Archive's records
+  for noncommercial use may be played too (The catalogue, `NONCOMMERCIAL`).
+  David decides.
+
+David answered the first five questions on 2026-12-20 (Decided). New ones
+found while building go here.
 
 ## Part 3 as it stands (2026-12-23)
 
