@@ -742,7 +742,7 @@ crate::client: pub trait Ranker: Send + Sync
 crate::client: pub trait Ranker: Send + Sync :: fn distance(&self, place: u64) -> u64
 crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>> + 'a
 crate::client: pub use arrival::Read as FileRead
-crate::client: pub use based::safe_name
+crate::client: pub use based::
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
 crate::client: pub use missing::
@@ -755,9 +755,14 @@ crate::client::arrival: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Read :
 crate::client::arrival: impl Client
 crate::client::arrival: impl Client :: pub fn on_its_way(&self, path: &str) -> bool
 crate::client::arrival: impl Client :: pub fn read(&self, name: &str) -> Result<Read, Error>
+crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved
+crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved :: pub after: Option<VersionId>
+crate::client::based: #[derive(Clone, Copy, Debug)] pub struct Saved :: pub at: u64
 crate::client::based: impl Client
 crate::client::based: impl Client :: pub fn put_on(&mut self, path: &str, data: &[u8], base: Option<VersionId>) -> Result<VersionId, Error>
 crate::client::based: impl Client :: pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error>
+crate::client::based: impl Client :: pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error>
+crate::client::based: impl Saved
 crate::client::based: pub fn safe_name(path: &[u8]) -> bool
 crate::client::direct: impl Cached
 crate::client::direct: impl Cached :: pub fn stored_safely(&self) -> bool
