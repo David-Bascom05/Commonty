@@ -121,7 +121,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 
 /* pickers and dialogs */
 .pj-pick-find { width: 100%; padding: 9px var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); font: inherit; margin-bottom: var(--s2); }
-.pj-pick { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; }
+.pj-pick { max-height: calc(100vh - var(--header) - 220px); overflow-y: auto; display: flex; flex-direction: column; }
 .pj-opt { display: flex; align-items: center; gap: var(--s2); padding: 7px var(--s2); border: 0; background: none; text-align: left; border-radius: var(--r-sm); cursor: pointer; }
 .pj-opt.at, .pj-opt:hover { background: var(--picked); }
 .pj-opt > span:not(.icon) + .icon { margin-left: auto; color: var(--green); }
