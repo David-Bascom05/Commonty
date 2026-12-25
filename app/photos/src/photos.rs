@@ -10,6 +10,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::picked::Picked;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
@@ -17,7 +18,6 @@ use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
-use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -283,11 +283,10 @@ pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or
 /// boxes failed.
 pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 
-/// A file to bring into Photos: held whole, or too large to (read from its
-/// path in parts).
+/// A file to bring into Photos: held whole, or too large to (read in parts).
 pub enum Bring {
     Whole(Upload),
-    Big(PathBuf, Upload),
+    Big(Picked, Upload),
 }
 
 /// The library reads what changed under photos/ (only those entries and
@@ -388,8 +387,7 @@ pub trait PhotosExt {
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
-    #[cfg(not(target_os="android"))]
-    fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>;
+    fn photos_add_picked(&self, files: Vec<Picked>) -> Result<Value, String>;
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>;
     fn photos_prefetch(&self, action: &Value);
     fn photos(&self, action: &Value) -> Result<Value, String>;
@@ -494,9 +492,9 @@ impl PhotosExt for Device {
             };
             match f {
                 Bring::Whole(up) => step(store::import_pool().install(|| store::make(&fp_key, up)), &mut ready, &mut out)?,
-                Bring::Big(path, up) => {
+                Bring::Big(file, up) => {
                     let name = up.name.clone();
-                    let open = move || -> std::io::Result<Box<dyn store::ReadSeek>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&path)?))) };
+                    let open = move || -> std::io::Result<Box<dyn store::ReadSeek>> { Ok(Box::new(file.open_parts()?)) };
                     let opener: Opener = &open;
                     match store::make_big(&fp_key, opener, up) {
                         Ok(made) => step(made, &mut ready, &mut out)?,
@@ -531,33 +529,35 @@ impl PhotosExt for Device {
         Ok((name, lib.original(&Store(self), &i, shown)?))
     }
 
-    /// Native file picks keep at most one bounded original resident; large
-    /// originals use the existing streaming reader path.
-    #[cfg(not(target_os="android"))]
-    fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>{
+    /// Files the person picked, added one by one: at most one is held whole,
+    /// a large one is read in parts
+    fn photos_add_picked(&self, files: Vec<Picked>) -> Result<Value, String> {
+        self.photos_unlocked()?;
         use std::io::Read;
-        let mut results=Vec::new();
-        for path in paths {
-            let name=path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default();
-            let prepared=(||->Result<Bring,String>{
-                let file=std::fs::File::open(&path).map_err(|e|e.to_string())?;let metadata=file.metadata().map_err(|e|e.to_string())?;
-                let modified=metadata.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0,|time|time.as_secs() as i64);
-                let mut up=Upload{name:name.clone(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
-                if metadata.len()>=commonty_photos_store::library::BIG{return Ok(Bring::Big(path.clone(),up));}
-                file.take(commonty_photos_store::library::BIG+1).read_to_end(&mut up.bytes).map_err(|e|e.to_string())?;
-                if up.bytes.len() as u64>=commonty_photos_store::library::BIG{up.bytes.clear();up.bytes.shrink_to_fit();Ok(Bring::Big(path.clone(),up))}else{Ok(Bring::Whole(up))}
+        let big = commonty_photos_store::library::BIG;
+        let mut results = Vec::new();
+        for file in files {
+            let name = file.name.clone();
+            let prepared = (|| -> std::io::Result<Bring> {
+                let mut up = Upload { name: name.clone(), bytes: vec![], from: Some("added".into()), modified: file.modified, given: Default::default() };
+                if file.size.is_none_or(|s| s < big) {
+                    file.open()?.take(big).read_to_end(&mut up.bytes)?;
+                    if (up.bytes.len() as u64) < big { return Ok(Bring::Whole(up)); }
+                    up.bytes = vec![];
+                }
+                Ok(Bring::Big(file, up))
             })();
             // one that fails says so by its name, and the next is tried
-            match prepared.and_then(|file|self.photos_bring(vec![file])) {
-                Err(error)=>results.push(not_added(&name,&error)),
-                Ok((added,_))=>results.extend(added.iter().map(|(a,..)|added_json(&name,a))),
+            match prepared.map_err(|e| e.to_string()).and_then(|file| self.photos_bring(vec![file])) {
+                Err(error) => results.push(not_added(&name, &error)),
+                Ok((added, _)) => results.extend(added.iter().map(|(a, ..)| added_json(&name, a))),
             }
         }
         Ok(json!(results))
     }
 
-    /// Files the person picked, added to the library (Android's picker, the
-    /// live check and the end-to-end tests)
+    /// Files held whole, added to the library (the live check and the
+    /// end-to-end tests)
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
         let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
@@ -885,6 +885,49 @@ mod tests {
         }
     }
 
+    // as the phone's picker gives them: no path, a size or none, one that
+    // only comes from its start on, one larger than what is held whole
+    #[cfg(unix)]
+    #[test]
+    fn picked_photos_and_videos_of_any_size_are_added_with_their_dates() {
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(&tmp.path().join("app"));
+        d.unlock(Some(PIN)).unwrap();
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 30])).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        assert!(jpeg.len() > 500);
+        // a video by its first bytes; its size is what counts here
+        let mut film = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+        film.extend((film.len()..commonty_photos_store::library::BIG as usize + 5_000).map(|n| (n % 253) as u8));
+        let piped = |name: &str, bytes: &[u8], at: i64| {
+            let bytes = std::sync::Arc::new(bytes.to_vec());
+            Picked::new(name.into(), None, at, move || {
+                let (r, mut w) = std::io::pipe()?;
+                let bytes = bytes.clone();
+                std::thread::spawn(move || std::io::Write::write_all(&mut w, &bytes));
+                Ok(std::os::fd::OwnedFd::from(r).into())
+            })
+        };
+        let at = |name: &str, bytes: &[u8]| { std::fs::write(tmp.path().join(name), bytes).unwrap(); Picked::at(tmp.path().join(name)) };
+        let t = 1_560_000_000;
+        let mut second = jpeg.clone();
+        second.extend(b"another");
+        let r = d.photos_add_picked(vec![piped("a.jpg", &jpeg, t), at("b.jpg", &second), piped("film.mp4", &film, t), at("film2.mp4", &film)]).unwrap();
+        let ids: Vec<_> = r.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap_or_else(|| panic!("{r}")).to_string()).collect();
+        assert_eq!(ids.len(), 4);
+        let p = photos(&d).unwrap();
+        let lib = p.read().unwrap();
+        for (i, whole) in [(0, &jpeg), (1, &second), (2, &film), (3, &film)] {
+            let id = id(&json!({ "id": ids[i] })).unwrap();
+            assert!(lib.original(&Store(&d), &id, false).unwrap() == *whole, "{i}: not the same bytes");
+        }
+        // the date is the file's own where the picture says none
+        for i in [0, 2] {
+            assert_eq!(lib.get(&id(&json!({ "id": ids[i] })).unwrap(), false).unwrap().taken, t, "{i}");
+        }
+    }
+
     // one file is gone when it is read: the page hears its name and why, and
     // the one after it is still added (added.test.mjs has the words)
     #[cfg(all(unix, not(target_os = "android")))]
@@ -897,7 +940,7 @@ mod tests {
         let mut jpeg = Vec::new();
         image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 30])).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
         std::fs::write(tmp.path().join("here.jpg"), jpeg).unwrap();
-        let r = d.photos_add_paths(["gone.jpg", "here.jpg"].map(|n| tmp.path().join(n)).to_vec()).unwrap();
+        let r = d.photos_add_picked(["gone.jpg", "here.jpg"].map(|n| Picked::at(tmp.path().join(n))).into()).unwrap();
         assert_eq!(r[0], json!({ "name": "gone.jpg", "error": "No such file or directory (os error 2)" }));
         assert!(r[1]["id"].is_string(), "{r}");
         // storage's own refusals begin with the name: said once

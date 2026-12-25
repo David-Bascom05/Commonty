@@ -41,7 +41,7 @@ crate::photos: impl PhotosExt for Device
 crate::photos: impl<'a> Sending<'a>
 crate::photos: impl<'a> Sending<'a> :: pub fn new(d: &'a Device) -> Sending<'a>
 crate::photos: pub enum Bring
-crate::photos: pub enum Bring :: Big(PathBuf, Upload)
+crate::photos: pub enum Bring :: Big(Picked, Upload)
 crate::photos: pub enum Bring :: Whole(Upload)
 crate::photos: pub fn app_origin(origin: &str) -> bool
 crate::photos: pub fn fit_size(dims: &str) -> Option<(u32, u32)>
@@ -59,11 +59,11 @@ crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::At
 crate::photos: pub struct Store<'a>(pub &'a Device)
 crate::photos: pub trait PhotosExt
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
-crate::photos: pub trait PhotosExt :: #[cfg(not(target_os="android"))] fn photos_add_paths(&self, paths:Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
 crate::photos: pub trait PhotosExt :: fn photo_bytes(&self, path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::photos: pub trait PhotosExt :: fn photos(&self, action: &Value) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: fn photos_add_picked(&self, files: Vec<Picked>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>
 crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_close_hidden(&self) -> Result<Value, String>

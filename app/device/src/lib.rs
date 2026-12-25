@@ -25,6 +25,7 @@ pub mod net;
 pub mod notify;
 pub mod online;
 pub mod ownership;
+pub mod picked;
 pub mod plans;
 pub mod played;
 pub mod privnet;

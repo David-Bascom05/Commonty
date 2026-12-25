@@ -10,6 +10,7 @@
 //! else in the repository).
 #[allow(unused_imports)]
 use crate::prelude::*;
+use commonty_app_device::picked::Picked;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
@@ -318,12 +319,12 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let report: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
     std::fs::write(files.join("report.pdf"), &report).unwrap();
     std::fs::write(files.join("notes é.txt"), "a note").unwrap();
-    let draft = ann.attach(&[files.join("report.pdf"), files.join("notes é.txt")]).unwrap();
+    let draft = ann.attach_picked(&["report.pdf", "notes é.txt"].map(|n| Picked::at(files.join(n)))).unwrap();
     assert_eq!(draft.as_array().unwrap().len(), 2);
     assert_eq!(draft[0]["mime"], "application/pdf");
     // too much for one message: refused, the draft as it was
     std::fs::write(files.join("big.bin"), vec![0u8; 19 << 20]).unwrap();
-    assert!(ann.attach(&[files.join("big.bin")]).unwrap_err().contains("25 MB"));
+    assert!(ann.attach_picked(&[Picked::at(files.join("big.bin"))]).unwrap_err().contains("25 MB"));
     let draft = ann.mail(&Mail::Unattach { index: 5 }).unwrap();
     assert_eq!(draft.as_array().unwrap().len(), 2);
     // the window can never name a file itself

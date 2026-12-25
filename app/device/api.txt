@@ -21,6 +21,7 @@ crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
 crate: pub mod ownership
+crate: pub mod picked
 crate: pub mod plans
 crate: pub mod played
 crate: pub mod privnet
@@ -107,7 +108,7 @@ crate::android: pub fn notify_read() -> Value
 crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
 crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
-crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn pick_files() -> Result<Vec<Picked>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
@@ -524,6 +525,20 @@ crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>
 crate::ownership: impl Device :: pub fn ownership_save(&self, key: &dyn DeviceKey, name: &str, secret: &[u8]) -> Result<(), String>
+crate::picked: impl Picked
+crate::picked: impl Picked :: pub fn at(path: std::path::PathBuf) -> Picked
+crate::picked: impl Picked :: pub fn new(name: String, size: Option<u64>, modified: i64, open: impl Fn() -> io::Result<File> + Send + Sync + 'static) -> Picked
+crate::picked: impl Picked :: pub fn open(&self) -> io::Result<File>
+crate::picked: impl Picked :: pub fn open_parts(&self) -> io::Result<Box<dyn ReadSeek>>
+crate::picked: impl Read for Forward
+crate::picked: impl Seek for Forward
+crate::picked: impl<T: Read + Seek + Send> ReadSeek for T
+crate::picked: pub fn read_whole(files: &[Picked], most: u64, too_large: &str) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::picked: pub struct Picked
+crate::picked: pub struct Picked :: pub modified: i64
+crate::picked: pub struct Picked :: pub name: String
+crate::picked: pub struct Picked :: pub size: Option<u64>
+crate::picked: pub trait ReadSeek: Read + Seek + Send
 crate::plans: #[cfg(all(any(test, feature = "testing"), unix))] pub fn count(dir: &Path) -> usize
 crate::plans: pub const PREFIXES: &[&str]
 crate::plans: pub fn at_unlock(dir: &Path, c: &Client, epoch: u64)

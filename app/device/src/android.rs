@@ -3,8 +3,9 @@
 //! and open dialogs, notifications, the installer. The window reaches none
 //! of them directly; each is behind one of its narrow commands, or the app's
 //! own work (updates, new mail)
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
+use crate::picked::Picked;
 use serde_json::Value;
 
 const PHONE: &str = "org.commonty.app.Phone";
@@ -122,37 +123,19 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     answer(json).map(|_| ())
 }
 
-/// Files the person picks in the system's dialog, read only while all of
-/// them together stay within `most` bytes: (name, bytes)
-pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+/// Files the person picks in the system's dialog; each is opened when it is
+/// read
+pub fn pick_files() -> Result<Vec<Picked>, String> {
     let picked = call("pickFiles", "")?;
     let list = picked["files"].as_array().cloned().unwrap_or_default();
-    // too large together, by the sizes the providers give: nothing is read
-    let said = list.iter().filter_map(|f| f["size"].as_u64()).fold(0u64, u64::saturating_add);
-    if said > most as u64 {
-        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
-    }
-    let mut files = Vec::new();
-    let mut left = most;
-    for f in &list {
-        let (Some(name), Some(index)) = (f["name"].as_str(), f["index"].as_u64()) else {
-            continue;
-        };
-        let bytes = with_phone(|env, class, context| {
-            let out: JByteArray = env
-                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(left as i64)])?
-                .l()?
-                .into();
-            if out.is_null() {
-                return Ok(None);
-            }
-            env.convert_byte_array(out).map(Some)
-        })?
-        .ok_or("too large: a message is at most 25 MB, files included, once encoded")?;
-        left = left.saturating_sub(bytes.len());
-        files.push((name.to_string(), bytes));
-    }
-    Ok(files)
+    Ok(list.iter().filter_map(|f| {
+        let (name, uri) = (f["name"].as_str()?, f["uri"].as_str()?.to_string());
+        Some(Picked::new(name.into(), f["size"].as_u64(), f["modified"].as_i64().unwrap_or(0) / 1000, move || {
+            let fd = call("openFile", &uri).map_err(std::io::Error::other)?["fd"].as_i64().and_then(|fd| i32::try_from(fd).ok()).ok_or(std::io::ErrorKind::NotFound)?;
+            // the phone let go of it (Phone.kt): this file's alone, closed with it
+            Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+        }))
+    }).collect())
 }
 
 /// The app's activity is on the screen

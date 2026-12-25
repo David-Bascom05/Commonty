@@ -19,6 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::picked::{read_whole, Picked};
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
@@ -222,8 +223,7 @@ pub trait MailExt {
         with_draft: bool,
     ) -> Result<Sent, String>;
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
-    #[cfg(not(target_os = "android"))]
-    fn attach(&self, paths: &[PathBuf]) -> Result<Value, String>;
+    fn attach_picked(&self, picked: &[Picked]) -> Result<Value, String>;
     fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>;
     #[cfg(not(target_os = "android"))]
@@ -771,19 +771,9 @@ impl MailExt for Device {
     }
 
     /// Files for the next message, from where the person picked them
-    #[cfg(not(target_os = "android"))]
-    fn attach(&self, paths: &[PathBuf]) -> Result<Value, String> {
+    fn attach_picked(&self, picked: &[Picked]) -> Result<Value, String> {
         self.account_key()?;
-        let mut files = Vec::new();
-        for p in paths {
-            let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
-            if size > message::MOST {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
-            }
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            files.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
-        }
-        self.attach_files(files)
+        self.attach_files(read_whole(picked, message::MOST as u64, message::TOO_LARGE)?)
     }
 
     /// Files to attach as (name, bytes), however they were picked
@@ -792,12 +782,12 @@ impl MailExt for Device {
         let mut files = self.inner().draft.clone();
         for (name, bytes) in picked {
             if bytes.len() > message::MOST {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+                return Err(message::TOO_LARGE.into());
             }
             let name = message::safe_file_name(&name);
             files.push(Attached { mime: message::mime_for(&name).into(), name, bytes });
             if !message::fits(&files, "") {
-                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+                return Err(message::TOO_LARGE.into());
             }
         }
         let mut inner = self.inner();

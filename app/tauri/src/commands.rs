@@ -4,6 +4,7 @@
 use crate::services::prelude::*;
 use commonty_app_device::buckets;
 use commonty_app_device::device::Device;
+use commonty_app_device::picked::Picked;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
@@ -240,14 +241,14 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         #[cfg(not(target_os = "android"))]
         Mail::Attach => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
-            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.attach(&paths)
+            let picked: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect();
+            device.attach_picked(&picked)
         }
         // Android's dialogs give the app places to read and write, not paths
         #[cfg(target_os = "android")]
         Mail::Attach => {
             device.account_key()?;
-            device.attach_files(commonty_app_device::android::pick_files(commonty_app_core::message::MOST)?)
+            device.attach_picked(&commonty_app_device::android::pick_files()?)
         }
         #[cfg(target_os = "android")]
         Mail::Save { id, index } => {
@@ -648,15 +649,13 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             use tauri_plugin_dialog::DialogExt;
             device.photos_unlocked()?;
             let picked = app.dialog().file().set_title("Add photos").blocking_pick_files();
-            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            device.photos_add_paths(paths)
+            device.photos_add_picked(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect())
         }
         #[cfg(target_os = "android")]
         Some("add") => {
             let _ = &app;
             device.photos_unlocked()?;
-            let files = commonty_app_device::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
-            device.photos_add(files)
+            device.photos_add_picked(commonty_app_device::android::pick_files()?)
         }
         // the original, saved where the person picks (a video this window
         // cannot play, or any photo)
@@ -785,26 +784,19 @@ fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Val
     match action["do"].as_str() {
         Some("file_add") => Some(page_files_add(app, device, page)),
         #[cfg(not(target_os = "android"))]
-        Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
+        Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped().into_iter().map(Picked::at).collect())),
         Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
         _ => None,
     }
 }
 
 // each file as it is on this device: those before one that cannot be read are in the page
-#[cfg(not(target_os = "android"))]
-fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) -> Result<serde_json::Value, String> {
+fn page_files_from(device: &Device, page: &str, picked: Vec<Picked>) -> Result<serde_json::Value, String> {
     let mut files = vec![];
-    for path in paths {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let one = || {
-            if path.is_dir() { return Err("a folder cannot be put into a page".to_string()); }
-            let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            device.page_file_add(page, &name, &mut f)
-        };
-        match one() {
+    for p in picked {
+        match p.open().map_err(|e| e.to_string()).and_then(|mut f| device.page_file_add(page, &p.name, &mut f)) {
             Ok(f) => files.push(f),
-            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{name}: {e}") })),
+            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{}: {e}", p.name) })),
         }
     }
     Ok(serde_json::json!({ "files": files }))
@@ -815,17 +807,13 @@ fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str) -> Result
     use tauri_plugin_dialog::DialogExt;
     device.pages(&serde_json::json!({ "do": "behind" }))?;
     let picked = app.dialog().file().set_title("Add files to the page").blocking_pick_files();
-    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(Picked::at).collect())
 }
 
 #[cfg(target_os = "android")]
 fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
     device.pages(&serde_json::json!({ "do": "behind" }))?;
-    let picked = commonty_app_device::android::pick_files(commonty_app_pages::attach::DROP_MOST)
-        .map_err(|e| if e.starts_with("too large") { "more than 100 MB together".to_string() } else { e })?;
-    let mut files = vec![];
-    for (name, bytes) in picked { files.push(device.page_file_add(page, &name, &mut bytes.as_slice())?); }
-    Ok(serde_json::json!({ "files": files }))
+    page_files_from(device, page, commonty_app_device::android::pick_files()?)
 }
 
 #[cfg(not(target_os = "android"))]

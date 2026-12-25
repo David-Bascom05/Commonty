@@ -152,54 +152,41 @@ object Phone {
         }
     }
 
-    // Files to attach, picked in the system's dialog; read one by one by
-    // their place in the last pick
-    @Volatile
-    private var picked: List<Uri> = emptyList()
-
+    // Files the person picks in the system's dialog: where each is, and what
+    // its provider says of it. Only Rust sees the places, not the window
     @JvmStatic
     fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
         val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
-        picked = uris
         val files = org.json.JSONArray()
-        uris.forEachIndexed { i, uri ->
-            var name = "file"
-            var size = -1L
-            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
-            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.let { name = it }
-                    if (!c.isNull(1)) size = c.getLong(1)
+        for (uri in uris) {
+            val file = JSONObject().put("uri", uri.toString()).put("name", "file")
+            // one its provider says nothing of is still opened by its place
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use
+                    fun at(column: String) = c.getColumnIndex(column).takeIf { it >= 0 && !c.isNull(it) }
+                    at(android.provider.OpenableColumns.DISPLAY_NAME)?.let { file.put("name", c.getString(it)) }
+                    at(android.provider.OpenableColumns.SIZE)?.let { file.put("size", c.getLong(it)) }
+                    // milliseconds
+                    at(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)?.let { file.put("modified", c.getLong(it)) }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "a picked file's name was not read: ${e.message}")
             }
-            // the size the provider says, or -1: read files are held to it too
-            files.put(JSONObject().put("name", name).put("index", i).put("size", size))
+            files.put(file)
         }
         return JSONObject().put("files", files).toString()
     }
 
-    // The file's bytes, or null past `most`
+    // A picked file, opened to be read: {"fd": n}, Rust's from here on
     @JvmStatic
-    fun read(context: Context, index: Int, most: Long): ByteArray? {
-        val uri = picked.getOrNull(index) ?: return null
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > most) return null
-                    out.write(buf, 0, n)
-                }
-                out.toByteArray()
-            }
+    fun openFile(context: Context, uri: String): String =
+        try {
+            val fd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
+            if (fd == null) failure("it cannot be opened") else JSONObject().put("fd", fd.detachFd()).toString()
         } catch (e: Exception) {
-            null
+            failure(e.message)
         }
-    }
 
     // "New mail", without who or what: the lock screen may show it
     @JvmStatic

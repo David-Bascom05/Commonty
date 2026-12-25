@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 /// The largest message, as the mail Worker and the sealed format take it
 /// (commonty_mail_core::stream::MOST)
 pub const MOST: usize = 25 * 1024 * 1024;
+pub const TOO_LARGE: &str = "too large: a message is at most 25 MB, files included, once encoded";
 // past these, a message is shown as text only
 const MOST_PARTS: usize = 1000;
 const MOST_HTML: usize = 4 << 20;
@@ -663,7 +664,7 @@ pub fn compose(
     }
     let raw = b.write_to_vec().map_err(|e| e.to_string())?;
     if raw.len() > MOST {
-        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+        return Err(TOO_LARGE.into());
     }
     Ok(raw)
 }
