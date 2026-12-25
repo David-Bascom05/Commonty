@@ -9,7 +9,7 @@ import { popup } from "../../kit/popup.js";
 import { to as gitTo } from "../git/git.js";
 import { act, addLine, field } from "./parts.js";
 
-let ctx = null; // { ask, picker, draw, refresh, fail, toast, go, openSite }
+let ctx = null; // { ask, picker, draw, refresh, fail, toast, go, openSite, has }
 const issueLinks = new Map();
 const projectLinks = new Map();
 // a lock: what was read goes
@@ -106,6 +106,9 @@ function linkLibrary(from) {
   });
 }
 
+// what this app can link: beside a web page with a project
+const any = () => { const h = ctx.has(); return h.git || h.library; };
+
 // a web page kept with a project, or one changed; refused: what was typed is
 // in the window again
 function webPage(project, was = {}) {
@@ -127,22 +130,22 @@ function webPage(project, was = {}) {
 
 // one Link button: what to link first, then which
 function linkMenu(from, team, rung) {
-  const issue = from.on === "issue" ? from.id : null;
+  const issue = from.on === "issue" ? from.id : null, { git, library } = ctx.has();
   const opts = [
     issue ? null : { value: "web", label: "Web page", mark: icon("globe", 14) },
-    issue ? { value: "pull", label: "Pull request", mark: icon("pull", 14) } : null,
-    (issue ? writes(rung) : manages(rung)) ? { value: "repo", label: "Repository", mark: icon("repo", 14) } : null,
-    issue ? { value: "gitIssue", label: "Git issue", mark: icon("issue", 14) } : null,
-    { value: "library", label: "Page, file or photo", mark: icon("file", 14) },
+    issue && git ? { value: "pull", label: "Pull request", mark: icon("pull", 14) } : null,
+    git && (issue ? writes(rung) : manages(rung)) ? { value: "repo", label: "Repository", mark: icon("repo", 14) } : null,
+    issue && git ? { value: "gitIssue", label: "Git issue", mark: icon("issue", 14) } : null,
+    library ? { value: "library", label: "Page, file or photo", mark: icon("file", 14) } : null,
   ].filter(Boolean);
-  ctx.picker("Link", opts, {
-    onpick: (v) => setTimeout(() => ({ web: () => webPage(from.id), pull: () => linkPull(issue), repo: () => linkRepo(from, team), gitIssue: () => linkGitIssue(issue), library: () => linkLibrary(from) })[v](), 0),
-  });
+  const run = { web: () => webPage(from.id), pull: () => linkPull(issue), repo: () => linkRepo(from, team), gitIssue: () => linkGitIssue(issue), library: () => linkLibrary(from) };
+  if (opts.length === 1) { run[opts[0].value](); return; }
+  ctx.picker("Link", opts, { onpick: (v) => setTimeout(run[v], 0) });
 }
 
 export function openLinkMenu(issue, team) {
   const v = issueLinks.get(issue);
-  if (v && writes(v.rung)) linkMenu({ on: "issue", id: issue }, team, v.rung);
+  if (v && writes(v.rung) && any()) linkMenu({ on: "issue", id: issue }, team, v.rung);
 }
 
 export function toggleSubscribe(issue) {
@@ -168,8 +171,9 @@ export function issueSection(issue, team) {
   const sec = el("section", { className: "pj-subs pj-links" }, el("h3", { text: "Links" }));
   if (!v) return sec;
   const can = writes(v.rung);
+  if (!v.links.length && !any()) return null;
   sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, can)),
-    can ? addLine("Link", () => linkMenu({ on: "issue", id: issue }, team, v.rung)) : null));
+    can && any() ? addLine("Link", () => linkMenu({ on: "issue", id: issue }, team, v.rung)) : null));
   return sec;
 }
 
