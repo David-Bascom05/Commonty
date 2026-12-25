@@ -8,6 +8,8 @@ static ON: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
 // whether a login was saved: a device's first use holds nothing
 static HAS: AtomicBool = AtomicBool::new(false);
+// a second login (Cafe), for the walk's arrow keys: the walk asks for it
+static MORE: AtomicBool = AtomicBool::new(false);
 
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
 pub fn on() -> bool {
@@ -58,11 +60,21 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "emergency" => Ok(json!({ "available": false })),
         "sends" => Ok(json!({ "available": false, "sends": [] })),
         "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
-        "items" if OPEN.load(Ordering::SeqCst) => Ok(json!({
-            "items": [{ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
+        "more" => {
+            MORE.store(true, Ordering::SeqCst);
+            Ok(json!({}))
+        }
+        "items" if OPEN.load(Ordering::SeqCst) => {
+            let mut items = vec![json!({ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
                 "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
-                "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } }],
-            "folders": [], "shared": [], "revision": 1 })),
+                "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } })];
+            if MORE.load(Ordering::SeqCst) {
+                items.push(json!({ "id": "33333333-3333-4333-8333-333333333333", "type": 1, "name": "Cafe", "editable": true, "favorite": false, "folderId": null,
+                    "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
+                    "login": { "username": "ben", "password": "oat milk latte", "totp": null, "uris": [] } }));
+            }
+            Ok(json!({ "items": items, "folders": [], "shared": [], "revision": 1 }))
+        }
         "items" => Err("Passwords is closed".into()),
         _ => Err("no such Passwords action".into()),
     }
