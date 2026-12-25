@@ -453,6 +453,8 @@ function redraw(page) {
   tell(invoke, fail);
   if (!page || (!page.isConnected && page.__drawn)) return;
   page.__drawn = true;
+  // nothing picked and nothing being typed (a discard, a return from another app): the first entry is shown
+  if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
   page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing));
 }
