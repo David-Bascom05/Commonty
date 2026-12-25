@@ -445,13 +445,17 @@ let settling = Promise.resolve();
 let banner = null;
 function unsaved(why) {
   banner?.remove();
-  banner = why === null ? null : el("c-notice", { tone: "warn", className: "mail-unsaved", role: "alert", text: `This draft is not saved yet (${why}). Trying again…` });
+  // said only while the app is open: a lock or a sign-out takes it away
+  const open = status?.setUp && status.unlocked && !status.needsLock;
+  banner = why === null || !open ? null : el("c-notice", { tone: "warn", className: "mail-unsaved", role: "alert" });
+  if (banner) banner.failure = `This draft is not saved yet (${why}). Trying again…`;
   if (banner) document.body.append(banner);
 }
 // hidden, or closing: what was typed is saved at once
 const flush = () => writing?.atOnce();
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 window.addEventListener("pagehide", flush);
+window.addEventListener("commonty-locked", () => unsaved(null));
 window.addEventListener("commonty-closing", flush);
 
 export const compose = {
