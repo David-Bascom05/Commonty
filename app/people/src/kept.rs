@@ -4,9 +4,9 @@
 //! at once never write over each other. The file also holds what this device
 //! has still to send.
 use commonty_app_device::device::Device;
-use commonty_people::link::Link;
-use commonty_people::list::{Record, Send, Settings, State, ASK_LIFE, QUIET};
-use commonty_people::{Key, DAY};
+use commonty_people::link::{Link, LIFE};
+use commonty_people::list::{Record, Send, Settings, State, With, ASK_LIFE, QUIET};
+use commonty_people::{Key, DAY, SKEW};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -24,6 +24,18 @@ pub struct Out {
     pub stamp: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed: Option<String>,
+    /// no box known here knows its key yet. It is sent again until its time is
+    /// over, and holds up nothing under another key
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
+}
+
+impl Out {
+    // from when the other side lets nobody in by its key any more
+    fn over(&self, now: u64) -> bool {
+        let life = if self.send.with == With::Link { LIFE + SKEW } else { ASK_LIFE };
+        now >= self.send.item.at.saturating_add(life)
+    }
 }
 
 /// One device's file; and, merged, what the person's devices know together
@@ -86,6 +98,22 @@ impl Kept {
 pub struct Read {
     pub mine: Kept,
     pub all: Kept,
+}
+
+impl Read {
+    /// What no box ever knew the key of, and whose time is over: a yes among it
+    /// was for something over on the other side, and is over here too
+    pub fn end_unknown(&mut self, now: u64) {
+        let (over, left) = std::mem::take(&mut self.mine.out).into_iter().partition::<Vec<_>, _>(|o| o.unknown && o.over(now));
+        self.mine.out = left;
+        for o in over {
+            let them = &o.send.item.to;
+            if let Some(record) = self.all.of(them).refused(&o.send) {
+                self.all.people.insert(hex::encode(them), record.clone());
+                self.mine.people.insert(hex::encode(them), record);
+            }
+        }
+    }
 }
 
 fn file(device: &Device) -> Result<String, String> {

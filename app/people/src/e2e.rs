@@ -15,7 +15,7 @@ use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::{Config, Speak};
 use commonty_app_keystore::FileStore;
 use commonty_people::item::{Item, Pass, Say, SEALED};
-use commonty_people::list::Who;
+use commonty_people::list::{State, Who};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage_net::allowance::BoxEntry;
@@ -444,6 +444,63 @@ fn rounds(d: &Device) {
     for _ in 0..8 {
         d.people_post();
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// A box that ann's device has not reached since it made a pass or a link has an
+// older list, and nobody on it ends anything by what it does not know
+#[test]
+fn a_yes_at_a_box_with_an_older_list_waits_and_ends_nothing() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    let link = ann.people(&Ask::Link).unwrap()["made"]["address"].as_str().unwrap().to_string();
+    let space = owner_prefix(&ann.with_client(|c| Ok(c.owner())).unwrap());
+    let there = |what: &str| -> Vec<String> { w.boxes[0].store.list("").unwrap().into_iter().filter(|n| n.starts_with(&format!("{space}{what}"))).collect() };
+    w.until(&[ann], "a list is there", || !there("people/passes").is_empty() && !there("people/links/").is_empty());
+    let older = w.boxes[0].store.get(&there("people/passes")[0]).unwrap();
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    // both boxes as they were before the ask and the link
+    for b in &w.boxes {
+        b.store.put(&format!("{space}people/passes"), &older).unwrap();
+        for l in b.store.list("").unwrap().iter().filter(|n| n.starts_with(&format!("{space}people/links/"))) {
+            b.store.delete(l).unwrap();
+        }
+    }
+    ben.people(&Ask::Accept { person: id(ann) }).unwrap();
+    cat.people(&Ask::Open { link }).unwrap();
+    rounds(ben);
+    rounds(cat);
+    assert_eq!((names(ben, "friends"), names(cat, "friends")), (vec!["ann".to_string()], vec!["ann".to_string()]));
+    assert!(sent(ben) && sent(cat), "nothing a person can do anything about");
+    // ann's device reaches the boxes again
+    ann.lock(commonty_app_core::lock::Why::Asked);
+    ann.unlock(Some("654321")).unwrap();
+    w.reach(ann);
+    w.until(&[ann, ben, cat], "both yes come", || names(ann, "friends") == ["ben", "cat"]);
+    let out = |d: &Device| crate::kept::read(d).unwrap().mine.out.len();
+    w.until(&[ann, ben, cat], "and are done with", || out(ben) + out(cat) == 0);
+}
+
+// a yes no box knew the key of until its time was over was for something over:
+// ended here too, and one that waits for another reason ends nothing
+#[test]
+fn a_yes_never_known_ends_when_its_time_is_over() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    let ann_key = ann.account_key().unwrap();
+    let mut r = crate::kept::read(ben).unwrap();
+    let yes = r.all.of(&ann_key).accept(r.pair(ben.account_key().unwrap(), ann_key), now()).unwrap();
+    r.keep(&ann_key, yes, None).unwrap();
+    let mut o = r.mine.out.pop().unwrap();
+    let late = o.send.item.at + commonty_people::list::ASK_LIFE;
+    for (unknown, at, state) in [(false, late, State::Friend), (true, late - 1, State::Friend), (true, late, State::Nothing)] {
+        o.unknown = unknown;
+        r.mine.out = vec![o.clone()];
+        r.end_unknown(at);
+        assert_eq!((r.all.of(&ann_key).state, r.mine.out.is_empty()), (state, state == State::Nothing));
     }
 }
 

@@ -519,6 +519,7 @@ crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left
 crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Gone
 crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Later(String)
 crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Taken
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Unknown
 crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named
 crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub at: u64
 crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub door: Door

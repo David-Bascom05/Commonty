@@ -16,7 +16,7 @@ use commonty_app_device::sitting::Sitting;
 use commonty_people::item::{Item, Refused};
 use commonty_people::link::{Code, Link, LIFE};
 use commonty_people::list::{passes, Door, With};
-use commonty_people::{Facts, Key};
+use commonty_people::{Facts, Key, SKEW};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::people::{body, Door as By, Left, Named, INBOX, LINKS, PASSES};
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,7 +97,7 @@ fn give(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
     let hash = *blake3::hash(&list).as_bytes();
     let slot = |l: &Link| l.code().map(|c| (format!("{LINKS}{}", hex::encode(c.slot().verifying_key().to_bytes())), l.made + LIFE));
     let open: BTreeMap<String, u64> = r.all.links.iter().filter(|l| l.open(t)).filter_map(slot).collect();
-    let shut: BTreeSet<String> = r.all.links.iter().filter(|l| l.closed).filter_map(slot).map(|s| s.0).collect();
+    let shut: BTreeMap<String, u64> = r.all.links.iter().filter(|l| l.closed).filter_map(slot).collect();
     for (place, store) in boxes {
         let (had, links) = sitting.memory(|h: &mut Held| h.post.given.get(place).cloned().unwrap_or_default()).ok_or("locked")?;
         let given = (|| -> std::io::Result<()> {
@@ -109,8 +109,14 @@ fn give(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
                 store.put(PASSES, &list)?;
             }
             // also one another device gave, or this one before it was locked
-            for name in shut.iter().filter(|n| links.contains(*n) || had == [0; 32]) {
-                store.delete(name)?;
+            for (name, until) in shut.iter().filter(|(n, _)| links.contains(*n) || had == [0; 32]) {
+                if t < until + SKEW {
+                    // over since ever: whoever opens it is told so, where a box
+                    // that knew nothing of it could not say
+                    store.put(name, &0u64.to_be_bytes())?;
+                } else {
+                    store.delete(name)?;
+                }
             }
             Ok(())
         })();
@@ -220,12 +226,14 @@ fn take(sitting: &Sitting, me: &Key, n: &Named, item: &Item) -> Result<bool, Str
 }
 
 // What waits to be sent. To one person in the order it was made: what comes
-// after something not taken yet waits with it
+// after something not taken yet waits with it. What waits for a box to know its
+// key holds up only what goes under the same one
 fn send(sitting: &Sitting) -> Result<(), String> {
-    let mut held: BTreeSet<Key> = BTreeSet::new();
+    let (mut held, mut unknown): (BTreeSet<Key>, BTreeSet<Key>) = Default::default();
     for o in crate::reading(sitting)?.mine.out {
         let to = o.send.item.to;
-        if held.contains(&to) {
+        let by = key(&o)?.verifying_key().to_bytes();
+        if held.contains(&to) || unknown.contains(&by) {
             continue;
         }
         if !sitting.now() {
@@ -234,6 +242,10 @@ fn send(sitting: &Sitting) -> Result<(), String> {
         match deliver(sitting, &o) {
             Ok(Left::Taken) => done(sitting, &o, false)?,
             Ok(Left::Gone) => done(sitting, &o, true)?,
+            Ok(Left::Unknown) => {
+                unknown.insert(by);
+                note_unknown(sitting, &o)?;
+            }
             Ok(Left::Later(why)) | Err(why) => {
                 eprintln!("people: something waits to be sent: {why}");
                 held.insert(to);
@@ -264,13 +276,35 @@ fn done(sitting: &Sitting, o: &Out, refused: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn note_unknown(sitting: &Sitting, o: &Out) -> Result<(), String> {
+    let them = &o.send.item.to;
+    let shows = changing(sitting, |r| {
+        let mut new = false;
+        if let Some(x) = r.mine.out.iter_mut().find(|x| same(x, o)) {
+            new = !std::mem::replace(&mut x.unknown, true);
+        }
+        let before = r.all.of(them).state;
+        r.end_unknown(now());
+        Ok(new || r.all.of(them).state != before)
+    })?;
+    if shows {
+        sitting.device().tell_page(crate::APP);
+    }
+    Ok(())
+}
+
+// what an item is written with
+fn key(o: &Out) -> Result<ed25519_dalek::SigningKey, String> {
+    Ok(match o.send.with {
+        With::Stamp(p) | With::Sent(p) | With::Pass(p) => p.key(),
+        With::Link => o.link.as_deref().and_then(Code::parse).ok_or("a link that cannot be read")?.slot(),
+    })
+}
+
 fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
     let device = sitting.device();
     let to = o.send.item.to;
-    let by = match o.send.with {
-        With::Stamp(p) | With::Sent(p) | With::Pass(p) => p.key(),
-        With::Link => o.link.as_deref().and_then(Code::parse).ok_or("a link that cannot be read")?.slot(),
-    };
+    let by = key(o)?;
     // their space on the boxes goes by another key than the account
     let names = device.users()?.display_state().0;
     let space = |st: &Names| signin::find(&st.signin, &to).map(|i| st.signin.accounts[i].storage);
