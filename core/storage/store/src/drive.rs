@@ -24,8 +24,9 @@ impl Client {
         content
     }
 
-    // a version among the pending changes; `commit_log` writes them as one record
-    fn add_version(&mut self, path: Vec<u8>, content: Hash, size: u64, deleted: bool, parent: Option<VersionId>) -> VersionId {
+    // a version among the pending changes; `commit_new` writes them as one
+    // record, or takes them all out again
+    fn add_as(&mut self, path: Vec<u8>, content: Hash, size: u64, deleted: bool, parent: Option<VersionId>) -> VersionId {
         let id = self.cat.next_id();
         let v = Version { id, path, parent, content, size, time: self.now(), deleted };
         self.pending.push(Entry::Version(v.clone()));
@@ -69,9 +70,9 @@ impl Client {
         }
         let parent = target.filter(|t| *t != src.id).or(Some(src.id));
         let gone = self.empty_content();
-        self.add_version(src.path.clone(), gone, 0, true, Some(src.id));
-        let id = self.add_version(to.into_bytes(), src.content, src.size, false, parent);
-        self.commit_log()?;
+        let left = self.add_as(src.path.clone(), gone, 0, true, Some(src.id));
+        let id = self.add_as(to.into_bytes(), src.content, src.size, false, parent);
+        self.commit_new(&[left, id])?;
         Ok(id)
     }
 
@@ -135,11 +136,12 @@ impl Client {
         }
         let gone = self.empty_content();
         let n = plan.len();
+        let mut made = Vec::with_capacity(2 * n);
         for (v, new, over) in plan {
-            self.add_version(v.path.clone(), gone, 0, true, Some(v.id));
-            self.add_version(new, v.content, v.size, false, over.or(Some(v.id)));
+            made.push(self.add_as(v.path.clone(), gone, 0, true, Some(v.id)));
+            made.push(self.add_as(new, v.content, v.size, false, over.or(Some(v.id))));
         }
-        self.commit_log()?;
+        self.commit_new(&made)?;
         Ok(n)
     }
 
@@ -171,8 +173,8 @@ impl Client {
         }
         let parent = self.head_of(&entry).map(|v| v.id);
         let content = self.empty_content();
-        let id = self.add_version(entry.into_bytes(), content, 0, false, parent);
-        self.commit_log()?;
+        let id = self.add_as(entry.into_bytes(), content, 0, false, parent);
+        self.commit_new(&[id])?;
         Ok(id)
     }
 
@@ -237,10 +239,8 @@ impl Client {
 
     fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
         let gone = self.empty_content();
-        for v in &going {
-            self.add_version(v.path.clone(), gone, 0, true, Some(v.id));
-        }
-        self.commit_log()?;
+        let made: Vec<VersionId> = going.iter().map(|v| self.add_as(v.path.clone(), gone, 0, true, Some(v.id))).collect();
+        self.commit_new(&made)?;
         Ok(going.len())
     }
 
@@ -272,10 +272,8 @@ impl Client {
             plan.push((path, content, size, parent));
         }
         let n = plan.len();
-        for (path, content, size, parent) in plan {
-            self.add_version(path.into_bytes(), content, size, false, Some(parent));
-        }
-        self.commit_log()?;
+        let made: Vec<VersionId> = plan.into_iter().map(|(path, content, size, parent)| self.add_as(path.into_bytes(), content, size, false, Some(parent))).collect();
+        self.commit_new(&made)?;
         Ok(n)
     }
 
