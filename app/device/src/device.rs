@@ -1524,8 +1524,10 @@ impl Device {
         let kept = self.inner().heard;
         let at = if kept > 0 { kept } else {
             let view = self.read_copy().ok()?;
-            let kept = match commonty_storage::kept::read(&view.dir().join(TAKEN_IN)) {
-                Ok(b) => b,
+            // a person's change asks: never waited for, read again at the next
+            let kept = match fs::read(view.dir().join(TAKEN_IN)) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => {
                     eprintln!("when a sync last took something in is not known: {e}");
                     return Some(VIEW_UNKNOWN);
@@ -3870,6 +3872,19 @@ pub(crate) mod tests {
         // a clock set back: not known, and no reason to keep a change waiting
         set(now() + 9999);
         assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+        // not to be read (a folder in its place): not known, said at once, and
+        // read again at the next use
+        set(now() - 60);
+        let aside = file.with_extension("aside");
+        fs::rename(&file, &aside).unwrap();
+        fs::create_dir(&file).unwrap();
+        d.inner().heard = 0;
+        let began = std::time::Instant::now();
+        assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+        assert!(began.elapsed() < std::time::Duration::from_secs(1), "waited {:?}", began.elapsed());
+        fs::remove_dir(&file).unwrap();
+        fs::rename(&aside, &file).unwrap();
+        assert!(d.view_age().is_some_and(|a| (60..600).contains(&a)));
     }
 
     // An app start on the marks an earlier version left, and never a lock: the
