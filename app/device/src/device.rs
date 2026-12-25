@@ -98,12 +98,17 @@ pub struct Inner {
     // syncs waiting for the client to begin: a large file's next step lets
     // them go first
     syncs: usize,
+    // those whose turn it is to have the client, in the order they asked: it
+    // goes to the first, and who asks later goes behind them. Background work
+    // and a sync come in once they waited BEHIND
+    line: std::collections::VecDeque<u64>,
+    tickets: u64,
     // who has the client while it is out, and since when: said by the log
     holder: Option<Held>,
 }
 
 // how long the device's own background work waits for a sync before the sync
-// gives way to it as well
+// gives way to it as well, and how long a sync lets every other go first
 const BEHIND: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Said in the log: a hold on the client this long, or a wait for it
@@ -426,6 +431,22 @@ impl Inner {
         self.synced = if whole { self.ended } else { 0 };
     }
 
+    // a place at the end of the line
+    fn joins(&mut self) -> u64 {
+        self.tickets += 1;
+        self.line.push_back(self.tickets);
+        self.tickets
+    }
+
+    // whether others go first: `mine`, the caller's own place, if it has one
+    fn others_first(&self, mine: Option<u64>) -> bool {
+        self.line.front().is_some_and(|f| Some(*f) != mine)
+    }
+
+    fn leaves(&mut self, mine: Option<u64>) {
+        self.line.retain(|t| Some(*t) != mine);
+    }
+
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
             // the files' keys go with the client, and what was attached;
@@ -570,6 +591,8 @@ impl Device {
                 lent: false,
                 writers: 0,
                 syncs: 0,
+                line: Default::default(),
+                tickets: 0,
                 holder: None,
             }),
             cfg,
@@ -982,7 +1005,7 @@ impl Device {
     pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         let out = {
             let mut inner = self.inner();
-            if inner.away || inner.writers > 0 || !inner.lock.is_unlocked() {
+            if inner.away || inner.writers > 0 || inner.others_first(None) || !inner.lock.is_unlocked() {
                 return None;
             }
             self.take_out(&mut inner)?
@@ -1018,12 +1041,27 @@ impl Device {
             let mut inner = self.inner();
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
-            // already, unless it is to be waited for
+            // already, unless it is to be waited for. After BEHIND it has a
+            // place in the line
             inner.syncs += 1;
-            while inner.lent || (inner.writers > 0 && !inner.away) || (wait && inner.away) {
+            let (began, mut mine) = (std::time::Instant::now(), None);
+            while inner.lent || (wait && inner.away) || (!inner.away && (inner.others_first(mine) || (mine.is_none() && inner.writers > 0))) {
                 #[cfg(test)]
                 self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+                let left = BEHIND.saturating_sub(began.elapsed());
+                if mine.is_none() && left.is_zero() {
+                    mine = Some(inner.joins());
+                    #[cfg(test)]
+                    self.aged.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    continue;
+                }
+                inner = match mine {
+                    Some(_) => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
+                    None => self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0,
+                };
+            }
+            if mine.is_some() {
+                inner.leaves(mine);
             }
             inner.syncs -= 1;
             // a large file's next step may be waiting on the last of them
@@ -1930,7 +1968,8 @@ impl Device {
     /// crossing the idle deadline while queued also drops the client first.
     /// The client out on a sync is waited for, never refused for. `first`:
     /// for something a person waits for, and the sync gives way at its next
-    /// call to a box; the device's own background work waits its turn
+    /// call to a box; the device's own background work waits its turn. Those
+    /// who wait have it in the order they asked
     #[track_caller]
     pub fn client_inner(&self, first: bool) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
         if self.is_locking() {
@@ -1951,10 +1990,11 @@ impl Device {
         }
         // the client out on the network: wait for it, not for a lock
         let began = std::time::Instant::now();
-        if inner.away {
+        let counted = inner.away || inner.others_first(None);
+        if counted {
             inner.writers += 1;
         }
-        let counted = inner.away;
+        let mut mine = (counted && first).then(|| inner.joins());
         // what a person waits for goes first; background work waits its turn
         struct Asks<'a>(Option<&'a crate::net::Giving>);
         impl Drop for Asks<'_> {
@@ -1973,12 +2013,14 @@ impl Device {
         if counted {
             self.client_waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        while inner.away && !self.is_locking() {
+        while (inner.away || inner.others_first(mine)) && !self.is_locking() {
             // background work that waited its turn this long goes first too
             let left = BEHIND.saturating_sub(began.elapsed());
             if asks.0.is_none() && counted && left.is_zero() {
                 asks.0 = Some(self.giving.as_ref());
                 self.giving.wait_begins();
+                mine = Some(inner.joins());
+                continue;
             }
             inner = match asks.0 {
                 Some(_) => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
@@ -1987,6 +2029,7 @@ impl Device {
         }
         if counted {
             inner.writers -= 1;
+            inner.leaves(mine);
             if let Some(h) = holder.filter(|_| began.elapsed() >= LONG_HOLD) {
                 eprintln!("{} waited {} ms for the client, held by {h} when it asked", Held::now(), began.elapsed().as_millis());
             }
