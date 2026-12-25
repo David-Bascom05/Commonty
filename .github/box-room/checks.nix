@@ -62,9 +62,13 @@ let
           { config, ... }:
           {
             name = lib.mkOverride 40 "sends-${toString repair}";
-            nodes = lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: {
-              commonty.storage.repairEvery = lib.mkOverride 40 repair;
-            });
+            nodes =
+              lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: {
+                commonty.storage.repairEvery = lib.mkOverride 40 repair;
+              })
+              // {
+                laptop.environment.etc."sends-load.py".source = ./sends-load.py;
+              };
             testScript = lib.mkOverride 40 (
               "nix = ${
                 builtins.toJSON (
