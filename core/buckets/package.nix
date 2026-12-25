@@ -8,25 +8,8 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
   members =
-    (rust.workspace {
-      commonty-accounts-core = crate ../accounts/core [ ];
-      commonty-accounts-limited = crate ../accounts/limited [ ];
-      commonty-buckets = crate ./. [ ./tests ];
-      commonty-buckets-files = crate ./files [ ./files/tests ];
-    }).workspaceMembers;
+    (rust.workspace { }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-buckets-tests" [

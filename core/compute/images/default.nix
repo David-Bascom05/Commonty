@@ -3,7 +3,7 @@
 # first time a computer is made from it, so a disk's backing file outlives
 # the release that brought it. `os`: nixos (nixos.nix) or games (games.nix,
 # a game server's).
-{ pkgs, lib, os ? "nixos" }:
+{ pkgs, lib, inputs, os ? "nixos" }:
 let
   image = import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
     inherit pkgs lib;
@@ -12,9 +12,8 @@ let
       (import (pkgs.path + "/nixos") {
         system = pkgs.stdenv.hostPlatform.system;
         configuration = {
-          imports = [ (./. + "/${os}.nix") ];
-          # empty but in a VM test's package set (core/test-build)
-          nixpkgs.overlays = lib.optional (pkgs ? commontyTestBuild) pkgs.commontyTestBuild.overlay;
+          imports = [ (./. + "/${os}.nix") ../../../os/base/system/kernel.nix ];
+          _module.args = { inherit inputs; };
         };
       }).config;
     format = "qcow2";

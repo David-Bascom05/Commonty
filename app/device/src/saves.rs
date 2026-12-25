@@ -279,6 +279,9 @@ pub struct Folder {
     heads: Mutex<Option<HashMap<String, Kept>>>,
     // the app ends: no save waits for its pace
     ending: AtomicBool,
+    // the newest stamp given out: a name let go leaves nothing on the disk to
+    // say its own, and the clock can be set back
+    last: Mutex<u64>,
 }
 
 /// The saves under `dir`, a device's storage folder
@@ -286,7 +289,7 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Folder>>>> = OnceLock::new();
     let mut all = guard(ALL.get_or_init(Default::default));
     all.entry(dir.to_path_buf())
-        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), ending: Default::default() }))
+        .or_insert_with(|| Arc::new(Folder { dir: dir.to_path_buf(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() }))
         .clone()
 }
 
@@ -298,6 +301,13 @@ impl Folder {
     fn heads<T>(&self, f: impl FnOnce(&HashMap<String, Kept>) -> T) -> T {
         let mut heads = guard(&self.heads);
         f(heads.get_or_insert_with(|| self.all().into_iter().map(|(file, k)| (file, Kept { sealed: vec![], ..k })).collect()))
+    }
+
+    // when a text is saved: now, and never what another text had
+    fn stamp(&self, least: u64) -> u64 {
+        let mut last = guard(&self.last);
+        *last = now_ms().max(least).max(*last + 1);
+        *last
     }
 
     /// Another folder is under this one's name now (account.rs)
@@ -471,7 +481,7 @@ impl Folder {
             }
         }
         self.room(app, &file, bytes.len() as u64)?;
-        let at = now_ms().max(old.as_ref().map_or(1, |k| k.at + 1));
+        let at = self.stamp(old.as_ref().map_or(1, |k| k.at + 1));
         let (gen, sealed) = self.seal(name, at, base, bytes)?;
         let since = old.as_ref().filter(|k| k.kind == Kind::Text).map_or(at, |k| k.since);
         let (given, gone) = old.map(|k| (k.given, k.gone)).unwrap_or_default();
@@ -929,7 +939,7 @@ mod tests {
         at(&a).remove("mail", N, sa).unwrap();
         assert_eq!(read(&a), None);
         // the app quits before storage hears of it: the file says it
-        let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default() };
+        let again = Folder { dir: a.dir().into(), slots: Default::default(), heads: Default::default(), ending: Default::default(), last: Default::default() };
         assert_eq!(again.read(&a, "mail", N).unwrap(), None);
         // the phone, which had not heard, typed on
         save(&b, "sent soon, and more", Some(sb)).unwrap();
@@ -1030,7 +1040,34 @@ mod tests {
         assert_eq!(save(&a, "another", None), Err(NotSaved::Changed), "as it was known");
         at(&a).replaced();
         assert_ne!(save(&a, "another", None).unwrap(), s);
+        assert_eq!(read(&a).unwrap().0, "another");
         drop(b);
+    }
+
+    // what is typed on an older text is never taken for the newest
+    #[test]
+    fn no_two_texts_of_a_name_have_one_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let mut s = save(&a, "0", None).unwrap();
+        for i in 1..=1000 {
+            let next = save(&a, &i.to_string(), Some(s)).unwrap();
+            assert!(next.at > s.at, "{i}");
+            assert_eq!(save(&a, "typed on the one before", Some(s)), Err(NotSaved::Changed), "{i}");
+            s = next;
+        }
+        assert_eq!(read(&a).unwrap().0, "1000");
+        // the clock was an hour ahead, and is set right
+        let f = at(&a);
+        let k = f.kept(N).unwrap().unwrap();
+        f.write(&file_of(N), &Kept { at: k.at + 3_600_000, ..k }).unwrap();
+        let ahead = save(&a, "ahead", Some(Stamp { at: s.at + 3_600_000, ..s })).unwrap();
+        // let go, and nothing of it left on the disk
+        f.remove("mail", N, ahead).unwrap();
+        sent(&mut a);
+        assert!(f.kept(N).unwrap().is_none());
+        assert!(save(&a, "new", None).unwrap().at > ahead.at);
+        assert_eq!(save(&a, "typed on the one let go", Some(ahead)), Err(NotSaved::Changed));
     }
 
     #[test]

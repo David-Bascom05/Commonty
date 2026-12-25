@@ -60,8 +60,6 @@ mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
-mod client_held;
-#[cfg(all(test, unix))]
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;

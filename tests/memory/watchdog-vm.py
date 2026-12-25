@@ -13,6 +13,30 @@ with subtest("the machine's own watchdog is fed, and the last boot ended cleanly
     report()
     assert "restart:" not in mail(), mail()
 
+# a record cut short, or a kind of dump with none of the lines we quote: the
+# unit must not fail on it, or "running" is never written again and every later
+# boot reads the same record and fails the same way. Before the hang: in a boot
+# the watchdog caused, its word stands over a crash
+with subtest("a crash record with nothing to quote does not fail the unit"):
+    box.succeed("systemctl stop commonty-watchdog.service")
+    box.succeed(
+        "cd /var/lib/commonty/watchdog && rm last && echo an-earlier-boot >running"
+        " && touch -d '1 hour ago' running"
+    )
+    for record in ["cut sho", "<4>[    1.000000] nothing to quote"]:
+        box.succeed("mkdir -p /var/lib/systemd/pstore/1")
+        box.succeed(f"echo '{record}' >/var/lib/systemd/pstore/1/dmesg.txt")
+        box.succeed("systemctl restart commonty-watchdog.service || { journalctl -u commonty-watchdog -o cat; false; }")
+        box.succeed("grep -q '^crashed ' /var/lib/commonty/watchdog/last")
+        box.succeed("test \"$(cat /var/lib/commonty/watchdog/running)\" = \"$(cat /proc/sys/kernel/random/boot_id)\"")
+        box.succeed(
+            "systemctl stop commonty-watchdog.service && cd /var/lib/commonty/watchdog"
+            " && rm last && echo an-earlier-boot >running && touch -d '1 hour ago' running"
+        )
+    # as this boot had it: the last one ended cleanly
+    box.succeed("rm /var/lib/systemd/pstore/1/dmesg.txt && echo clean >/var/lib/commonty/watchdog/running")
+    box.succeed("systemctl start commonty-watchdog.service && grep -q '^clean ' /var/lib/commonty/watchdog/last")
+
 with subtest("a hung kernel: the watchdog restarts it and it unlocks by itself"):
     before = boot_id()
     # no restart by the kernel after its panic: only the watchdog is left
@@ -25,6 +49,8 @@ with subtest("a hung kernel: the watchdog restarts it and it unlocks by itself")
     box.succeed("journalctl -b -o cat | grep -F 'unlock: unlocked ('")
     box.succeed("test $(( $(cat /sys/class/watchdog/watchdog0/bootstatus) & 32 )) = 32")
     box.succeed("grep -q '^watchdog ' /var/lib/commonty/watchdog/last")
+    # with the crash before it, out of the log the kernel left in the firmware
+    box.succeed("grep -F 'Kernel panic - not syncing: sysrq triggered crash' /var/lib/commonty/watchdog/crash")
     assert box.succeed("cat /sys/class/watchdog/watchdog0/state").strip() == "active"
     box.fail("grep -q '^iTCO_wdt ' /proc/modules")
 

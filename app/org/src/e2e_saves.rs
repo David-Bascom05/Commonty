@@ -45,7 +45,7 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
     let dir = tmp.path().join("ann");
     let ann = Device::with_parts(
         &dir,
-        Box::new(FileStore::new(dir.join("keys"))),
+        Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
         Config {
             transport: Arc::new(Http::new(&url)),
             owner: Some(owner_key),
