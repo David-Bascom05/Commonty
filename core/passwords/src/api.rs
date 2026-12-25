@@ -218,6 +218,29 @@ impl Api {
         Ok(())
     }
 
+    /// What is in Trash for more than 30 days goes, one at a time, so that
+    /// nothing else waits for it; ends when Passwords closes
+    pub fn empty_trash(&self) {
+        let old = self.inner().open.as_ref().map(|o| o.vault.long_in_trash()).unwrap_or_default();
+        if old.is_empty() {
+            return;
+        }
+        for id in old {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return };
+            // taken out of Trash since it was listed: it stays
+            if o.vault.long_in_trash().contains(&id) {
+                let store = o.store.clone();
+                // not deleted now (no room, or changed on another device meanwhile): the next opening looks again
+                let _ = o.vault.purge(store.as_ref(), &id);
+            }
+        }
+        let user = self.inner().open.as_ref().map(|o| o.keys.user.clone());
+        if let Some(user) = user {
+            self.hub.sync_vault(&user);
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.expire();
         self.inner().open.is_some()

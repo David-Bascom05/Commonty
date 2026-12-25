@@ -319,7 +319,15 @@ impl PasswordsExt for Device {
             minutes,
             || self.passwords_check(pin),
             |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
-        )
+        )?;
+        // Trash is emptied behind the window: the opening waits for none of it
+        let dir = self.dir.clone();
+        self.behind("passwords", move |_| {
+            if let Some(api) = server(&dir).api() {
+                api.empty_trash();
+            }
+        });
+        Ok(())
     }
 
     fn passwords_approve(&self, id: &str, pin: Option<&str>) -> Result<(), String> {
@@ -805,6 +813,57 @@ mod tests {
         a.sync();
         assert_eq!(screen.purge(&a, &first), Err(VaultError::Changed));
         assert_eq!(shown(&a), ["laptop", "phone two"]);
+    }
+
+    // Passwords opened by the person empties Trash of what is there too long
+    #[cfg(unix)]
+    #[test]
+    fn opening_passwords_empties_trash_of_what_is_old() {
+        use super::PasswordsExt;
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let shell = Arc::new(One(d.clone()));
+        super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
+        super::unlocked(&d.dir); // what the device's hook does
+        let s = super::DeviceStore(shell);
+        for (id, days) in [("00000001-0000-4000-8000-000000000000", 31), ("00000002-0000-4000-8000-000000000000", 29)] {
+            let when = commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * 86_400_000);
+            s.put(&format!("items/{id}.json"), json!({ "id": id, "type": 1, "name": days.to_string(), "revisionDate": when, "deletedDate": when }).to_string().as_bytes()).unwrap();
+        }
+        d.passwords_unlock(Some(PIN)).unwrap();
+        let left = || Vault::load(&s).unwrap().items.values().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let t = std::time::Instant::now();
+        while left().len() > 1 {
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "still there: {:?}", left());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(left(), ["29"]);
+    }
+
+    // An entry long in Trash that the phone took out again, while this device
+    // was away and empties its Trash: it stays, on both
+    #[test]
+    fn an_entry_taken_out_of_trash_elsewhere_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        a.sync();
+        b.sync();
+        Vault::load(&b).unwrap().trash(&b, &id, false).unwrap();
+        b.sync();
+        Vault::load(&a).unwrap().purge(&a, &id).unwrap();
+        for d in [&a, &b, &a, &b] {
+            d.sync();
+        }
+        for d in [&a, &b] {
+            let left = Vault::load(d).unwrap().all_items();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].0["login"]["password"], "first");
+            assert!(left[0].0["deletedDate"].is_null());
+        }
     }
 
     // An edit made on what was read, after the phone's came in: both are there

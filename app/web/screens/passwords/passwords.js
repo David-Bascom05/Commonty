@@ -443,7 +443,7 @@ function detail(page, r) {
     row.onaction2 = async () => { try { await ask({ do: "attachmentDelete", id: r.id, attachment: att.id }); await load(page); toast("Removed"); } catch (e) { fail(e); } };
     rows.push(row);
   }
-  const attach = r.editable && !r._shared ? el("label", { className: "pw-attach" }, el("c-button", { label: "Attach a file", variant: "secondary", size: "small", onclick: (e) => e.currentTarget.parentElement.querySelector("input").click() }),
+  const trashed = Boolean(r.deletedDate), attach = r.editable && !r._shared && !trashed ? el("label", { className: "pw-attach" }, el("c-button", { label: "Attach a file", variant: "secondary", size: "small", onclick: (e) => e.currentTarget.parentElement.querySelector("input").click() }),
     el("input", { type: "file", hidden: true, onchange: async (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
@@ -458,9 +458,26 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r, true),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
+      r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
-    history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null);
+    history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null,
+    leaving(page, r));
+}
+
+// an entry in Trash: back out of it, or gone for good (by itself 30 days after). A second version of an entry, which
+// another device wrote meanwhile: deleted once what is wanted of it is taken over
+function leaving(page, r) {
+  if (r._shared || (r.editable && !r.deletedDate)) return null;
+  const does = (action, said) => async () => {
+    // refused as it changed elsewhere meanwhile: said, and shown as it is now
+    try { await ask(action); picked = null; toast(said); } catch (e) { fail(e); }
+    try { await load(page); } catch (e) { fail(e); }
+  };
+  const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does({ do: "purge", id: r.id }, "Deleted"); return row; };
+  if (!r.editable) return el("div", { className: "rows" }, gone("Two devices changed this entry", "Copy what you need into the other one first", "Delete this version", "Delete this version? The other one stays."));
+  const back = el("c-row", { icon: "clock", title: "In Trash", meta: `Deleted for good on ${new Date(Date.parse(r.deletedDate) + 30 * 86_400_000).toLocaleDateString()}`, action: "Restore" });
+  back.onaction = does({ do: "trash", id: r.id, on: false }, "Restored");
+  return el("div", { className: "rows" }, back, gone("Delete now", "", "Delete forever", "It cannot be brought back."));
 }
 
 // ---- new and edit, in place: the same fields as inputs, the generator beside the password ----

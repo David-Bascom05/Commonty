@@ -14,6 +14,8 @@ const APP = `(() => {
   window.__items = [
     entry("a", "Bank", {}, { uris: [{ uri: "https://bank.example", match: 3, uriChecksum: "one" }, { uri: "https://pay.bank.example", match: 1, uriChecksum: "two" }, { uri: "androidapp://org.example.bank", match: null }] }),
     entry("b", "Cafe"),
+    entry("c", "Old gym", { deletedDate: "2026-12-20T10:00:00.000Z" }),
+    entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
     status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
@@ -78,6 +80,36 @@ await step("the first website of an entry that had none", async (p, { pick, sent
   await p.run(`window.__type(window.__fields("Website")[0], "https://cafe.example")`);
   await press("Save");
   assert.deepEqual((await sent("save")).item.login.uris, [{ uri: "https://cafe.example", match: null }]);
+});
+
+const trash = `[...document.querySelectorAll(".pw c-sidenav [role=option], .pw c-sidenav button, .pw c-sidenav a")].find((x) => x.checkVisibility() && x.textContent.includes("Trash"))`;
+const act = (p, words) => p.run(`(() => { const x = [...document.querySelectorAll(".pw-item c-row button")].find((x) => x.checkVisibility() && x.textContent.trim() === ${JSON.stringify(words)}); if (!x) throw new Error("no " + ${JSON.stringify(words)}); x.click(); })()`);
+
+await step("an entry in Trash is restored", async (p, { pick, sent }) => {
+  await p.run(`${trash}.click()`);
+  await pick("Old gym");
+  assert.equal(await p.run(`Boolean(window.__button("Edit"))`), false);
+  await act(p, "Restore");
+  assert.deepEqual(await sent("trash"), { do: "trash", id: "c", on: false });
+});
+
+await step("an entry in Trash is deleted for good, once that is said again", async (p, { pick, sent }) => {
+  await p.run(`${trash}.click()`);
+  await pick("Old gym");
+  await act(p, "Delete forever");
+  await p.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await p.run("window.__sent.length"), 0);
+  await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
+  assert.deepEqual(await sent("purge"), { do: "purge", id: "c" });
+});
+
+await step("another device's version of an entry is deleted, the entry stays", async (p, { pick, sent }) => {
+  await pick("Bank (conflict, phone, 2026-12-20)");
+  await act(p, "Delete this version");
+  await p.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await p.run("window.__sent.length"), 0);
+  await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
+  assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
 });
 
 await b.close();

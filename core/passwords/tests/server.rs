@@ -646,6 +646,29 @@ fn the_password_before_stays_with_the_entry() {
     assert_eq!(older(&share(&s)), ["h"]);
 }
 
+// What was moved to Trash more than 30 days ago goes,
+// its files with it; what is there for less, and what is not in Trash, stays
+#[test]
+fn trash_is_emptied_of_what_is_older_than_thirty_days() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let ago = |days: i64| json!(commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * 86_400_000));
+    for (n, when) in [("1", ago(31)), ("2", ago(29)), ("3", Value::Null)] {
+        let id = format!("0000000{n}-0000-4000-8000-000000000000");
+        let r = json!({ "id": id, "type": 1, "name": n, "login": { "password": n }, "revisionDate": ago(60), "creationDate": ago(60), "deletedDate": when,
+            "commontyAttachments": [{ "id": "ab".repeat(16), "fileName": "f", "size": 1 }] });
+        store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+        store.put(&format!("files/{id}/{}", "ab".repeat(16)), b"x").unwrap();
+    }
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    let names = || { let l = api.screen(&json!({ "do": "items" })).unwrap(); let mut n: Vec<String> = l["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect(); n.sort(); n };
+    api.empty_trash();
+    assert_eq!(names(), ["2", "3"]);
+    let files = store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count();
+    assert_eq!(files, 2);
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for

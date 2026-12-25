@@ -21,4 +21,4 @@ On your own item, click **Attach a file**. **Save** on the file writes it to you
 
 ## Delete
 
-Open the item, click **Edit**, then **Move to Trash**.
+Open the item, click **Edit**, then **Move to Trash**. To bring it back, open it in **Trash** and click **Restore**. After 30 days it is deleted for good.

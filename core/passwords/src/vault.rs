@@ -587,16 +587,14 @@ impl Vault {
         Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
     }
 
-    /// Items in the trash for longer than 30 days are purged
-    pub fn purge_old(&mut self, store: &dyn Store) -> usize {
+    /// Items in the trash for longer than 30 days: they go (`Api::empty_trash`)
+    pub fn long_in_trash(&self) -> Vec<String> {
         let cutoff = now_ms() - 30 * 86_400_000;
-        let old: Vec<String> = self
-            .items
+        self.items
             .iter()
             .filter(|(_, r)| r.get("deletedDate").and_then(Value::as_str).and_then(parse_iso).is_some_and(|t| t < cutoff))
             .map(|(id, _)| id.clone())
-            .collect();
-        old.iter().filter(|id| self.purge(store, id).is_ok()).count()
+            .collect()
     }
 
     pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError> {
