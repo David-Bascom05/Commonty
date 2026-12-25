@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -90,9 +91,8 @@ class Said(unittest.TestCase):
         self.assertIn("older", cache.said("q-0", "p-1", "p-"))
 
     def run_cache(self, d, *args):
-        env = dict(os.environ, GITHUB_SHA="0" * 40)
         script = os.path.join(os.path.dirname(HERE), "actions", "cargo-cache", "cache.py")
-        return subprocess.run([sys.executable, "-B", script, *args], cwd=d, env=env, capture_output=True,
+        return subprocess.run([sys.executable, "-B", script, *args], cwd=d, capture_output=True,
                               text=True, check=True)
 
     def test_a_miss_warns_and_what_is_compiled_after_it_is_counted(self):
@@ -110,7 +110,7 @@ class Said(unittest.TestCase):
                 if at:
                     os.utime(stamp, (at, at))
 
-            built("old-0123", cache.OLD)
+            built("old-0123", 1_000_000_000)
             out = self.run_cache(d, "restore", "target", "")
             self.assertIn("::warning", out.stdout)
             self.assertIn("cache: miss", out.stderr)
@@ -144,69 +144,98 @@ class Grow(unittest.TestCase):
 
 
 class Prune(unittest.TestCase):
-    def test_what_no_run_reads_goes_and_the_executables_stay(self):
+    def test_what_no_run_reads_goes_and_the_programs_stay(self):
         with tempfile.TemporaryDirectory() as d:
             target = os.path.join(d, "target")
             files = ["debug/deps/walls-0123", "debug/incremental/x/a.o", "quick/bundle/deb/a.deb",
                      "debug/build/bundle-0123/output"]
+            # a unit's folder: a test's executable goes, a program's and what clippy says of a test stay
+            units = {"walls/aaaa": ("test-lib-walls", 200_000), "app/bbbb": ("bin-app", 200_000), "walls/cccc": ("test-lib-walls", 0)}
+            for unit, (said, size) in units.items():
+                for part in ("fingerprint", "out"):
+                    os.makedirs(os.path.join(target, "debug/build", unit, part))
+                pathlib.Path(target, "debug/build", unit, "fingerprint", said).write_text("x")
+                pathlib.Path(target, "debug/build", unit, "out", "made").write_bytes(b"x" * size)
             for name in files:
                 p = os.path.join(target, name)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, "w") as f:
                     f.write("x")
-            os.environ.setdefault("GITHUB_SHA", "0" * 40)
             cache.prune(target)
             self.assertEqual([os.path.exists(os.path.join(target, n)) for n in files], [True, False, False, True])
+            self.assertEqual([os.path.exists(os.path.join(target, "debug/build", u, "out/made")) for u in units], [False, True, True])
 
 
 class Times(unittest.TestCase):
-    def test_unchanged_files_are_older_than_the_build_changed_ones_new(self):
-        with tempfile.TemporaryDirectory() as d:
-            run = lambda *a: subprocess.run(["git", *a], cwd=d, check=True, capture_output=True)
-            run("init", "-q")
-            run("config", "user.email", "t@example.org")
-            run("config", "user.name", "t")
-            for name in ("a.rs", "b.rs"):
-                with open(os.path.join(d, name), "w") as f:
-                    f.write("x")
-            run("add", ".")
-            run("commit", "-q", "-m", "one")
-            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
-            with open(os.path.join(d, "b.rs"), "w") as f:
-                f.write("y")
-            run("commit", "-q", "-am", "two")
-            os.makedirs(os.path.join(d, "target"))
-            with open(os.path.join(d, "target", cache.COMMIT), "w") as f:
-                f.write(base + "\n")
-            old = os.getcwd()
-            os.chdir(d)
-            try:
-                cache.restore("target", "cargo-key")
-            finally:
-                os.chdir(old)
-            self.assertEqual(os.stat(os.path.join(d, "a.rs")).st_mtime, cache.OLD)
-            self.assertGreater(os.stat(os.path.join(d, "b.rs")).st_mtime, cache.OLD)
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d.name)
+        subprocess.run(["git", "init", "-q"], check=True)
 
+    def write(self, files):
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
+            pathlib.Path(name).write_text(text)
 
-class Hostile(unittest.TestCase):
-    def test_what_is_beside_the_cache_must_be_a_commit_name(self):
-        with tempfile.TemporaryDirectory() as d:
-            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
-            with open(os.path.join(d, "a.rs"), "w") as f:
-                f.write("x")
-            subprocess.run(["git", "add", "."], cwd=d, check=True)
-            os.makedirs(os.path.join(d, "target"))
-            for bad in ("--upload-pack=touch /tmp/x", "HEAD", "0" * 39, "../x"):
-                with open(os.path.join(d, "target", cache.COMMIT), "w") as f:
-                    f.write(bad + "\n")
-                old = os.getcwd()
-                os.chdir(d)
-                try:
-                    cache.restore("target", "cargo-key")
-                finally:
-                    os.chdir(old)
-                # nothing reused: the file keeps the checkout's time
-                self.assertGreater(os.stat(os.path.join(d, "a.rs")).st_mtime, cache.OLD, bad)
+    # a run on a fresh checkout: every file new, then the cache restored
+    def run_begins(self, matched="cargo-key"):
+        subprocess.run(["git", "add", "-A", "--", ".", ":!target"], check=True)
+        for root, _, names in os.walk("."):
+            if not root.startswith(("./target", "./.git")):
+                for name in names:
+                    os.utime(os.path.join(root, name))
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            cache.restore("target", matched)
+        return time.time_ns()
+
+    def main_saves(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            cache.prune("target")
+
+    def test_a_file_keeps_the_time_its_content_came_however_often_the_cache_is_saved(self):
+        self.write({"a/a.rs": "x", "b/b.rs": "x"})
+        first = self.run_begins("")
+        self.write({"b/b.rs": "y", "b/new.rs": "y"})
+        second = self.run_begins()
+        self.run_begins()
+        at = lambda f: os.stat(f).st_mtime_ns
+        self.assertLess(max(at("a/a.rs"), at("a")), first)
+        for f in ("b/b.rs", "b/new.rs", "b"):
+            self.assertTrue(first < at(f) < second, f)
+
+    def test_nothing_beside_the_cache_makes_every_file_new(self):
+        self.write({"a.rs": "x", "target/.commonty-commit": "0" * 40})
+        before = time.time_ns()
+        self.run_begins()
+        self.assertGreaterEqual(os.stat("a.rs").st_mtime_ns, before)
+
+    # The tests' own copy of a crate (here with a feature only they turn on),
+    # left behind by a run of main that built the programs alone, and saved again
+    def test_a_copy_main_left_behind_is_built_again(self):
+        crate = '[package]\nname = "{}"\nversion = "0.1.0"\nedition = "2021"\n'
+        self.write({
+            "Cargo.toml": '[workspace]\nmembers = ["low", "high"]\nresolver = "2"\n',
+            "low/Cargo.toml": crate.format("low") + "[features]\ntesting = []\n",
+            "low/src/lib.rs": "pub fn one() {}\n",
+            "high/Cargo.toml": crate.format("high") + '[dependencies]\nlow = { path = "../low" }\n'
+                               '[dev-dependencies]\nlow = { path = "../low", features = ["testing"] }\n',
+            "high/src/lib.rs": "pub fn go() { low::one() }\n",
+        })
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_")} | {"CARGO_TARGET_DIR": "target"}
+        cargo = lambda *a: subprocess.run(["cargo", *a, "--offline"], env=env, capture_output=True, text=True)
+        tests = ("test", "--no-run", "-p", "high")
+        self.run_begins("")
+        self.assertEqual(cargo(*tests).returncode, 0)
+        self.main_saves()
+        self.write({"low/src/lib.rs": "pub fn one() {}\npub fn two() {}\n", "high/src/lib.rs": "pub fn go() { low::two() }\n"})
+        self.run_begins()
+        self.assertEqual(cargo("build", "--profile", "test", "--lib", "--bins").returncode, 0)
+        self.main_saves()
+        self.run_begins()
+        got = cargo(*tests)
+        self.assertEqual(got.returncode, 0, got.stderr)
 
 
 if __name__ == "__main__":

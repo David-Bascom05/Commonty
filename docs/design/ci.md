@@ -1059,8 +1059,9 @@ no longer gives, an answer it does not give, a changed `changes.py`.
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
-machines: vm.yml's build job evaluates a test that passed before at both
-commits, and starts no job for one whose machines are the same.
+machines: vm.yml's build job evaluates a test here, at the commit the change
+is measured against and where it last passed, and starts no job for one whose
+machines are the same.
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>` and counts for nothing: not for the release gate, not as an earlier
@@ -1077,7 +1078,7 @@ What only a complete run tests, and the queue does not:
 - the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`; a path not in it
-  starts them all).
+  starts every one whose machines it alters).
 
 A fault only they show is found before the release and not before the merge.
 
@@ -1142,12 +1143,14 @@ index's.
 - One cargo cache a job and system (`.github/actions/cargo-cache`):
   `linux-test`, `platforms`, `android`. Its key ends in a hash of the Rust
   sources, so a merge that changed no Rust builds nothing. It holds the whole
-  target folder without incremental state.
+  target folder without incremental state and the tests' executables: a run
+  tests what changed, and links that again.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
-  scarce machines, once a day.
+  scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
-  restore gives each unchanged file its time at the commit the cache was built
-  at. Only the crates a change touches, and those above them, are built.
+  restore gives each file the time its content first came to the cache
+  (`cache.py`, kept beside it). A crate built before that is built again,
+  whichever run built it; only what a change touches, and what stands on it.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
   (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
@@ -1245,16 +1248,16 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-One job (`build`) evaluates and builds every test the run needs, and hands on
-what nixpkgs' cache does not have as the run's own artifact, each path once.
-Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
-takes its part of it, held against its checksums, and runs it, away from the
-network: it evaluates and builds nothing (`.github/vm-plan.py`). A test whose
-cases need nothing of each other lists them (`passthru.parts`): each is a job,
-`vm (<name>) (<part>)`, on a machine of its own, and the test passed only if
-every one did. The artifact needs no secret, no other run reads it,
-and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
-in [repository-ci.md](repository-ci.md), VM tests.
+A test is a job, `vm (<name>)`, sixteen at a time, the longest first: it
+evaluates its test, builds what is not there yet, and runs it away from the
+network (`.github/vm-plan.py`). Where the test's machines are the same as at a
+commit where it passed, it runs nothing. A test whose cases need nothing of
+each other lists them (`parts`): each is a job, `vm (<name>) (<part>)`, and
+the test passed only if every one did. No job takes anything another one
+built, but three slow parts that only `flake.lock` changes (the ZFS module,
+the boot signer, the secrets' reader: `tests/kept.nix`), which main keeps in
+its cache by store path (`kept.yml`). All on GitHub's own runners; what they need of one is in
+[repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
 

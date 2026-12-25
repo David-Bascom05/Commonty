@@ -125,6 +125,12 @@ fn os() -> String {
     format!("Windows {}.{}.{}", v.major, v.minor, v.build)
 }
 
+/// The app's version, its commit and the system, as a report names them
+pub fn about() -> (String, String, String) {
+    let t = template();
+    (t.app, t.commit, format!("{} {}", t.os, t.arch))
+}
+
 fn nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
 }
