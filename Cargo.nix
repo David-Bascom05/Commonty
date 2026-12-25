@@ -5715,7 +5715,7 @@ rec {
           }
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/tauri; };
-        libName = "commonty_app";type = [ "staticlib" "cdylib" "rlib" ];
+        libName = "commonty_app";type = [ "cdylib" "rlib" ];
         dependencies = [
           {
             name = "base64";
