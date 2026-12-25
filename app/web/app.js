@@ -99,7 +99,7 @@ const screens = {
   locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
-  files: files.files, file: files.file, buckets: buckets.buckets,
+  files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,

@@ -27,6 +27,7 @@ commonty-app-authn = { path = "../authn" }
 # the device, and each service of the app on it (src/services.rs)
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-app-files = { path = "../files" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }

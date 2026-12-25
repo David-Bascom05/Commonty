@@ -24,6 +24,7 @@ WALKED = {
     "commonty-app": ["shell"],
     "commonty-app-core": SECTIONS,
     "commonty-app-device": ["settings", "files"],
+    "commonty-app-files": ["files"],
     "commonty-app-photos": ["photos"],
     "commonty-app-movies": ["movies"],
     "commonty-app-mail": ["mail"],

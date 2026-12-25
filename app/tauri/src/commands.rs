@@ -22,7 +22,9 @@ pub fn status(device: State<'_, Device>) -> Status {
     crate::agenttest::seen_status();
     crate::livecheck::seen_status();
     crate::doortest::seen_status();
-    device.status()
+    let mut s = device.status();
+    if s.unlocked { s.files_folder = commonty_app_files::status(); }
+    s
 }
 
 #[tauri::command(async)]
@@ -195,6 +197,7 @@ pub fn set_setting(
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
+    if name == "drive" { commonty_app_files::switched(&device); }
     // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
     if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
     Ok(settings)
