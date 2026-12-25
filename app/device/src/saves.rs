@@ -36,6 +36,7 @@ use commonty_storage::boxes::{atomic_write, Faults};
 use commonty_storage::client::{Client, Saved};
 use commonty_storage::codec::{Reader, Writer};
 use commonty_storage::keys::{seal_to, Ring};
+use commonty_storage::kept;
 use commonty_storage::{inbox, Error, VersionId};
 use commonty_storage::merged::{self, Change, Join, Mergeable, Rules};
 use std::any::Any;
@@ -281,6 +282,12 @@ impl Kept {
         w.buf
     }
 
+    // a format or a kind a newer version writes: not damage
+    fn newer(b: &[u8]) -> bool {
+        let known = |k: u8| k & !(GROWS | RECORD) <= 3 && k & (GROWS | RECORD) != GROWS | RECORD;
+        b.len() > 8 && b.starts_with(&MAGIC[..7]) && (b[7] > MAGIC[7] || (b[7] == MAGIC[7] && !known(b[8])))
+    }
+
     fn decode(b: &[u8]) -> Result<Kept, Error> {
         let mut r = Reader::new(b);
         if r.raw(8)? != MAGIC {
@@ -390,6 +397,9 @@ struct State {
     // each file the boxes do not have, without its text. None before the
     // folder was looked through
     held: Option<Held>,
+    // files found whole, by when they were written and their size: not read
+    // again to look for damage (`set_aside_damaged`)
+    whole: HashMap<String, (std::time::SystemTime, u64)>,
     // whether the thread that writes behind `later` runs
     writer: bool,
     // the newest stamp given out: a name let go may leave nothing on the disk
@@ -503,6 +513,13 @@ type Put<'a> = dyn Fn(&mut Client) -> bool + 'a;
 // the bytes of the one waiting here
 type Looked<C> = (C, Vec<Other>, Option<Vec<u8>>);
 
+// What a look at one save found (`Folder::look_at`)
+enum Found {
+    Whole,
+    Damaged,
+    Newer,
+}
+
 // Texts in this device's storage, not yet marked so (`Folder::given`)
 struct Given<'a>(Vec<(Busy<'a>, String, Kept)>);
 
@@ -535,7 +552,8 @@ impl Folder {
                 }
             };
             for e in rd.flatten() {
-                let Some(file) = e.file_name().to_str().map(|f| format!("{FOLDER}/{f}")) else { continue };
+                // one set aside as damaged is kept, and no save any more
+                let Some(file) = e.file_name().to_str().filter(|f| !f.contains(".unreadable-")).map(|f| format!("{FOLDER}/{f}")) else { continue };
                 match self.kept(&file) {
                     Ok(Some(k)) if k.kind != Kind::Done => {
                         held.insert(&file, &k);
@@ -549,6 +567,81 @@ impl Folder {
             }
             held
         })
+    }
+
+    /// The save of `name`, or with None every save here, that does not open
+    /// (damaged, not merely unreadable now) is set aside beside itself, never
+    /// deleted, so that its name can be saved again; one a newer version wrote
+    /// stays. How many were, and why one could not be looked at. The text is
+    /// opened of `app`'s alone, and with a ring: of the others, and while
+    /// locked, the part in the clear is checked. What was found whole is not
+    /// read again until it is written again
+    pub fn set_aside_damaged(&self, ring: Option<&Ring>, app: &str, name: Option<&str>) -> (usize, Option<String>) {
+        let (mut moved, mut why, mut newer) = (0, None, false);
+        let not_now = |e: std::io::Error| format!("something saved on this device cannot be read now: {e}");
+        let files: Vec<std::io::Result<String>> = match name {
+            Some(name) => vec![Ok(file_of(name))],
+            None => match std::fs::read_dir(self.dir.join(FOLDER)) {
+                Ok(rd) => rd.map(|e| e.map(|e| format!("{FOLDER}/{}", e.file_name().to_string_lossy()))).collect(),
+                Err(e) => return (0, (e.kind() != std::io::ErrorKind::NotFound).then(|| not_now(e))),
+            },
+        };
+        // a save's own name (`file_of`), no leftover of a write
+        let own = |f: &str| f.strip_prefix(FOLDER).and_then(|f| f.strip_prefix('/')).is_some_and(|f| f.len() == 32 && f.bytes().all(|b| b.is_ascii_hexdigit()));
+        for file in files {
+            match file.and_then(|f| if own(&f) { self.look_at(&f, ring, app) } else { Ok(Found::Whole) }) {
+                Ok(Found::Whole) => {}
+                Ok(Found::Damaged) => moved += 1,
+                Ok(Found::Newer) => newer = true,
+                Err(e) => why = Some(not_now(e)),
+            }
+        }
+        if newer {
+            why = Some("Something on this device was saved by a newer version of Commonty. Update to open it.".into());
+        }
+        (moved, why)
+    }
+
+    // one save looked at, and set aside if it is damaged
+    fn look_at(&self, file: &str, ring: Option<&Ring>, app: &str) -> std::io::Result<Found> {
+        // one being written is whole
+        let Some(_busy) = self.busy_now(file) else { return Ok(Found::Whole) };
+        let path = self.dir.join(file);
+        let as_is = match std::fs::metadata(&path) {
+            Ok(m) => m.modified().ok().map(|at| (at, m.len())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Found::Whole),
+            Err(e) => return Err(e),
+        };
+        if as_is.is_some() && guard(&self.state).whole.get(file).copied() == as_is {
+            return Ok(Found::Whole);
+        }
+        let Some(bytes) = kept::read(&path)? else { return Ok(Found::Whole) };
+        // left as it is, for the version that wrote it
+        if Kept::newer(&bytes) {
+            return Ok(Found::Newer);
+        }
+        let mut opened = true;
+        let damaged = match Kept::decode(&bytes) {
+            Err(_) => true,
+            Ok(k) if k.kind == Kind::Done => false,
+            Ok(k) => match ring.filter(|_| k.app == app) {
+                Some(r) => r.gen(k.gen).is_ok() && k.open(r).is_err(),
+                None => {
+                    opened = false;
+                    false
+                }
+            },
+        };
+        if damaged {
+            kept::set_aside(&path, &bytes)?;
+            std::fs::remove_file(&path)?;
+            self.held(&mut guard(&self.state)).remove(file);
+            return Ok(Found::Damaged);
+        }
+        if let Some(as_is) = as_is.filter(|_| opened) {
+            guard(&self.state).whole.insert(file.into(), as_is);
+        }
+        Ok(Found::Whole)
     }
 
     /// The folder was filled from outside: looked through again
@@ -610,7 +703,9 @@ impl Folder {
     fn unlink(&self, file: &str) -> Result<(), String> {
         self.faults.get().map_or(Ok(()), |f| f.step()).map_err(|e| e.to_string())?;
         std::fs::remove_file(self.dir.join(file)).map_err(|e| e.to_string())?;
-        self.held(&mut guard(&self.state)).remove(file);
+        let mut s = guard(&self.state);
+        s.whole.remove(file);
+        self.held(&mut s).remove(file);
         Ok(())
     }
 
@@ -1346,6 +1441,16 @@ impl Saves {
     pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
         self.known()?;
         self.told(name, self.folder().save(self.app, name, bytes, on))
+    }
+
+    /// The save of `name`, or every save here, that does not open, set aside
+    /// (`Folder::set_aside_damaged`); one whose head is damaged may be any
+    /// app's: it no longer says whose it is
+    pub fn set_aside_damaged(&self, name: Option<&str>) -> (usize, Option<String>) {
+        match self.device.read_copy() {
+            Ok(c) => self.folder().set_aside_damaged(Some(c.ring()), self.app, name),
+            Err(_) => self.folder().set_aside_damaged(None, self.app, name),
+        }
     }
 
     /// Returns at once, the outcome told when it is on the disk
@@ -2261,6 +2366,26 @@ mod tests {
         assert_eq!(f.give(&mut a, true), 1);
         assert_eq!(a.get(N).unwrap(), b"good");
         assert!(bad.exists(), "the one that cannot be read is left, never deleted");
+    }
+
+    // One app's look opens no other's text, and does not vouch for it: the
+    // app whose text is damaged still finds it, and one written since whole
+    #[test]
+    fn a_look_for_one_app_does_not_vouch_for_another_s_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        save(&a, "typed", None).unwrap();
+        let file = a.dir().join(file_of(N));
+        let mut raw = std::fs::read(&file).unwrap();
+        *raw.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, &raw).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "photos", None), (0, None), "not Photos' to open");
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (1, None));
+        assert!(!file.exists());
+        save(&a, "typed again", None).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (0, None));
+        assert_eq!(read(&a).unwrap().0, "typed again");
     }
 
     #[cfg(unix)]
