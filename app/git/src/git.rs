@@ -6,6 +6,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
 use commonty_git::app::{Action, Local};
 use serde_json::Value;
 
@@ -277,17 +278,18 @@ impl GitExt for Device {
     /// What a fresh look finishes at the boxes, behind its answer: one at a
     /// time, and a repository at most every half minute
     fn git_tidy(&self, me: &str, repo: Option<String>) {
-        type Done = std::collections::BTreeMap<(std::path::PathBuf, Option<String>), std::time::Instant>;
-        static TIDY: std::sync::Mutex<Done> = std::sync::Mutex::new(Done::new());
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        {
-            let mut done = TIDY.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(sitting) = self.this_sitting() else { return };
+        let due = sitting.memory(|Tidied(done)| {
             done.retain(|_, at| at.elapsed() < std::time::Duration::from_secs(30));
-            let key = (self.dir.clone(), repo.clone());
-            if done.contains_key(&key) {
-                return;
+            let due = !done.contains_key(&repo);
+            if due {
+                done.insert(repo.clone(), std::time::Instant::now());
             }
-            done.insert(key, std::time::Instant::now());
+            due
+        });
+        if due != Some(true) {
+            return;
         }
         let me = me.to_string();
         self.behind("git", move |sitting| {
@@ -324,6 +326,13 @@ impl GitExt for Device {
         let Ok((device, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) else { return };
         commonty_git::order::set_for(&owner, std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() }), || sitting.stands());
     }
+}
+
+// The repositories finished at the boxes lately, and when (`git_tidy`)
+#[derive(Default)]
+struct Tidied(std::collections::BTreeMap<Option<String>, std::time::Instant>);
+impl OfSitting for Tidied {
+    const APP: &'static str = "git";
 }
 
 /// The order of repository records (docs/design/git.md, Public and private):

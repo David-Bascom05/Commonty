@@ -646,11 +646,17 @@ impl Local {
         got
     }
 
-    // what writes a repository's copy here takes this first
+    // What writes a repository's copy here takes this first. The turns are
+    // told apart by a number made anew at each start, and only those somebody
+    // holds or waits for are there: no name of a repository stays
     fn one_at_a_time(&self, repo: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
-        type Locks = BTreeMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>;
-        static LOCKS: std::sync::Mutex<Locks> = std::sync::Mutex::new(BTreeMap::new());
-        LOCKS.lock().unwrap_or_else(|e| e.into_inner()).entry(self.bare(repo)).or_default().clone()
+        use std::hash::{BuildHasher, RandomState};
+        type Turns = BTreeMap<u64, std::sync::Arc<std::sync::Mutex<()>>>;
+        static LOCKS: std::sync::Mutex<Option<(RandomState, Turns)>> = std::sync::Mutex::new(None);
+        let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        let (by, turns) = locks.get_or_insert_with(Default::default);
+        turns.retain(|_, t| std::sync::Arc::strong_count(t) > 1);
+        turns.entry(by.hash_one(self.bare(repo))).or_default().clone()
     }
 
     // What a mirror found, remembered in memory and beside the copy. The

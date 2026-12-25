@@ -452,20 +452,15 @@ impl ComputersExt for Device {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let now = self.computer_now(sitting, &username, id);
                 // the page keeps its last look when this fails: said here, once per cause
-                static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
                 let why = match &now {
                     Err(e) => format!("not known: {e}"),
                     Ok(v) if v["running"] == true && (v["cpu"].is_null() || v["memory"]["used"].is_null()) => "its box gave no CPU or memory".into(),
                     Ok(_) => String::new(),
                 };
-                let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-                if *last != why {
-                    if !why.is_empty() {
-                        eprintln!("computers: what one is doing now: {why}");
-                    }
-                    *last = why;
+                if !why.is_empty() && sitting.memory(|Said(last)| *last != why) == Some(true) {
+                    eprintln!("computers: what one is doing now: {why}");
                 }
-                drop(last);
+                sitting.memory(|Said(last)| *last = why);
                 now
             }
             "terminal" => {
@@ -703,6 +698,13 @@ impl Paced {
             }
         }
     }
+}
+
+// Why what a computer is doing now was not known, as the log last said
+#[derive(Default)]
+struct Said(String);
+impl OfSitting for Said {
+    const APP: &'static str = "computers";
 }
 
 static LIST: Held<Paced> = Held::new(Paced::new());

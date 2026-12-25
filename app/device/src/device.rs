@@ -66,7 +66,7 @@ pub struct Inner {
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
     // that need it wait for it rather than finding the app locked
-    away: bool,
+    pub(crate) away: bool,
     // out for one call (`with_client_lent`), not a sync: a sync waits for it
     lent: bool,
     // changes waiting for the client to come back from a sync: its next
@@ -1518,12 +1518,22 @@ impl Device {
     /// Seconds since this device last took in what the others wrote, in this
     /// sitting or before it, by its own clock and its own syncs; None when it
     /// never did. A sync that is due changes nothing of it. When that is not
-    /// known (a clock set back), as long as a change may still be made on
+    /// known (a clock set back, its file not to be read), as long as a change
+    /// may still be made on
     pub fn view_age(&self) -> Option<u64> {
         let kept = self.inner().heard;
         let at = if kept > 0 { kept } else {
             let view = self.read_copy().ok()?;
-            let at = std::fs::read_to_string(view.dir().join(TAKEN_IN)).ok().and_then(|t| t.trim().parse().ok()).or_else(|| last_seen(&view))?;
+            // a person's change asks: never waited for, read again at the next
+            let kept = match fs::read(view.dir().join(TAKEN_IN)) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    eprintln!("when a sync last took something in is not known: {e}");
+                    return Some(VIEW_UNKNOWN);
+                }
+            };
+            let at = kept.and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse().ok()).or_else(|| last_seen(&view))?;
             self.inner().heard = at;
             at
         };
@@ -3816,6 +3826,7 @@ pub(crate) mod tests {
 
     // How old this device's view is: by its own syncs, from the moment one
     // began to ask, and only by one that took in what the boxes gave
+    #[cfg(unix)]
     #[test]
     fn a_change_goes_by_the_last_sync_where_the_view_is_older() {
         use crate::testing::{that_knows, Known, KNOWN};
@@ -3831,6 +3842,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_views_age_is_of_this_devices_own_syncs() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3860,10 +3872,24 @@ pub(crate) mod tests {
         // a clock set back: not known, and no reason to keep a change waiting
         set(now() + 9999);
         assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+        // not to be read (a folder in its place): not known, said at once, and
+        // read again at the next use
+        set(now() - 60);
+        let aside = file.with_extension("aside");
+        fs::rename(&file, &aside).unwrap();
+        fs::create_dir(&file).unwrap();
+        d.inner().heard = 0;
+        let began = std::time::Instant::now();
+        assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+        assert!(began.elapsed() < std::time::Duration::from_secs(1), "waited {:?}", began.elapsed());
+        fs::remove_dir(&file).unwrap();
+        fs::rename(&aside, &file).unwrap();
+        assert!(d.view_age().is_some_and(|a| (60..600).contains(&a)));
     }
 
     // An app start on the marks an earlier version left, and never a lock: the
     // first sync's pass signs what is due, and the next finds nothing
+    #[cfg(unix)]
     #[test]
     fn the_first_sync_after_a_start_does_the_keep_records() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3914,6 +3940,7 @@ pub(crate) mod tests {
 
     // A pass over the keep records that a lock ends while a box holds up its
     // last call: the next sitting's own pass does not wait for it
+    #[cfg(unix)]
     #[test]
     fn a_sittings_keep_records_wait_for_no_pass_before_it() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3946,6 +3973,7 @@ pub(crate) mod tests {
 
     // The first start of a version that keeps the time, on a device that
     // synced with one that did not, before any sync of its own
+    #[cfg(unix)]
     #[test]
     fn a_device_that_synced_before_the_time_was_kept_goes_by_its_catalog() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3970,6 +3998,7 @@ pub(crate) mod tests {
 
     // A box that took the connection and says nothing: whatever call the
     // sync is in, a change is made at once, and the sync goes on later
+    #[cfg(unix)]
     #[test]
     fn a_change_never_waits_for_a_box_a_sync_waits_for() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3977,9 +4006,7 @@ pub(crate) mod tests {
         slow.hold();
         let syncing = d.clone();
         let sync = std::thread::spawn(move || syncing.sync_now());
-        while slow.waiting() == 0 {
-            std::thread::yield_now();
-        }
+        crate::testing::until_a_sync_waits(&d, &slow);
         for name in ["album", "repository", "note"] {
             d.with_client_mut(|c| c.put(name, name.as_bytes()).map(|_| ()).map_err(|e| e.to_string())).unwrap();
             assert_eq!(d.get_file(name).unwrap(), name.as_bytes());
@@ -4026,6 +4053,7 @@ pub(crate) mod tests {
 
     // Someone changes something all the time: the sync still ends, and what
     // was changed goes out
+    #[cfg(unix)]
     #[test]
     fn a_sync_ends_however_often_something_changes() {
         let tmp = tempfile::tempdir().unwrap();
