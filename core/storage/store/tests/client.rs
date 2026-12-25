@@ -2114,3 +2114,135 @@ fn a_change_among_many_devices_is_written_twice_however_many_there_are() {
     new.sync().unwrap();
     assert_eq!(new.get("note").unwrap(), b"saved by 5");
 }
+
+// devices of one account on one box in memory, all having heard of each other
+#[cfg(test)]
+fn household(t: &std::path::Path, n: usize, boxes: &[std::sync::Arc<commonty_storage::boxes::MemStore>]) -> Vec<Client> {
+    let mut ds: Vec<Client> = Vec::new();
+    let mut key = String::new();
+    for i in 0..n {
+        let dir = t.join(i.to_string());
+        let mut c = if i == 0 {
+            let (c, k) = Client::init(&dir, "d0").unwrap();
+            key = k;
+            c
+        } else {
+            Client::recover(&dir, &format!("d{i}"), &key).unwrap()
+        };
+        for (k, b) in boxes.iter().enumerate() {
+            c.attach(100 + k as u64, "claimed", &format!("home{k}"), &format!("box{k}"), b.clone());
+        }
+        c.sync().unwrap();
+        ds.push(c);
+    }
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    ds
+}
+
+#[cfg(test)]
+fn mem_box() -> std::sync::Arc<commonty_storage::boxes::MemStore> {
+    let store = std::sync::Arc::new(commonty_storage::boxes::MemStore::default());
+    store.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    store
+}
+
+// A ratio set to fewer pieces: the old pieces go once every device's own
+// catalog names the new ones, so none stays quiet over a move. Four devices:
+// two that could each wait for the other
+#[test]
+fn a_ratio_set_to_fewer_pieces_drops_the_old_ones_with_several_devices() {
+    use commonty_storage::boxes::PieceStore;
+    let t = TempDir::new().unwrap();
+    let boxes: Vec<_> = (0..6).map(|_| mem_box()).collect();
+    let mut ds = household(t.path(), 4, &boxes);
+    let pieces = || boxes.iter().flat_map(|b| b.list("pieces/").unwrap()).collect::<Vec<_>>();
+    ds[0].set_ratio("/", 3, 2).unwrap();
+    ds[0].put("f", &data(1_500_000, 41)).unwrap();
+    ds[0].flush().unwrap();
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    assert!(pieces().iter().any(|n| n.contains(".3-2.")), "{:?}", pieces());
+    ds[0].set_ratio("/", 2, 1).unwrap();
+    for _ in 0..6 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    let left = pieces();
+    assert!(left.iter().all(|n| n.contains(".2-1.")) && left.len() == 3, "old pieces stay: {left:?}");
+}
+
+// A box set back to an older state while the two that wrote the last change
+// are off: a third that has it says it again at its next sync
+#[test]
+fn a_box_set_back_is_told_by_a_third_device_at_its_next_sync() {
+    use commonty_storage::boxes::PieceStore;
+    let t = TempDir::new().unwrap();
+    let store = mem_box();
+    let mut ds = household(t.path(), 4, std::slice::from_ref(&store));
+    let index = || store.list("index/").unwrap().into_iter().map(|n| (n.clone(), store.get(&n).unwrap())).collect::<Vec<_>>();
+    let before = index();
+    ds[0].put("note", b"the change").unwrap();
+    ds[0].flush().unwrap();
+    ds[0].sync().unwrap();
+    for _ in 0..2 {
+        for d in ds.iter_mut().skip(1) {
+            d.sync().unwrap();
+        }
+    }
+    // one of the three that took it in wrote; `third` is one that did not
+    let new: Vec<String> = index().into_iter().filter(|x| !before.contains(x)).map(|x| x.0).collect();
+    let third = (1..4).find(|i| !new.iter().any(|n| n.contains(&format!("{:016x}", ds[*i].cat.device)))).unwrap();
+    for n in store.list("index/").unwrap() {
+        store.delete(&n).unwrap();
+    }
+    for (n, b) in &before {
+        store.put(n, b).unwrap();
+    }
+    ds[third].sync().unwrap();
+    let now = store.list("index/").unwrap();
+    let mine = format!("index/{:016x}.", ds[third].cat.device);
+    assert!(now.iter().any(|n| n.starts_with(&mine) && !before.iter().any(|b| &b.0 == n)), "not said again: {now:?}");
+}
+
+// Left to what two others say for a day at most: then it writes its own all the
+// same
+#[test]
+fn a_device_quiet_over_what_others_say_writes_its_own_after_a_day() {
+    use commonty_storage::boxes::PieceStore;
+    let t = TempDir::new().unwrap();
+    let store = mem_box();
+    let mut ds = household(t.path(), 4, std::slice::from_ref(&store));
+    let mut at = ds[0].now();
+    for d in &mut ds {
+        d.clock = Some(at);
+    }
+    let mark_of = |d: &Client| {
+        let mine = format!("index/{:016x}.", d.cat.device);
+        store.list("index/").unwrap().into_iter().find(|n| n.starts_with(&mine)).unwrap()
+    };
+    let before: Vec<String> = ds.iter().map(&mark_of).collect();
+    ds[0].put("note", b"the change").unwrap();
+    ds[0].flush().unwrap();
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    let quiet = (1..4).find(|i| mark_of(&ds[*i]) == before[*i]).expect("one that wrote nothing");
+    at += 86_400 - 60;
+    ds[quiet].clock = Some(at);
+    ds[quiet].sync().unwrap();
+    assert_eq!(mark_of(&ds[quiet]), before[quiet], "written inside the day");
+    at += 120;
+    ds[quiet].clock = Some(at);
+    ds[quiet].sync().unwrap();
+    assert_ne!(mark_of(&ds[quiet]), before[quiet], "nothing written after a day");
+}

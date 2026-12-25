@@ -140,11 +140,26 @@ pub struct Catalog {
 /// copy costs a pointer, and a change beside one copies the short lists and
 /// the pieces of the long ones it touches (pieces.rs)
 #[derive(Clone, Debug, Default)]
-pub struct Shared(Arc<Catalog>);
+pub struct Shared(Arc<Catalog>, u64);
+
+// no two changes, of any catalog, share a number
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Shared {
     pub fn new(c: Catalog) -> Shared {
-        Shared(Arc::new(c))
+        Shared(Arc::new(c), CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// A number that stands for what this catalog holds: it moves whenever
+    /// the catalog is taken for changing, so what was worked out from it can
+    /// be kept while it stays (memo.rs)
+    pub fn version(&self) -> u64 {
+        self.1
+    }
+
+    /// For the times places answered, which nothing kept is worked out from
+    pub fn times_mut(&mut self) -> &mut std::collections::BTreeMap<u64, u64> {
+        &mut Arc::make_mut(&mut self.0).seen
     }
 
     /// Whether another holder (a read copy) shares this catalog now
@@ -168,6 +183,7 @@ impl std::ops::Deref for Shared {
 
 impl std::ops::DerefMut for Shared {
     fn deref_mut(&mut self) -> &mut Catalog {
+        self.1 = CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Arc::make_mut(&mut self.0)
     }
 }

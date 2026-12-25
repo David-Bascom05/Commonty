@@ -1,6 +1,8 @@
 #[path = "upload.rs"]
 mod upload;
 pub use upload::{Prepared, Upload};
+#[path = "memo.rs"]
+mod memo;
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -280,6 +282,12 @@ pub const HAND_OVER_RETRY: u64 = 3;
 const MARKS: &str = "index/";
 // a place told of an unchanged catalog again after this long (seconds)
 const TELL_AGAIN: u64 = 3600;
+// how long a place is left to what others say there before it is told anyway
+const QUIET_MOST: u64 = 86_400;
+// the change key, the two devices and their marks, and since when
+type Quiet = (String, Vec<(u64, String)>, u64);
+// how old the time a place last answered grows before it is written again
+const SEEN_STEP: u64 = 60;
 // a device's catalog's name under index/: its device id, 16 hex digits
 fn device_name_ok(d: &str) -> bool {
     d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
@@ -471,13 +479,16 @@ pub struct Client {
     // what each of those catalogs said (`Catalog::said_digest`): one that
     // says what this device would is not said again (`tell`)
     said: HashMap<u64, [u8; 32]>,
-    // on a place, the two that said what this device would at a change key:
-    // nothing more is written there while both their catalogs stay
-    quiet_for: HashMap<u64, (String, Vec<u64>)>,
+    // on a place, the two that said what this device would at a change key,
+    // each with the mark it said it under, and since when: nothing more is
+    // written there while both stay, for a day at most
+    quiet_for: HashMap<u64, Quiet>,
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
+    // results of walks over the whole catalog (memo.rs)
+    memo: Mutex<memo::Memo>,
     // the catalog as last on the disk, its times places answered aside
     // (`quiet_hash`): a sync that changed only those times does not save
     saved: Option<[u8; 32]>,
@@ -1079,6 +1090,7 @@ impl Client {
             quiet_for: HashMap::new(),
             left_seen: HashMap::new(),
             health_told: Mutex::new(None),
+            memo: Default::default(),
             saved: None,
             unsaved: false,
             reading_only: false,
@@ -2704,6 +2716,7 @@ impl Client {
             quiet_for: self.quiet_for.clone(),
             left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
+            memo: Default::default(),
             saved: self.saved,
             unsaved: self.unsaved,
             reading_only: true,
@@ -3126,7 +3139,7 @@ impl Client {
             }
         }
         let key = self.change_key();
-        if self.tell(&key, &listed)? == 0 {
+        if self.tell(&key, &listed, false)? == 0 {
             return Ok(false);
         }
         let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
@@ -5334,7 +5347,7 @@ impl Client {
     }
 
     // each bundle's ratio: the strongest any kept version using it asks for
-    pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)> {
+    fn walk_wanted_ratios(&self) -> HashMap<Hash, (u64, u64)> {
         let rules = self.cat.rules();
         let mut out: HashMap<Hash, (u64, u64)> = HashMap::new();
         let mut by_bundle_default = |b: Hash, r: (u64, u64)| {
@@ -5392,7 +5405,10 @@ impl Client {
                 .push("this device has not reached a box yet: nothing uploaded".into());
             return Ok(false);
         }
-        self.cat.close_open();
+        // looked for first: a catalog taken to be changed is another version
+        if self.cat.bundles.values().any(|b| b.state == BundleState::Open && b.len > 0) {
+            self.cat.close_open();
+        }
         let wanted = self.wanted_ratios();
         let default = ratio_for(&self.cat.rules(), b"");
         let places = self.without_drained(self.places());
@@ -5687,7 +5703,10 @@ impl Client {
     pub fn clean_strays(&mut self) -> usize {
         let mut left = Vec::new();
         let mut gone = 0;
-        for x in std::mem::take(&mut self.cat.strays) {
+        if self.cat.strays.is_empty() {
+            return 0;
+        }
+        for x in self.cat.strays.clone() {
             if upload::is_sending(&x.bundle) || self.cat.bundles.get(&x.bundle).is_some_and(|b| b.stripe.is_none()) {
                 left.push(x);
                 continue;
@@ -5741,7 +5760,11 @@ impl Client {
                 left.push(x);
             }
         }
-        self.cat.strays = left;
+        // written back only when one has gone: a catalog taken to be changed is
+        // another version, and every idle sync would work it all out again
+        if left.len() != self.cat.strays.len() {
+            self.cat.strays = left;
+        }
         gone
     }
 
@@ -5786,6 +5809,25 @@ impl Client {
         while due.step() {}
         due.save();
         due.signed()
+    }
+
+    // A sync's keep records: those due, and none worked out while the last
+    // look found none due and nothing it rests on has changed (memo.rs)
+    fn sign_due_keeps(&mut self) {
+        let now = self.now();
+        let places: Vec<String> = self.answered.iter().filter(|p| self.stores.contains_key(*p)).map(u64::to_string).collect();
+        let context = format!("{} @{}", places.join(" "), hex(&self.account.head()));
+        if self.keeps_current(&context, now) {
+            return;
+        }
+        // the boxes this sync has just heard from: not asked again
+        let there = self.stores.iter().filter(|(p, _)| self.answered.contains(*p)).map(|(p, s)| (*p, s.clone())).collect();
+        let due = self.keeps_among(there);
+        let until = due.none_until();
+        self.sign_all(due);
+        if let Some(until) = until {
+            self.keeps_none_due(context, now, until);
+        }
     }
 
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
@@ -6094,7 +6136,7 @@ impl Client {
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
-        if self.tell(&key, &listed)? == 0 && !self.reading_only {
+        if self.tell(&key, &listed, false)? == 0 && !self.reading_only {
             return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None, by: None });
         }
         steps.done("told");
@@ -6217,7 +6259,7 @@ impl Client {
                 }
             }
         }
-        self.find_coming();
+        self.refresh_views();
         self.attach_known_boxes();
         report.devices = theirs.len();
         // every box this device knows by now, those just learned included; one
@@ -6229,23 +6271,35 @@ impl Client {
         report.unread = missed.difference(&had).filter(|d| !self.cat.retired.contains(d) && self.account.devices().iter().any(|m| m.id == **d)).count();
         let me = self.cat.device;
         let name = self.cat.device_name.clone();
-        self.cat.devices.insert(me, name);
-        for seen_by in self.cat.condemned.values_mut() {
-            seen_by.insert(me);
+        if self.cat.devices.get(&me) != Some(&name) {
+            self.cat.devices.insert(me, name);
+        }
+        if self.cat.condemned.values().any(|seen_by| !seen_by.contains(&me)) {
+            for seen_by in self.cat.condemned.values_mut() {
+                seen_by.insert(me);
+            }
         }
         let now = self.now();
         steps.done("removed devices'");
-        let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
+        let answered: BTreeSet<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
         steps.done("boxes seen");
-        for &place in &answered {
-            self.cat.seen.insert(place, now);
+        for place in &answered {
+            match self.cat.seen.get(place) {
+                None => {
+                    self.cat.seen.insert(*place, now);
+                }
+                Some(at) if now.abs_diff(*at) >= SEEN_STEP => {
+                    self.cat.times_mut().insert(*place, now);
+                }
+                Some(_) => {}
+            }
         }
         self.answered = answered.into_iter().collect();
         if !self.keeps_elsewhere {
-            self.sign_all(self.keeps_due());
+            self.sign_due_keeps();
             steps.done("keeps signed");
         }
-        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(self.quiet_now())) {
             self.unsaved = true;
         }
         Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)), by: Some(self.writes.clone()) })
@@ -6274,7 +6328,7 @@ impl Client {
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        let took_in = self.unsaved || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
+        let took_in = self.unsaved || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(self.quiet_now()));
         if took_in {
             self.save()?;
         }
@@ -6290,7 +6344,7 @@ impl Client {
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
-        report.published = self.tell(&key, &listed)?;
+        report.published = self.tell(&key, &listed, true)?;
         steps.done("told");
         // on this device's disk and told by it: the removed device's own go
         if report.published > 0 {
@@ -6310,9 +6364,6 @@ impl Client {
 
     // What changed in the shared catalog, as a short hash of it without the
     // times places last answered (which move every sync)
-    fn change_key(&self) -> String {
-        change_key_of(&self.cat)
-    }
 
     // Before the catalog goes out: what a failed first try of a bundle left
     // goes while no other device can know the bundle. The next save writes the
@@ -6344,7 +6395,8 @@ impl Client {
     // not told of this one yet (or told more than TELL_AGAIN ago, so the
     // times places answered spread too); its older marks taken away. How
     // many places have it now
-    fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
+    // `taken_in`: what the others have said has just been read
+    fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>, taken_in: bool) -> Result<usize, Error> {
         self.first_tries_gone();
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
@@ -6371,20 +6423,28 @@ impl Client {
             // A device not on the place yet tells it in any case: the others
             // know it by that
             let stays = |d: &u64| !self.cat.retired.contains(d) && !self.taken_off(*d) && names.contains(&format!("index/{d:016x}"));
-            let as_before = self.quiet_for.get(place).is_some_and(|(k, two)| k == key && two.iter().all(stays));
+            // the very marks they said it under: a box set back to an older
+            // state lists their catalogs with older ones
+            let said_there = |(d, mark): &(u64, String)| stays(d) && names.contains(mark);
+            let before = self.quiet_for.get(place).filter(|(k, _, _)| k == key);
+            let aged = taken_in && before.is_some_and(|(_, _, since)| now.abs_diff(*since) >= QUIET_MOST);
+            // before the others are taken in they may well have moved on: then
+            // only that both are there still
+            let as_before = before.is_some_and(|(_, two, _)| two.iter().all(|one| if taken_in { said_there(one) } else { stays(&one.0) }));
             let mut others_say_it = || {
                 let mine = *said.get_or_insert_with(|| self.cat.said_digest());
-                let saying = self.said.iter().filter(|(d, h)| {
-                    **h == mine && stays(d) && self.taken.get(d).is_some_and(|k| names.contains(&format!("{MARKS}{d:016x}.{k}")))
+                let saying = self.said.iter().filter(|(d, h)| **h == mine && stays(d)).filter_map(|(d, _)| {
+                    let mark = format!("{MARKS}{d:016x}.{}", self.taken.get(d)?);
+                    names.contains(&mark).then_some((*d, mark))
                 });
-                let two: Vec<u64> = saying.take(2).map(|(d, _)| *d).collect();
+                let two: Vec<(u64, String)> = saying.take(2).collect();
                 let enough = two.len() == 2;
                 if enough {
-                    quiet.push((*place, (key.to_string(), two)));
+                    quiet.push((*place, (key.to_string(), two, now)));
                 }
                 enough
             };
-            if names.contains(&name) && (as_before || others_say_it()) {
+            if names.contains(&name) && !aged && (as_before || others_say_it()) {
                 have += 1;
                 self.refused.remove(place);
                 continue;
@@ -6422,6 +6482,7 @@ impl Client {
         }
         self.quiet_for.extend(quiet);
         for place in told {
+            self.quiet_for.remove(&place);
             self.told.insert(place, (key.to_string(), now));
         }
         Ok(have)
@@ -6481,7 +6542,7 @@ impl Client {
     // the health record on every reachable box, when what it says changed
     // or an hour after it was last put; how many took it
     pub fn publish_health(&self) -> usize {
-        if self.copy {
+        if self.copy || self.health_stands() {
             return 0;
         }
         let h = self.health();

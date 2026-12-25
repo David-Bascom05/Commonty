@@ -356,7 +356,7 @@ crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seen:
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seq: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub snapshot: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub strays: Vec<Stray>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(Arc<Catalog>)
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(Arc<Catalog>, u64)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Bundle(Box<BundleRec>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Chunk(Hash, ChunkLoc)
@@ -407,6 +407,8 @@ crate::catalog: impl From<Catalog> for Shared
 crate::catalog: impl Shared
 crate::catalog: impl Shared :: pub fn is_shared(&self) -> bool
 crate::catalog: impl Shared :: pub fn new(c: Catalog) -> Shared
+crate::catalog: impl Shared :: pub fn times_mut(&mut self) -> &mut std::collections::BTreeMap<u64, u64>
+crate::catalog: impl Shared :: pub fn version(&self) -> u64
 crate::catalog: impl std::ops::Deref for Shared
 crate::catalog: impl std::ops::DerefMut for Shared
 crate::catalog: pub const LOG_MAGIC: &[u8; 8]
@@ -669,7 +671,6 @@ crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn unsent(&self) -> bool
 crate::client: impl Client :: pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error>
 crate::client: impl Client :: pub fn versions_of(&self, path: &str) -> Vec<Version>
-crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
 crate::client: impl Client :: pub fn writes(&self) -> Arc<crate::writes::Writes>
 crate::client: impl DeviceKey for RevokedKey
 crate::client: impl FleetConfig
@@ -781,6 +782,8 @@ crate::client::direct: pub struct Cached
 crate::client::direct: pub struct Cached :: pub bundle: Hash
 crate::client::direct: pub struct Direct
 crate::client::last_word: impl Client
+crate::client::memo: impl Client
+crate::client::memo: impl Client :: pub fn wanted_ratios(&self) -> std::sync::Arc<HashMap<Hash, (u64, u64)>>
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub bundle: Hash
 crate::client::missing: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ShortBundle :: pub cached: bool
@@ -811,6 +814,7 @@ crate::client::plan: impl Client :: pub fn plans(&self, prefixes: &[&str]) -> Pl
 crate::client::plan: impl Drop for Ctx
 crate::client::plan: impl Drop for FilePlan
 crate::client::plan: impl FilePlan
+crate::client::plan: impl FilePlan :: pub fn chunk_at(&self, offset: u64) -> Option<(u64, u64)>
 crate::client::plan: impl FilePlan :: pub fn is_empty(&self) -> bool
 crate::client::plan: impl FilePlan :: pub fn len(&self) -> u64
 crate::client::plan: impl FilePlan :: pub fn range(&self, offset: u64, len: u64) -> Result<Vec<u8>, Error>
@@ -1954,6 +1958,7 @@ crate::repair: pub struct Unmetered
 crate::repair: pub trait Arbiter: Send + Sync
 crate::repair: pub trait Arbiter: Send + Sync :: fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool
 crate::repair: pub trait Arbiter: Send + Sync :: fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>
+crate::repair: pub trait Arbiter: Send + Sync :: fn release(&self, _lease: &Lease, _by: u64)
 crate::repair: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -> bool
 crate::repair: pub trait Frames
 crate::repair: pub trait Frames :: fn look(&self)
