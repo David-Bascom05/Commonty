@@ -7,6 +7,7 @@ they fail without it instead of being left out.
 """
 
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
@@ -73,6 +75,40 @@ class Plan(unittest.TestCase):
         self.assertEqual([t["drv"] for t in made[0]], ["x"])
         self.assertIn("/d/bin/nixos-test-driver", ran.call_args.args[1])
 
+    def test_a_test_takes_its_part_whole_or_fails(self):
+        m = load()
+        made = io.BytesIO()
+        with zipfile.ZipFile(made, "w") as z:
+            for name, data in (("0.zst", b"shared" * 999), ("1.zst", b"another test's"), ("2.zst", b"own" * 999),
+                               ("a.json", b'{"shares": [0, 2]}'), ("b.json", b'{"shares": [0, 1]}')):
+                z.writestr(name, data)
+        data = made.getvalue()
+        about = json.dumps({"workflow_run": {"id": 7}, "size_in_bytes": len(data)}).encode()
+
+        def take(where, part, run="7"):
+            with mock.patch.object(m.Artifact, "api", lambda *a: io.BytesIO(about)), mock.patch.object(m.Artifact, "part", part), \
+                    mock.patch.dict(os.environ, GITHUB_RUN_ID=run), mock.patch.object(m.time, "sleep"):
+                m.fetch(where, "a", "1")
+
+        tries = []
+
+        def ends_early(self, start, end):
+            tries.append(start)
+            if len(tries) == 2:
+                raise ConnectionResetError
+            return data[start:end][:5 if len(tries) == 1 else None]
+
+        with tempfile.TemporaryDirectory() as d:
+            take(d, ends_early)
+            self.assertEqual(sorted(os.listdir(d)), ["0.zst", "2.zst", "a.json"])
+            self.assertEqual(pathlib.Path(d, "2.zst").read_bytes(), b"own" * 999)
+        spoilt = data.replace(b"ownown", b"ownowm", 1)
+        for part, run, error in ((lambda self, start, end: b"", "7", SystemExit),
+                                 (lambda self, start, end: data[start:end], "8", SystemExit),
+                                 (lambda self, start, end: spoilt[start:end], "7", zipfile.BadZipFile)):
+            with tempfile.TemporaryDirectory() as d, self.assertRaises(error):
+                take(d, part, run)
+
     def test_every_path_is_handed_on_once_after_what_it_refers_to(self):
         m = load()
         # b and a's own paths refer to shared ones: those stand first
@@ -88,7 +124,7 @@ class Plan(unittest.TestCase):
 
     def test_its_folder_hides_no_module_of_pythons(self):
         # .github/queue.py beside it
-        self.assertEqual((GITHUB / "workflows/vm.yml").read_text().count("python3 -P .github/vm-plan.py"), 2)
+        self.assertEqual((GITHUB / "workflows/vm.yml").read_text().count("python3 -P .github/vm-plan.py"), 3)
 
 
 # a test whose derivation branches on what differs between two clones

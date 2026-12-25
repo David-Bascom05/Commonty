@@ -68,6 +68,7 @@ jobs:
     timeout-minutes: 150
     outputs:
       vm: ${{ steps.build.outputs.vm }}
+      artifact: ${{ steps.hand-on.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,7 +82,8 @@ jobs:
         run: |
           time python3 -P .github/vm-plan.py build "$RUNNER_TEMP/vm"
           du -sh "$RUNNER_TEMP/vm" || true; df -h /
-      - if: steps.build.outputs.vm != '[]'
+      - id: hand-on
+        if: steps.build.outputs.vm != '[]'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: vm
@@ -94,6 +96,9 @@ jobs:
     needs: build
     if: needs.build.outputs.vm != '[]'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -108,10 +113,13 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: vm
-          path: ${{ runner.temp }}/vm
+      # download-artifact takes the whole of it, and once ended early and said it had succeeded
+      - name: This test's part of the build
+        env:
+          CHECK: ${{ matrix.check }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -P .github/vm-plan.py fetch "$RUNNER_TEMP/vm" "$CHECK" "$ARTIFACT"
       - env:
           CHECK: ${{ matrix.check }}
         run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK"

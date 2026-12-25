@@ -5,15 +5,22 @@
 # and neither evaluates nor builds anything (but ALONE's).
 #   vm-plan.py build <dir>   build $CHECKS ([{check, base}]) but those that are the
 #                            same at `base`, where they passed; <dir> is the run's artifact
+#   vm-plan.py fetch <dir> <check> <artifact>   that test's part of the artifact, and no more
 #   vm-plan.py run <dir> <check>   run one from it
 # Tests: .github/tests/test_vm_plan.py
 import collections
 import concurrent.futures
+import http.client
+import io
 import json
 import os
 import subprocess
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
 
 CACHE = "cache.nixos.org-1:"
 # the releases tests' machines take 6 GB each to evaluate: one at a time
@@ -101,7 +108,6 @@ def make(tests):
 
 def build(where, asked):
     found = {c: t for c, t in chosen(asked).items() if c not in ALONE}
-    # also when nothing else runs: a test alone still asks for the artifact
     os.makedirs(where, exist_ok=True)
     with open(f"{where}/tests.json", "w") as f:
         json.dump(sorted(found), f)
@@ -122,6 +128,80 @@ def build(where, asked):
         with open(f"{where}/{c}.json", "w") as f:
             json.dump(t, f)
     print(f"{sum(len(p) for _, p in shares)} paths of our own in {len(shares)} files")
+
+
+class Artifact(io.RawIOBase):
+    """This run's artifact, a zip read where it lies"""
+
+    def __init__(self, number):
+        self.number, self.at, self.url = number, 0, None
+        about = json.loads(self.api("").read())
+        if str(about["workflow_run"]["id"]) != os.environ["GITHUB_RUN_ID"]:
+            raise SystemExit(f"::error::artifact {number} is another run's")
+        self.size = about["size_in_bytes"]
+
+    def api(self, more):
+        ask = urllib.request.Request(f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{self.number}{more}",
+                                     headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
+        return urllib.request.build_opener(Stay).open(ask, timeout=60)
+
+    def part(self, start, end):
+        if not self.url:
+            self.url = self.api("/zip").headers["Location"]
+        ask = urllib.request.Request(self.url, headers={"Range": f"bytes={start}-{end - 1}"})
+        with urllib.request.urlopen(ask, timeout=60) as r:
+            return r.read()
+
+    def readinto(self, into):
+        end = min(self.at + len(into), self.size)
+        for wait in (1, 5, 20, 60, None):
+            try:
+                got = self.part(self.at, end) if end > self.at else b""
+                if len(got) == end - self.at:
+                    break
+                why = f"{len(got)} bytes of {end - self.at}"
+            except (OSError, http.client.HTTPException) as e:
+                why = e
+            # the address holds for a while only
+            self.url = None
+            if wait is None:
+                raise SystemExit(f"::error::the artifact could not be read: {why}")
+            print(f"read again: {why}", flush=True)
+            time.sleep(wait)
+        into[:len(got)] = got
+        self.at = end
+        return len(got)
+
+    def seek(self, to, whence=0):
+        self.at = (0, self.at, self.size)[whence] + to
+        return self.at
+
+    def tell(self):
+        return self.at
+
+    def readable(self):
+        return True
+
+    seekable = readable
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    """The address the answer names, not what lies there: the token is not for it"""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        return fp
+
+
+def fetch(where, check, number):
+    if check in ALONE:
+        return
+    # zipfile holds every file against its checksum
+    with zipfile.ZipFile(io.BufferedReader(Artifact(number), 32 << 20)) as z:
+        z.extract(f"{check}.json", where)
+        with open(f"{where}/{check}.json") as f:
+            shares = [f"{i}.zst" for i in json.load(f)["shares"]]
+        z.extractall(where, shares)
+        print(f"{sum(z.getinfo(s).file_size for s in shares) / 1e9:.2f} GB in {len(shares)} files")
 
 
 def run(where, check):
@@ -162,5 +242,7 @@ def run(where, check):
 if __name__ == "__main__":
     if sys.argv[1] == "build":
         build(os.path.abspath(sys.argv[2]), json.loads(os.environ["CHECKS"]))
+    elif sys.argv[1] == "fetch":
+        fetch(os.path.abspath(sys.argv[2]), *sys.argv[3:])
     else:
         run(os.path.abspath(sys.argv[2]), sys.argv[3])

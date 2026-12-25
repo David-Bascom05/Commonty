@@ -74,8 +74,12 @@ class Workflows(unittest.TestCase):
             if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
                 self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
         vm = jobs((WORKFLOWS / "vm.yml").read_text())
-        for name in ("build", "vm"):
-            self.assertNotRegex(vm[name], r"actions: |GH_TOKEN|github\.token", name)
+        self.assertNotRegex(vm["build"], r"actions: |GH_TOKEN|github\.token")
+        # a token that reads, for the step that fetches; the step that runs the test has none
+        fetch, run = vm["vm"].split("vm-plan.py fetch")
+        self.assertRegex(fetch, r"ARTIFACT: \$\{\{ needs\.build\.outputs\.artifact \}\}\n +GH_TOKEN: ")
+        self.assertEqual(vm["vm"].count("github.token"), 1)
+        self.assertNotRegex(run, r"GH_TOKEN|github\.token")
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
