@@ -87,6 +87,11 @@ const TESTS = {
     const days = [...box.querySelectorAll("c-year .grid i")];
     must(days.length > 364 && days.length <= 371, `${days.length} days`);
     must(days.at(-1).dataset.tip.startsWith("1 commit, ") && days.at(-3).dataset.tip.startsWith("2 commits, "), days.at(-3).dataset.tip);
+    for (const b of box.querySelectorAll("c-year .grid b")) {
+      const text = document.createRange();
+      text.selectNodeContents(b);
+      must(text.getBoundingClientRect().right <= b.getBoundingClientRect().right, `${b.textContent} is wider than its place`);
+    }
     must(days.filter((d) => d.className).length === 3, "the days with commits do not stand out");
     must(box.querySelector(".rows-of").textContent.includes("1 opened in the last year · 1 open · 1 closed"), box.querySelector(".rows-of").textContent);
     must(box.textContent.includes("56 commits"), "no contributors");
