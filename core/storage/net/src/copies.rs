@@ -750,6 +750,12 @@ impl Copies {
     pub fn round(&self) -> Vec<String> {
         let t = now();
         self.sign_room(t);
+        if let Some(sites) = &self.cfg.member_sites {
+            let seen = crate::doubts::read(&sites.doors);
+            if !seen.is_empty() {
+                self.listed.take_doubts(seen.into_iter().map(|s| crate::doubts::Doubt::signed(&self.key, s)).collect());
+            }
+        }
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {

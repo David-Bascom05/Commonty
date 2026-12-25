@@ -904,7 +904,7 @@ crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::siteapp: impl Change
 crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
 crate::siteapp: pub const FILE: &str
-crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<sites::Wrong>, String>
+crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
 crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
@@ -949,7 +949,7 @@ crate::sites: impl Drop for Scratch
 crate::sites: impl Record for Deployed
 crate::sites: impl Record for Site
 crate::sites: impl Scratch
-crate::sites: pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, way: Way) -> Result<Option<Wrong>, String>
+crate::sites: pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, doubted: Option<&str>, way: Way) -> Result<Option<Wrong>, String>
 crate::sites: pub fn close(c: &mut dyn Storage, repo: &str, pull: u32, fresh: &Fresh) -> Result<(), String>
 crate::sites: pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn Read, way: Way, fresh: &Fresh) -> Result<Option<Deployed>, String>
 crate::sites: pub fn forget(c: &mut dyn Storage, repo: &str, id: &str, fresh: &Fresh) -> Result<(), String>

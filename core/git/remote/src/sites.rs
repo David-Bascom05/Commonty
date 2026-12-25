@@ -527,16 +527,27 @@ pub struct Wrong {
 
 /// How often a wrong answer's address is asked again, to hear other boxes.
 const AGAIN: usize = 12;
+/// The most read of a doubted file in one check: whoever doubts may lie.
+const MOST_READ: usize = 32 << 20;
 
 /// Fetches the front page and one other file (by `pick`) from `address`, the
-/// site's own, and holds them against what the member signed.
-pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, way: Way) -> Result<Option<Wrong>, String> {
-    use commonty_sites::checks::{ask, verdict, who, Verdict};
+/// site's own, and holds them against what the member signed. A file
+/// another box saw answered wrongly (`doubted`) is asked for often enough to
+/// meet the box that did it.
+pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, doubted: Option<&str>, way: Way) -> Result<Option<Wrong>, String> {
+    use commonty_sites::checks::{ask, ask_for, verdict, who, Verdict};
     let mut kept = shown(c, repo)?;
     let Some(live) = kept.first() else { return Ok(None) };
-    for (at, name) in ask(live, pick) {
+    let asked = ask(live, pick);
+    let often = doubted.and_then(|f| ask_for(live, f)).into_iter().flat_map(|a| std::iter::repeat_n(a, AGAIN));
+    let (once, mut read) = (asked.len(), 0);
+    for (n, (at, name)) in asked.into_iter().chain(often).enumerate() {
+        if read > MOST_READ {
+            break;
+        }
         // one nobody reaches says nothing about the boxes
         let Ok(got) = fetch(&format!("{address}{at}"), way.file) else { continue };
+        read += if n < once { 0 } else { got.body.len() };
         if verdict(&name, &got, kept.iter()) != Verdict::Wrong {
             continue;
         }
@@ -559,20 +570,5 @@ pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, way: Way
 
 fn fetch(url: &str, most: u64) -> Result<commonty_sites::checks::Got, String> {
     crate::may_reach(url)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(Some(std::time::Duration::from_secs(60)))
-        .build()
-        .into();
-    let mut r = agent.get(url).call().map_err(|e| e.to_string())?;
-    let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let status = r.status().as_u16();
-    // the first of each is the door's own
-    let said = |h: &str| r.headers().get(h).and_then(|v| v.to_str().ok()).map(String::from);
-    let by = said("commonty-box").zip(said("commonty-door")).map(|(by, door)| commonty_sites::checks::By { by, door });
-    // one byte past the most a site's file may be: longer is wrong as it is
-    let mut body = Vec::new();
-    r.body_mut().as_reader().take(most + 1).read_to_end(&mut body).map_err(|e| e.to_string())?;
-    Ok(commonty_sites::checks::Got { by, status, kind, body })
+    commonty_sites::checks::fetch(url, most)
 }
