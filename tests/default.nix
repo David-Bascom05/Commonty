@@ -357,6 +357,8 @@ in
           pkgs.python3
           pkgs.curl
         ];
+        # a dropdown is measured in a system font, and Chromium ends without one
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
@@ -377,6 +379,37 @@ in
       ''
         bash ${./photos/video-test.sh} ${./photos} ${../app/web} ${pkgs.chromium}/bin/chromium ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
         cat log
+        mv log $out
+      '';
+
+  # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
+  long-lists =
+    pkgs.runCommand "long-lists"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
+        cat log
+        mv log $out
+      '';
+
+  # every error the app shows can be copied, without what a person wrote
+  # (tests/errors/errors.sh)
+  app-errors =
+    pkgs.runCommand "app-errors"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        bash ${./errors/errors.sh} ${./errors} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
         mv log $out
       '';
 
@@ -417,7 +450,7 @@ in
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
-    shellcheck --shell=bash ${./git/site-test.sh} ${./kit/icon-lines.sh}
+    shellcheck --shell=bash ${./git/site-test.sh} ${./errors/errors.sh} ${./kit/icon-lines.sh} ${./web/lists-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
@@ -955,6 +988,18 @@ in
         cat log
         mv log $out
       '';
+  # Photos at a phone's and a window's sizes in a real Chromium: its photos
+  # show below the menu (tests/window/photos.mjs)
+  photos-window =
+    pkgs.runCommand "photos-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share
@@ -991,6 +1036,11 @@ in
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
         cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
+        cp ${../app/web/screens/photos/frame.js} screens/frame.js
+        cp ${../app/web/screens/photos/pixels.js} screens/pixels.js
+        cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
+        cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
+        HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
         touch $out
       '';
