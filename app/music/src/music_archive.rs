@@ -47,7 +47,8 @@ pub(crate) fn prepare(web: &dyn Feeds, id: &str, name: &str, open: &dyn Fn(&str)
     let url = archive::file_url(id, &f.name).ok_or("not a file of that item")?;
     let remote = Arc::new(open(&url).map_err(|e| e.to_string())?);
     let mime = match f.format.as_str() { "Ogg Vorbis" => "audio/ogg", "Flac" | "FLAC" | "24bit Flac" => "audio/flac", "WAVE" | "AIFF" => "audio/wav", _ => "audio/mpeg" };
-    let rid = music_podcast::register_stream(&key, &f.title, if item.creator.is_empty() { &item.title } else { &item.creator }, Some(mime), f.seconds, Some(cover_name(id)), remote.clone(), ready);
+    let by = if item.creator.is_empty() { &item.title } else { &item.creator };
+    let rid = music_podcast::register_stream(music_podcast::Stream { key: &key, title: &f.title, show: by, mime: Some(mime), seconds: f.seconds, art: Some(cover_name(id)) }, remote.clone(), ready);
     Ok((TrackRef::new(music_podcast::SPACE, &rid), remote))
 }
 

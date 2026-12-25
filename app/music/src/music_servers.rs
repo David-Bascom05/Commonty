@@ -66,7 +66,9 @@ pub(crate) fn album(ask: &dyn Ask, srv: &Server, id: &str) -> Result<Value, Stri
 pub(crate) fn prepare(srv_id: &str, srv: &Server, song: &Song, show: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn music_podcast::Ready) -> Result<(TrackRef, Arc<Remote>), String> {
     let remote = Arc::new(open(&srv.stream(&song.id, &salt()?)).map_err(|e| redact(&e.to_string()))?);
     let mime = match song.suffix.as_str() { "flac" => "audio/flac", "m4a" | "mp4" | "aac" => "audio/mp4", "ogg" | "opus" => "audio/ogg", "wav" => "audio/wav", _ => "audio/mpeg" };
-    let id = music_podcast::register_stream(&format!("{srv_id}\n{}", song.id), &song.title, if song.artist.is_empty() { show } else { &song.artist }, Some(mime), song.seconds, None, remote.clone(), ready);
+    let key = format!("{srv_id}\n{}", song.id);
+    let by = if song.artist.is_empty() { show } else { &song.artist };
+    let id = music_podcast::register_stream(music_podcast::Stream { key: &key, title: &song.title, show: by, mime: Some(mime), seconds: song.seconds, art: None }, remote.clone(), ready);
     Ok((TrackRef::new(music_podcast::SPACE, &id), remote))
 }
 

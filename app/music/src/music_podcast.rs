@@ -138,10 +138,21 @@ pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str
 /// The id a stream made ready under `key` has.
 pub(crate) fn stream_id(key: &str) -> String { id_of("server", key) }
 
-pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, art: Option<String>, remote: Arc<Remote>, ready: &dyn Ready) -> String {
-    let id = id_of("server", key);
+/// What a stream is made ready as: the key it is registered under, and how the bar shows it.
+pub(crate) struct Stream<'a> {
+    pub key: &'a str,
+    pub title: &'a str,
+    pub show: &'a str,
+    pub mime: Option<&'a str>,
+    pub seconds: Option<u64>,
+    /// its own picture, as the window asks for it (`mu/<name>`)
+    pub art: Option<String>,
+}
+
+pub(crate) fn register_stream(s: Stream, remote: Arc<Remote>, ready: &dyn Ready) -> String {
+    let id = id_of("server", s.key);
     ready.put(&id, Arc::new(Playing {
-        feed: String::new(), episode: String::new(), key: key.into(), art, title: title.into(), show: show.into(), seconds, mime: mime.map(str::to_string),
+        feed: String::new(), episode: String::new(), key: s.key.into(), art: s.art, title: s.title.into(), show: s.show.into(), seconds: s.seconds, mime: s.mime.map(str::to_string),
     }), remote);
     id
 }
