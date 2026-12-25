@@ -73,7 +73,7 @@ fn samples_to_bytes(s: &[f32]) -> Vec<u8> {
 }
 
 fn bytes_to_samples(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 /// The worker's side: loads what `make` gives for `Init`, then answers requests until its input ends.

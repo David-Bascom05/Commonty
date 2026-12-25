@@ -137,7 +137,7 @@ fn transcribe_a_folder_of_recordings() {
     for p in names {
         let bytes = std::fs::read(&p).unwrap();
         let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
-        let pcm: Vec<f32> = bytes[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let pcm: Vec<f32> = bytes[at..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect();
         let t = Instant::now();
         let got = hear(&g, &pcm, &[], &[]);
         let took = t.elapsed().as_secs_f32();

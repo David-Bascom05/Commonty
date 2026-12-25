@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod helper;
+#[cfg(not(target_os = "android"))]
 mod host;
 mod mic;
 #[cfg(target_os = "macos")]
@@ -54,6 +55,8 @@ struct Live {
     download: Option<(Role, u64, u64)>,
     /// the person asked to pause the download: it stops at the next bytes, and what came is kept
     pause: Arc<std::sync::atomic::AtomicBool>,
+    /// the shortcut's thread runs
+    #[cfg(not(target_os = "android"))]
     hotkey: bool,
     /// seconds of audio this computer recognised per second of work, as last measured serving a helper request
     speed: Option<f32>,
@@ -196,17 +199,8 @@ fn notice(device: &Device, message: String) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.notice = Some((now(), message))));
 }
 
-/// What the person is told when a recording cannot be recognised for lack of a model, the common first-use case
-fn plain(error: &str) -> String {
-    if error.contains("not downloaded") {
-        "Dictation's speech model is not on this device yet. Open Dictation and download it.".into()
-    } else if error.contains(commonty_voice_run::worker::NOT_ANSWERING) {
-        "The speech engine stopped answering and was started again twice. Your recording is kept in memory: press Try again on the Record page.".into()
-    } else {
-        error.to_string()
-    }
-}
-
+/// Says what the shortcut is doing (`Live::hotkey_state`); a phone has none
+#[cfg(not(target_os = "android"))]
 fn hotkey_state(device: &Device, state: &str) {
     let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
 }
@@ -493,9 +487,10 @@ fn auto_pass(sitting: &Sitting, decode: Decode) {
     }
 }
 
-struct Dictation {
-    decode: Decode,
-}
+/// Movies' sound decoder, which the window hands over before the services are registered.
+static DECODER: std::sync::OnceLock<Decode> = std::sync::OnceLock::new();
+
+struct Dictation;
 
 impl hooks::Service for Dictation {
     // nothing is held outside the device's memory: a lock ends the threads and drops the audio
@@ -504,8 +499,9 @@ impl hooks::Service for Dictation {
     fn after_unlock(&self, device: &Device) {
         helper::unlocked(device);
         prepare_hearing(device);
-        let decode = self.decode;
-        device.behind(APP, move |sitting| auto_pass(sitting, decode));
+        if let Some(decode) = DECODER.get().copied() {
+            device.behind(APP, move |sitting| auto_pass(sitting, decode));
+        }
         #[cfg(all(target_os = "linux", not(target_os = "android")))]
         {
             x11::start_hotkey(device);
@@ -518,11 +514,15 @@ impl hooks::Service for Dictation {
     }
 }
 
-/// Dictation, told what the device does (commonty_app_device::hooks). `decode` is
-/// Movies' sound decoder, which the window hands over.
-pub fn register(decode: Decode) {
+/// The decoder automatic transcription uses: given once, before `register`.
+pub fn decode_with(decode: Decode) {
+    let _ = DECODER.set(decode);
+}
+
+/// Dictation, told what the device does (commonty_app_device::hooks).
+pub fn register() {
     helper::register_protocol();
-    hooks::register(APP, Box::leak(Box::new(Dictation { decode })));
+    hooks::register(APP, &Dictation);
 }
 
 impl DictationExt for Device {

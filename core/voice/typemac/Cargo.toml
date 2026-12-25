@@ -6,10 +6,8 @@ edition.workspace = true
 license.workspace = true
 rust-version = "1.91"
 
-[dependencies]
-commonty-voice = { path = ".." }
-
 [target.'cfg(target_os = "macos")'.dependencies]
+commonty-voice = { path = ".." }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }

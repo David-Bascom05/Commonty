@@ -11974,6 +11974,7 @@ rec {
           {
             name = "commonty-voice";
             packageId = "commonty-voice";
+            target = { target, features }: ("macos" == target."os" or null);
           }
           {
             name = "objc2";
@@ -12007,6 +12008,7 @@ rec {
           {
             name = "commonty-voice";
             packageId = "commonty-voice";
+            target = { target, features }: (target."windows" or false);
           }
           {
             name = "windows";
