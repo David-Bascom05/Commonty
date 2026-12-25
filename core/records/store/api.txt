@@ -170,6 +170,7 @@ crate::store: impl std::error::Error for Error
 crate::store: impl std::fmt::Display for Error
 crate::store: pub struct Store
 crate::store: pub struct Store :: pub logs: Option<Box<dyn FnMut() -> LogId + Send>>
+crate::store: pub struct Store :: pub one_by_one: bool
 crate::store: pub struct Store :: pub replica: Replica<Journal, Keys>
 crate::store: pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>
 crate::syncing: impl Deref for Syncing<'_>
