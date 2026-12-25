@@ -118,7 +118,6 @@ crate::doortest: pub fn said(name: &str, value: &Value) -> bool
 crate::doortest: pub fn seen_status()
 crate::doortest: pub fn start()
 crate::explain: pub fn answer(text: &str) -> Value
-crate::first_window: #[cfg(desktop)] pub fn at_latest(app: &AppHandle)
 crate::first_window: #[cfg(desktop)] pub fn hide_until_drawn<R: tauri::Runtime>(context: &mut tauri::Context<R>)
 crate::first_window: #[cfg(desktop)] pub fn keep(app: &AppHandle)
 crate::first_window: #[cfg(desktop)] pub fn moved(window: &tauri::Window)
@@ -133,12 +132,14 @@ crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserial
 crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub height: f64
 crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub maximized: bool
 crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub width: f64
+crate::first_window: #[derive(Default)] pub struct Before(Mutex<Vec<String>>)
 crate::first_window: impl Default for Place
 crate::first_window: impl Place
 crate::first_window: impl Place :: pub fn after(self, seen: Seen) -> Place
+crate::first_window: pub const AT_LATEST: Duration
 crate::first_window: pub const DRAWN: &str
-crate::first_window: pub fn asked(command: &str) -> bool
-crate::first_window: pub fn before_the_first_picture() -> Vec<String>
+crate::first_window: pub fn asked(before: Option<&Before>, command: &str) -> bool
+crate::first_window: pub fn before_the_first_picture(before: &Before) -> Vec<String>
 crate::first_window: pub fn on_a_screen(at: (i32, i32), screens: &[(i32, i32, u32, u32)]) -> bool
 crate::first_window: pub fn show(app: &AppHandle)
 crate::first_window: pub fn stay_hidden()
@@ -252,4 +253,5 @@ crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
 crate::webdata: pub const CAP: u64
-crate::webdata: pub fn tidy(identifier: &str)
+crate::webdata: pub fn behind(dir: &Path)
+crate::webdata: pub fn tidy(identifier: &str) -> Option<PathBuf>

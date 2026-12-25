@@ -13,13 +13,14 @@ use tauri::{AppHandle, Manager};
 /// The page's word that its first screen is drawn
 pub const DRAWN: &str = "drawn";
 /// A page that never says so is shown after this long all the same
-const AT_LATEST: Duration = Duration::from_secs(4);
+pub const AT_LATEST: Duration = Duration::from_secs(4);
 /// The page's ground colour (app/web/kit), behind it before it paints
 const GROUND: tauri::window::Color = tauri::window::Color(0xee, 0xf1, 0xf5, 0xff);
 
 static SHOWN: AtomicBool = AtomicBool::new(false);
-/// What the page asked for before it was drawn
-static BEFORE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// What the page asked for before it was drawn (the app's state)
+#[derive(Default)]
+pub struct Before(Mutex<Vec<String>>);
 
 /// Kept in the app's folder as window.json
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,7 +72,8 @@ pub fn on_a_screen(at: (i32, i32), screens: &[(i32, i32, u32, u32)]) -> bool {
 struct Kept {
     now: Place,
     written: Option<Place>,
-    file: std::path::PathBuf,
+    /// None where it cannot be read: what is there is left as it is
+    file: Option<std::path::PathBuf>,
 }
 
 /// Before the window is made: hidden, on its page's own colour
@@ -88,7 +90,13 @@ pub fn hide_until_drawn<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
 #[cfg(desktop)]
 pub fn restore(app: &AppHandle, dir: &std::path::Path, plain: bool) {
     let file = dir.join("window.json");
-    let saved: Option<Place> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let (saved, file) = match commonty_storage::kept::read(&file) {
+        Ok(bytes) => (bytes.and_then(|b| serde_json::from_slice::<Place>(&b).ok()), Some(file)),
+        Err(e) => {
+            eprintln!("where the window was left cannot be read: {e}");
+            (None, None)
+        }
+    };
     let place = saved.unwrap_or_default();
     app.manage(Mutex::new(Kept { now: place, written: saved, file }));
     let Some(w) = app.get_webview_window("main") else { return };
@@ -138,9 +146,8 @@ pub fn keep(app: &AppHandle) {
     if kept.written == Some(kept.now) {
         return;
     }
-    let Ok(bytes) = serde_json::to_vec(&kept.now) else { return };
-    let part = kept.file.with_extension("part");
-    if std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, &kept.file)).is_ok() {
+    let (Some(file), Ok(bytes)) = (&kept.file, serde_json::to_vec(&kept.now)) else { return };
+    if commonty_storage::kept::write(file, &bytes).is_ok() {
         kept.written = Some(kept.now);
     }
 }
@@ -161,31 +168,21 @@ pub fn stay_hidden() {
     SHOWN.store(true, Ordering::SeqCst);
 }
 
-/// In setup: the page shows the window; this does if it never says
-#[cfg(desktop)]
-pub fn at_latest(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(AT_LATEST);
-        show(&app);
-    });
-}
-
 /// Every command passes here before its handler. `drawn` is answered here:
 /// true. Otherwise noted while the page is not yet drawn
-pub fn asked(command: &str) -> bool {
+pub fn asked(before: Option<&Before>, command: &str) -> bool {
     if command == DRAWN {
         return true;
     }
-    if !SHOWN.load(Ordering::SeqCst) {
-        BEFORE.lock().unwrap_or_else(|e| e.into_inner()).push(command.to_string());
+    if let Some(before) = before.filter(|_| !SHOWN.load(Ordering::SeqCst)) {
+        before.0.lock().unwrap_or_else(|e| e.into_inner()).push(command.to_string());
     }
     false
 }
 
 /// The commands asked for before the first picture
-pub fn before_the_first_picture() -> Vec<String> {
-    BEFORE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+pub fn before_the_first_picture(before: &Before) -> Vec<String> {
+    before.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[cfg(test)]

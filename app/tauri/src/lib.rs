@@ -65,15 +65,33 @@ use tauri::{Manager, WindowEvent};
 
 type Handler = Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync>;
 
+/// How often the app looks for what is due
+const ROUND: Duration = Duration::from_secs(15);
+
+/// The wait before the first such round: the window shown if its page never
+/// says it is drawn, then what was left until behind the first screen
+fn first_round(#[cfg_attr(not(desktop), allow(unused_variables))] app: &tauri::AppHandle, webdata: Option<std::path::PathBuf>) {
+    #[cfg(desktop)]
+    {
+        std::thread::sleep(first_window::AT_LATEST);
+        first_window::show(app);
+    }
+    std::thread::sleep(ROUND - if cfg!(desktop) { first_window::AT_LATEST } else { Duration::ZERO });
+    if let Some(dir) = webdata {
+        webdata::behind(&dir);
+    }
+}
+
 /// The window's commands; with `--walk` or `--frame-test`, the same names
 /// answered from the walk's made-up account (walk.rs, frametest.rs). What is
 /// asked before `drawn` is noted on the way (first_window.rs)
 fn handler() -> Handler {
     let commands = commands_handler();
     Box::new(move |invoke| {
-        if first_window::asked(invoke.message.command()) {
-            if walk::on() {
-                walk::first_picture(&first_window::before_the_first_picture());
+        let before = invoke.message.webview_ref().app_handle().try_state::<first_window::Before>();
+        if first_window::asked(before.as_deref(), invoke.message.command()) {
+            if let Some(before) = before.filter(|_| walk::on()) {
+                walk::first_picture(&first_window::before_the_first_picture(&before));
             }
             // the made-up accounts' handlers have no window of their own
             if walk::on() || frametest::on() {
@@ -320,7 +338,9 @@ pub fn run() {
     // WebKit's own caches kept small, before the window starts (webdata.rs);
     // never for the walk's or a test's isolated folders' sake alone
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
-    webdata::tidy(&context.config().identifier);
+    let webdata = webdata::tidy(&context.config().identifier);
+    #[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
+    let webdata: Option<std::path::PathBuf> = None;
     if std::env::args().any(|a| a == "--audit") {
         let problems = smoke::audit(context.config());
         for p in &problems {
@@ -497,8 +517,6 @@ pub fn run() {
                 first_window::restore(app.handle(), &dir, walk::on() || frametest::on() || agenttest::on() || doortest::on() || livecheck::on());
                 if started_hidden && settings.background {
                     first_window::stay_hidden();
-                } else {
-                    first_window::at_latest(app.handle());
                 }
             }
 
@@ -607,8 +625,12 @@ pub fn run() {
             #[cfg(desktop)]
             let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
             let handle = app.handle().clone();
+            let mut first = Some(webdata);
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
+                match first.take() {
+                    Some(webdata) => first_round(&handle, webdata),
+                    None => std::thread::sleep(ROUND),
+                }
                 // an ending app takes no new work here (testexit.rs)
                 if testexit::stopping() {
                     return;
@@ -677,6 +699,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(window_event)
+        .manage(first_window::Before::default())
         .invoke_handler(handler())
         .build(context)
         .expect("the app could not start")

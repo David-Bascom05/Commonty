@@ -11,8 +11,6 @@ use std::path::{Path, PathBuf};
 
 /// The most WebKit's disk cache keeps between starts.
 pub const CAP: u64 = 100 << 20;
-/// How long after the start the folders are looked through
-const BEHIND: std::time::Duration = std::time::Duration::from_secs(10);
 
 // WebKitGTK's folder for the app: Tauri gives the window the app's data
 // folder ($XDG_DATA_HOME/<identifier>)
@@ -34,22 +32,19 @@ fn foreign(file: &str) -> bool {
     (file.starts_with("http_") || file.starts_with("https_")) && !file.contains("tauri.localhost")
 }
 
-/// Before the window starts: WebKit's disk cache past CAP goes, and the
-/// CacheStorage and local storage of other origins. Quiet on any error.
-pub fn tidy(identifier: &str) {
-    let Some(dir) = folder(identifier) else { return };
-    if !dir.is_dir() { return; }
+/// Before the window starts: WebKit's disk cache found past CAP is moved
+/// away. The folder to give `behind` once the first screen is up; none where
+/// there is none or another copy of the app holds it. Quiet on any error.
+pub fn tidy(identifier: &str) -> Option<PathBuf> {
+    let dir = folder(identifier)?;
+    if !dir.is_dir() { return None; }
     // another copy of the app running uses these folders now: left alone
-    let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("webdata.lock")) else { return };
-    if lock.try_lock().is_err() { return; }
+    let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("webdata.lock")) else { return None };
+    if lock.try_lock().is_err() { return None; }
     // held while this copy runs
     std::mem::forget(lock);
     before_window(&dir);
-    // the rest behind the first screen: none of it is in use by then
-    std::thread::spawn(move || {
-        std::thread::sleep(BEHIND);
-        behind(&dir);
-    });
+    Some(dir)
 }
 
 /// Before the window: a cache found too large last time is moved out of
@@ -61,9 +56,9 @@ fn before_window(dir: &Path) {
     }
 }
 
-/// Behind the first screen: what was moved away goes, and the cache is
-/// measured for the next start
-fn behind(dir: &Path) {
+/// Behind the first screen, when none of it is in use: what was moved away
+/// goes, and the cache is measured for the next start
+pub fn behind(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir.join("WebKitCache.old"));
     if size(&dir.join("WebKitCache")) > CAP { let _ = std::fs::write(dir.join("webcache.over"), b""); }
     // the app's page uses no CacheStorage: what is there is the old system's
