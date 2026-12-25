@@ -243,10 +243,11 @@ export const games = {
     let open = null;
     // blur what is on screen behind the open game, each piece by itself
     const soften = () => {
-      for (const n of page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")) {
-        const r = n.getBoundingClientRect();
-        n.classList.toggle("soft", r.height > 0 && r.bottom > 0 && r.top < innerHeight);
-      }
+      // all read before any is changed: one by one, the page is laid out again
+      // for every tile of the library
+      const all = [...page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")];
+      const seen = all.map((n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 && r.top < innerHeight; });
+      all.forEach((n, i) => n.classList.toggle("soft", seen[i]));
     };
     const close = () => {
       open?.forEach((n) => n.remove()); open = null;
