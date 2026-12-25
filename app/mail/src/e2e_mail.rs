@@ -14,6 +14,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
 use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
 use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
@@ -24,7 +25,8 @@ use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
 use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
-use commonty_app_core::commands::{Mail, MailFilter, SignIn};
+use commonty_app_core::commands::{DraftFile, DraftRef, DraftText, Mail, MailFilter, SignIn};
+use commonty_app_core::lock::Why;
 use commonty_app_keystore::FileStore;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
@@ -34,6 +36,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
+
+#[path = "e2e_drafts.rs"]
+mod drafts;
 
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
@@ -170,6 +175,7 @@ struct World {
 }
 
 fn world(tmp: &Path) -> World {
+    crate::register();
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
     let hold = SigningKey::from_bytes(&[93; 32]);
@@ -193,33 +199,41 @@ fn world(tmp: &Path) -> World {
     World { tmp: tmp.to_path_buf(), url, mail, owner: owner_key, admins: vec![admin_public], hold: hold.verifying_key().to_bytes(), hold_key: hold, svc, u, david, laptop, _node: Box::new(_node) }
 }
 
+fn device_at(dir: &Path, url: &str, mail: &str, owner: Key, admins: Vec<String>, hold: Key, boxes: Vec<BoxRec>) -> Device {
+    Device::with_parts(
+        dir,
+        Box::new(FileStore::new(dir.join("keys"))),
+        Config {
+            transport: Arc::new(Http::new(url)),
+            owner: Some(owner),
+            admins,
+            boxes,
+            mail_url: Some(mail.into()),
+            mail_keys: vec![hold],
+            names_key: None,
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        },
+        None,
+        None,
+    )
+}
+
 impl World {
+    // the device of this name's folder, as a start of the app finds it
+    fn device(&self, name: &str, boxes: Vec<BoxRec>) -> Device {
+        device_at(&self.tmp.join(name), &self.url, &self.mail, self.owner, self.admins.clone(), self.hold, boxes)
+    }
+
     // a member signed up on a device of their own, with a box
     fn member(&self, name: &str) -> (Device, std::path::PathBuf) {
         let secret = new_secret().unwrap();
         let ik = invite_key(&secret);
         self.u.invite(&self.david, &self.laptop, &Speaker::public(&ik), None, None).unwrap();
-        let dir = self.tmp.join(name);
-        let d = Device::with_parts(
-            &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
-            Config {
-                transport: Arc::new(Http::new(&self.url)),
-                owner: Some(self.owner),
-                admins: self.admins.clone(),
-                boxes: vec![],
-                mail_url: Some(self.mail.clone()),
-                mail_keys: vec![self.hold],
-                names_key: None,
-                users_url: None,
-                storage_url: None,
-                storage_key: None,
-                transport_relays: Vec::new(),
-                domain: "commonty.org".into(),
-            },
-            None,
-            None,
-        );
+        let d = self.device(name, vec![]);
         d.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: name.into() }).unwrap();
         d.test_sign_up(pin()).unwrap();
         let box_dir = self.tmp.join(format!("{name}-box"));
@@ -289,9 +303,16 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob
-    ann.mail(&Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None })
-        .unwrap();
-    assert!(ann.mail(&Mail::Send { to: "nobody".into(), subject: "x".into(), body: "y".into(), confirm: None }).is_err());
+    // a sync under way holds up neither the message nor her copy of it
+    let lunch = Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None, files: vec![], draft: None };
+    let (sent, ..) = commonty_app_device::testing::with_a_sync_out(ann, || {
+        let sent = ann.mail(&lunch).unwrap();
+        let filter = MailFilter { sent: true, ..MailFilter::default() };
+        assert_eq!(ann.mail(&Mail::List { filter }).unwrap()["entries"][0]["subject"], "lunch");
+        sent
+    });
+    assert_eq!(sent, json!({ "ok": true }), "her copy is kept");
+    assert!(ann.mail(&Mail::Send { to: "nobody".into(), subject: "x".into(), body: "y".into(), confirm: None, files: vec![], draft: None }).is_err());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
     let e = &l["entries"][0];
@@ -318,19 +339,57 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let report: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
     std::fs::write(files.join("report.pdf"), &report).unwrap();
     std::fs::write(files.join("notes é.txt"), "a note").unwrap();
-    let draft = ann.attach(&[files.join("report.pdf"), files.join("notes é.txt")]).unwrap();
-    assert_eq!(draft.as_array().unwrap().len(), 2);
-    assert_eq!(draft[0]["mime"], "application/pdf");
-    // too much for one message: refused, the draft as it was
+    let attached = ann.attach(&[], &[files.join("report.pdf"), files.join("notes é.txt")]).unwrap();
+    assert_eq!(attached.as_array().unwrap().len(), 2);
+    assert_eq!(attached[0]["mime"], "application/pdf");
+    let attached: Vec<DraftFile> = serde_json::from_value(attached).unwrap();
+    // too much for one message: refused
     std::fs::write(files.join("big.bin"), vec![0u8; 19 << 20]).unwrap();
-    assert!(ann.attach(&[files.join("big.bin")]).unwrap_err().contains("25 MB"));
-    let draft = ann.mail(&Mail::Unattach { index: 5 }).unwrap();
-    assert_eq!(draft.as_array().unwrap().len(), 2);
+    assert!(ann.attach(&attached, &[files.join("big.bin")]).unwrap_err().contains("25 MB"));
     // the window can never name a file itself
-    assert!(ann.mail(&Mail::Attach).is_err());
-    ann.mail(&Mail::Send { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), confirm: None })
+    assert!(ann.mail(&Mail::Attach { files: vec![] }).is_err());
+    // written as a draft, then sent: the draft goes with the message
+    let draft_id = "0123456789abcdef0123456789abcdef".to_string();
+    let text = DraftText { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), files: attached.clone() };
+    let saved = ann.mail(&Mail::DraftSave { id: draft_id.clone(), text: text.clone(), on: None }).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["files"], 2);
+    // in storage, so that another device can name the files too
+    let give = || ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    give();
+    let stamp = serde_json::from_value(saved["stamp"].clone()).unwrap();
+    ann.mail(&Mail::Send { to: text.to, subject: text.subject, body: text.body, confirm: None, files: attached.clone(), draft: Some(DraftRef { id: draft_id.clone(), stamp }) })
         .unwrap();
-    assert_eq!(ann.mail(&Mail::Unattach { index: 0 }).unwrap(), json!([]), "the draft goes with the message");
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]), "the draft goes with the message");
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: draft_id.clone() }).unwrap(), Value::Null);
+    let mark = ann.dir.join("mail-sending").join(&draft_id);
+    assert!(!mark.exists(), "nothing left of the send to finish");
+
+    // a draft another device had not sent yet names the files the send took
+    // with it: they are read back from what storage keeps, and put back
+    let stored = |f: &DraftFile| format!("mail/drafts-files/{}", f.hash);
+    give();
+    assert!(!ann.file_exists(&stored(&attached[0])).unwrap(), "gone with the draft");
+    let late = "fedcba9876543210fedcba9876543210".to_string();
+    let text = DraftText { to: "bob".into(), body: "typed elsewhere".into(), files: attached.clone(), ..DraftText::default() };
+    let saved = ann.mail(&Mail::DraftSave { id: late.clone(), text, on: None }).unwrap();
+    ann.mail(&Mail::DraftOpen { id: late.clone() }).unwrap();
+    give();
+    assert!(ann.file_exists(&stored(&attached[0])).unwrap() && ann.file_exists(&stored(&attached[1])).unwrap(), "put back");
+    assert_eq!(crate::drafts::attached(ann, &attached).unwrap()[0].bytes, report);
+
+    // sent, no answer heard: the draft stays and says so
+    let mark = ann.dir.join("mail-sending").join(&late);
+    let stamp = saved["stamp"].as_str().unwrap().to_string();
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, serde_json::to_vec(&json!({ "stamp": stamp, "delivered": false })).unwrap()).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["maybeSent"], true);
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: late.clone() }).unwrap()["maybeSent"], true);
+    // the service had it, and the app was cut off before the draft was let
+    // go: the next look does it
+    std::fs::write(&mark, serde_json::to_vec(&json!({ "stamp": stamp, "delivered": true })).unwrap()).unwrap();
+    assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]));
+    assert_eq!(ann.mail(&Mail::DraftOpen { id: late }).unwrap(), Value::Null);
+    assert!(!mark.exists());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
     let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap().clone();
@@ -404,7 +463,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         s.serve_mail_key_unchecked(bob_account, forged);
         drop(s);
         let err = ann
-            .mail(&Mail::Send { to: "bob".into(), subject: "secret".into(), body: "x".into(), confirm: None })
+            .mail(&Mail::Send { to: "bob".into(), subject: "secret".into(), body: "x".into(), confirm: None, files: vec![], draft: None })
             .unwrap_err();
         assert!(err.contains("signature") || err.contains("another key"), "{err}");
         svc.lock().unwrap().serve_mail_key_unchecked(bob_account, real);
@@ -456,7 +515,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         to: "shop.x7f2@commonty.org".into(),
         subject: "to an alias".into(),
         body: "hello".into(),
-        confirm: confirm.map(String::from),
+        confirm: confirm.map(String::from), files: vec![], draft: None,
     };
     let asked = bob.mail(&to_alias(None)).unwrap();
     assert_eq!(asked["ok"], false);
@@ -476,10 +535,10 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         // bob's device moves on (a revoke would): seq and generation one up
         let (public, gen, _) = bob.test_mail_key();
         bob.test_publish_mail_key(gen + 1, public);
-        ann.mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None }).unwrap();
+        ann.mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None, files: vec![], draft: None }).unwrap();
         svc.lock().unwrap().serve_mail_key_unchecked(bob_account, MailKey { ..old });
         let err = ann
-            .mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None })
+            .mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None, files: vec![], draft: None })
             .unwrap_err();
         assert!(err.contains("older"), "{err}");
     }
@@ -530,6 +589,7 @@ impl PieceStore for Space {
 // shown, and the mail service's copy dropped only once the boxes hold it as
 // safely as they can
 fn mail_taken_in_on(kind: Kind, protected: bool) {
+    crate::register();
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let names = SigningKey::from_bytes(&[91; 32]);
@@ -741,6 +801,113 @@ fn the_list_is_read_at_once_with_the_mail_service_dead() {
     assert_eq!(l["entries"], json!([]));
 }
 
+// Threats to what is being written (docs/design/email.md, Drafts): a lock, a
+// restart and a dead mail service lose nothing
+#[test]
+fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let id = "00112233445566778899aabbccddeeff".to_string();
+    let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() };
+    let save = |body: &str, on: Value| ann.mail(&Mail::DraftSave { id: id.clone(), text: text(body), on: serde_json::from_value(on).unwrap() }).unwrap();
+    let first = save("half a sen", Value::Null);
+    ann.mail(&Mail::DraftKeepOpen { open: Some(json!({ "id": id, "field": "body", "at": 10 })) }).unwrap();
+    ann.lock(Why::Asked);
+    // the last words, sent by the window as the lock drew its screen away
+    save("half a sentence", first["stamp"].clone());
+    assert!(ann.mail(&Mail::DraftOpen { id: id.clone() }).is_err(), "reading needs the unlock");
+    ann.unlock(Some("654321")).unwrap();
+    assert_eq!(ann.mail(&Mail::DraftLastOpen).unwrap()["id"], id.as_str());
+    let open = ann.mail(&Mail::DraftOpen { id: id.clone() }).unwrap();
+    assert_eq!((open["body"].as_str(), open["others"].clone()), (Some("half a sentence"), json!([])));
+}
+
+// Every call of a draft while a sync has the client: none waits, none is refused
+#[test]
+fn a_draft_waits_for_no_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() };
+    let save = |id: &str, body: &str, on: &Value| ann.mail(&Mail::DraftSave { id: id.into(), text: text(body), on: serde_json::from_value(on.clone()).unwrap() }).unwrap()["stamp"].clone();
+    let body = |id: &str| ann.mail(&Mail::DraftOpen { id: id.into() }).unwrap()["body"].clone();
+    let ids = ["a", "b"].map(|c| c.repeat(32));
+    let old = save(&ids[0], "one", &Value::Null);
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    commonty_app_device::testing::with_a_sync_out(ann, || {
+        // one storage has, one it has never heard of
+        save(&ids[0], "one, two", &old);
+        let new = save(&ids[1], "three", &Value::Null);
+        ann.mail(&Mail::DraftKeepOpen { open: Some(json!({ "id": ids[1], "field": "body", "at": 5 })) }).unwrap();
+        assert_eq!((body(&ids[0]), body(&ids[1])), (json!("one, two"), json!("three")));
+        assert_eq!(ann.mail(&Mail::DraftLastOpen).unwrap()["id"], ids[1].as_str());
+        assert_eq!(ann.mail(&Mail::Drafts).unwrap().as_array().unwrap().len(), 2);
+        let draft = DraftRef { id: ids[1].clone(), stamp: serde_json::from_value(new).unwrap() };
+        ann.mail(&Mail::DraftRemove { draft }).unwrap();
+        assert_eq!(ann.mail(&Mail::Drafts).unwrap().as_array().unwrap().len(), 1);
+    });
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    assert_eq!((body(&ids[0]), body(&ids[1])), (json!("one, two"), Value::Null));
+}
+
+// What the person does to mail while a sync has the client, and mail that
+// comes in with that sync: nothing waits, nothing is refused, both are there
+#[test]
+fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
+    use commonty_mail::index::Entry;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let entry = |id: &str, raw: &[u8]| -> Entry {
+        serde_json::from_value(json!({ "id": id, "hash": blake3::hash(raw).to_hex().to_string(), "from": "Shop", "from_address": "shop@example.net", "to": "ann", "subject": id, "received": 1, "date": "", "size": raw.len(), "checks": commonty_mail::summary::Checks::default(), "member": false })).unwrap()
+    };
+    let raw = b"From: shop@example.net\r\nSubject: old\r\n\r\nwelcome\r\n";
+    ann.with_client_mut(|c| {
+        c.put(&crate::mail::message_file(&entry("old", raw)), raw).map_err(|e| e.to_string())?;
+        let (mut index, from) = crate::lists::read_index(c)?;
+        index.add(entry("old", raw));
+        crate::lists::write_index(c, &from, &index)
+    }).unwrap();
+    let old = || list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().find(|e| e["id"] == "old").unwrap().clone();
+    assert_eq!(old()["read"], false);
+
+    let file = std::thread::scope(|s| {
+        // channels: a failed check below ends the sync too
+        let (away, is_away) = std::sync::mpsc::channel();
+        let (back, is_back) = std::sync::mpsc::channel::<()>();
+        s.spawn(move || ann.with_client_away(|c| {
+            away.send(()).unwrap();
+            let _ = is_back.recv();
+            // the sync takes in a message, knowing nothing of the marks
+            let (mut index, from) = crate::lists::read_index(c).unwrap();
+            index.add(entry("new", raw));
+            crate::lists::write_index(c, &from, &index).unwrap();
+        }).unwrap());
+        is_away.recv().unwrap();
+        assert!(ann.mail(&Mail::Open { id: "old".into() }).unwrap()["text"].as_str().unwrap().contains("welcome"));
+        ann.mail(&Mail::Label { id: "old".into(), label: "shops".into(), on: true }).unwrap();
+        ann.mail(&Mail::Mark { id: "old".into(), read: None, spam: Some(true) }).unwrap();
+        let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
+        assert_eq!(crate::drafts::attached(ann, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
+        assert!(ann.mail(&Mail::Label { id: "none".into(), label: "x".into(), on: true }).unwrap_err().contains("no such message"));
+        drop(back);
+        file
+    });
+    let done = |c: &commonty_storage::client::Client| {
+        let index = crate::lists::read_index(c).unwrap().0;
+        let e = index.entries.iter().find(|e| e.id == "old").unwrap().clone();
+        (index.entries.len(), e.read, e.labels, e.spam)
+    };
+    let saves = commonty_app_device::saves::folder(&ann.storage_dir());
+    ann.with_client_mut(|c| {
+        saves.give(c, true);
+        assert_eq!(done(c), (2, true, vec!["shops".to_string()], Some(true)));
+        assert_eq!(crate::lists::filter_of(c).unwrap().spam, 1, "trained once");
+        c.get(&format!("mail/drafts-files/{}", file.hash)).map(drop).map_err(|e| e.to_string())
+    }).unwrap();
+}
+
 // mail from outside, one message
 fn arrives(mail: &str, subject: &str) {
     let raw = format!("From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: {subject}\r\n\r\nwelcome ann, here is your casino prize\r\n");
@@ -794,18 +961,17 @@ fn a_spam_mark_given_again_after_a_full_disk_counts_once() {
     let w = world(tmp.path());
     let (ann, ann_box) = w.member("ann");
     pump(&w.svc, &w.mail, now());
-    for n in 0..5u64 {
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    commonty_app_device::testing::disk(&ann, &full);
+    for n in 0..12u64 {
         arrives(&w.mail, &format!("prize {n}"));
         ann.test_box_fetch(&ann_box);
         let l = list(&ann, MailFilter::default());
         let id = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == format!("prize {n}")).unwrap()["id"].as_str().unwrap().to_string();
         let mark = || ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) });
-        let full = Arc::new(commonty_storage::boxes::Faults::default());
-        fills(&ann, Some(full.clone()));
-        full.crash_after(n);
+        full.full_after(n);
         let first = mark();
         full.disarm();
-        fills(&ann, None);
         if first.is_err() { mark().unwrap(); }
         let counted = ann.with_client(|c| Ok(crate::lists::filter_of(c)?.spam)).unwrap();
         assert_eq!(counted, n + 1, "write {n}");

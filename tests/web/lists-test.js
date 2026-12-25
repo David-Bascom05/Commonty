@@ -9,6 +9,7 @@ let mails = Array.from({ length: MAILS }, (_, i) => ({ id: `m${pad(i)}`, from: `
   received: now - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
 const mail = {
   list: () => ({ protectionWarning: null, entries: mails.map((m) => ({ ...m })), unread: 1, addresses: ["sam"] }),
+  drafts: () => [{ id: "d1", to: "ann", subject: "Half a letter", at: 1_790_000_000, files: 0, versions: 1 }],
   open: ({ id }) => ({ entry: { ...mails.find((m) => m.id === id), read: true }, text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
   takeIn: () => ({ changed: false, warning: null }),
 };
@@ -135,6 +136,17 @@ async function run() {
     await until("Mail on a phone: drawn again once shown", () => !row.isConnected);
     check(`Mail on a phone: ${all(".msg").length} rows made at once when shown`, all(".msg").length <= 400);
     check("Mail on a phone: nothing in view when shown", all(".msg").some((r) => inView(r, box)));
+    // Drafts asked for while the inbox waits to be shown: the drafts alone stay
+    document.querySelector(".msg").click();
+    await until("Mail on a phone: a message open again", () => document.querySelector(".mail.reading .reader-in"));
+    changed("mail");
+    for (let i = 0; i < 10; i++) await frame();
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Drafts").closest("button").click();
+    await until("Mail on a phone: the drafts", () => document.querySelector(".msg.draft"));
+    for (let i = 0; i < 30; i++) await frame();
+    check("Mail on a phone: the inbox was drawn over the drafts", all(".msg").length === 1 && document.querySelector(".msg.draft"));
+    [...document.querySelectorAll(".mail .folder .name")].find((x) => x.textContent === "Inbox").closest("button").click();
+    await until("Mail on a phone: the inbox again", () => document.querySelector(".msg:not(.draft)"));
     return;
   }
   changed("mail");

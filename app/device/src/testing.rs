@@ -116,6 +116,148 @@ pub fn again(dir: &Path) -> Device {
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(|e| e.unwrap()) {
+        let to = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
+/// `reads` in a folder that app-v0.14 and this version worked in, one after
+/// the other (tests/data/between/made.md)
+pub fn between(reads: impl FnOnce(&Device)) {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/between/data"), tmp.path());
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    reads(&d);
+}
+
+/// The disk `d` is on, with room as `faults` says: for the storage client and
+/// for the saves. The same `faults` each time; one disarmed has room
+pub fn disk(d: &Device, faults: &Arc<commonty_storage::boxes::Faults>) {
+    d.with_client_mut(|c| {
+        c.faults = Some(faults.clone());
+        Ok(())
+    })
+    .unwrap();
+    assert!(Arc::ptr_eq(crate::saves::folder(&d.storage_dir()).faults.get_or_init(|| faults.clone()), faults));
+}
+
+/// A change an app makes: Ok when it is told that it is kept
+pub type Change<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+
+/// `change` made by an app that ends at each step it takes, one after the
+/// other: those to this device's disk, of the save and of the storage client,
+/// and those of its box. Started again, `shows` says what it did after the
+/// change, or, when the app was not told that it is kept, what it did before;
+/// and the same after a sync, after one more start, and with nothing left of
+/// the saves' own folder. `before` makes what the change is made to.
+pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dyn Fn(&Device) -> String + Sync)) {
+    use commonty_storage::boxes::{DirStore, Faults};
+    let open = |dir: &Path, faults: Option<&Arc<Faults>>| {
+        let d = again(&dir.join("laptop"));
+        d.unlock(Some(PIN)).unwrap();
+        let store = DirStore::open(&dir.join("box")).unwrap();
+        let store = Arc::new(match faults {
+            Some(f) => store.with_faults(f.clone()),
+            None => store,
+        });
+        d.with_client_mut(|c| {
+            c.faults = faults.cloned();
+            c.attach(PLACE, "r", "h", "box", store);
+            Ok(())
+        })
+        .unwrap();
+        if let Some(f) = faults {
+            assert!(crate::saves::folder(&d.storage_dir()).faults.set(f.clone()).is_ok());
+        }
+        d
+    };
+    let sync = |d: &Device| {
+        d.with_client_mut(|c| {
+            let saves = crate::saves::folder(&d.storage_dir());
+            saves.give(c, true);
+            c.sync().map_err(|e| e.to_string())?;
+            // what the box has now is let go here
+            saves.give(c, true);
+            Ok(())
+        })
+    };
+    // ended: nothing more is written, and a new start finds the disk as it is
+    let end = |d: Device, dir: &Path| {
+        std::mem::forget(d);
+        let tmp = tempfile::tempdir().unwrap();
+        copy_dir(dir, tmp.path());
+        for f in ["lock", "lock.who"] {
+            let _ = std::fs::remove_file(tmp.path().join("laptop").join(crate::device::STORAGE).join(f));
+        }
+        tmp
+    };
+    let start = tempfile::tempdir().unwrap();
+    DirStore::create(&start.path().join("box")).unwrap();
+    drop(alone(&start.path().join("laptop")));
+    let d = open(start.path(), None);
+    before(&d);
+    sync(&d).unwrap();
+    let old = shows(&d);
+    let start = end(d, start.path());
+
+    let one = |steps: u64| -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        copy_dir(start.path(), tmp.path());
+        let faults = Arc::new(Faults::default());
+        let d = open(tmp.path(), Some(&faults));
+        faults.crash_after(steps);
+        let told = change(&d);
+        let now = (!faults.crashed()).then(|| shows(&d));
+        let _ = sync(&d);
+        let ended = faults.crashed();
+        let after = end(d, tmp.path());
+        let d = open(after.path(), None);
+        let first = shows(&d);
+        if let Some(now) = &now {
+            assert_eq!(*now, first, "ended at step {steps}: it showed the first");
+        }
+        if told.is_ok() {
+            assert_ne!(first, old, "ended at step {steps}: told that it is kept");
+        }
+        sync(&d).unwrap();
+        assert_eq!(shows(&d), first, "ended at step {steps}, synced after");
+        let twice: Vec<_> = d.with_client(|c| Ok(c.list().into_iter().filter(|l| l.conflict || c.heads_of(&l.path).len() != 1).map(|l| l.path).collect())).unwrap();
+        assert_eq!(twice, Vec::<String>::new(), "ended at step {steps}: there twice");
+        assert_eq!(d.saves_waiting(), [], "ended at step {steps}");
+        let last = end(d, after.path());
+        let _ = std::fs::remove_dir_all(last.path().join("laptop").join(crate::device::STORAGE).join(crate::saves::FOLDER));
+        let d = open(last.path(), None);
+        assert_eq!(shows(&d), first, "ended at step {steps}, in storage");
+        assert!(ended || told.is_ok(), "nothing ended it: {told:?}");
+        ended
+    };
+    // four at once; the first to run to its end is past the last step
+    let (next, done) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicBool::new(false));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                use std::sync::atomic::Ordering::SeqCst;
+                while !done.load(SeqCst) {
+                    if !one(next.fetch_add(1, SeqCst)) {
+                        done.store(true, SeqCst);
+                    }
+                }
+            });
+        }
+    });
+    let steps = next.into_inner();
+    assert!(steps > 10, "{steps} steps only: it reached no box");
+    eprintln!("ended at each of {steps} steps");
+}
+
 pub fn cli() -> PathBuf {
     if let Some(p) = std::env::var_os("COMMONTY_CLI") {
         return PathBuf::from(p);
@@ -275,6 +417,32 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
     })
 }
 
+/// A sync that holds the storage until this is dropped
+pub struct Held(Option<std::sync::mpsc::Sender<()>>, Option<std::thread::JoinHandle<()>>);
+
+pub fn hold_client(d: &Device) -> Held {
+    let (taken, is_taken) = std::sync::mpsc::channel();
+    let (let_go, gone) = std::sync::mpsc::channel::<()>();
+    let d = d.clone();
+    let t = std::thread::spawn(move || {
+        let held = d.with_client_away(|_| {
+            taken.send(()).unwrap();
+            let _ = gone.recv();
+        });
+        held.unwrap();
+    });
+    is_taken.recv().unwrap();
+    Held(Some(let_go), Some(t))
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.take();
+        if let Some(t) = self.1.take() {
+            let _ = t.join();
+        }
+    }
+}
 /// done as something of the name's kind is read next
 type Then = (String, Box<dyn FnOnce() + Send>);
 

@@ -1028,7 +1028,7 @@ impl Device {
         for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
             moved = move_all(&old.join(folder), &live.join(folder)).and(moved);
         }
-        crate::saves::folder(&live).replaced();
+        crate::saves::folder(&live).look_again();
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
@@ -1707,7 +1707,13 @@ impl Device {
         };
         // the device's state not held while `f` runs: what it reads may be
         // at a box, and every screen asks the state; the other apps told by Lent
-        crate::device::Lent::to(self, out, by, f)
+        let epoch = out.0;
+        crate::device::Lent::to(self, out, by, |c| {
+            if first {
+                self.waiting_first(c, epoch);
+            }
+            f(c)
+        })
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {

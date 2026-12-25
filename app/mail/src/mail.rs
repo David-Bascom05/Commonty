@@ -22,7 +22,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
-use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
+use commonty_app_core::commands::{Alias, DraftFile, DraftRef, Mail, MailEntry, MailFilter, MailList, MailMessage};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
@@ -85,6 +85,13 @@ fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
 // An opened message kept as a file of the account's own with its entry:
 // a copy this account sealed to itself of what it sent is kept as sent
 fn keep(c: &mut Client, index: &mut Index, filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
+    let entry = entry_of(filter, opened, username, mine);
+    c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
+    index.add(entry);
+    Ok(())
+}
+
+fn entry_of(filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Entry {
     let mut entry = Entry::new(opened, username);
     if opened.origin == Origin::Member(*mine) && !opened.summary.sent_to.is_empty() {
         entry.sent = true;
@@ -96,17 +103,16 @@ fn keep(c: &mut Client, index: &mut Index, filter: &spam::Filter, opened: &Opene
         entry.spam = Some(true);
         entry.labels.push("filtered".into());
     }
-    c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
-    index.add(entry);
-    Ok(())
+    entry
 }
 
 // a message as taken in, checked against the hash its entry holds
-fn raw_of(c: &Client, e: &Entry) -> Result<Vec<u8>, String> {
-    let raw = c.get(&message_file(e)).map_err(|err| {
+fn raw_of(d: &Device, e: &Entry) -> Result<Vec<u8>, String> {
+    let read = crate::drafts::saves(d).read(&message_file(e));
+    let raw = read.and_then(|t| t.ok_or_else(|| "not found".into())).map_err(|err| {
         eprintln!("mail: a message cannot be read: {err}");
         BEHIND.to_string()
-    })?;
+    })?.bytes;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
     }
@@ -127,9 +133,8 @@ fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
 // the list a filter shows, and whether it is this device's last copy
 fn listed(d: &Device, f: &MailFilter) -> Result<((Vec<MailEntry>, usize), bool), String> {
     let account = d.account_key()?;
-    let last = last_list(d, &account);
+    let (index, behind) = lists::here(d, &last_list(d, &account))?;
     d.with_client(|c| {
-        let (index, behind) = lists::shown(c, &last);
         let filter = Filter {
             unread: f.unread,
             members_only: f.members_only,
@@ -140,7 +145,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<((Vec<MailEntry>, usize), bool),
             text: None,
         };
         let text = f.text.as_ref().map(|t| t.to_lowercase()).filter(|t| !t.is_empty());
-        let entries = index
+        let entries = index.0
             .list(&filter)
             .into_iter()
             .filter(|e| match &text {
@@ -156,7 +161,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<((Vec<MailEntry>, usize), bool),
             })
             .map(view)
             .collect();
-        Ok(((entries, index.unread()), behind))
+        Ok(((entries, index.0.unread()), behind))
     })
 }
 
@@ -219,12 +224,13 @@ pub trait MailExt {
         subject: &str,
         body: &str,
         confirm: Option<&str>,
-        with_draft: bool,
+        files: &[Attached],
+        draft: Option<&DraftRef>,
     ) -> Result<Sent, String>;
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
-    fn attach(&self, paths: &[PathBuf]) -> Result<Value, String>;
-    fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
+    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
+    fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>;
     #[cfg(not(target_os = "android"))]
     fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>;
@@ -391,7 +397,7 @@ impl MailExt for Device {
                 let new: Vec<Entry> = index.entries.iter().filter(|e| !had.contains(&e.id)).cloned().collect();
                 let count = new.len();
                 c.save().map_err(|e| e.to_string())?;
-                lists::hold(c, &last, new);
+                lists::hold_here(self, c, &last, new);
                 return Ok(count);
             };
             lists::write_index(c, &read, &index)?;
@@ -437,6 +443,12 @@ impl MailExt for Device {
     }
 
     fn mail(&self, op: &Mail) -> Result<Value, String> {
+        // saving works locked: nothing above this needs the key
+        match op {
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
+            Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
+            _ => {}
+        }
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let v = match op {
@@ -473,77 +485,73 @@ impl MailExt for Device {
                 json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
             }
             Mail::Open { id } => {
-                let m = self.by("mail").with_client_mut(|c| {
-                    // a message opens from this device's copy when the list
-                    // cannot be written; it is marked read once it can
-                    let (mut index, read) = match lists::read_index(c) {
-                        Ok((index, read)) => (index, Some(read)),
-                        Err(_) => (lists::shown(c, &last_list(self, &account)).0, None),
-                    };
-                    let e = index.get_mut(id).ok_or("no such message")?;
-                    let raw = raw_of(c, e)?;
-                    let first = !e.read;
-                    e.read = true;
-                    let entry = view(e);
-                    if let Some(read) = read.filter(|_| first) {
-                        // a full disk keeps the mark back, never the message
-                        if let Err(e) = lists::write_index(c, &read, &index).and_then(|()| c.save().map_err(|e| e.to_string())) {
-                            eprintln!("mail: not marked read yet: {e}");
-                        }
+                // a message opens from this device's copy when the list
+                // cannot be written; it is marked read once it can
+                let (index, behind) = lists::here(self, &last_list(self, &account))?;
+                let mut e = index.0.entries.iter().find(|e| &e.id == id).cloned().ok_or("no such message")?;
+                let raw = raw_of(self, &e)?;
+                if !e.read && !behind {
+                    let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
+                    if let Err(e) = read {
+                        eprintln!("mail: a message opened, not marked read: {e}");
                     }
-                    let shown = message::show(&raw);
-                    Ok(MailMessage {
-                        no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
-                        entry,
-                        text: shown.text,
-                        html: shown.html,
-                        links: shown.links,
-                        parts: shown.parts,
-                        attachments: shown.attachments,
-                        blocked: shown.blocked,
-                        note: shown.note,
-                    })
-                })?;
+                }
+                e.read = true;
+                let entry = view(&e);
+                let shown = message::show(&raw);
+                let m = MailMessage {
+                    no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
+                    entry,
+                    text: shown.text,
+                    html: shown.html,
+                    links: shown.links,
+                    parts: shown.parts,
+                    attachments: shown.attachments,
+                    blocked: shown.blocked,
+                    note: shown.note,
+                };
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
-                self.by("mail").with_client_mut(|c| {
-                    lists::settle(c)?;
-                    let (mut index, read_from) = lists::read_index(c)?;
-                    let (mut filter, filter_from) = match lists::read_filter(c) {
-                        Ok((f, from)) => (f, Some(from)),
-                        Err(e) => {
-                            eprintln!("mail: the spam filter is left as it is: {e}");
-                            (spam::Filter::default(), None)
-                        }
-                    };
-                    let file = index.entries.iter().find(|e| &e.id == id).map(message_file);
-                    let raw = file.and_then(|f| c.get(&f).ok()).unwrap_or_default();
+                // the message's words for the filter, read before the mark
+                let raw = match spam {
+                    Some(_) => {
+                        let (index, _) = lists::here(self, &last_list(self, &account))?;
+                        index.0.entries.iter().find(|e| &e.id == id).and_then(|e| raw_of(self, e).ok()).unwrap_or_default()
+                    }
+                    None => vec![],
+                };
+                let mark = |index: &mut Index| {
                     let e = index.get_mut(id).ok_or("no such message")?;
-                    let mut trained = false;
                     if let Some(r) = read {
                         e.read = *r;
                     }
+                    // the filter's own guess is not the member's mark
+                    let was = e.spam.filter(|_| !e.labels.iter().any(|l| l == "filtered"));
+                    let guessed = e.spam;
                     if let Some(s) = spam {
-                        let text = spam_text(e, &raw);
-                        // a mark the member made before is moved, not counted twice
-                        match e.spam {
-                            Some(was) if was != *s && !e.labels.iter().any(|l| l == "filtered") => {
-                                filter.retrain(&text, *s)
-                            }
-                            Some(was) if was == *s => {}
-                            _ => filter.train(&text, *s),
-                        }
                         e.spam = Some(*s);
                         e.labels.retain(|l| l != "filtered");
-                        trained = true;
                     }
-                    match &filter_from {
-                        Some(from) if trained => lists::write_marked(c, &read_from, &index, from, &filter)?,
-                        _ => lists::write_index(c, &read_from, &index)?,
+                    Ok::<_, String>((was, guessed, spam_text(e, &raw)))
+                };
+                // a mark the member made before is moved, not counted twice
+                let learn = |f: &mut spam::Filter, (was, guessed, text): &(Option<bool>, Option<bool>, String), s: bool| match (was, guessed) {
+                    (Some(was), _) if *was != s => f.retrain(text, s),
+                    (_, Some(guessed)) if *guessed == s => {}
+                    _ => f.train(text, s),
+                };
+                match spam {
+                    None => drop(lists::change(self, mark)?),
+                    // as one, so that a mark that failed and is given again counts once
+                    Some(s) if lists::change_and_train(self, |index, f| mark(index).map(|was| learn(f, &was, *s)))? => {}
+                    Some(s) => {
+                        let was = lists::change(self, mark)?;
+                        if let Err(e) = lists::train(self, |f| learn(f, &was, *s)) {
+                            eprintln!("mail: the spam filter is left as it is: {e}");
+                        }
                     }
-                    c.save().map_err(|e| e.to_string())
-                })?;
+                }
                 json!({ "ok": true })
             }
             Mail::Label { id, label, on } => {
@@ -551,33 +559,34 @@ impl MailExt for Device {
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
                 }
-                self.by("mail").with_client_mut(|c| {
-                    let (mut index, read) = lists::read_index(c)?;
+                lists::change(self, |index| {
                     let e = index.get_mut(id).ok_or("no such message")?;
                     e.labels.retain(|l| l != label);
                     if *on {
                         e.labels.push(label.to_string());
                     }
-                    lists::write_index(c, &read, &index)?;
-                    c.save().map_err(|e| e.to_string())
+                    Ok(())
                 })?;
                 json!({ "ok": true })
             }
-            Mail::Send { to, subject, body, confirm } => {
-                match self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), true)? {
+            Mail::Send { to, subject, body, confirm, files, draft } => {
+                let attached = crate::drafts::attached(self, files)?;
+                let sent = self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), &attached, draft.as_ref())?;
+                match sent {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
                     Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
                 }
             }
-            Mail::Unattach { index } => {
-                let mut inner = self.inner();
-                if *index < inner.draft.len() {
-                    inner.draft.remove(*index);
-                }
-                json!(inner.draft.iter().enumerate().map(|(i, f)| f.view(i)).collect::<Vec<_>>())
+            Mail::Drafts => json!(crate::drafts::list(self)?),
+            Mail::DraftOpen { id } => crate::drafts::open(self, id)?,
+            Mail::DraftRemove { draft } => {
+                crate::drafts::remove(self, &draft.id, &draft.stamp)?;
+                json!({ "ok": true })
             }
-            Mail::Attach | Mail::Save { .. } | Mail::OpenLink { .. } => {
+            Mail::DraftLastOpen => crate::drafts::last_open(&self.dir),
+            Mail::DraftSave { .. } | Mail::DraftKeepOpen { .. } => return Err("kept above".into()),
+            Mail::Attach { .. } | Mail::Save { .. } | Mail::OpenLink { .. } => {
                 return Err("this is asked through the app's own dialogs".into())
             }
             Mail::Aliases => json!(self.aliases(&account, &key)?),
@@ -590,11 +599,11 @@ impl MailExt for Device {
     }
 
     /// Member mail from a program on this computer (docs/design/agent.md):
-    /// the text alone, never the window's attachments or its draft
+    /// the text alone, never the window's drafts or their files
     fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String> {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, false)? {
+        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, &[], None)? {
             Sent::Done(None) => json!({ "ok": true }),
             Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
             Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
@@ -635,7 +644,8 @@ impl MailExt for Device {
         subject: &str,
         body: &str,
         confirm: Option<&str>,
-        with_draft: bool,
+        files: &[Attached],
+        draft: Option<&DraftRef>,
     ) -> Result<Sent, String> {
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
@@ -685,7 +695,6 @@ impl MailExt for Device {
             .map(|b| b.username)
             .unwrap_or_default();
         let date = commonty_app_device::device::now();
-        let files = if with_draft { self.inner().draft.clone() } else { Vec::new() };
         let mut id = [0u8; 16];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let raw = message::compose(
@@ -694,7 +703,7 @@ impl MailExt for Device {
             subject,
             date,
             body,
-            &files,
+            files,
             &hex::encode(id),
         )?;
         let summary = Summary {
@@ -715,6 +724,9 @@ impl MailExt for Device {
         )?;
         let url = self.cfg.mail_url.as_deref().unwrap_or_default();
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        if let Some(draft) = draft {
+            crate::drafts::sending(self, draft)?;
+        }
         let mut a = agent
             .post(&format!("{}/mail/deliver", url.trim_end_matches('/')))
             .header("x-commonty-signed", &request)
@@ -722,13 +734,18 @@ impl MailExt for Device {
             .send(&bytes[..])
             .map_err(|e| format!("the mail service: {e}"))?;
         if a.status().as_u16() != 200 {
+            // refused: it did not arrive. A server's own failure may be
+            // after it took the message
+            if let Some(draft) = draft.filter(|_| a.status().is_client_error()) {
+                crate::drafts::not_sent(self, &draft.id);
+            }
             return Err(format!(
                 "the mail service refused it: {}",
                 a.body_mut().read_to_string().unwrap_or_default()
             ));
         }
-        if with_draft {
-            self.inner().draft.clear();
+        if let Some(draft) = draft {
+            crate::drafts::delivered(self, draft);
         }
         // the sender's copy: sent is sent, so a copy not kept is told, not an error
         let copy = Summary { to: me.clone(), sent_to: address, ..summary };
@@ -745,7 +762,7 @@ impl MailExt for Device {
     // Kept in the account's own files, so every device of it has it
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
         let devices_of = |a: &Key| devices_in(Some(st), a);
-        self.by("mail").with_client_mut(|c| {
+        let opened = self.with_client(|c| {
             let (gen, keys) = c.ring().current();
             let public = mail_public(keys);
             let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
@@ -756,62 +773,63 @@ impl MailExt for Device {
             if opened.origin != Origin::Member(*account) {
                 return Err("the copy did not open as this account's own".into());
             }
-            let last = last_list(self, account);
-            let (mut index, read) = match lists::caught_up(c, &last) {
-                Ok((index, read)) => (index, Some(read)),
-                Err(_) => (Index::default(), None),
-            };
-            keep(c, &mut index, &spam::Filter::default(), &opened, Some(me), account)?;
-            match read {
-                Some(read) => lists::write_index(c, &read, &index)?,
-                None => lists::hold(c, &last, index.entries),
-            }
-            c.save().map_err(|e| e.to_string())
+            Ok(opened)
+        })?;
+        let entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
+        crate::drafts::saves(self).save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?;
+        lists::change(self, |index| {
+            index.add(entry.clone());
+            Ok(())
+        }).or_else(|e| {
+            // the list cannot be read yet: held here until it can
+            eprintln!("mail: the sent message is listed later: {e}");
+            self.with_client(|c| {
+                lists::hold_here(self, c, &last_list(self, account), [entry]);
+                Ok(())
+            })
         })
     }
 
-    /// Files for the next message, from where the person picked them
+    /// A draft's files and those the person picked, each kept on this device
     #[cfg(not(target_os = "android"))]
-    fn attach(&self, paths: &[PathBuf]) -> Result<Value, String> {
+    fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String> {
         self.account_key()?;
-        let mut files = Vec::new();
+        let mut picked = Vec::new();
         for p in paths {
             let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
             if size > message::MOST {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            files.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
+            picked.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
         }
-        self.attach_files(files)
+        self.attach_files(files, picked)
     }
 
     /// Files to attach as (name, bytes), however they were picked
-    fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
+    fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
         self.account_key()?;
-        let mut files = self.inner().draft.clone();
+        let mut all = crate::drafts::attached(self, files)?;
+        let mut kept = files.to_vec();
         for (name, bytes) in picked {
             if bytes.len() > message::MOST {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
             let name = message::safe_file_name(&name);
-            files.push(Attached { mime: message::mime_for(&name).into(), name, bytes });
-            if !message::fits(&files, "") {
+            all.push(Attached { mime: message::mime_for(&name).into(), name: name.clone(), bytes });
+            if !message::fits(&all, "") {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
+            kept.push(crate::drafts::keep_file(self, &name, &all[all.len() - 1].bytes)?);
         }
-        let mut inner = self.inner();
-        inner.draft = files;
-        Ok(json!(inner.draft.iter().enumerate().map(|(i, f)| f.view(i)).collect::<Vec<_>>()))
+        Ok(json!(kept))
     }
 
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String> {
         let account = self.account_key()?;
-        self.with_client(|c| {
-            let index = lists::shown(c, &last_list(self, &account)).0;
-            let e = index.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
-            f(&raw_of(c, e)?)
-        })
+        let index = lists::here(self, &last_list(self, &account))?.0;
+        let e = index.0.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
+        f(&raw_of(self, e)?)
     }
 
     /// The name an attachment is offered to be saved under
