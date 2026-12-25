@@ -28,10 +28,10 @@ const [web, chromium, pictures] = process.argv.slice(2);
 const bad = [];
 let held = 0;
 const check = (what, ok, got = "") => { if (ok) held++; else bad.push(`${what}${got === "" ? "" : `: ${JSON.stringify(got)}`}`); };
-const ROWS = "document.querySelectorAll('.pages-side c-tree .tr')";
+const ROWS = "document.querySelectorAll('.pages-side c-tree .leaf')";
 const names = `[...${ROWS}].map((r) => r.dataset.path).join()`;
 const at = "document.activeElement?.dataset.path";
-const place = (path, part = "") => `(() => { const b = document.querySelector('.pages-side .tr[data-path=${path}]${part}').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width, b.height]; })()`;
+const place = (path, part = "") => `(() => { const b = document.querySelector('.pages-side .leaf[data-path=${path}]${part}').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width, b.height]; })()`;
 
 const site = await serve(web), b = await browser(chromium);
 async function opened(o) {
@@ -52,18 +52,18 @@ async function mouse() {
   await press("plans", " .twist");
   check("folders in folders open in place", await p.run(names) === "home,plans,spring,notes,last", await p.run(names));
   check("an arrow opens nothing else", (await asked("open")).length === 1);
-  check("each deeper by one step", await p.run(`(() => { const x = (n) => document.querySelector('.tr[data-path=' + n + '] .name').getBoundingClientRect().x; return x("plans") - x("home") === 16 && x("spring") - x("plans") === 16; })()`));
-  check("a long name is cut, not the row widened", await p.run(`(() => { const l = document.querySelector('.tr[data-path=spring] .label'), t = document.querySelector('.pages-side'); return l.scrollWidth > l.clientWidth && t.scrollWidth <= t.clientWidth; })()`));
+  check("each deeper by one step", await p.run(`(() => { const x = (n) => document.querySelector('.leaf[data-path=' + n + '] .name').getBoundingClientRect().x; return x("plans") - x("home") === 16 && x("spring") - x("plans") === 16; })()`));
+  check("a long name is cut, not the row widened", await p.run(`(() => { const l = document.querySelector('.leaf[data-path=spring] .label'), t = document.querySelector('.pages-side'); return l.scrollWidth > l.clientWidth && t.scrollWidth <= t.clientWidth; })()`));
   await shot(p, "tree");
-  const hidden = `getComputedStyle(document.querySelector('.tr[data-path=notes] .acts')).visibility`;
+  const hidden = `getComputedStyle(document.querySelector('.leaf[data-path=notes] .acts')).visibility`;
   check("no buttons on a row at rest", await p.run(hidden) === "hidden");
   const [x, y] = await p.run(place("notes"));
   await p.move(x, y);
   check("a row's button under the mouse", await p.run(hidden) === "visible");
 
   // by key, from the row pressed last
-  await p.run("document.querySelector('.tr[data-path=home]').focus()");
-  check("one row for Tab", await p.run(`[...document.querySelectorAll('.pages-side .tr')].filter((r) => r.tabIndex === 0).length`) === 1);
+  await p.run("document.querySelector('.leaf[data-path=home]').focus()");
+  check("one row for Tab", await p.run(`[...document.querySelectorAll('.pages-side .leaf')].filter((r) => r.tabIndex === 0).length`) === 1);
   const keys = async (...l) => { for (const k of l) await p.key(k, { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, Enter: 13 }[k], k === "Enter" ? "\r" : undefined); };
   await keys("ArrowDown", "ArrowDown");
   check("Down", await p.run(at) === "spring", await p.run(at));
@@ -79,7 +79,7 @@ async function mouse() {
   check("Up from the first stays", await p.run(at) === "home");
 
   // dragged: into another, never into itself or what is in it
-  const drag = (from, to) => p.run(`(() => { const row = (n) => document.querySelector('.pages-side .tr[data-path=' + n + ']'), d = new DataTransfer(), e = (t) => new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: d });
+  const drag = (from, to) => p.run(`(() => { const row = (n) => document.querySelector('.pages-side .leaf[data-path=' + n + ']'), d = new DataTransfer(), e = (t) => new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: d });
     row("${from}").dispatchEvent(e("dragstart")); const o = e("dragover"); row("${to}").dispatchEvent(o); const lit = row("${to}").classList.contains("over"); row("${to}").dispatchEvent(e("drop")); row("${from}").dispatchEvent(e("dragend")); return o.defaultPrevented && lit; })()`);
   check("a page into itself", !await drag("home", "home"));
   check("a page into one inside it", !await drag("home", "spring"));
@@ -90,13 +90,13 @@ async function mouse() {
   check("moved once", JSON.stringify((await asked("move_page")).map((a) => [a.page, a.parent])) === '[["last","notes"]]');
 
   await press("notes", " .label");
-  await p.until("document.querySelector('.pages-side .tr.on')?.dataset.path === 'notes'", "a press on a name opens the page");
-  check("said as the one shown", await p.run("document.querySelector('.tr.on').ariaCurrent") === "page");
+  await p.until("document.querySelector('.pages-side .leaf.on')?.dataset.path === 'notes'", "a press on a name opens the page");
+  check("said as the one shown", await p.run("document.querySelector('.leaf.on').ariaCurrent") === "page");
   check("what was open stays open", await p.run(names) === "home,plans,spring,notes,costs,last");
   // its name changed while it is shown, kept when the tree is drawn anew
   await p.run("document.querySelector('.pages-side c-tree').change('notes', { name: 'Ideas', mark: '💡' })");
   await press("notes", " .twist");
-  check("a new name and sign stay", await p.run("document.querySelector('.tr[data-path=notes]').textContent") === "💡Ideas" && await p.run(names) === "home,plans,spring,notes");
+  check("a new name and sign stay", await p.run("document.querySelector('.leaf[data-path=notes]').textContent") === "💡Ideas" && await p.run(names) === "home,plans,spring,notes");
   await p.close();
 }
 

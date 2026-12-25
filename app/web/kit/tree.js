@@ -47,7 +47,7 @@ class Tree extends Kit {
     const name = goes ? link(this._href ? this._href(path, false) : "#", { className: "name", tabIndex: -1 }, ...inner)
       : el("span", { className: "name", onclick: () => (this._pick ? this._pick(e) : this.toggle(path)) }, ...inner);
     const acts = this._acts?.(e);
-    const r = el("div", { className: `tr${e.dir ? " dir" : ""}${on ? " on" : ""}`, role: "treeitem", tabIndex: -1, ariaLabel: e.name, ariaLevel: String(depth + 1), dataset: { path }, onfocus: () => this.stand(path) },
+    const r = el("div", { className: `leaf${e.dir ? " dir" : ""}${on ? " on" : ""}`, role: "treeitem", tabIndex: -1, ariaLabel: e.name, ariaLevel: String(depth + 1), dataset: { path }, onfocus: () => this.stand(path) },
       el("span", { className: "twist", hidden: !folder, ariaHidden: "true", onclick: () => this.toggle(path) }, icon("back", 14)), name,
       acts ? el("span", { className: "acts" }, acts) : null);
     if (folder) r.ariaExpanded = String(open);
@@ -98,7 +98,7 @@ class Tree extends Kit {
   }
   key(e) {
     const r = e.target;
-    if (!r.classList.contains("tr") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!r.classList.contains("leaf") || e.ctrlKey || e.metaKey || e.altKey) return;
     const rows = [...this.list.children], i = rows.indexOf(r), { path } = r.dataset, open = r.ariaExpanded;
     const go = (to) => to?.focus();
     const does = {
