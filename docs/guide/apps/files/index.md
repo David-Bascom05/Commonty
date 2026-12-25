@@ -12,5 +12,6 @@ The app has no upload, download or delete button for files.
 ## Tasks
 
 - [Find and open a file](find-and-open.md)
+- [Mark and change a PDF](pdf.md)
 - [Add, fetch and delete files from a terminal](command-line.md)
 - [Give a program storage with a bucket](buckets.md)
