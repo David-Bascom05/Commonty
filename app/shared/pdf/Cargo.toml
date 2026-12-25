@@ -1,0 +1,11 @@
+[package]
+name = "commonty-shared-pdf"
+description = "The PDF viewer every app shares (Files, Pages, Mail, later the editor): sessions of open PDFs and the actions the window may ask of them. It knows no app: an app opens a PDF with bytes it got its own way and hands the window a session; the window's half is app/web/shared/pdf (docs/design/pdf.md, The viewer's door)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-pdf = { path = "../../../core/pdf" }
+serde_json = "1"

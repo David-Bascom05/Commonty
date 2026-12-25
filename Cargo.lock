@@ -1519,11 +1519,13 @@ dependencies = [
  "commonty-movies-store",
  "commonty-music-core",
  "commonty-network",
+ "commonty-pdf",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-projects",
+ "commonty-shared-pdf",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -2749,6 +2751,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pdf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "png",
+ "sha2 0.10.9",
+ "ttf-parser",
+ "weezl",
+]
+
+[[package]]
+name = "commonty-pdf-edit"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "commonty-storage",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -2871,6 +2894,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "x509-parser",
+]
+
+[[package]]
+name = "commonty-shared-pdf"
+version = "0.1.0"
+dependencies = [
+ "commonty-pdf",
+ "serde_json",
 ]
 
 [[package]]
