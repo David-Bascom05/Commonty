@@ -27,6 +27,12 @@ addEventListener("commonty-locked", () => { copied = []; });
 const look = { grid: false, by: "name", down: false, details: false, set: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
 const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+// why the uploads wait for room
+const noRoom = (f) => {
+  const disk = f.of === "disk";
+  if (!f.need) return disk ? "Paused: this computer is full" : "Paused: your storage is full";
+  return `Paused: ${base(f.name)} is ${size(f.need)}, ${disk ? "this computer" : "your storage"} has ${size(f.free)} left`;
+};
 const order = new Intl.Collator(undefined, { numeric: true });
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
@@ -410,11 +416,11 @@ export const files = {
     let comingAs = "";
     const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
-      const u = key ? null : store.uploads(), d = u?.down;
-      const as = JSON.stringify([u?.active ? [Boolean(u.paused)] : u?.asks > 1 ? u.asks : null, d?.active ? true : d?.missing ? d.failed : null]);
+      const u = key ? null : store.uploads(), d = u?.down, cut = key ? null : store.cutOff();
+      const as = JSON.stringify([u?.active ? [Boolean(u.paused), u.full] : u?.asks > 1 ? u.asks : cut, d?.active ? true : d?.missing ? d.failed : null]);
       if (as === comingAs) {
         for (const [cls, v] of [["in", u], ["out", d]]) {
-          const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
+          const e = v?.active && !v.full && coming.querySelector(`.fs-line.${cls}`);
           if (!e) continue;
           far(e, { sent: v.sent, total: v.total });
           [e.querySelector("b").textContent, e.querySelector(".q").textContent] = words(v);
@@ -426,9 +432,13 @@ export const files = {
       const going = (cls, ic, label, v, ...acts) => el("div", { className: `fs-line ${cls}` }, icon(ic, 16), el("b", { text: words(v)[0] }), progress(label, v.total ? (v.sent / v.total) * 100 : 0),
         el("span", { className: "q", text: words(v)[1] }), ...acts);
       const all = (how) => () => store.upload({ do: "answer", id: null, how });
+      const said = (text) => el("b", { className: "grow t", text, title: text });
+      const stop = () => act("Stop", "x", () => store.upload({ do: "stop", id: null }));
       const lines = [
-        u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null })))
-          : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))) : null,
+        u?.active && u.full ? line(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop())
+          : u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop())
+          : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
+          : cut ? line(said(cut.whole ? `${cut.done} of ${cut.count} came in before Commonty locked` : `${cut.done} came in before Commonty locked, not all`), act("Close", "x", store.cutSeen)) : null,
         d?.active ? going("out", "download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
           : d?.missing ? line(icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: d.failed.map((f) => `${f.name}: ${f.why}`).join("\n") }),
             small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" }))) : null,
