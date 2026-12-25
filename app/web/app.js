@@ -173,8 +173,8 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
-  // what each app's page read goes where no one is let in: Photos' picture
-  // addresses show nothing now, and the next one in sees none of it
+  // every app's page starts empty where no one is let in: Photos' picture
+  // addresses show nothing now
   const forget = () => {
     [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
     // Pages hands over what it holds, and empties its own
@@ -187,7 +187,7 @@ function settle() {
     return;
   }
   if (!s.setUp) {
-    // no account here now (removed from another device): someone else may sign in
+    // no account here now
     forget();
     if (at === "gate") return;
     if (s.joining) go("approve");

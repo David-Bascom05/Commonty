@@ -50,7 +50,7 @@ test("no state leaves what the app holds on a locked screen", () => {
           assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
           assert.deepEqual(told, ["commonty-locked"], what);
         } else if (!has.setUp) {
-          // no account here: the next one to sign in sees nothing of the last
+          // no account here: every page starts empty
           assert.equal(now.screen.frame, "gate", what);
           assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
           assert.deepEqual(told, ["commonty-locked"], what);
