@@ -13,7 +13,7 @@ c-preview { display: block; min-width: 0; }
 `);
 
 // a name's ending, and how it is shown
-const KINDS = { stl: "stl", "3mf": "3mf", svg: "svg", csv: "csv", tsv: "tsv" };
+const KINDS = { stl: "stl", "3mf": "3mf", svg: "svg", csv: "csv", tsv: "tsv", fg: "fg" };
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]) KINDS[e] = "image";
 export const kindOf = (name) => KINDS[/\.([a-z0-9_]+)$/i.exec(name)?.[1].toLowerCase()] ?? null;
 
@@ -89,15 +89,17 @@ function one(key, of) {
 
 // `id` says which bytes these are (a hash); `bytes()` answers an ArrayBuffer,
 // or base64 as a string; `plain()` makes the element shown for its text, and
-// `text` says there is one. null: no viewer for this
-export function preview({ id, name, size, text, bytes, plain }) {
+// `text` says there is one; `link(path)` the address of another file beside it,
+// where there is one. null: no viewer for this
+export function preview({ id, name, size, text, bytes, plain, link }) {
   const kind = kindOf(name);
-  return kind ? one(`${id} ${name}`, { kind, name, size, text, now: bytes, plain }) : null;
+  return kind ? one(`${id} ${name}`, { kind, name, size, text, now: bytes, plain, link }) : null;
 }
 
 // a change of a file: `old` and `now` are the ways to its bytes, null where
 // there was none, `from` its name before where that was another
 export function changed({ id, name, from, text, old, now, plain }) {
   const kind = kindOf(name);
-  return kind && (old || now) ? one(`${id} ${name}`, { kind, name, text, change: true, path: from && from !== name ? `${from} → ${name}` : name, old, now, plain }) : null;
+  // a change of code is its lines, as every text's
+  return kind && kind !== "fg" && (old || now) ? one(`${id} ${name}`, { kind, name, text, change: true, path: from && from !== name ? `${from} → ${name}` : name, old, now, plain }) : null;
 }

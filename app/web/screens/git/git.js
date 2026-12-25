@@ -821,7 +821,7 @@ function file(p, host, root) {
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
       // a file with a viewer of its own (app/web/shared/preview)
-      body.replaceWith(host.preview?.({ id: b.id, name: path, size: b.size, text, plain, bytes: () => host.data.bytes(p.owner, p.repo, b.commit ?? ref, path) }) ?? plain());
+      body.replaceWith(host.preview?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.owner, p.repo, b.commit ?? ref, path) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }

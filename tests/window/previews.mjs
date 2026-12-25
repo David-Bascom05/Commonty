@@ -17,7 +17,25 @@ const flower = (colour, more = "") => svgOf(`<style>.leaf { fill: ${colour}; }</
 const list = (rows, f) => Buffer.from(rows.map((i) => f(i).map((c) => (/[",]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(",")).join("\n"));
 const many = Array.from({ length: 5001 }, (_, i) => i), words = ["Bolt M3 × 12", "Washer, spring", 'Nut 1/4" hex', "Bearing 608", "Belt GT2 200 mm"];
 const line = (i, price = 1) => (i ? [String(i), words[i % 5], String((i * 37) % 900), (((i * 13) % 700) / 100 * price).toFixed(2), ["Aisle 4", "Aisle 9", ""][i % 3]] : ["Part", "Name", "Stock", "Price", "Place"]);
+const part = `# A clamp, turned and bored
+shared L = 60mm                # length
+shared tilt = 12deg
+
+param hub.r = 18               # radius of the hub
+param hub.bore = hub.r / 3
+param bolts[left].d = 0.25in
+
+sketch hub(on: xy) {
+  outline = disc((0, 0), r)
+}
+body = extrude(hub, L)
+for i in 0..4 { hole(body, d: bolts.d) }
+arm = part("parts/arm.fg", at: pose(rz: tilt))
+lid = part("../../outside.fg")
+<img src=x onerror="window.ran = 1">
+`;
 const made = {
+  "clamp.fg": Buffer.from(part), "long.fg": Buffer.from(part.repeat(400)),
   "board.png": board(110), "board2.png": board(170, true),
   "flower.svg": flower("#b3401f"), "flower2.svg": flower("#1d4470", '<rect x="150" y="80" width="40" height="30" fill="#1d5c42"/>'),
   // would write to the page, fetch and run, were it ever put into one
@@ -42,7 +60,7 @@ const SCRIPT = `window.show = async (name, other) => {
   const { el } = await import("/kit/dom.js");
   const bytes = (n) => async () => window.made[n];
   const plain = () => el("pre", { text: "the text of " + name });
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), text: true, plain }) : preview({ id: name, name, size: 1, text: true, bytes: bytes(name), plain });
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), text: true, plain }) : preview({ id: name, name, size: 1, text: true, link: (at) => "#blob/" + at, bytes: bytes(name), plain });
   document.body.replaceChildren(window.p);
 };`;
 const failed = [];
@@ -162,6 +180,19 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await filled("all rows");
   hold((await rows())[0].startsWith("r|1|1|"), `all rows ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no table is wider than the window ${at}`);
+  // code
+  await p.show("clamp.fg");
+  await p.keep(`code-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "Assembly, 5 parameters", `what a .fg file is ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(await p.run("[...p.querySelectorAll('.line')].map((l) => l.lastChild.textContent).join('\\n')") === part.trimEnd(), `its text is whole ${at}`);
+  hold(await p.run("[...p.querySelectorAll('.code a')].map((a) => a.getAttribute('href')).join()") === "#blob/parts/arm.fg", `a file it names is a link, one outside is none ${at}`);
+  hold(await p.run("!p.querySelector('img') && window.ran === undefined"), `its markup is text ${at}`);
+  await p.show("long.fg");
+  await p.until("p.querySelectorAll('.line').length === 6400", "every line");
+  await p.run("[...p.querySelectorAll('.pv-params button')].at(-1).click()");
+  await p.rest();
+  hold(await p.run("(() => { const r = p.querySelector('.line.at').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"), `a parameter goes to its line ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no line is wider than the window ${at}`);
   // lost, and back
   await p.show("large.stl");
   await p.run("window.lost = p.view.lose(), lost.loseContext()");
@@ -183,7 +214,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
   const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
   const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"]]) {
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
     await p.run(lock);

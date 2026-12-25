@@ -73,6 +73,7 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 | 3MF | parts, names, colours, places, units | the same |
 | PNG, JPEG, GIF, WebP, BMP, ICO | the picture, a moving one its first, an icon its largest | side by side, a divider between them, one faded over the other; all moved as one |
 | SVG | the same, sharp at every scale | the same |
+| .fg, ForgeCAD's language | its text in colour, what kind of file it is, its parameters, the files it names as links | its lines, as every text's |
 | CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
@@ -107,6 +108,7 @@ and `tests/window/previews.mjs` (a real browser).
 | an SVG that runs, fetches or writes to the page | never put into the page, nor given to the browser: a new drawing is written from what was read, of known elements and attributes, and drawn as an image on a canvas | nothing of a script, handler, address or foreign name in what is written; none runs or fetches (window) |
 | an SVG of a few elements that stand for billions, or that the browser reads otherwise than we do | the new drawing has names of our own, no rules and no text encoding to guess, so there is one way to read it; what isn't plain is refused. What it draws is counted, repeats and all: 150 000 elements, 200 deep, 10 MiB. It is drawn in slices, and stopped after 4 s of drawing | thirty ways to repeat, name, encode and nest; real drawings look the same made anew, to the pixel (window); one that takes for ever is stopped (window) |
 | a table made to fill the page | 8 million cells, 2 000 columns, the first 500 000 rows; only the cells in view are on the page | limits; at most 1 300 cells on the page (window) |
+| a link out of the repository | only a path inside it, with a known ending, is a link | addresses, roots and too many steps up are none |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
 | a file seen after the app is locked, or its repository gone | the app holds the file it hands over in pieces for its sitting only, and not past its last piece, a move, rename or delete of any repository, or 10 s with nobody asking on; the page ends the reader, the picture and the element at the lock, and 1 s after the file is left | `a_file_in_pieces_is_not_held_past_a_lock`; nothing held after a lock, once left, or locked while it is read (tests/window/previews.mjs) |
