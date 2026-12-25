@@ -6,7 +6,7 @@
 
 import { el } from "../../kit/dom.js";
 import { iconButton } from "./parts.js";
-import { look, deep, fitted } from "./look.js";
+import { look, deep, fitted, called, onPixel } from "./look.js";
 
 // how long the arrows and the zoom buttons stay once the pointer rests
 const REST = 2000;
@@ -35,14 +35,16 @@ export function viewer({ actions, step, again, original, letGo }) {
   let shown = null;
   const eye = look(stage, {
     swipe: (way) => step(way),
+    // its bar and buttons are over the photo: a pinch on them is the photo's
+    over: left,
     drawn(l) {
       if (!shown) return;
       const v = l.view;
-      const px = (n) => (v.s === 1 ? Math.round(n * devicePixelRatio) / devicePixelRatio : n);
-      shown.box.style.cssText = `left:${px(v.x)}px;top:${px(v.y)}px;width:${l.pic.w * v.s}px;height:${l.pic.h * v.s}px`;
+      shown.box.style.cssText = `left:${onPixel(v.x, devicePixelRatio)}px;top:${onPixel(v.y, devicePixelRatio)}px;width:${l.pic.w * v.s}px;height:${l.pic.h * v.s}px`;
       const percent = l.percent();
       shown.box.classList.toggle("pixels", percent >= 200);
-      much.textContent = `${percent} %`;
+      much.textContent = called(v.s, percent);
+      much.title = v.s === 1 ? `${percent} % of its own size` : "Fit to the window (0)";
       shown.layer.hidden = v.s === 1;
       if (v.s === 1) return;
       sharpen(shown);

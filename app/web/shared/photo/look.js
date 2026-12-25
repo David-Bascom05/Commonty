@@ -10,6 +10,10 @@ export const fitted = (box, size) => {
   const k = Math.min(box.w / size.w, box.h / size.h);
   return { w: size.w * k, h: size.h * k };
 };
+// what the size is called: "Fit" while all of it is shown, however large that is
+export const called = (s, percent) => (s === 1 && percent !== 100 ? "Fit" : `${percent} %`);
+// on the screen's own pixels, so that one of a photo's at 100 % is one of them
+export const onPixel = (n, dpr) => Math.round(n * dpr) / dpr;
 // how many times the fitted size 100 % is
 export const whole = (pic, original, dpr) => Math.max(1, original.w / (pic.w * dpr));
 // kept over its box: in the middle where it is smaller, never past an edge
@@ -33,8 +37,9 @@ export function swiped(dx, dy, ms) {
 // pointer, a drag or the plain wheel moves a zoomed picture. `drawn(view)`
 // is called for each change, `swipe(way)` for a finger's swipe over a picture
 // that is not zoomed; `mine(e)` says whether a press moves the picture (the
-// editor's tools take the others), `twice` whether a double click zooms.
-export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
+// editor's tools take the others), `twice` whether a double click zooms, `over`
+// what the wheel and a pinch are heard on, where more than the stage.
+export function look(stage, { drawn, swipe = null, mine = () => true, twice = true, over = stage, room = () => ({ l: 0, t: 0, r: 0, b: 0 }) }) {
   let v = { s: 1, x: 0, y: 0 }, box = { w: 1, h: 1 }, pic = { w: 1, h: 1 }, original = { w: 1, h: 1 }, off = { l: 0, t: 0 };
   const downs = new Map();
   let was = null, from = null, held = 0;
@@ -81,7 +86,7 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     },
     point,
   };
-  stage.addEventListener("wheel", (e) => {
+  over.addEventListener("wheel", (e) => {
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.h : 1;
     const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
     if (e.ctrlKey || e.metaKey) {
@@ -94,8 +99,8 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
   }, { passive: false });
   // a Mac's touchpad pinch comes as WebKit's own gesture events
   let pinched = 1;
-  stage.addEventListener("gesturestart", (e) => { e.preventDefault(); pinched = v.s; });
-  stage.addEventListener("gesturechange", (e) => { e.preventDefault(); api.by((pinched * e.scale) / v.s, point(e)); });
+  over.addEventListener("gesturestart", (e) => { e.preventDefault(); pinched = v.s; });
+  over.addEventListener("gesturechange", (e) => { e.preventDefault(); api.by((pinched * e.scale) / v.s, point(e)); });
   const spread = () => {
     const [a, b] = [...downs.values()];
     return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
