@@ -28,3 +28,4 @@ pub mod order;
 pub mod qemu;
 pub mod qmp;
 pub mod seed;
+pub mod watch;

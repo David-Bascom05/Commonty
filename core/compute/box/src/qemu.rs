@@ -49,6 +49,10 @@ impl Dirs {
     pub fn qmp(&self) -> PathBuf {
         self.vm().join("qmp.sock")
     }
+    /// there while the guest's filesystems may be frozen (save now)
+    pub fn frozen(&self) -> PathBuf {
+        self.run.join("frozen")
+    }
     pub fn agent(&self) -> PathBuf {
         self.vm().join("agent.sock")
     }
@@ -298,8 +302,17 @@ pub fn save_now(save: u64) -> Vec<(&'static str, String)> {
                 r#"{{"execute":"transaction","arguments":{{"actions":[{{"type":"block-dirty-bitmap-add","data":{{"node":"root","name":"{bitmap}","persistent":true}}}},{{"type":"block-dirty-bitmap-add","data":{{"node":"home","name":"{bitmap}","persistent":true}}}}]}}}}"#
             ),
         ),
-        ("agent", r#"{"execute":"guest-fsfreeze-thaw"}"#.to_string()),
+        ("agent", THAW.to_string()),
     ]
+}
+
+/// The last of `save_now`: tried again until it holds (watch.rs)
+pub const THAW: &str = r#"{"execute":"guest-fsfreeze-thaw"}"#;
+
+/// The mark of save `save`, if an attempt that ended halfway left it: its
+/// removal from each disk (refused where there is none)
+pub fn unmark(save: u64) -> [String; 2] {
+    ["root", "home"].map(|node| format!(r#"{{"execute":"block-dirty-bitmap-remove","arguments":{{"node":"{node}","name":"save-{save}"}}}}"#))
 }
 
 #[cfg(test)]

@@ -144,6 +144,8 @@ UNUSED = {
     # (tests/monty/tuning/README.md)
     "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",
     "tests/monty/tuning/train_lora.py": "by hand: a GPU",
+    # a computer that carries on, with a real Debian guest (its own head says how)
+    "tests/compute/carries-on.py": "by hand: root, Debian's cloud image and deb.debian.org",
 }
 
 TEST = re.compile(r"#\[(tokio::)?test\b|proptest!")

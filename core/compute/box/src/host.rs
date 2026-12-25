@@ -248,6 +248,8 @@ pub enum Change {
 pub struct Host {
     pub config: Config,
     pub state: State,
+    /// computers stopped until the box has room for what they write (watch.rs)
+    waiting: std::collections::BTreeSet<String>,
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
     time: TimeFn,
@@ -269,7 +271,7 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+        Ok(Host { config, state, waiting: Default::default(), busy: BTreeMap::new(), time: roughtime() })
     }
 
     /// signed time from elsewhere than the pinned operators (tests)
@@ -404,6 +406,32 @@ impl Host {
     /// asleep game servers wait for a player to wake them
     pub fn wanted(&self) -> Vec<String> {
         self.state.computers.values().filter(|r| r.running && !r.asleep && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+    }
+
+    /// The computer waits for room on this box, or no more: told once each
+    pub fn no_room(&mut self, id: &str, waits: bool) {
+        if waits {
+            self.waiting.insert(id.to_string());
+        } else {
+            self.waiting.remove(id);
+        }
+        // by its events, which outlast this service
+        let said = |r: &Record| r.events.iter().rev().find(|e| e.what != "failed").is_some_and(|e| e.what == "no-room");
+        if let Some(r) = self.state.computers.get_mut(id).filter(|r| said(r) != waits) {
+            crate::now::push(r, if waits { "no-room" } else { "room" }, None);
+            // with no room this may fail too: the next save has it
+            let _ = self.save();
+        }
+    }
+
+    /// The computer does not run: it waits for nothing
+    pub fn ended(&mut self, id: &str) {
+        self.waiting.remove(id);
+    }
+
+    /// Whether the computer waits for room on this box
+    pub fn waits(&self, id: &str) -> bool {
+        self.waiting.contains(id)
     }
 
     /// Whether an order is working on the computer now
@@ -824,17 +852,35 @@ impl Job {
         let d = self.dirs();
         let mut agent = qmp::agent(&d.agent(), r.uid, Duration::from_secs(60))?;
         let steps = qemu::save_now(n);
-        if let Err(e) = agent.ask(&steps[0].1) {
-            // a freeze that failed or timed out may have frozen some
-            // filesystems: thawed on a fresh line, as its line may be gone
+        // there until a thaw holds, whatever happens to this service
+        // meanwhile: the watch goes on with it (watch.rs)
+        fs::write(d.frozen(), b"").map_err(|e| e.to_string())?;
+        // a freeze that failed or timed out may have frozen some filesystems
+        let frozen = agent.ask(&steps[0].1).map_err(|e| format!("freezing the guest's filesystems: {e}"));
+        let count = frozen.as_ref().ok().and_then(Value::as_u64).unwrap_or(0);
+        let marked = frozen.and_then(|_| {
+            let mut q = qmp::qmp(&d.qmp(), r.uid, Duration::from_secs(30))?;
+            for step in qemu::unmark(n) {
+                let _ = q.ask(&step);
+            }
+            q.ask(&steps[1].1).map_err(|e| format!("marking the changed blocks: {e}"))
+        });
+        let thawed = agent.ask(&steps[2].1);
+        // thawed by another before the mark, it was not of a still disk
+        let still = count == 0 || thawed.as_ref().ok().and_then(Value::as_u64) != Some(0);
+        let thawed = thawed.map(|_| ()).or_else(|_| {
+            // its line may be gone: a fresh one
             drop(agent);
-            let _ = qmp::agent(&d.agent(), r.uid, Duration::from_secs(30)).and_then(|mut a| a.ask(&steps[2].1));
-            return Err(format!("freezing the guest's filesystems: {e}"));
+            crate::watch::thaw(&d, r.uid, Duration::from_secs(30))
+        });
+        if thawed.is_ok() {
+            let _ = fs::remove_file(d.frozen());
         }
-        let marked = qmp::qmp(&d.qmp(), r.uid, Duration::from_secs(30)).and_then(|mut q| q.ask(&steps[1].1)).map_err(|e| format!("marking the changed blocks: {e}"));
-        let thawed = agent.ask(&steps[2].1).map_err(|e| format!("thawing the guest's filesystems: {e}"));
         marked?;
-        thawed?;
+        thawed.map_err(|e| format!("thawing the guest's filesystems: {e}"))?;
+        if !still {
+            return Err("the guest's filesystems were thawed too soon".into());
+        }
         r.saves = n;
         Ok((Change::Set(r), json!({"saved": self.id(), "save": n})))
     }
@@ -1005,6 +1051,43 @@ mod tests {
         assert_eq!(h.came_back("boot2", "/nix/store/a-system"), "box-restarted");
         let mut h = Host::open(cfg).unwrap();
         assert_eq!(h.came_back("boot3", "/nix/store/b-system"), "box-updated", "kept on disk");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn waiting_for_room_is_told_once_each_way() {
+        let d = scratch("room");
+        let cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
+        })).unwrap();
+        let mut h = Host::open(cfg.clone()).unwrap();
+        let r: Record = serde_json::from_value(json!({
+            "settings": serde_json::to_value(crate::computer::tests::sample()).unwrap(), "user": "u", "ssh_keys": [], "uid": 100,
+            "generation": 1, "backing": "/x/nixos-1.qcow2", "running": true, "saves": 0
+        })).unwrap();
+        let id = r.settings.id.clone();
+        h.state.computers.insert(id.clone(), r);
+        let told = |h: &Host| h.state.computers[&id].events.iter().map(|e| e.what.clone()).collect::<Vec<_>>();
+        h.no_room(&id, false);
+        assert!(told(&h).is_empty());
+        h.no_room(&id, true);
+        h.no_room(&id, true);
+        assert!(h.waits(&id));
+        // the service started anew: known from the record
+        let mut h = Host::open(cfg).unwrap();
+        h.no_room(&id, true);
+        assert_eq!(told(&h), ["no-room"]);
+        h.no_room(&id, false);
+        h.no_room(&id, false);
+        assert_eq!(told(&h), ["no-room", "room"]);
+        assert!(!h.waits(&id));
+        // one that ended while it waited did not go on
+        h.no_room(&id, true);
+        h.ended(&id);
+        assert!(!h.waits(&id));
+        assert_eq!(told(&h), ["no-room", "room", "no-room"]);
         fs::remove_dir_all(&d).unwrap();
     }
 

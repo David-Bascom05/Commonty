@@ -86,6 +86,10 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
             _ => ["sudo"],
         });
         config["packages"] = json!(["qemu-guest-agent"]);
+        // cloud-init installs packages once: at every start, last of all, the
+        // agent is looked for, and installed where that did not work
+        config["bootcmd"] = json!([["sh", "-c",
+            format!("mkdir -p {PER_BOOT} && printf %s \"$1\" > {PER_BOOT}/commonty-agent && chmod 755 {PER_BOOT}/commonty-agent"), "sh", AGENT]]);
         // /home is the second disk, made once: a rebuild's new system disk
         // mounts the same one
         config["fs_setup"] = json!([{"label": "home", "filesystem": "ext4", "device": "/dev/vdb", "overwrite": false}]);
@@ -102,6 +106,18 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
         network_config: network(nets),
     }
 }
+
+/// What cloud-init runs at every start, once the network is up
+const PER_BOOT: &str = "/var/lib/cloud/scripts/per-boot";
+const AGENT: &str = "#!/bin/sh
+systemctl cat qemu-guest-agent >/dev/null 2>&1 ||
+  if command -v apt-get >/dev/null; then
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-guest-agent
+  else
+    dnf install -y qemu-guest-agent
+  fi
+systemctl enable --now qemu-guest-agent
+";
 
 /// The internet NIC by DHCP, its DNS ignored for the public resolvers;
 /// each private network's NIC static and on-link, its `.internal` names
@@ -185,6 +201,9 @@ mod tests {
         assert_eq!(c["mounts"][0][1], "/home");
         assert_eq!(c["fs_setup"][0]["overwrite"], false, "a rebuild keeps /home");
         assert_eq!(c["packages"][0], "qemu-guest-agent");
+        // and looked for at every start (tests/compute/carries-on.py)
+        assert_eq!(c["bootcmd"][0].as_array().unwrap().len(), 5);
+        assert!(c["bootcmd"][0][4].as_str().unwrap().starts_with("#!/bin/sh\n"));
         assert!(!all.contains("vsock"));
         let n: Value = serde_json::from_str(&seed(&settings(), 1, "dana", &[SSH.into()], &[]).network_config).unwrap();
         assert_eq!(n["ethernets"]["wan"]["dhcp4-overrides"]["use-dns"], false);
