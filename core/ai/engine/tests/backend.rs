@@ -69,7 +69,8 @@ fn files_that_are_not_models_are_refused_at_load() {
     let d = std::env::temp_dir().join(format!("ce-notmodel-{}", std::process::id()));
     std::fs::write(&d, b"this is some text, not a model").unwrap();
     assert!(matches!(b.load(&spec("x", 0), &d, None), Err(Error::Engine(_))));
-    assert!(matches!(b.load(&spec("x", 0), &d, Some(&d)), Err(Error::Unsupported(_))));
+    // with an audio part it is the speech model that is asked for, and a file that is not one is refused the same way
+    assert!(matches!(b.load(&spec("x", 0), &d, Some(&d)), Err(Error::Engine(_))));
     assert!(matches!(b.load(&spec("x", 0), std::path::Path::new("/nonexistent"), None), Err(Error::Engine(_))));
     std::fs::remove_file(&d).unwrap();
     assert_eq!(b.describe().model, None);
