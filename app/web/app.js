@@ -41,6 +41,7 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
+import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
@@ -139,6 +140,8 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  // a screen with something not saved asks first; a lock waits for nothing
+  if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -420,23 +423,33 @@ function renderBanner() {
   }
 }
 
-// locking, closing or quitting while Pages holds something no page took: only
-// on the person's yes (the app asks the same way, leaving.rs)
-function askLeaving(what, go) {
+// locking, closing or quitting while something is not saved. A photo's edits
+// ask to be saved first (Save, Discard, Keep editing); what Pages holds no page
+// took goes only on the person's yes (the app asks the same way, leaving.rs)
+async function askLeaving(what, go) {
+  if (!(await screens.photoEdit.settle())) {
+    // Keep editing: the question is over and nothing goes ahead
+    invoke("leave", { holds: holdsAny() }).catch(fail);
+    return;
+  }
+  if (!pagesScreens.holds()) {
+    try { await go(); } catch (e) { fail(e); }
+    return;
+  }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
   confirmPopup({ title: "Something you typed is not saved",
     text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
-    onclose: () => { if (!gone) invoke("leave", { holds: pagesScreens.holds() }).catch(fail); } });
+    onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed is with the app, or 2 s have passed: a lock never hangs on it
 const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
-  invoke("leave", { holds: pagesScreens.holds(), go: "sent" }).catch(fail);
+  invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
@@ -444,7 +457,7 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (pagesScreens.holds()) askLeaving("lock", lockNow);
+  if (holdsAny()) await askLeaving("lock", lockNow);
   else await lockNow();
 }
 window.addEventListener("commonty-leaving", ({ detail }) =>
