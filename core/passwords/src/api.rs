@@ -269,6 +269,26 @@ impl Api {
         self.inner().signins.pending(Instant::now()).into_iter().map(|(id, app)| (id, app.words())).collect()
     }
 
+    /// Unfinished entries kept on this device over a lock (draft.rs): `draftKeep`
+    /// (a draft's name and the item), `draftRead` (every draft, newest first) and
+    /// `draftDrop` (a draft's name), in `dir`, the device's own data
+    /// folder (the caller names it: the host's own lock is not taken here). Only
+    /// while open, for the keys are the opening's; nothing here reaches the apps
+    pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String> {
+        let i = self.inner();
+        let o = i.open.as_ref().ok_or("Passwords is closed")?;
+        let name = || action["name"].as_str().ok_or_else(|| "which draft".to_string());
+        match action["do"].as_str() {
+            Some("draftKeep") => crate::draft::keep(dir, &o.keys.user_key, name()?, &action["item"]).map(|_| Value::Null),
+            Some("draftRead") => Ok(json!({ "drafts": crate::draft::read_all(dir, &o.keys.user_key) })),
+            Some("draftDrop") => {
+                crate::draft::drop_one(dir, &o.keys.user_key, name()?);
+                Ok(Value::Null)
+            }
+            _ => Err("not an unfinished-entry action".into()),
+        }
+    }
+
     /// The Passwords screen's reads and writes (passwords.md, The Passwords
     /// screen): the same records, plain, only while Passwords is open. A
     /// change made here reaches the connected Bitwarden apps as SyncVault
