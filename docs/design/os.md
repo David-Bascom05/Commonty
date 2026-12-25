@@ -316,8 +316,8 @@ Restarting is recovery; what keeps the job done while a service is down:
 ## Update order and reboots
 
 - Releases go out in waves (Updates in waves): the boxes the signed release
-  lists first, all at once, then a tenth of the other boxes, then everyone, a
-  day apart. Boxes within a wave never wait for each other.
+  lists first, then a tenth of the other boxes, then everyone, a day apart.
+  One box restarts at a time.
 - A box asks the alerts Worker whether its wave has started, with its TPM key,
   as it reports, carrying the release as the admin signed it: the Worker takes
   the release's number, first wave and urgency from that signature, never from
@@ -335,9 +335,9 @@ Restarting is recovery; what keeps the job done while a service is down:
   restart is switched to and kept, then restarted into once in the next window.
   If that boot fails, the boot loader goes back, the release counts as failed
   and the box keeps the one before.
-- A box that is offline, broken or has not taken the release never holds
-  anyone back: it takes the release whenever it can. Only a box seen to fail
-  on it pauses the rollout (Updates in waves).
+- A box that is offline holds the others' restarts for a day a release at
+  most, and one that has not taken the release holds nobody: it takes it whenever it can.
+  Only a box seen to fail on it pauses the rollout (Updates in waves).
 - A release can be signed for all boxes at once, for urgent fixes.
 - The admin can have one box update now: `commonty update <box>` starts its
   `commonty-update-now`, the timer's update without the window, holding the
@@ -584,7 +584,22 @@ Built 2026-12-08 (workers/alerts, `Fleet.rollout`; proofs/model/Fleet/Waves.lean
 - The waves are fixed when the rollout begins, at the first question about
   the release. The tenth are picked from each box's key and the release
   number, so each release picks different boxes and nobody chooses them.
-- A wave is a group, not a chain: its boxes update independently and at once.
+- One box restarts at a time, whatever its wave: a file's pieces lie on
+  several boxes, and two away at once can leave it unreadable. A box asks
+  right before it restarts. The next goes once that one has reported from its
+  new boot that it is healthy on the release, or has gone back. One that has
+  not restarted after 20 minutes has lost its turn and asks again an hour
+  later. Nor does any go while another has been silent for 20 minutes. No box
+  holds up the others for more than a day a release, only the time it was away
+  counted: then it is passed over, and the owners are told, as they are of a
+  turn not used. Its first turn has a day of its own; passed over after that,
+  it no longer holds anyone up until the next release.
+- A restart that only proves a boot asks for its turn alone, whatever the
+  newest release is, and waits while the release it proves is paused. If it
+  cannot ask, it goes by itself after three nights and as many more as its
+  place in the release's order, so no two listed boxes choose the same night;
+  one that cannot read its place never does. A new release is never started
+  without an answer.
 - The next wave starts a day after the one before began, once nine in ten of
   that wave's weighed boxes have been healthy on the release for a full day,
   with fresh reports throughout; a reboot or a gap starts the day again.
@@ -609,14 +624,15 @@ Built 2026-12-08 (workers/alerts, `Fleet.rollout`; proofs/model/Fleet/Waves.lean
 - Nothing polls Cloudflare. A box's failure reaches the Worker with its
   report, and is sent again with each report until the pause is mailed. A
   question reads no other box, except once per release (failures seen before
-  it began) and, when a wave is due to end, that wave's boxes, at most once an
-  hour. An answer to wait says when to ask again: the end of the wave's day,
-  or an hour.
+  it began), when a wave is due to end, that wave's boxes, at most once an
+  hour, and when a box may go, whether another is away. An answer to wait says
+  when to ask again: the end of the wave's day, an hour, or five minutes for
+  another box's restart.
 - Joined boxes are not listed in the release: they learn their wave from the
   alerts Worker, which takes the first wave from the release as the admin
   signed it.
-- An urgent fix can be signed for every box at once, skipping the waves; a
-  paused rollout still holds it.
+- An urgent fix can be signed for every box at once, skipping the waves and
+  the turns; a paused rollout still holds it.
 
 ### Unlock
 
