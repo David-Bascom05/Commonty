@@ -203,6 +203,8 @@ export const photoEdit = {
       tell(invoke, fail);
     }
     const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
+    // a phone's back arrow
+    photoEdit.back = () => { back(); return true; };
     // saved, one save at a time: whether it was
     let saving = null;
     const keep = () => (saving ??= doKeep().finally(() => { saving = null; }));
@@ -261,6 +263,8 @@ export const photoEdit = {
       if (k === "+" || k === "=") hit(() => eye.by(1.5));
       else if (k === "-") hit(() => eye.by(1 / 1.5));
       else if (k === "0") hit(() => eye.fit());
+      // nothing in hand to put down first: the way out, as Close
+      else if (k === "escape" && !e.defaultPrevented) hit(back);
     };
     document.addEventListener("keydown", keys);
     document.addEventListener("keyup", keys);

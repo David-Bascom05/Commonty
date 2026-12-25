@@ -121,3 +121,23 @@ test("Ctrl+Z right after a key on the dial takes that turn back, and it can be d
   photoEdit.leave();
   mock.timers.reset();
 });
+
+test("Escape and a phone's back arrow leave as Close does: at once, or with its question", async () => {
+  for (const out of [(e) => e.key("Escape"), () => assert.equal(photoEdit.back(), true)]) {
+    let e = await opened();
+    out(e);
+    await settled();
+    assert.deepEqual([question, went], [null, ["photo"]]);
+    photoEdit.leave();
+    e = await opened();
+    await e.press("Turn right");
+    out(e);
+    await settled();
+    assert.deepEqual([question?.title, went, e.edits()], ["Save this photo's edits?", [], []]);
+    // the question's own Escape is Keep editing, and asks nothing again
+    e.key("Escape", { defaultPrevented: true });
+    await e.answer("Discard");
+    assert.deepEqual([went, e.edits()], [["photo"], []]);
+    photoEdit.leave();
+  }
+});

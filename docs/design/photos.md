@@ -380,8 +380,8 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Every step can be undone and done again until Save. "Revert to original"
   is a step too: it undoes every edit where it stands, and saving then takes
   the recipe off the photo, on every device.
-- Leaving the editor with something not saved asks first, on Close, on
-  another screen, and before a lock, a close or a quit the person asked for:
+- Leaving the editor with something not saved asks first, on Close,
+  Escape or a phone's back arrow, on another screen, and before a lock, a close or a quit the person asked for:
   Save, Discard or Keep editing (app/web/leaving.js).
 - The eyedropper takes the colour of the original's own pixel under the
   pointer as it is seen, the adjustments in it and marks not: the device
