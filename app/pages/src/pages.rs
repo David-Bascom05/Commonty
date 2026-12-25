@@ -8,7 +8,7 @@
 //! The window's blocks have ids of its own until the engine has given them
 //! real ones (a block it made while typing is `new-…`); `alias` maps one to
 //! the other for the page, so later edits find the block.
-use commonty_pages_engine::{Block, Doc, PageNode};
+use commonty_pages_engine::{Block, Doc, PageNode, Span};
 use commonty_pages_core::update::{DeviceKey, DocId, DocKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -142,8 +142,9 @@ impl Pages {
     fn kind_of(&self, id: &DocId) -> DocKind {
         if *id == sidebar_id(PRIVATE) { return DocKind::Sidebar; }
         // from this device's own copy of the sidebar, never from the update
-        match self.find(&hex(id)) {
-            Some((_, n)) if n.kind == "database" => DocKind::Database,
+        // (a deleted page is still what it was: it can be put back)
+        match self.find(&hex(id)).map(|(_, n)| n.kind).or_else(|| self.every_page().into_iter().find(|(p, _)| *p == hex(id)).map(|(_, k)| k)) {
+            Some(k) if k == "database" => DocKind::Database,
             Some(_) => DocKind::Page,
             None if self.comments_of(id).is_some() => DocKind::Comments,
             None => DocKind::Page,
@@ -187,7 +188,7 @@ impl Pages {
 
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
-            Some("open") => Ok(self.open()),
+            Some("open") => { self.free_pages()?; Ok(self.open()) }
             Some("behind") => Ok(json!({ "behind": self.held() })),
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
@@ -203,9 +204,12 @@ impl Pages {
             Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("db_read") => self.db_read(action),
+            Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
+            Some("deleted") => Ok(json!({ "pages": self.deleted(action["section"].as_str().unwrap_or(PRIVATE)) })),
+            Some("put_back") => self.put_back(action["page"].as_str().ok_or("no page")?),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
             Some("prefs") => {
@@ -229,6 +233,7 @@ impl Pages {
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
+            "deleted": self.sidebars.iter().map(|(s, d)| (s.clone(), json!(d.deleted_pages().len()))).collect::<serde_json::Map<_, _>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
     }
@@ -279,6 +284,19 @@ impl Pages {
 
     // no window still edits a drawing older than the page
     fn at_newest(&self, id: &DocId) -> bool { self.views.get(id).is_none_or(|v| v.iter().all(|v| v.doc.is_none())) }
+
+    /// Pages another device put in a page while it was deleted here stand at the
+    /// top level of their section
+    pub(crate) fn free_pages(&mut self) -> Result<(), String> {
+        if self.behind() { return Ok(()); }
+        for d in self.sidebars.values_mut() {
+            let id = d.id();
+            if self.looked.get(&id) == Some(&true) { continue; }
+            if d.free_pages().map_err(err)? { self.touched.push(id); }
+            self.looked.insert(id, true);
+        }
+        Ok(())
+    }
 
     /// The same for every page the window edits as it is, or not at all
     pub(crate) fn give_all_back(&mut self) -> Result<(), String> {
@@ -662,6 +680,28 @@ impl Pages {
         Ok(json!({ "ok": true }))
     }
 
+    // every page of every section, deleted ones too, and its kind
+    fn every_page(&self) -> Vec<(String, String)> {
+        self.sidebars.values().flat_map(|d| d.every_page()).collect()
+    }
+
+    // the pages deleted in a section, the last one first
+    fn deleted(&self, section: &str) -> Vec<Value> {
+        let mut gone = self.sidebars.get(section).map(|d| d.deleted_pages()).unwrap_or_default();
+        gone.sort_by_key(|g| std::cmp::Reverse(g.at));
+        gone.iter().map(|g| json!({ "id": g.page, "title": g.title, "icon": g.icon, "kind": g.kind, "at": g.at, "inside": g.inside })).collect()
+    }
+
+    fn put_back(&mut self, page: &str) -> Result<Value, String> {
+        // back already, and pressed again as the disk had refused it: kept now
+        if self.find(page).is_some() { return Ok(json!({ "ok": true })); }
+        let sb = self.sidebars.values_mut().find(|d| d.deleted_pages().iter().any(|g| g.page == page)).ok_or("no such page")?;
+        sb.put_back(page).map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
     fn delete_page(&mut self, page: &str) -> Result<Value, String> {
         let (section, node) = self.find(page).ok_or("no such page")?;
         let sb = self.sidebar(&section)?;
@@ -803,12 +843,11 @@ impl Pages {
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
                 let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
-                let text = plain(&blocks[i]);
-                let len = utf16(&text);
+                let len = utf16(&plain(&blocks[i]));
                 let at = at.min(len);
-                let tail: String = String::from_utf16_lossy(&text.encode_utf16().skip(at).collect::<Vec<_>>());
+                let tail = words::part(&blocks[i].text, at, len);
                 let new = d.add_block(None, i + 1, kind).map_err(err)?;
-                d.splice(&new, 0, 0, &tail).map_err(err)?;
+                words::put(d, &new, 0, &tail)?;
                 d.splice(&b, at, len - at, "").map_err(err)?;
                 self.alias.insert((id, s("new")?.to_string()), new);
             }
@@ -817,9 +856,9 @@ impl Pages {
                 let into = self.real(id, s("into")?);
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
-                let text = blocks.iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
+                let text = blocks.iter().find(|x| x.id == b).map(|x| x.text.clone()).ok_or("no such block")?;
                 let end = blocks.iter().find(|x| x.id == into).map(|x| utf16(&plain(x))).ok_or("no such block")?;
-                d.splice(&into, end, 0, &text).map_err(err)?;
+                words::put(d, &into, end, &text)?;
                 d.delete_block(&b).map_err(err)?;
             }
             Some("delete_block") => {
@@ -867,6 +906,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_comments.rs"]
 mod comments;
+#[path = "pages_words.rs"]
+mod words;
 #[path = "pages_sync.rs"]
 mod sync_;
 pub use sync_::{Chain, Objects};
@@ -1011,6 +1052,7 @@ pub(crate) mod tests {
         key: ed25519_dalek::SigningKey,
         links: Vec<Vec<DeviceKey>>,
         fail_puts: bool,
+        disk_full: bool,
         disk: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
         // the disk as the last put found it
         at_put: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
@@ -1020,6 +1062,7 @@ pub(crate) mod tests {
             self.w.files.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
         }
         fn age_secs(&self, path: &str) -> Option<u64> { self.w.times.borrow().get(path).map(|t| self.w.clock.get().saturating_sub(*t)) }
+        fn stamps(&self, _: &str) -> HashMap<String, (u64, u64)> { self.w.times.borrow().iter().map(|(p, t)| (p.clone(), (*t, 0))).collect() }
         fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.w.files.borrow().get(path).cloned().ok_or("none".into()) }
         fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
             if self.fail_puts { return Err("the box is not reachable".into()); }
@@ -1032,14 +1075,14 @@ pub(crate) mod tests {
         fn sign(&self, m: &[u8]) -> [u8; 64] { ed25519_dalek::Signer::sign(&self.key, m).to_bytes() }
         fn device(&self) -> DeviceKey { self.key.verifying_key().to_bytes() }
         fn chain(&self) -> Chain { Chain { start: 0, links: self.links.clone() } }
-        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
+        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { if self.disk_full { return Err("No space left on device".into()); } self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
         fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> { Ok(self.disk.borrow().get(name).cloned()) }
     }
 
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
     pub(crate) fn public(n: u8) -> DeviceKey { key(n).verifying_key().to_bytes() }
     pub(crate) fn mem(w: &World, n: u8, links: Vec<Vec<DeviceKey>>) -> Mem {
-        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk: Default::default(), at_put: Default::default() }
+        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, disk: Default::default(), at_put: Default::default() }
     }
 
     fn two() -> (Mem, Mem, Shared) {
@@ -1600,9 +1643,9 @@ pub(crate) mod tests {
         (page, block)
     }
 
-    // Its updates stay, no copy is written that others cannot take, and a
-    // device that joins two months later has every word. One under the limit
-    // is written whole, and the updates that covers go after thirty days
+    // Its snapshot is written in several objects, one under the limit in one:
+    // the updates it covers go after thirty days, and a device that joins two
+    // months later has every word
     #[test]
     fn a_page_too_large_for_one_object_reaches_a_device_that_joins_late() {
         for large in [true, false] {
@@ -1621,7 +1664,7 @@ pub(crate) mod tests {
                 w.clock.set(w.clock.get() + 31 * 24 * 3600);
                 types(&mut a, &mut ma, &page, &block, &format!("month {month}")).unwrap();
             }
-            if !large { assert!(count("u") < 15, "nothing went: {}", count("u")); }
+            assert!(count("u") < 15, "{large}, nothing went: {}", count("u"));
             assert!(whole > 0);
             let mut c = Pages::new(mc.device());
             for _ in 0..3 { b.pull(&mb).unwrap(); c.pull(&mc).unwrap(); }
@@ -1631,40 +1674,428 @@ pub(crate) mod tests {
         }
     }
 
-    // A device that wrote in it is removed: the shortened copy is written, as
-    // its own objects are refused from then on, and nothing goes for its sake
+    // A device that wrote in it is removed, whose own objects are refused from
+    // then on: another writes its words into snapshot objects, and one that
+    // joins two months later has them and all that was written after them.
+    // One that had the page before reads on, also when it is the only one that
+    // had taken those words
     #[test]
-    fn a_shortened_copy_covers_nothing() {
+    fn a_removed_devices_words_in_a_large_page_reach_one_that_joins_late() {
+        for (rounds, both) in [(2, true), (2, false), (60, true), (60, false)] {
+            let w = World::default();
+            let all = vec![public(1), public(2), public(3)];
+            let [mut ma, mut mb, mut mc] = [1, 2, 3].map(|n| mem(&w, n, vec![all.clone()]));
+            let (mut a, mut b, mut c) = (Pages::new(ma.device()), Pages::new(mb.device()), Pages::new(mc.device()));
+            let (page, block) = long_page(&mut a, &mut ma, rounds, false);
+            b.pull(&mb).unwrap();
+            types(&mut b, &mut mb, &page, &block, "theirs").unwrap();
+            c.pull(&mc).unwrap();
+            if both { a.pull(&ma).unwrap(); }
+            for m in [&mut ma, &mut mc] { m.links.push(vec![public(1), public(3)]); }
+            c.pull(&mc).unwrap();
+            c.push(&mut mc).unwrap();
+            for _ in 0..3 { a.pull(&ma).unwrap(); }
+            for text in ["theirs, mine", "theirs, mine, more", "theirs, mine, more, most"] {
+                types(&mut a, &mut ma, &page, &block, text).unwrap();
+                w.clock.set(w.clock.get() + 31 * 24 * 3600);
+            }
+            let mut links = ma.links.clone();
+            links.push(vec![public(1), public(3), public(4)]);
+            let md = mem(&w, 4, links);
+            let mut d = Pages::new(md.device());
+            for _ in 0..3 { c.pull(&mc).unwrap(); d.pull(&md).unwrap(); }
+            let has = texts(&mut a, &page);
+            assert!(has.starts_with("theirs, mine, more, most"));
+            assert!(texts(&mut c, &page) == has, "{rounds} {both}, had it: {:?}", c.problems());
+            assert!(texts(&mut d, &page) == has, "{rounds} {both}, joined: {:?}", d.problems());
+            assert!(c.problems().is_empty() && d.problems().is_empty(), "{rounds} {both}: {:?} {:?}", c.problems(), d.problems());
+            assert!(w.files.borrow().values().all(|b| b.len() < update::MAX_UPDATE + 1_000));
+        }
+    }
+
+    // A page goes on one device while another makes a page in it, or moves one
+    // there: that one stands at the top level on every device with all that is in
+    // it, also where all of them end before they show it. What the deletion had
+    // seen in the page goes with it
+    #[test]
+    fn a_page_put_in_a_page_that_goes_stands_at_the_top() {
+        for moved in [true, false] {
+            for ends in [true, false] {
+                let w = World::default();
+                let links = vec![vec![public(1), public(2), public(3)]];
+                let mut m = [1, 2, 3].map(|n| mem(&w, n, links.clone()));
+                let mut p = [Pages::new(m[0].device()), Pages::new(m[1].device()), Pages::new(m[2].device())];
+                let add = |p: &mut Pages, parent: Option<&str>, title: &str| {
+                    let id = p.handle(&json!({ "do": "add_page", "section": "private", "parent": parent })).unwrap()["id"].as_str().unwrap().to_string();
+                    edit(p, &id, json!([{ "do": "set_title", "title": title }]));
+                    id
+                };
+                let tree = |p: &mut Pages| {
+                    let t = p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().clone();
+                    let name = |id: &Value| t.iter().find(|n| n["id"] == *id).map_or(String::new(), |n| n["title"].as_str().unwrap().to_string());
+                    let mut v: Vec<String> = t.iter().map(|n| format!("{}/{}", name(&n["parent"]), n["title"].as_str().unwrap())).collect();
+                    v.sort();
+                    v.join(" ")
+                };
+                let a = add(&mut p[0], None, "A");
+                add(&mut p[0], Some(&a), "Known");
+                let b = add(&mut p[0], None, "B");
+                add(&mut p[0], Some(&b), "InB");
+                p[0].push(&mut m[0]).unwrap();
+                for i in [1, 2] { p[i].pull(&m[i]).unwrap(); }
+                assert_eq!(tree(&mut p[1]), "/A /B A/Known B/InB");
+                let want = if moved { p[1].handle(&json!({ "do": "move_page", "page": b, "parent": a })).unwrap(); "/B B/InB" }
+                    else { let n = add(&mut p[1], Some(&a), "New"); add(&mut p[1], Some(&n), "InNew"); "/B /New B/InB New/InNew" };
+                p[0].handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+                for i in [0, 1] { p[i].push(&mut m[i]).unwrap(); }
+                for i in 0..3 {
+                    p[i].pull(&m[i]).unwrap();
+                    if ends { p[i].save(&mut m[i], true).unwrap(); p[i] = Pages::new(m[i].device()); assert!(p[i].restore(&m[i]).unwrap()); }
+                }
+                for (i, p) in p.iter_mut().enumerate() { assert_eq!(tree(p), want, "moved {moved}, ends {ends}, on {i}"); }
+                for _ in 0..3 { for i in 0..3 { p[i].push(&mut m[i]).unwrap(); p[i].pull(&m[i]).unwrap(); } }
+                for i in 0..3 {
+                    assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
+                    assert_eq!(tree(&mut p[i]), want, "once, moved {moved}, ends {ends}, on {i}");
+                }
+            }
+        }
+    }
+
+    fn titles(p: &mut Pages) -> String {
+        let o = p.handle(&json!({ "do": "open" })).unwrap();
+        let t = o["tree"].as_array().unwrap();
+        t.iter().map(|n| format!("{}{}", if n["parent"].is_null() { "" } else { "-" }, n["title"].as_str().unwrap())).collect::<Vec<_>>().join(" ")
+    }
+
+    // A deleted page is listed with how many went with it, the last deleted
+    // first, and put back it stands where it stood, with all of them and every
+    // word, on every device; at the top when the page it stood in has gone too
+    #[test]
+    fn a_deleted_page_is_put_back_where_it_stood_with_all_in_it() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let add = |p: &mut Pages, parent: Option<&str>, title: &str| {
+            let id = p.handle(&json!({ "do": "add_page", "section": "private", "parent": parent })).unwrap()["id"].as_str().unwrap().to_string();
+            edit(p, &id, json!([{ "do": "set_title", "title": title }]));
+            id
+        };
+        let one = add(&mut a, None, "One");
+        let two = add(&mut a, None, "Two");
+        let three = add(&mut a, Some(&two), "Three");
+        let four = add(&mut a, Some(&three), "Four");
+        add(&mut a, Some(&two), "Five");
+        add(&mut a, None, "Six");
+        let block = a.handle(&json!({ "do": "read", "page": four })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+        types(&mut a, &mut ma, &four, &block, "deep").unwrap();
+        b.pull(&mb).unwrap();
+        let all = titles(&mut a);
+        assert_eq!(all, "One Two -Three -Four -Five Six");
+        let gone = |p: &mut Pages| p.handle(&json!({ "do": "deleted", "section": "private" })).unwrap()["pages"].as_array().unwrap().iter()
+            .map(|g| format!("{} {}", g["title"].as_str().unwrap(), g["inside"])).collect::<Vec<_>>();
+        for (page, listed, back) in [(&three, "Three 1", all.as_str()), (&two, "Two 3", &all), (&one, "One 0", &all)] {
+            a.handle(&json!({ "do": "delete_page", "page": page })).unwrap();
+            assert_eq!(gone(&mut a), [listed]);
+            assert_eq!(a.handle(&json!({ "do": "open" })).unwrap()["deleted"]["private"], 1);
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            assert_eq!(gone(&mut b), [listed]);
+            b.handle(&json!({ "do": "put_back", "page": page })).unwrap();
+            assert_eq!(titles(&mut b), back);
+            b.push(&mut mb).unwrap();
+            a.pull(&ma).unwrap();
+            assert_eq!(titles(&mut a), back);
+            assert!(gone(&mut a).is_empty() && gone(&mut b).is_empty());
+            assert_eq!((texts(&mut a, &four), texts(&mut b, &four)), ("deep".into(), "deep".into()));
+        }
+        // the one it stood in goes after it
+        for p in [&three, &two] { a.handle(&json!({ "do": "delete_page", "page": p })).unwrap(); }
+        assert_eq!(gone(&mut a).len(), 2);
+        a.handle(&json!({ "do": "put_back", "page": three })).unwrap();
+        assert!(titles(&mut a).contains("Three -Four"), "{}", titles(&mut a));
+        let once = a.all_nodes().len();
+        a.handle(&json!({ "do": "put_back", "page": three })).unwrap();
+        assert_eq!(a.all_nodes().len(), once, "it is there, and stays there once");
+        assert!(a.handle(&json!({ "do": "put_back", "page": "ab".repeat(16) })).is_err());
+    }
+
+    // What others wrote in a deleted table, or in the comments of a deleted
+    // page, is taken all the same, and is there once it is put back
+    #[test]
+    fn a_deleted_table_takes_what_was_written_in_it() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let table = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let (page, block) = first(&mut a);
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        b.handle(&json!({ "do": "db_edit", "page": table, "edits": [{ "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "milk" }] })).unwrap();
+        b.handle(&json!({ "do": "comment_add", "page": page, "block": block, "text": "why" })).unwrap();
+        b.push(&mut mb).unwrap();
+        for p in [&table, &page] { a.handle(&json!({ "do": "delete_page", "page": p })).unwrap(); }
+        a.push(&mut ma).unwrap();
+        a.pull(&ma).unwrap();
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        for p in [&table, &page] { a.handle(&json!({ "do": "put_back", "page": p })).unwrap(); }
+        assert_eq!(a.handle(&json!({ "do": "db_read", "page": table })).unwrap()["rows"][0]["cells"]["name"], "milk");
+        assert_eq!(a.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"].as_array().unwrap().len(), 1);
+    }
+
+    // What the build before wrote of a large page for a removed device was
+    // without its history, and noted as written: written again, in pieces, once,
+    // by two devices at a time, also when the first try fails and the app ends
+    #[test]
+    fn a_large_page_noted_as_written_without_its_history_is_written_again_once() {
         let w = World::default();
         let all = vec![public(1), public(2), public(3)];
-        let (mut ma, mut mb, mut mc) = (mem(&w, 1, vec![all.clone()]), mem(&w, 2, vec![all.clone()]), mem(&w, 3, vec![all]));
+        let [mut ma, mut mb, mut mc] = [1, 2, 3].map(|n| mem(&w, n, vec![all.clone()]));
         let (mut a, mut b, mut c) = (Pages::new(ma.device()), Pages::new(mb.device()), Pages::new(mc.device()));
-        let (page, block) = long_page(&mut a, &mut ma, 60, true);
-        for _ in 0..3 { b.pull(&mb).unwrap(); }
+        let (page, block) = long_page(&mut a, &mut ma, 60, false);
+        b.pull(&mb).unwrap();
         types(&mut b, &mut mb, &page, &block, "theirs").unwrap();
-        for _ in 0..3 { c.pull(&mc).unwrap(); }
-        a.pull(&ma).unwrap();
-        let hex32 = |k: &DeviceKey| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let count = |what: &str| w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/{what}/{}/", hex32(&public(1))))).count();
-        for m in [&mut ma, &mut mc] { m.links.push(vec![public(1), public(3)]); }
-        a.pull(&ma).unwrap();
-        // what went under the whole copies written while it was smaller has gone
-        w.clock.set(w.clock.get() + 31 * 24 * 3600);
-        let copies = count("s");
-        a.push(&mut ma).unwrap();
-        assert_eq!(count("s"), copies + 1);
-        let updates = count("u");
-        w.clock.set(w.clock.get() + 31 * 24 * 3600);
-        a.push(&mut ma).unwrap();
-        assert_eq!(count("u"), updates);
+        for (p, m) in [(&mut a, &mut ma), (&mut c, &mut mc)] {
+            p.pull(m).unwrap();
+            m.links.push(vec![public(1), public(3)]);
+            p.pull(m).unwrap();
+            p.push(m).unwrap();
+        }
+        drop((a, c));
+        let snaps = || w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/s/"))).count();
+        assert!(snaps() > 0);
+        // as the build before left it
+        w.files.borrow_mut().retain(|k, _| !k.contains("/s/"));
+        for m in [&mut ma, &mut mc] {
+            let mut s: Value = serde_json::from_slice(&m.kept("state").unwrap().unwrap()).unwrap();
+            assert!(!s["snapped_to"].as_array().unwrap().is_empty());
+            s["repair"] = json!(2);
+            m.keep("state", &serde_json::to_vec(&s).unwrap()).unwrap();
+        }
+        let start = |m: &mut Mem| { let mut p = Pages::new(m.device()); p.restore(m).unwrap(); p.pull(m).unwrap(); let sent = p.push(m); (p, sent) };
+        ma.fail_puts = true;
+        assert!(start(&mut ma).1.is_err());
+        assert_eq!(snaps(), 0);
+        ma.fail_puts = false;
+        let (mut a, _) = start(&mut ma);
+        let (mut c, _) = start(&mut mc);
+        let n = snaps();
+        assert!(n >= 2, "each of the two wrote it");
+        for _ in 0..2 { start(&mut ma).1.unwrap(); start(&mut mc).1.unwrap(); }
+        assert_eq!(snaps(), n, "written once");
+        let mut links = ma.links.clone();
+        links.push(vec![public(1), public(3), public(4)]);
+        let md = mem(&w, 4, links);
+        let mut d = Pages::new(md.device());
+        for _ in 0..3 { d.pull(&md).unwrap(); a.pull(&ma).unwrap(); c.pull(&mc).unwrap(); }
         let has = texts(&mut a, &page);
         assert!(has.starts_with("theirs"));
-        // one that had the page reads on, with the copy as without it
-        for _ in 0..2 { c.pull(&mc).unwrap(); }
-        eprintln!("one that has it: {:?}", c.problems());
-        types(&mut a, &mut ma, &page, &block, "theirs, then mine").unwrap();
-        c.pull(&mc).unwrap();
-        assert!(texts(&mut c, &page) == texts(&mut a, &page));
+        assert!(texts(&mut c, &page) == has && texts(&mut d, &page) == has, "joined: {:?}", d.problems());
+        assert!(d.problems().is_empty(), "{:?}", d.problems());
+    }
+
+    // Put back while the disk is full: said, and pressed again it is kept, once
+    // and whole, without the box and after a restart. Not pressed again, it is
+    // in the list still after a restart
+    #[test]
+    fn what_a_full_disk_refused_to_put_back_is_put_back_by_the_next_press() {
+        for again in [true, false] { for what in ["page", "row", "column"] {
+            let (mut ma, _, _) = two();
+            let mut a = Pages::new(ma.device());
+            let table = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+            let page = a.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+            let inner = a.handle(&json!({ "do": "add_page", "section": "private", "parent": page })).unwrap()["id"].as_str().unwrap().to_string();
+            let db = |e: Value| json!({ "do": "db_edit", "page": table, "edits": e });
+            a.handle(&db(json!([{ "do": "add_column", "column": "c", "def": { "name": "Note", "type": "text" } }, { "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "milk" }, { "do": "set_cell", "row": "r1", "prop": "c", "value": "two" }]))).unwrap();
+            let state = |p: &mut Pages| {
+                let r = p.handle(&json!({ "do": "db_read", "page": table })).unwrap();
+                (r["rows"].clone(), r["columns"].clone(), r["deleted"].clone(), p.find(&page).is_some() && p.find(&inner).is_some(), p.deleted(PRIVATE).len())
+            };
+            let whole = state(&mut a);
+            let (go, back) = match what {
+                "page" => (json!({ "do": "delete_page", "page": page }), json!({ "do": "put_back", "page": page })),
+                "row" => (db(json!([{ "do": "delete_row", "row": "r1" }])), db(json!([{ "do": "put_back_row", "row": "r1" }]))),
+                _ => (db(json!([{ "do": "remove_column", "column": "c" }])), db(json!([{ "do": "put_back_column", "column": "c" }]))),
+            };
+            a.handle(&go).unwrap();
+            a.after_edit(&mut ma, 0).unwrap();
+            let gone = state(&mut a);
+            assert_ne!(gone, whole, "{what}");
+            ma.disk_full = true;
+            for _ in 0..2 {
+                a.handle(&back).unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert!(a.after_edit(&mut ma, 0).unwrap_err().contains("its disk does not take it"), "{what}");
+            }
+            ma.disk_full = false;
+            if again {
+                a.handle(&back).unwrap_or_else(|e| panic!("{what}: {e}"));
+                a.after_edit(&mut ma, 0).unwrap();
+            }
+            drop(a);
+            let mut a = Pages::new(ma.device());
+            assert!(a.restore(&ma).unwrap());
+            assert!(state(&mut a) == if again { whole } else { gone }, "{what}, pressed again: {again}");
+        } }
+    }
+
+    // One device deletes a row and puts it back; another, offline all the while
+    // or only until the row was deleted, has written in it and moved it
+    #[test]
+    fn a_row_put_back_has_what_was_written_and_moved_offline() {
+        for seen_first in [false, true] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let page = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+            let db = |p: &mut Pages, e: Value| p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).map(|_| ()).unwrap();
+            let name = |row: &str, v: &str| json!({ "do": "set_cell", "row": row, "prop": "name", "value": v });
+            db(&mut a, json!([{ "do": "add_row", "row": "r1" }, name("r1", "milk"), { "do": "add_row", "row": "r2" }, name("r2", "tea"), { "do": "add_row", "row": "r3" }, name("r3", "salt")]));
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            db(&mut a, json!([{ "do": "delete_row", "row": "r1" }]));
+            a.push(&mut ma).unwrap();
+            db(&mut b, json!([name("r1", "milk, two")]));
+            let id = unhex(&page).unwrap();
+            b.pages.get_mut(&id).unwrap().move_row(0, 2).unwrap();
+            if seen_first { b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); }
+            db(&mut a, json!([{ "do": "put_back_row", "row": "r1" }]));
+            for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); }
+            for p in [&mut a, &mut b] {
+                let r = p.handle(&json!({ "do": "db_read", "page": page })).unwrap();
+                let names: Vec<&str> = r["rows"].as_array().unwrap().iter().map(|r| r["cells"]["name"].as_str().unwrap()).collect();
+                assert_eq!(names, ["tea", "salt", "milk, two"], "seen first: {seen_first}");
+                assert_eq!(r["deleted"], 0);
+            }
+        }
+    }
+
+    // A row or a column goes on one device while another writes in it, and two
+    // devices put it back: the words are there, and it is there once
+    #[test]
+    fn a_row_that_goes_while_another_writes_in_it_keeps_what_was_written() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let page = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let db = |p: &mut Pages, e: Value| p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).map(|_| ());
+        let cell = |row: &str, prop: &str, v: &str| json!({ "do": "set_cell", "row": row, "prop": prop, "value": v });
+        db(&mut a, json!([{ "do": "add_column", "column": "c", "def": { "name": "Note", "type": "text" } }, { "do": "add_row", "row": "r1" }, cell("r1", "name", "milk"), { "do": "add_row", "row": "r2" }, cell("r2", "name", "tea")])).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        db(&mut a, json!([{ "do": "delete_row", "row": "r1" }, { "do": "remove_column", "column": "c" }])).unwrap();
+        db(&mut b, json!([cell("r1", "name", "milk, two"), cell("r2", "c", "green")])).unwrap();
+        let mut round = |a: &mut Pages, b: &mut Pages| for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        round(&mut a, &mut b);
+        let shown = |p: &mut Pages| p.handle(&json!({ "do": "db_read", "page": page })).unwrap()["rows"].as_array().unwrap().iter()
+            .map(|r| format!("{} {}", r["cells"]["name"].as_str().unwrap(), r["cells"]["c"].as_str().unwrap_or("-"))).collect::<Vec<_>>();
+        for p in [&mut a, &mut b] {
+            assert_eq!(p.handle(&json!({ "do": "db_deleted", "page": page })).unwrap()["rows"][0]["name"], "milk, two");
+            db(p, json!([{ "do": "put_back_row", "row": "r1" }, { "do": "put_back_column", "column": "c" }])).unwrap();
+        }
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { assert_eq!(shown(p), ["tea green", "milk, two -"]); }
+        // moved on one while it goes on the other: it is deleted, and is put back once
+        let id = unhex(&page).unwrap();
+        a.pages.get_mut(&id).unwrap().move_row(0, 1).unwrap();
+        db(&mut b, json!([{ "do": "delete_row", "row": "r2" }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { assert_eq!(shown(p), ["milk, two -"]); }
+        db(&mut b, json!([{ "do": "put_back_row", "row": "r2" }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { let mut v = shown(p); v.sort(); assert_eq!(v, ["milk, two -", "tea green"]); }
+        // put back on both: deleted once, it is gone
+        db(&mut a, json!([{ "do": "delete_row", "row": "r1" }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { assert_eq!(shown(p), ["tea green"]); }
+    }
+
+    // Names nobody can read, far past this device's numbers or just past them:
+    // the numbers go on, and what is typed reaches the others
+    #[test]
+    fn a_name_far_past_the_last_number_takes_none() {
+        for far in [vec![LAST_BUT_ONE], vec![LAST_BUT_ONE, LAST_BUT_ONE + 1], vec![900, 1_800, 2_700, LAST_BUT_ONE], vec![3], vec![5_000, 5_001]] {
+            let (mut ma, mb, mut files) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            types(&mut a, &mut ma, &page, &block, "one").unwrap();
+            for n in &far { files.borrow_mut().insert(object_path(&unhex(&page).unwrap(), &public(1), *n), vec![]); }
+            for text in ["one two", "one two three", "one two three four"] {
+                let mut h = NoRead(&mut ma);
+                // the app starts again: the names there are looked at
+                a = Pages::new(h.device());
+                a.restore(&h).unwrap();
+                a.pull(&h).unwrap();
+                types(&mut a, &mut h, &page, &block, text).unwrap();
+                assert!(!a.problems().iter().any(|p| p.contains("is not sent")), "{far:?}: {:?}", a.problems());
+            }
+            b.pull(&NoRead(&mut mem(&mb.w, 2, mb.links.clone()))).unwrap();
+            assert_eq!(texts(&mut b, &page), "one two three four", "{far:?}: {:?}", b.problems());
+            let _ = &mut files;
+        }
+    }
+    const LAST_BUT_ONE: u64 = 9_999_999_999_999_998;
+    // an empty object cannot be read
+    struct NoRead<'a>(&'a mut Mem);
+    impl Objects for NoRead<'_> {
+        fn list(&self, p: &str) -> Vec<String> { self.0.list(p) }
+        fn stamps(&self, p: &str) -> HashMap<String, (u64, u64)> { self.0.stamps(p) }
+        fn get(&self, p: &str) -> Result<Vec<u8>, String> { self.0.get(p).and_then(|b| if b.is_empty() { Err("not now".into()) } else { Ok(b) }) }
+        fn put(&mut self, p: &str, b: &[u8]) -> Result<(), String> { self.0.put(p, b) }
+        fn sign(&self, m: &[u8]) -> [u8; 64] { self.0.sign(m) }
+        fn device(&self) -> DeviceKey { self.0.device() }
+        fn chain(&self) -> Chain { self.0.chain() }
+        fn keep(&mut self, n: &str, b: &[u8]) -> Result<(), String> { self.0.keep(n, b) }
+        fn kept(&self, n: &str) -> Result<Option<Vec<u8>>, String> { self.0.kept(n) }
+    }
+
+    // Refused under a name, then written anew under it by the device it names:
+    // the new one is read, the old one not asked for again before
+    #[test]
+    fn a_refused_object_written_anew_is_read() {
+        let (mut ma, mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, block) = first(&mut a);
+        types(&mut a, &mut ma, &page, &block, "one").unwrap();
+        b.pull(&mb).unwrap();
+        let last = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).count() as u64;
+        let name = object_path(&unhex(&page).unwrap(), &public(1), last + 1);
+        ma.w.clock.set(5);
+        ma.put(&name, b"rubbish").unwrap();
+        b.pull(&mb).unwrap();
+        assert!(!b.problems().is_empty() && b.unread(&mb).is_empty());
+        // (the other has not seen it)
+        files.borrow_mut().remove(&name);
+        ma.w.clock.set(9);
+        types(&mut a, &mut ma, &page, &block, "one two").unwrap();
+        assert!(files.borrow().contains_key(&name));
+        b.pull(&mb).unwrap();
+        assert_eq!(texts(&mut b, &page), "one two");
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+    }
+
+    // Refused, written anew and refused again, this time by the engine: not read
+    // at every pull
+    #[test]
+    fn an_object_refused_twice_is_not_read_again_and_again() {
+        let (mut ma, mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, block) = first(&mut a);
+        types(&mut a, &mut ma, &page, &block, "one").unwrap();
+        let old = ma.disk.borrow().clone();
+        types(&mut a, &mut ma, &page, &block, "one two").unwrap();
+        b.pull(&mb).unwrap();
+        let last = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).count() as u64;
+        let name = |n: u64| object_path(&unhex(&page).unwrap(), &public(1), n);
+        ma.w.clock.set(5);
+        ma.put(&name(last + 1), b"rubbish").unwrap();
+        b.pull(&mb).unwrap();
+        // another writing of the same place, under the next name
+        files.borrow_mut().remove(&name(last + 1));
+        *ma.disk.borrow_mut() = old;
+        ma.w.clock.set(9);
+        let mut a = Pages::new(ma.device());
+        a.restore(&ma).unwrap();
+        types(&mut a, &mut ma, &page, &block, "one other").unwrap();
+        assert!(files.borrow().contains_key(&name(last + 1)), "{:?}", files.borrow().keys());
+        b.pull(&mb).unwrap();
+        assert!(b.problems().iter().any(|p| p.contains("the engine took none")), "{:?}", b.problems());
+        assert!(b.unread(&mb).is_empty(), "asked for again: {:?}", b.unread(&mb));
     }
 
     // Two devices delete it, neither knowing of the other, and it has come back
@@ -2195,17 +2626,16 @@ pub(crate) mod tests {
                 types(&mut a, &mut h, &page, &block, "four").unwrap();
                 types(&mut a, &mut h, &page, &block, "five").unwrap();
                 assert!(files.borrow().keys().all(|k| k.rsplit('/').next().unwrap().len() == 16), "{top} {start} {hidden}");
+                assert!(!a.problems().iter().any(|p| p.contains("is not sent")), "{top} {start} {hidden}: {:?}", a.problems());
+                assert!(files.borrow().contains_key(&name(5)), "{top} {start} {hidden}");
+                read("five");
                 if hidden {
-                    assert!(a.problems().iter().any(|p| p.contains("is not sent")), "{:?}", a.problems());
-                    if top == 9_999_999_999_999_999 {
-                        h.hidden = None;
-                        a.pull(&h).unwrap();
-                        a.push(&mut h).unwrap();
-                        read("five");
-                    }
-                } else {
-                    assert!(files.borrow().contains_key(&name(5)));
-                    read("five");
+                    // it can be read after all: the numbers go on from the last one sent
+                    h.hidden = None;
+                    a.pull(&h).unwrap();
+                    types(&mut a, &mut h, &page, &block, "six").unwrap();
+                    assert!(files.borrow().contains_key(&name(6)), "{top} {start}");
+                    read("six");
                 }
             }
         }
@@ -2711,6 +3141,25 @@ pub(crate) mod tests {
         }
         edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "" }]));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "");
+    }
+
+    fn spans(p: &mut Pages, page: &str, i: usize) -> Value { p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][i]["spans"].clone() }
+
+    // Marked words are still that when Enter parts them from their line or
+    // Backspace joins it to another, and make nothing else bold
+    #[test]
+    fn a_line_parted_and_joined_keeps_its_marks() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold plain" }, { "do": "mark", "block": b, "start": 4, "end": 8, "key": "bold" }]));
+        edit(&mut p, &page, json!([{ "do": "split", "block": b, "at": 6, "new": "n", "type": "text" }]));
+        let sp = |t: &str, bold: bool| json!({ "text": t, "marks": if bold { vec!["bold"] } else { vec![] } });
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bo", true)]));
+        assert_eq!(spans(&mut p, &page, 1), json!([sp("ld", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "merge", "block": "n", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold" }, { "do": "add_block", "after": b, "new": "m", "type": "text" }, { "do": "set_text", "block": "m", "text": "no" }, { "do": "merge", "block": "m", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp("no", false)]));
     }
 
     #[test]

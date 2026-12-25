@@ -88,8 +88,10 @@ is using it ever waits for anything but this device's own disk.
 | `plans::read` | a part of a large file, opened where it goes: no copy made, no lock held | ask for parts, not for a film | the disk, or the boxes |
 | `with_client_mut`, `save_file` | a change to storage, on the disk when it returns | not use them for what a person typed: that is `saves` | **another app's change, until it ends**, and a sync for 5 s, then it says busy |
 | `with_client_mut_bg` with `put_reader` | a large file taken in | call it behind the window only | a sync; and **every other change waits for it, for the whole of a film** |
-| on the page, `changed(services)` | called when another device or a box changed something | read again; it may come twice or late | never |
-| a command of its own: `app/tauri/src/commands.rs` | only the app's window can call it | call `device.activity()`, check what it is given, return errors in words a person can read | |
+| `sitting.kept(slot, read)` with a `Kept` in the memory | what `read` gave, until it is cleared or the lock; a clear while it reads is never undone by it | clear it when `synced` names the app it came from | as long as `read` |
+| `device.tell_page(app)` | the page's `changed` called with that name, at most four times a second | call it when work behind is done, or `synced` told of another app's change; not each time the page asks | never |
+| on the page, `changed(services)` | called when another device or a box changed something, with the names of the apps whose folder `<app>/` it is in, `files` or `home` | read again; it may come twice or late | never |
+| a command of its own: `app/tauri/src/commands.rs` | only the app's window can call it | be `#[tauri::command(async)]`: a plain one runs on the window's own thread, and a save there stops the window; call `device.activity()`, check what it is given, return errors in words a person can read | |
 
 What is in bold is not as it should be. `app/device/tests/gate.rs` measures each
 call beside the same work done directly, with 1 and 8 apps, idle and during a
@@ -110,14 +112,15 @@ own, and are being moved to it. A new app starts with it.
 A whole app: it saves what is typed, counts its words behind the window, shows
 a draft of Mail's, forgets at the lock, and shows what the boxes do not have
 yet. This is `app/device/src/example_app.rs`, which runs with the device's
-tests; CI fails when the page shows anything else.
+tests; CI fails when the page shows anything else. Notes is not in the app
+people have, and nothing real is under `notes/`.
 
 ```rust
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::Stamp;
-use commonty_app_device::sitting::OfSitting;
+use commonty_app_device::sitting::{Kept, OfSitting, Sitting};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -128,8 +131,8 @@ const DRAFT: &str = "mail/drafts/1";
 /// What Notes holds of a sitting: the device drops it at the lock
 #[derive(Default)]
 struct Shown {
-    words: Option<usize>,
-    draft: Option<String>,
+    words: Kept<usize>,
+    draft: Kept<Option<String>>,
 }
 impl OfSitting for Shown {
     const APP: &'static str = APP;
@@ -139,10 +142,16 @@ struct Notes;
 impl Service for Notes {
     // nothing is held outside the device's memory
     fn forget(&self, _: &Device, _ended: u64) {}
-    // Mail's things changed, here or on another device: read again when next asked
+    // Files of these apps changed, here by another app or on another device:
+    // read again when next asked, and the screen told to ask
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
-        if let Some(sitting) = device.this_sitting().filter(|_| services.contains("mail")) {
-            let _ = sitting.memory(|s: &mut Shown| s.draft = None);
+        let Some(sitting) = device.this_sitting() else { return };
+        if services.contains("mail") {
+            sitting.memory(|s: &mut Shown| s.draft.clear());
+            device.tell_page(APP);
+        }
+        if services.contains(APP) {
+            count(&sitting);
         }
     }
 }
@@ -150,6 +159,20 @@ impl Service for Notes {
 /// Called by app/tauri/src/services.rs before the window starts
 fn register() {
     hooks::register(APP, &Notes);
+}
+
+/// The note's words counted anew behind the window, and the screen told
+fn count(sitting: &Sitting) {
+    // None: locked meanwhile, and nothing is put back
+    sitting.memory(|s: &mut Shown| s.words.clear());
+    sitting.device().behind(APP, |sitting| {
+        // the newest text, whichever of two counts is done last
+        let words = || Ok(sitting.device().saves(APP).read(NOTE)?.map_or(0, |t| String::from_utf8_lossy(&t.bytes).split_whitespace().count()));
+        match sitting.kept(|s: &mut Shown| &mut s.words, words) {
+            Ok(_) => sitting.device().tell_page(APP),
+            Err(e) => eprintln!("Notes: not counted: {e}"),
+        }
+    });
 }
 
 /// The page's `notes` command
@@ -164,29 +187,23 @@ fn notes(device: &Device, action: &Value) -> Result<Value, String> {
         // no question whether it is unlocked: what was typed as the lock came
         // is saved too. "Saved" is shown once this returns, an error as it is
         Some("type") => {
-            let text = action["text"].as_str().ok_or("no text")?.to_string();
+            let text = action["text"].as_str().ok_or("no text")?;
             let on = action["stamp"].as_str().map(str::parse::<Stamp>).transpose()?;
             let stamp = saves.save(NOTE, text.as_bytes(), on).map_err(|e| e.to_string())?;
-            device.behind(APP, move |sitting| {
-                let words = text.split_whitespace().count();
-                // None: locked meanwhile, and nothing is put back
-                let _ = sitting.memory(|s: &mut Shown| s.words = Some(words));
-            });
+            if let Some(sitting) = device.this_sitting() {
+                count(&sitting);
+            }
             Ok(json!({ "stamp": stamp.to_string() }))
         }
         Some("words") => {
             let sitting = device.this_sitting().ok_or("locked")?;
-            Ok(json!(sitting.memory(|s: &mut Shown| s.words).ok_or("locked")?))
+            Ok(json!(sitting.memory(|s: &mut Shown| s.words.get().copied()).ok_or("locked")?))
         }
         // another app's thing, asked for in that app's name, and where it opens
         Some("draft") => {
             let sitting = device.this_sitting().ok_or("locked")?;
-            let mut text = sitting.memory(|s: &mut Shown| s.draft.clone()).ok_or("locked")?;
-            if text.is_none() {
-                // read with no memory held, then kept for this sitting
-                text = device.saves("mail").read(DRAFT)?.map(|t| String::from_utf8_lossy(&t.bytes).into_owned());
-                sitting.memory(|s: &mut Shown| s.draft = text.clone()).ok_or("locked")?;
-            }
+            let read = || Ok(device.saves("mail").read(DRAFT)?.map(|t| String::from_utf8_lossy(&t.bytes).into_owned()));
+            let text = sitting.kept(|s: &mut Shown| &mut s.draft, read)?;
             Ok(json!({ "text": text, "link": { "screen": "mail", "params": { "draft": DRAFT } } }))
         }
         // locked too, without the names then
@@ -230,6 +247,10 @@ typing, keep the stamp it returns for the next call, and leave the text in
 the field, with the error beside it, when the call fails. Call `save_now` when
 the screen is left.
 
+[example_screen.js](example_screen.js) is Notes' screen, with a test: what a
+screen exports, one save after the other, and what was typed kept when the last
+save is refused after the screen was left.
+
 ## Saving
 
 An app saves through `device.saves("<app>")`, and keeps no journal, queue or
@@ -265,18 +286,24 @@ does all three with a draft of Mail's:
 
 - **Read.** Every app can read every file of the account by its name:
   `device.saves("mail").read(name)` for a text, sent or not, `get_file` for
-  another file, `with_client(|c| c.list())` for the names. How an app writes a
-  file belongs to that app: put the type both read into a crate of `core/`.
+  another file, `with_client(|c| Ok(c.list()))` for the names (`path` in each;
+  what still waits to be sent is not in it, but in `waiting`). How an app writes
+  a file belongs to that app: put the type both read into a crate of `core/`.
+  **Not everything is a file with a text in it:** a page of Pages is a chain of
+  changes under `.commonty/pages/`, which only Pages' own crate reads, so no
+  other app can show one yet.
 - **Link.** Give the page a screen and its parameters; it calls
   `go(screen, params)` (`app/web/app.js`). An app turned off shows Home.
 - **React.** `Service::synced(device, apps)` names the apps whose files
-  changed: brought by a sync, or changed on this device. An app makes its
+  changed, or were deleted: by a sync, or on this device. An app's files are
+  those under `<app>/` and `.commonty/<app>/`. An app makes its
   changes through `device.by(app)` (`save_file`, `with_client_mut`,
   `with_client_lent`) or `saves(app)`, which say who it is: every app but that
   one is told, so Photos hears of its own folder when Files changes a photo and
   not after its own change. Called on the device itself, they tell everybody.
   It happens behind the call, at most four times a second, and the call waits
-  for none of them. On the page, `changed(services)` comes after a sync only.
+  for none of them. The page hears of a sync by itself, and of a change on this
+  device when the app calls `device.tell_page(app)`.
 
 One thing is awkward today: what parameters a screen takes is written nowhere.
 The smallest call that would end it is `link(name)`, one function a screen
@@ -285,18 +312,57 @@ exports, saying which screen and parameters open a file.
 ## Adding an app or a crate
 
 1. The crate: `app/<name>` for the app on the device, `core/<name>/...` for
-   rules or a box's part. Add it to `members` in `Cargo.toml`, then run
-   `cargo check`, `nix run .#cargo-nix` and `python3 .github/api.py`.
+   rules or a box's part, in `members` in `Cargo.toml`. Notes' would be:
+
+   ```toml
+   [package]
+   name = "commonty-app-notes"
+   description = "The app's Notes"
+   version = "0.1.0"
+   edition.workspace = true
+   license.workspace = true
+   rust-version = "1.92"
+
+   [dependencies]
+   commonty-app-device = { path = "../device" }
+   serde_json = "1"
+
+   [dev-dependencies]
+   commonty-app-core = { path = "../core" }
+   commonty-app-device = { path = "../device", features = ["testing"] }
+   tempfile = "3"
+   ```
+
+   `testing` has `alone` (a device with no boxes), `again` (the next start of
+   the app), `typed_elsewhere` (another device's text) and `World` (devices with
+   a users service).
 2. Its layer: a crate in `app/<name>` is the app `<name>` by itself. A new
    folder of `core/` needs a line in `LAYERS` (`.github/layers.py`): the
    app's name for an app's, `CORE` only for what a box or the device cannot
    do without.
-3. The window: `register()` in `app/tauri/src/services.rs`; the command in
-   `app/tauri/src/commands.rs`, `lib.rs`, `capabilities/` and `COMMANDS`
-   (`app/core/src/commands.rs`); the name in `app/core/src/apps.rs`; the
-   screen in `app/web`.
-4. CI: its walk in `WALKED` (`.github/units.py`), and its tests in
-   `app/package.nix` and `.github/workflows/app.yml`.
+3. The window, all of these:
+
+   | What | Where |
+   |---|---|
+   | the crate, and `register()` | `app/tauri/Cargo.toml`, `src/services.rs` |
+   | the command | `app/tauri/src/commands.rs`, the handler in `src/lib.rs`, `capabilities/main.json` |
+   | the command's name | `COMMANDS` in `app/core/src/commands.rs`, and in the same order `app/isolation/index.js`, without which each call fails |
+   | what it answers while locked | `app/tauri/src/doortest.rs`: each action in `calls()`, and those a locked app may answer in `OPEN` (`save`, `save_now`, `remove`, `waiting`), with why |
+   | the app's name | `APPS` and `BUILT` in `app/core/src/apps.rs` |
+   | the screen | `app/web/screens/<app>/`; in `app/web`: `app.js` (its import, and `screens`), `apps.js` (name, icon), `index.html` (its sheet), `screens/home.css` (a tile colour of its own) |
+
+4. CI. The walk opens every screen of the real window on made-up answers and
+   looks at what is drawn; an app has a section of it:
+
+   | What | Where |
+   |---|---|
+   | the steps, and the command's made-up answer | `app/tauri/src/walk_<app>.rs`, named in `walk.rs`: `SECTIONS`, `DESKTOP_SECTIONS`, `walk_apps`, `answer` |
+   | which change walks it, and for how long | `.github/units.py`: `SECTIONS`, `WALKED`, `SCREENS`, `WALK_FILES`; `.github/walk-shards.py`: `SECONDS` |
+   | the crate's tests | `app/package.nix`; `.github/workflows/app.yml`, three times |
+
+5. Then, and after each later change of a dependency or a `pub` item:
+   `cargo check`, `nix run .#cargo-nix` and `python3 .github/api.py`. What they
+   write is part of the change.
 
 Then `python3 -B .github/tests/test_layers.py`, which takes a second. What it
 says, and what to do:

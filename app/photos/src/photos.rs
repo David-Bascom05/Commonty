@@ -39,6 +39,15 @@ struct Opened {
     lib: Arc<RwLock<Photos>>,
     token: String,
     fitted: Arc<Fitted>,
+    // the one photo zoomed into, its original decoded (render's Deep)
+    deep: Arc<Mutex<Zoomed>>,
+}
+// which photo the window is zoomed into, and its pixels once they are here;
+// never held while they are read, so leaving it never waits for a box
+#[derive(Default)]
+struct Zoomed { id: Option<[u8; 32]>, deep: Option<Arc<commonty_photos_render::Deep>> }
+impl Opened {
+    fn zoomed(&self) -> std::sync::MutexGuard<'_, Zoomed> { self.deep.lock().unwrap_or_else(|e| e.into_inner()) }
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -134,11 +143,11 @@ impl Blobs for Store<'_> {
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.by("photos").save_file(name, bytes);
         }
-        self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
@@ -151,22 +160,21 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
 // one bundle up through the upload steps, the client held only between them
 pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
-    let p = up.prepare().map_err(|e| e.to_string())?;
-    if !d.by("photos").with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+    let p = up.prepare().map_err(|e| d.write_failed(e))?;
+    if !d.by("photos").with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| d.write_failed(e)))? { return Err("the upload was taken meanwhile".into()); }
     p.send().map_err(|e| e.to_string())?;
-    for w in d.by("photos").with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+    for w in d.by("photos").with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| d.write_failed(e)))? { eprintln!("upload: {w}"); }
     Ok(())
 }
 
@@ -221,9 +229,9 @@ impl Blobs for Sending<'_> {
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| e.to_string())).map_err(|e| self.failed(e))?); }
+        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
         let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
-        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| e.to_string()))?;
+        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| self.d.write_failed(e)))?;
         let mut buf = vec![0u8; 4 << 20];
         let out = (|| loop {
             // a killed program, or a lock, stops it here
@@ -237,7 +245,7 @@ impl Blobs for Sending<'_> {
             if n == 0 { return Ok(()); }
             let mut at=0;
             while at<n {
-                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
+                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
                 at+=used;
                 if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
             }
@@ -265,7 +273,7 @@ impl Blobs for Sending<'_> {
                 return Err(e);
             }
         }
-        self.d.by("photos").with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+        self.d.by("photos").with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| self.d.write_failed(e)))
     }
 }
 
@@ -276,9 +284,10 @@ static WRITERS: Mutex<()> = Mutex::new(());
 /// One writer of the library at a time (imports, the mending pass).
 pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// What `photos_bring` did: each file's result with its original's hash,
-/// and whether a send to the boxes failed.
-pub type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool);
+/// What `photos_bring` did: each file's result with its original's hash and
+/// whether this device lacked the room for it, and whether a send to the
+/// boxes failed.
+pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 
 /// A file to bring into Photos: held whole, or too large to (read from its
 /// path in parts).
@@ -336,7 +345,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -429,7 +438,10 @@ impl PhotosExt for Device {
 
     /// Hidden locked again (the person left it): its next opening asks again.
     fn photos_close_hidden(&self) -> Result<Value, String> {
-        if let Some(s) = self.this_sitting() { s.memory(|h: &mut HiddenUntil| h.0 = 0); }
+        if let Some(s) = self.this_sitting() {
+            s.memory(|h: &mut HiddenUntil| h.0 = 0);
+            if let Some(o) = open(&s) { *o.zoomed() = Zoomed::default(); }
+        }
         Ok(json!({ "ok": true }))
     }
 
@@ -438,6 +450,8 @@ impl PhotosExt for Device {
     /// storage's state, only for a person who has used Photos on this device.
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        // it frees originals: only on what the others wrote, taken in lately
+        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
@@ -459,25 +473,28 @@ impl PhotosExt for Device {
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
         let b = Sending::new(self);
         let now = commonty_app_device::device::now() as i64;
-        let mut out: Vec<(Added, Option<[u8; 32]>)> = Vec::new();
+        let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
-        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
+            let before = self.refused_for_room();
             let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
-            out.extend(added.into_iter().zip(hashes).map(|(a, h)| (a, Some(h))));
+            let full = self.refused_for_room() != before;
+            out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
         };
         for f in files {
             // a killed program, or a lock, stops between files
             if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
-            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
                 let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
                 self.photos_unlocked()?;
+                let before = self.refused_for_room();
                 match store::store(&b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
-                    Err(e) => { finish(ready, out)?; out.push((Added::Failed(e), Some(hash))); }
+                    Err(e) => { let room = self.refused_for_room() != before; finish(ready, out)?; out.push((Added::Failed(e), Some(hash), room)); }
                 }
                 Ok(())
             };
@@ -489,7 +506,7 @@ impl PhotosExt for Device {
                     let opener: Opener = &open;
                     match store::make_big(&fp_key, opener, up) {
                         Ok(made) => step(made, &mut ready, &mut out)?,
-                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None)); }
+                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None, false)); }
                     }
                 }
             }
@@ -539,7 +556,7 @@ impl PhotosExt for Device {
             // one that fails says so by its name, and the next is tried
             match prepared.and_then(|file|self.photos_bring(vec![file])) {
                 Err(error)=>results.push(not_added(&name,&error)),
-                Ok((added,_))=>results.extend(added.iter().map(|(a,_)|added_json(&name,a))),
+                Ok((added,_))=>results.extend(added.iter().map(|(a,..)|added_json(&name,a))),
             }
         }
         Ok(json!(results))
@@ -552,7 +569,7 @@ impl PhotosExt for Device {
         let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
         let (added, _) = self.photos_bring(ups)?;
-        Ok(json!(added.iter().zip(&names).map(|((a, _), name)| added_json(name, a)).collect::<Vec<_>>()))
+        Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 
     /// The tiles of the month the window opened or asked for, fetched
@@ -593,6 +610,40 @@ impl PhotosExt for Device {
                 .filter(|x| commonty_photos_core::fingerprint::parse(x).is_some()).map(str::to_string).take(200).collect()).unwrap_or_default();
             let size = action["fit"].as_str().and_then(fit_size);
             opened(self)?.fitted.ahead(&ids, size);
+            return Ok(json!({ "ok": true }));
+        }
+        if what == "deep" {
+            // the person zoomed in: the original, from this device or read
+            // from the boxes, decoded for its pieces ("/<token>/d/...")
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            let o = opened(self)?;
+            let had = {
+                let mut z = o.zoomed();
+                // the last one's memory goes before this one's is taken
+                if z.id != Some(i) { *z = Zoomed { id: Some(i), deep: None }; }
+                z.deep.clone()
+            };
+            let deep = match had {
+                Some(d) => d,
+                None => {
+                    let made = Arc::new(commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?)?);
+                    let mut z = o.zoomed();
+                    // left meanwhile, or Hidden closed: nothing is kept
+                    if z.id != Some(i) { return Err("no longer shown".into()); }
+                    z.deep = Some(made.clone());
+                    made
+                }
+            };
+            let (width, height) = deep.size();
+            return Ok(json!({ "width": width, "height": height }));
+        }
+        if what == "deepDone" {
+            // left, or another photo shown: its memory is let go
+            let i = id(action)?;
+            let o = opened(self)?;
+            let mut z = o.zoomed();
+            if z.id == Some(i) { *z = Zoomed::default(); }
             return Ok(json!({ "ok": true }));
         }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
@@ -689,6 +740,16 @@ impl PhotosExt for Device {
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
         if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
+        if kind == "d" {
+            // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
+            let mut at = rest.splitn(3, '/');
+            let level = at.next().and_then(|l| l.parse().ok()).ok_or("no such picture")?;
+            let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
+            let i = at.next().and_then(commonty_photos_core::fingerprint::parse).ok_or("no such picture")?;
+            o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open())?;
+            let held = { let z = o.zoomed(); z.deep.clone().filter(|_| z.id == Some(i)) }.ok_or("no such picture")?;
+            return Ok((held.piece(level, c, r)?, "image/jpeg", false));
+        }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),

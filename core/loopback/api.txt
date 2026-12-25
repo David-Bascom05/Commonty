@@ -13,6 +13,7 @@ crate: impl Certificate :: pub fn trust(&self) -> Result<(), String>
 crate: pub const SUPPORTED: bool
 crate: pub mod http
 crate: pub mod kept
+crate: pub mod md5
 crate: pub mod owner
 crate: pub mod server
 crate: pub mod tls
@@ -92,6 +93,7 @@ crate::kept: pub fn read_service(dir: &Path, name: &str) -> Option<Service>
 crate::kept: pub fn services(dir: &Path) -> Vec<String>
 crate::kept: pub fn write_cert(dir: &Path, made: &Made, stores: &[PathBuf]) -> Result<(), String>
 crate::kept: pub fn write_service(dir: &Path, name: &str, s: &Service) -> Result<(), String>
+crate::md5: pub fn md5(data: &[u8]) -> [u8; 16]
 crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner
 crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Me
 crate::owner: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Owner :: Other
