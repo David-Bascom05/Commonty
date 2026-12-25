@@ -551,7 +551,7 @@ impl Computers {
 
     /// Where a member's new computer goes: a box that hosts computers, has
     /// KVM and the image, may run it by the member's choice, and has room
-    /// for it (pinned work under the pin share on the member's own; other
+    /// for it (My hardware only within half of what the member's boxes have; other
     /// people's boxes within the always-on allowance). The member's own box
     /// first, then the one with the most memory free.
     pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
@@ -611,7 +611,7 @@ impl Computers {
 
     /// The largest computer the member could make now by their choice, on
     /// one box: the cores and memory free there under the same rules as
-    /// `choose` (room on the box, the pin share on their own boxes for My
+    /// `choose` (room on the box, the half rule for My
     /// hardware only, the always-on allowance on others'), and that box.
     /// None when no box may take even the smallest.
     pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {

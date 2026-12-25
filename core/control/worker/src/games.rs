@@ -243,7 +243,7 @@ impl Computers {
     }
 
     /// Where a member's new game server goes: as a computer (a box that
-    /// hosts them, KVM, the games image, room, the pin share on their own
+    /// hosts them, KVM, the games image, room, the half rule on their own
     /// boxes for My hardware only), and on other people's boxes within the
     /// owner's free allowance and the one-elsewhere rule. Their own box
     /// first, then the most memory free.
@@ -650,13 +650,13 @@ mod tests {
         busy.jobs = Res { cpu_millis: 1000, memory: 63 * GIB };
         let mut c = Computers::default();
         let ask = ask("0123456789abcdef", "craft");
-        assert_eq!(c.choose_game(&hex::encode(A), &ask, std::slice::from_ref(&busy), &p).map(|b| b.id), Err("no box that may run it has room for it now".into()));
+        assert_eq!(c.choose_game(&hex::encode(A), &ask, std::slice::from_ref(&busy), &p).map(|b| b.id), Err(crate::compute::NO_ROOM.into()));
         c.create_game(&A, "alice", &ask, &free, 100).unwrap();
         let id = "0123456789abcdef";
         let mut change = |what: &str, size, on: &Candidate| c.change_game(&A, "alice", id, what, size, std::slice::from_ref(on), &p, 101).map(|_| ());
-        assert_eq!(change("resize", Some((1000, 4 * GIB, 16 * GIB)), &busy), Err("its box has no room for it now".into()));
+        assert_eq!(change("resize", Some((1000, 4 * GIB, 16 * GIB)), &busy), Err(crate::compute::NO_ROOM.into()));
         change("stop", None, &free).unwrap();
-        assert_eq!(change("start", None, &busy), Err("its box has no room for it now".into()));
+        assert_eq!(change("start", None, &busy), Err(crate::compute::NO_ROOM.into()));
         change("start", None, &free).unwrap();
     }
 
@@ -1076,7 +1076,7 @@ mod tests {
     }
 
     // a game server mid-resize on its owner's box holds the larger size in
-    // the pin share that computers' placement reads too
+    // the half that computers' placement reads too
     #[test]
     fn a_resize_holds_the_pin_share_for_computers() {
         let mut c = Computers::default();
