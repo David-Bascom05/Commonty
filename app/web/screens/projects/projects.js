@@ -1423,9 +1423,11 @@ function createIssue(given = {}, tpl = null) {
       b.hidden = some[name] ? !some[name](m) : false;
     }
   };
-  // kept as it is typed: closing the window, or a slip of the mouse, loses none
+  // kept as it is typed: closing the window, or a slip of the mouse, loses
+  // none. What a template filled in and nobody touched is not typed
+  let typed = Boolean(kept);
   const keep = () => {
-    if (tpl) return;
+    if (tpl || !typed) return;
     if (titleIn.value.trim() || desc.value.trim()) unmade.set(under, { ...d, title: titleIn.value, description: desc.value }); else unmade.delete(under);
   };
   fit();
@@ -1460,7 +1462,7 @@ function createIssue(given = {}, tpl = null) {
       nameIn, titleIn, desc, el("div", { className: "pj-create-syms", role: "group", ariaLabel: "Properties" }, ...asked.values())),
     foot: (tpl ? [tpl.remove ? el("c-button", { label: "Delete", variant: "danger", onclick: () => { p.close(); tpl.remove(); } }) : null, el("c-button", { label: "Save", onclick: () => make(false) })]
       : [kept ? el("c-button", { className: "pj-discard", label: "Discard", variant: "quiet", onclick: () => { unmade.delete(under); p.close(); } }) : null, el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })]).filter(Boolean) });
-  for (const x of [titleIn, desc]) x.addEventListener("input", keep);
+  for (const x of [titleIn, desc]) x.addEventListener("input", () => { typed = true; keep(); });
   titleIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); make(false); } });
 }
 
