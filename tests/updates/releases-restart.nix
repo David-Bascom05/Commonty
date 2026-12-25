@@ -1,5 +1,5 @@
 args:
-{ lib, ... }@machine:
+{ pkgs, lib, ... }@machine:
 let
   # each a machine of its own on GitHub (.github/vm-plan.py); whole, one after
   # another
