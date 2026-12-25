@@ -1,0 +1,780 @@
+//! A page as a picture: the content stream is run against the rasteriser (8, 8.5). This first part draws paths,
+//! colours (gray, RGB, CMYK), clips, strokes, line styles, constant alpha and form XObjects; text, pictures,
+//! shadings and soft masks come next. Everything is bounded: the bitmap, the operator count, the form depth, the
+//! graphics-state stack; it stops when asked.
+use crate::cancel::Cancel;
+use crate::content::{operations, Op};
+use crate::document::Document;
+use crate::error::{Error, Result};
+use crate::font::Font;
+use crate::function::Function;
+use crate::image::{space, Space};
+use crate::glyph::{outline, Cmd};
+use crate::object::{Dict, Name, ObjId, Object};
+use std::collections::HashMap;
+use std::sync::Arc;
+use crate::page::Page;
+use crate::raster::{coverage, stroke, Bitmap, Blend, Cap, Join, Mask, Path, Poly, Rule, Stroke};
+use crate::text::Mat;
+
+/// A tiling pattern: a cell of content repeated over the plane
+struct Tile {
+    obj: Object,
+    matrix: Mat,
+    bbox: [f64; 4],
+    step: (f64, f64),
+    /// an uncoloured pattern takes the colour set with it
+    colour: Option<[u8; 3]>,
+}
+
+#[derive(Clone)]
+struct Gs {
+    ctm: Mat,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    fa: f64,
+    sa: f64,
+    width: f64,
+    cap: Cap,
+    join: Join,
+    miter: f64,
+    dash: Vec<f64>,
+    phase: f64,
+    clip: Option<Mask>,
+    font: Option<Arc<Font>>,
+    size: f64,
+    tc: f64,
+    tw: f64,
+    th: f64,
+    tl: f64,
+    rise: f64,
+    mode: i64,
+    pat: Option<Arc<(Shading, Mat)>>,
+    tile: Option<Arc<Tile>>,
+    blend: Blend,
+    /// the clip as it was before a soft mask was folded into it
+    smask_from: Option<Option<Mask>>,
+}
+
+/// CMYK to RGB the plain way (the device's own conversion, 10.3.5)
+pub fn cmyk(c: f64, m: f64, y: f64, k: f64) -> [u8; 3] {
+    let f = |v: f64| ((1.0 - v.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8;
+    [f(c), f(m), f(y)]
+}
+
+fn gray(g: f64) -> [u8; 3] {
+    let v = (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    [v, v, v]
+}
+
+fn rgb(r: f64, g: f64, b: f64) -> [u8; 3] {
+    let f = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    [f(r), f(g), f(b)]
+}
+
+/// The colour a number of components stands for: 1 gray, 3 RGB, 4 CMYK
+fn by_count(op: &Op) -> Option<[u8; 3]> {
+    // a pattern's name comes last and is not a component
+    let n = op.operands.len() - usize::from(matches!(op.operands.last(), Some(Object::Name(_))));
+    match n {
+        1 => Some(gray(op.num(0))),
+        3 => Some(rgb(op.num(0), op.num(1), op.num(2))),
+        4 => Some(cmyk(op.num(0), op.num(1), op.num(2), op.num(3))),
+        _ => None,
+    }
+}
+
+/// An axial or radial shading (8.7.4.5), with its colours tabulated along the parameter
+pub(crate) struct Shading {
+    radial: bool,
+    coords: Vec<f64>,
+    extend: [bool; 2],
+    lut: Vec<[u8; 3]>,
+}
+
+fn load_shading(doc: &Document, o: &Object) -> Option<Shading> {
+    let o = doc.resolve(o);
+    let d = match &*o {
+        Object::Dict(d) => d.clone(),
+        Object::Stream(s) => s.dict.clone(),
+        _ => return None,
+    };
+    let kind = doc.dict_get(&d, "ShadingType")?.as_i64()?;
+    if kind != 2 && kind != 3 {
+        return None;
+    }
+    let sp: Space = space(doc, &*doc.dict_get(&d, "ColorSpace")?, &Cancel::new(), 0)?;
+    let nums = |k: &str| doc.dict_get(&d, k).and_then(|a| a.as_array().map(|a| a.iter().filter_map(|x| doc.resolve(x).as_f64()).collect::<Vec<f64>>()));
+    let coords = nums("Coords")?;
+    if coords.len() != if kind == 2 { 4 } else { 6 } {
+        return None;
+    }
+    let dom = nums("Domain").filter(|v| v.len() == 2).unwrap_or_else(|| vec![0.0, 1.0]);
+    let extend = doc.dict_get(&d, "Extend").and_then(|a| a.as_array().map(|a| [a.first().map(|x| matches!(&*doc.resolve(x), Object::Bool(true))).unwrap_or(false), a.get(1).map(|x| matches!(&*doc.resolve(x), Object::Bool(true))).unwrap_or(false)])).unwrap_or([false, false]);
+    let f = doc.dict_get(&d, "Function")?;
+    let funcs: Vec<Function> = match &*f {
+        Object::Array(a) => a.iter().take(32).filter_map(|x| Function::load(doc, x, 0)).collect(),
+        _ => Function::load(doc, &f, 0).into_iter().collect(),
+    };
+    if funcs.is_empty() {
+        return None;
+    }
+    let lut = (0..256).map(|i| {
+        let t = dom[0] + (dom[1] - dom[0]) * i as f64 / 255.0;
+        let comps: Vec<f64> = if funcs.len() == 1 { funcs[0].eval(t) } else { funcs.iter().map(|f| f.eval(t).first().copied().unwrap_or(0.0)).collect() };
+        let mut c = comps;
+        c.resize(sp.comps().max(c.len()), 0.0);
+        sp.rgb(&c)
+    }).collect();
+    Some(Shading { radial: kind == 3, coords, extend, lut })
+}
+
+impl Shading {
+    // the parameter 0..=1 at a point of shading space, or none outside it
+    fn at(&self, x: f64, y: f64) -> Option<f64> {
+        let c = &self.coords;
+        let fix = |s: f64| if s < 0.0 { self.extend[0].then_some(0.0) } else if s > 1.0 { self.extend[1].then_some(1.0) } else { Some(s) };
+        if !self.radial {
+            let (dx, dy) = (c[2] - c[0], c[3] - c[1]);
+            let den = dx * dx + dy * dy;
+            if den == 0.0 {
+                return None;
+            }
+            return fix(((x - c[0]) * dx + (y - c[1]) * dy) / den);
+        }
+        let (dx, dy, dr) = (c[3] - c[0], c[4] - c[1], c[5] - c[2]);
+        let (px, py) = (x - c[0], y - c[1]);
+        let a = dx * dx + dy * dy - dr * dr;
+        let b = px * dx + py * dy + c[2] * dr;
+        let cc = px * px + py * py - c[2] * c[2];
+        let mut cands = [f64::NAN; 2];
+        if a.abs() < 1e-12 {
+            if b.abs() < 1e-12 {
+                return None;
+            }
+            cands[0] = cc / (2.0 * b);
+        } else {
+            let disc = b * b - a * cc;
+            if disc < 0.0 {
+                return None;
+            }
+            let r = disc.sqrt();
+            let (s1, s2) = ((b + r) / a, (b - r) / a);
+            cands = if s1 > s2 { [s1, s2] } else { [s2, s1] };
+        }
+        cands.iter().filter(|s| s.is_finite() && c[2] + **s * dr >= 0.0).find_map(|s| fix(*s))
+    }
+}
+
+struct R<'a> {
+    doc: &'a Document,
+    cancel: &'a Cancel,
+    bm: Bitmap,
+    ops_left: u64,
+    fonts: HashMap<ObjId, Arc<Font>>,
+    base: Mat,
+    t3_depth: usize,
+    sm_depth: usize,
+}
+
+impl Document {
+    /// Draws `page` at `scale` pixels to the point (1.0 is 72 dpi): white paper and what the page paints
+    pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap> {
+        let (w, h) = page.size();
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let (pw, ph) = ((w * scale).ceil().max(1.0), (h * scale).ceil().max(1.0));
+        let lim = self.limits().raster_pixels;
+        if pw > 1e6 || ph > 1e6 {
+            return Err(Error::Limit("the bitmap of a page"));
+        }
+        let bm = Bitmap::new(pw as usize, ph as usize, lim)?;
+        // the matrix from user space to the bitmap: where the origin and the two unit steps go
+        let (o, ux, uy) = (page.to_view(0.0, 0.0), page.to_view(1.0, 0.0), page.to_view(0.0, 1.0));
+        let base = Mat([(ux.0 - o.0) * scale, (ux.1 - o.1) * scale, (uy.0 - o.0) * scale, (uy.1 - o.1) * scale, o.0 * scale, o.1 * scale]);
+        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0 };
+        let data = self.page_content(page, cancel)?;
+        let res = self.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+        let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, blend: Blend::Normal, smask_from: None };
+        r.run(&data, &res, gs, 0)?;
+        Ok(r.bm)
+    }
+}
+
+impl R<'_> {
+    fn run(&mut self, data: &[u8], res: &Dict, start: Gs, depth: usize) -> Result<()> {
+        let ops = operations(data, self.ops_left, self.doc.limits().nesting, self.cancel)?;
+        self.ops_left = self.ops_left.saturating_sub(ops.len() as u64);
+        let mut gs = start;
+        let mut stack: Vec<Gs> = vec![];
+        let mut path = Path::default();
+        let mut pending_clip: Option<Rule> = None;
+        let mut cur = (0.0, 0.0);
+        let (mut tm, mut tlm) = (Mat::ID, Mat::ID);
+        let mut n = 0u64;
+        for op in &ops {
+            n += 1;
+            if n % 2048 == 0 {
+                self.cancel.check()?;
+            }
+            self.bm.blend = gs.blend;
+            let ctm = gs.ctm;
+            let pt = |x: f64, y: f64| ctm.apply(x, y);
+            match op.operator.as_slice() {
+                b"q" => { if stack.len() < 256 { stack.push(gs.clone()) } }
+                b"Q" => { if let Some(g) = stack.pop() { gs = g } }
+                b"cm" => gs.ctm = Mat([op.num(0), op.num(1), op.num(2), op.num(3), op.num(4), op.num(5)]).then(gs.ctm),
+                b"w" => gs.width = op.num(0).abs(),
+                b"J" => gs.cap = match op.num(0) as i32 { 1 => Cap::Round, 2 => Cap::Square, _ => Cap::Butt },
+                b"j" => gs.join = match op.num(0) as i32 { 1 => Join::Round, 2 => Join::Bevel, _ => Join::Miter },
+                b"M" => gs.miter = op.num(0).max(1.0),
+                b"d" => {
+                    gs.dash = op.operands.first().and_then(Object::as_array).map(|a| a.iter().take(64).filter_map(Object::as_f64).collect()).unwrap_or_default();
+                    gs.phase = op.num(1);
+                }
+                b"g" => { gs.fill = gray(op.num(0)); gs.pat = None; gs.tile = None }
+                b"G" => gs.stroke = gray(op.num(0)),
+                b"rg" => { gs.fill = rgb(op.num(0), op.num(1), op.num(2)); gs.pat = None; gs.tile = None }
+                b"RG" => gs.stroke = rgb(op.num(0), op.num(1), op.num(2)),
+                b"k" => { gs.fill = cmyk(op.num(0), op.num(1), op.num(2), op.num(3)); gs.pat = None; gs.tile = None }
+                b"K" => gs.stroke = cmyk(op.num(0), op.num(1), op.num(2), op.num(3)),
+                b"cs" | b"CS" => {
+                    // a name sets the starting colour of the space: black for all the device spaces
+                    let c = [0; 3];
+                    if op.is("cs") { gs.fill = c } else { gs.stroke = c }
+                }
+                b"sc" | b"scn" => {
+                    if let Some(Object::Name(n)) = op.operands.last() {
+                        gs.pat = self.pattern(res, n);
+                        gs.tile = if gs.pat.is_none() { self.tile_pattern(res, n, by_count(op)) } else { None };
+                    } else if let Some(c) = by_count(op) {
+                        gs.fill = c;
+                        gs.pat = None; gs.tile = None;
+                    }
+                }
+                b"SC" | b"SCN" => { if let Some(c) = by_count(op) { gs.stroke = c } }
+                b"gs" => {
+                    if let Some(d) = op.operands.first().and_then(Object::as_name).and_then(|n| self.doc.dict_get(res, "ExtGState").and_then(|e| e.as_dict().and_then(|d| d.get(n).map(|o| self.doc.resolve(o))))) {
+                        if let Some(d) = d.as_dict() {
+                            if let Some(a) = self.doc.dict_get(d, "ca").and_then(|o| o.as_f64()) { gs.fa = a.clamp(0.0, 1.0) }
+                            if let Some(a) = self.doc.dict_get(d, "CA").and_then(|o| o.as_f64()) { gs.sa = a.clamp(0.0, 1.0) }
+                            if let Some(w) = self.doc.dict_get(d, "LW").and_then(|o| o.as_f64()) { gs.width = w.abs() }
+                            if let Some(sm) = self.doc.dict_get(d, "SMask") {
+                                if let Some(sd) = sm.as_dict() {
+                                    let prior = gs.smask_from.take().unwrap_or_else(|| gs.clip.clone());
+                                    if let Some(m) = self.soft_mask(res, sd, &gs, depth) {
+                                        let mut c = prior.clone().unwrap_or_else(|| Mask::all(m.width, m.height));
+                                        c.intersect(&m);
+                                        gs.clip = Some(c);
+                                        gs.smask_from = Some(prior);
+                                    } else {
+                                        gs.smask_from = Some(prior);
+                                    }
+                                } else if let Some(prior) = gs.smask_from.take() {
+                                    // /None: back to the clip before the mask
+                                    gs.clip = prior;
+                                }
+                            }
+                            // a mode, or the first of an array of them
+                            if let Some(bm) = self.doc.dict_get(d, "BM") {
+                                let name = match &*bm {
+                                    Object::Array(a) => a.first().map(|x| self.doc.resolve(x)),
+                                    _ => Some(bm.clone()),
+                                };
+                                if let Some(n) = name.as_deref().and_then(Object::as_name).and_then(|n| n.as_str().map(String::from)) { gs.blend = Blend::named(&n) }
+                            }
+                        }
+                    }
+                }
+                b"BT" => { tm = Mat::ID; tlm = Mat::ID }
+                b"Tf" => {
+                    if let Some(n) = op.operands.first().and_then(Object::as_name) { gs.font = self.font(res, n) }
+                    gs.size = op.num(1);
+                }
+                b"Tc" => gs.tc = op.num(0),
+                b"Tw" => gs.tw = op.num(0),
+                b"Tz" => gs.th = op.num(0) / 100.0,
+                b"TL" => gs.tl = op.num(0),
+                b"Ts" => gs.rise = op.num(0),
+                b"Tr" => gs.mode = op.num(0) as i64,
+                b"Td" => { tlm = Mat([1.0, 0.0, 0.0, 1.0, op.num(0), op.num(1)]).then(tlm); tm = tlm }
+                b"TD" => { gs.tl = -op.num(1); tlm = Mat([1.0, 0.0, 0.0, 1.0, op.num(0), op.num(1)]).then(tlm); tm = tlm }
+                b"Tm" => { tlm = Mat([op.num(0), op.num(1), op.num(2), op.num(3), op.num(4), op.num(5)]); tm = tlm }
+                b"T*" => { tlm = Mat([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl]).then(tlm); tm = tlm }
+                b"Tj" => { if let Some(Object::String(t)) = op.operands.first() { self.show(res, &gs, &mut tm, &t.bytes) } }
+                b"'" => {
+                    tlm = Mat([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl]).then(tlm);
+                    tm = tlm;
+                    if let Some(Object::String(t)) = op.operands.first() { self.show(res, &gs, &mut tm, &t.bytes) }
+                }
+                b"\"" => {
+                    gs.tw = op.num(0);
+                    gs.tc = op.num(1);
+                    tlm = Mat([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl]).then(tlm);
+                    tm = tlm;
+                    if let Some(Object::String(t)) = op.operands.get(2) { self.show(res, &gs, &mut tm, &t.bytes) }
+                }
+                b"TJ" => {
+                    if let Some(Object::Array(a)) = op.operands.first() {
+                        for item in a {
+                            match item {
+                                Object::String(t) => self.show(res, &gs, &mut tm, &t.bytes),
+                                o => {
+                                    if let Some(n) = o.as_f64() {
+                                        tm = Mat([1.0, 0.0, 0.0, 1.0, -n / 1000.0 * gs.size * gs.th, 0.0]).then(tm);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                b"m" => { let p = pt(op.num(0), op.num(1)); path.move_to(p); cur = p }
+                b"l" => { let p = pt(op.num(0), op.num(1)); path.line_to(p); cur = p }
+                b"c" => { let (a, b, p) = (pt(op.num(0), op.num(1)), pt(op.num(2), op.num(3)), pt(op.num(4), op.num(5))); path.curve_to(a, b, p); cur = p }
+                b"v" => { let (b, p) = (pt(op.num(0), op.num(1)), pt(op.num(2), op.num(3))); path.curve_to(cur, b, p); cur = p }
+                b"y" => { let (a, p) = (pt(op.num(0), op.num(1)), pt(op.num(2), op.num(3))); path.curve_to(a, p, p); cur = p }
+                b"h" => path.close(),
+                b"re" => {
+                    let (x, y, w, h) = (op.num(0), op.num(1), op.num(2), op.num(3));
+                    path.move_to(pt(x, y));
+                    path.line_to(pt(x + w, y));
+                    path.line_to(pt(x + w, y + h));
+                    path.line_to(pt(x, y + h));
+                    path.close();
+                    cur = pt(x, y);
+                }
+                b"W" => pending_clip = Some(Rule::NonZero),
+                b"W*" => pending_clip = Some(Rule::EvenOdd),
+                b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                    let o = op.operator.as_slice();
+                    if matches!(o, b"s" | b"b" | b"b*") { path.close() }
+                    let rule = if matches!(o, b"f*" | b"B*" | b"b*") { Rule::EvenOdd } else { Rule::NonZero };
+                    let subs = path.polys();
+                    if matches!(o, b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*") {
+                        let polys: Vec<Poly> = subs.iter().map(|s| s.0.clone()).collect();
+                        if let Some(p) = gs.pat.clone() {
+                            let m = Mask::from_fill(self.bm.width, self.bm.height, &polys, rule);
+                            self.shade(&p.0, p.1, Some(&m), &gs);
+                        } else if let Some(t) = gs.tile.clone() {
+                            let m = Mask::from_fill(self.bm.width, self.bm.height, &polys, rule);
+                            self.tile_fill(&t, &m, &gs);
+                        } else {
+                            self.bm.fill(&polys, rule, gs.fill, gs.fa, gs.clip.as_ref());
+                        }
+                    }
+                    if matches!(o, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*") {
+                        let k = gs.ctm.scale();
+                        let st = Stroke { width: gs.width * k, cap: gs.cap, join: gs.join, miter_limit: gs.miter, dash: gs.dash.iter().map(|d| d * k).collect(), phase: gs.phase * k };
+                        let polys = stroke(&subs, &st);
+                        self.bm.fill(&polys, Rule::NonZero, gs.stroke, gs.sa, gs.clip.as_ref());
+                    }
+                    if let Some(rule) = pending_clip.take() {
+                        let polys: Vec<Poly> = subs.iter().map(|s| s.0.clone()).collect();
+                        let m = Mask::from_fill(self.bm.width, self.bm.height, &polys, rule);
+                        match gs.clip.as_mut() {
+                            Some(c) => c.intersect(&m),
+                            None => gs.clip = Some(m),
+                        }
+                    }
+                    path.clear();
+                }
+                b"sh" => {
+                    if let Some(n) = op.operands.first().and_then(Object::as_name) {
+                        if let Some(sh) = self.doc.dict_get(res, "Shading").and_then(|d| d.as_dict().and_then(|d| d.get(n).map(|o| self.doc.resolve(o)))).and_then(|o| load_shading(self.doc, &o)) {
+                            self.shade(&sh, gs.ctm, None, &gs);
+                        }
+                    }
+                }
+                b"BI" => {
+                    if let (Some(Object::Dict(d)), Some(bytes)) = (op.operands.first(), op.inline.as_ref()) {
+                        let st = Object::Stream(crate::object::Stream { dict: d.clone(), data: crate::object::StreamData::Owned(bytes.clone()) });
+                        self.picture(&st, &gs);
+                    }
+                }
+                b"Do" if depth < self.doc.limits().form_depth => {
+                    if let Some(name) = op.operands.first().and_then(Object::as_name) {
+                        self.form(res, name, &gs, depth)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let _ = coverage;
+        Ok(())
+    }
+
+    /// Draws a picture into the unit square the matrix maps (a picture that cannot be read is left out)
+    fn picture(&mut self, obj: &Object, gs: &Gs) {
+        let Ok(Some(pic)) = crate::image::load(self.doc, obj, self.cancel, 0) else { return };
+        let c = gs.ctm.0;
+        let det = c[0] * c[3] - c[1] * c[2];
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return;
+        }
+        // device -> unit square
+        let inv = |x: f64, y: f64| {
+            let (dx, dy) = (x - c[4], y - c[5]);
+            ((c[3] * dx - c[2] * dy) / det, (-c[1] * dx + c[0] * dy) / det)
+        };
+        let corners = [gs.ctm.apply(0.0, 0.0), gs.ctm.apply(1.0, 0.0), gs.ctm.apply(1.0, 1.0), gs.ctm.apply(0.0, 1.0)];
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in corners {
+            x0 = x0.min(p.0);
+            y0 = y0.min(p.1);
+            x1 = x1.max(p.0);
+            y1 = y1.max(p.1);
+        }
+        let (bx0, by0) = (x0.floor().max(0.0) as usize, y0.floor().max(0.0) as usize);
+        let (bx1, by1) = ((x1.ceil().min(self.bm.width as f64)).max(0.0) as usize, (y1.ceil().min(self.bm.height as f64)).max(0.0) as usize);
+        let (pw, ph) = (pic.width as f64, pic.height as f64);
+        let at = |ix: i64, iy: i64| -> [f64; 4] {
+            let (ix, iy) = (ix.clamp(0, pic.width as i64 - 1) as usize, iy.clamp(0, pic.height as i64 - 1) as usize);
+            let o = (iy * pic.width + ix) * 4;
+            [pic.rgba[o] as f64, pic.rgba[o + 1] as f64, pic.rgba[o + 2] as f64, pic.rgba[o + 3] as f64]
+        };
+        for py in by0..by1 {
+            for px in bx0..bx1 {
+                let (u, v) = inv(px as f64 + 0.5, py as f64 + 0.5);
+                if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                    continue;
+                }
+                // bilinear between the four nearest samples
+                let (fx, fy) = (u * pw - 0.5, (1.0 - v) * ph - 0.5);
+                let (ix, iy) = (fx.floor() as i64, fy.floor() as i64);
+                let (tx, ty) = (fx - ix as f64, fy - iy as f64);
+                let (a, b, c2, d) = (at(ix, iy), at(ix + 1, iy), at(ix, iy + 1), at(ix + 1, iy + 1));
+                let mix = |k: usize| (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c2[k] * (1.0 - tx) + d[k] * tx) * ty;
+                let mut k = mix(3) / 255.0 * gs.fa;
+                if let Some(m) = &gs.clip {
+                    k *= m.data[py * self.bm.width + px] as f64 / 255.0;
+                }
+                if k <= 0.0 {
+                    continue;
+                }
+                let rgb = if pic.stencil { [gs.fill[0] as f64, gs.fill[1] as f64, gs.fill[2] as f64] } else { [mix(0), mix(1), mix(2)] };
+                let o = (py * self.bm.width + px) * 4;
+                self.bm.put(o, rgb, k);
+            }
+        }
+    }
+
+    /// Paints a shading through `mask` (the shape it fills; none is everywhere) and the clip
+    fn shade(&mut self, sh: &Shading, m: Mat, mask: Option<&Mask>, gs: &Gs) {
+        let c = m.0;
+        let det = c[0] * c[3] - c[1] * c[2];
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return;
+        }
+        let (w, h) = (self.bm.width, self.bm.height);
+        for py in 0..h {
+            if py % 64 == 0 && self.cancel.stopped() {
+                return;
+            }
+            for px in 0..w {
+                let i = py * w + px;
+                let mut k = gs.fa;
+                if let Some(mk) = mask {
+                    k *= mk.data[i] as f64 / 255.0;
+                }
+                if let Some(cl) = &gs.clip {
+                    k *= cl.data[i] as f64 / 255.0;
+                }
+                if k <= 0.0 {
+                    continue;
+                }
+                let (dx, dy) = (px as f64 + 0.5 - c[4], py as f64 + 0.5 - c[5]);
+                let (x, y) = ((c[3] * dx - c[2] * dy) / det, (-c[1] * dx + c[0] * dy) / det);
+                let Some(s) = sh.at(x, y) else { continue };
+                let rgb = sh.lut[(s * 255.0 + 0.5) as usize];
+                let o = i * 4;
+                self.bm.put(o, [rgb[0] as f64, rgb[1] as f64, rgb[2] as f64], k);
+            }
+        }
+    }
+
+    fn pattern(&self, res: &Dict, name: &Name) -> Option<Arc<(Shading, Mat)>> {
+        let p = self.doc.dict_get(res, "Pattern")?;
+        let entry = p.as_dict()?.get(name)?;
+        let obj = self.doc.resolve(entry);
+        let d = match &*obj {
+            Object::Dict(d) => d.clone(),
+            Object::Stream(s) => s.dict.clone(),
+            _ => return None,
+        };
+        if self.doc.dict_get(&d, "PatternType")?.as_i64()? != 2 {
+            return None;
+        }
+        let sh = load_shading(self.doc, &*self.doc.dict_get(&d, "Shading")?)?;
+        let m = self.doc.dict_get(&d, "Matrix").and_then(|m| {
+            let v: Vec<f64> = m.as_array()?.iter().take(6).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
+            (v.len() == 6).then(|| Mat([v[0], v[1], v[2], v[3], v[4], v[5]]))
+        });
+        Some(Arc::new((sh, m.unwrap_or(Mat::ID).then(self.base))))
+    }
+
+    fn tile_pattern(&self, res: &Dict, name: &Name, colour: Option<[u8; 3]>) -> Option<Arc<Tile>> {
+        let p = self.doc.dict_get(res, "Pattern")?;
+        let obj = self.doc.resolve(p.as_dict()?.get(name)?);
+        let Object::Stream(s) = &*obj else { return None };
+        if self.doc.dict_get(&s.dict, "PatternType")?.as_i64()? != 1 {
+            return None;
+        }
+        let nums = |k: &str, n: usize| -> Option<Vec<f64>> {
+            let v: Vec<f64> = self.doc.dict_get(&s.dict, k)?.as_array()?.iter().take(n).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
+            (v.len() == n && v.iter().all(|x| x.is_finite())).then_some(v)
+        };
+        let b = nums("BBox", 4)?;
+        let xs = self.doc.dict_get(&s.dict, "XStep").and_then(|o| o.as_f64()).filter(|x| x.is_finite() && *x != 0.0).unwrap_or(b[2] - b[0]);
+        let ys = self.doc.dict_get(&s.dict, "YStep").and_then(|o| o.as_f64()).filter(|x| x.is_finite() && *x != 0.0).unwrap_or(b[3] - b[1]);
+        if xs == 0.0 || ys == 0.0 {
+            return None;
+        }
+        let m = nums("Matrix", 6).map(|v| Mat([v[0], v[1], v[2], v[3], v[4], v[5]])).unwrap_or(Mat::ID);
+        let uncoloured = self.doc.dict_get(&s.dict, "PaintType").and_then(|o| o.as_i64()) == Some(2);
+        Some(Arc::new(Tile { obj: (*obj).clone(), matrix: m.then(self.base), bbox: [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])], step: (xs.abs(), ys.abs()), colour: if uncoloured { colour.or(Some([0; 3])) } else { None } }))
+    }
+
+    /// Paints a tiling pattern through the shape `mask` and the clip: the cell drawn at each step that touches it
+    fn tile_fill(&mut self, t: &Tile, mask: &Mask, gs: &Gs) {
+        let Object::Stream(s) = &t.obj else { return };
+        if self.t3_depth >= 3 {
+            return;
+        }
+        // the device box of the shape, then its pattern-space box
+        let (w, h) = (mask.width, mask.height);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        for y in 0..h {
+            let row = &mask.data[y * w..(y + 1) * w];
+            if let (Some(a), Some(b)) = (row.iter().position(|v| *v > 0), row.iter().rposition(|v| *v > 0)) {
+                x0 = x0.min(a);
+                x1 = x1.max(b + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let c = t.matrix.0;
+        let det = c[0] * c[3] - c[1] * c[2];
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return;
+        }
+        let inv = |x: f64, y: f64| {
+            let (dx, dy) = (x - c[4], y - c[5]);
+            ((c[3] * dx - c[2] * dy) / det, (-c[1] * dx + c[0] * dy) / det)
+        };
+        let corners = [inv(x0 as f64, y0 as f64), inv(x1 as f64, y0 as f64), inv(x1 as f64, y1 as f64), inv(x0 as f64, y1 as f64)];
+        let (px0, px1) = (corners.iter().map(|p| p.0).fold(f64::MAX, f64::min), corners.iter().map(|p| p.0).fold(f64::MIN, f64::max));
+        let (py0, py1) = (corners.iter().map(|p| p.1).fold(f64::MAX, f64::min), corners.iter().map(|p| p.1).fold(f64::MIN, f64::max));
+        let (i0, i1) = (((px0 - t.bbox[2]) / t.step.0).floor() as i64, ((px1 - t.bbox[0]) / t.step.0).ceil() as i64);
+        let (j0, j1) = (((py0 - t.bbox[3]) / t.step.1).floor() as i64, ((py1 - t.bbox[1]) / t.step.1).ceil() as i64);
+        if (i1 - i0).saturating_mul(j1 - j0) > 4096 || i1 < i0 || j1 < j0 {
+            return;
+        }
+        let own = self.doc.dict_get(&s.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+        let Ok(data) = self.doc.stream_data(&t.obj, self.cancel) else { return };
+        let mut shape = mask.clone();
+        if let Some(cl) = &gs.clip {
+            shape.intersect(cl);
+        }
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if self.cancel.stopped() {
+                    return;
+                }
+                let m = Mat([1.0, 0.0, 0.0, 1.0, i as f64 * t.step.0, j as f64 * t.step.1]).then(t.matrix);
+                let poly: Poly = vec![m.apply(t.bbox[0], t.bbox[1]), m.apply(t.bbox[2], t.bbox[1]), m.apply(t.bbox[2], t.bbox[3]), m.apply(t.bbox[0], t.bbox[3])];
+                let mut cell = Mask::from_fill(w, h, &[poly], Rule::NonZero);
+                cell.intersect(&shape);
+                let mut g = gs.clone();
+                g.ctm = m;
+                g.clip = Some(cell);
+                g.pat = None;
+                g.tile = None;
+                g.smask_from = None;
+                if let Some(col) = t.colour {
+                    g.fill = col;
+                    g.stroke = col;
+                }
+                self.t3_depth += 1;
+                let _ = self.run(&data, &own, g, 1);
+                self.t3_depth -= 1;
+            }
+        }
+    }
+
+    fn font(&mut self, res: &Dict, name: &Name) -> Option<Arc<Font>> {
+        let fonts = self.doc.dict_get(res, "Font")?;
+        let entry = fonts.as_dict()?.get(name)?;
+        if let Object::Ref(r) = entry {
+            if let Some(f) = self.fonts.get(r) {
+                return Some(f.clone());
+            }
+        }
+        let obj = self.doc.resolve(entry);
+        let f = Arc::new(Font::load(self.doc, obj.as_dict()?, self.cancel));
+        if let Object::Ref(r) = entry {
+            if self.fonts.len() < 1024 {
+                self.fonts.insert(*r, f.clone());
+            }
+        }
+        Some(f)
+    }
+
+    /// Shows a string: each glyph drawn where the text matrix has it, then the matrix moved on
+    fn show(&mut self, res: &Dict, gs: &Gs, tm: &mut Mat, s: &[u8]) {
+        let Some(font) = gs.font.clone() else { return };
+        for g in font.glyphs(s) {
+            let w = g.width / 1000.0;
+            if let Some(t3) = &font.type3 {
+                if matches!(gs.mode, 0..=2) && self.t3_depth < 3 && !self.cancel.stopped() {
+                    let proc = font.glyph_name(g.code as u8).and_then(|n| self.doc.dict_get(&t3.procs, &n));
+                    if let Some(data) = proc.and_then(|p| self.doc.stream_data(&p, self.cancel).ok()) {
+                        let mut g2 = gs.clone();
+                        g2.ctm = Mat(t3.matrix).then(Mat([gs.size * gs.th, 0.0, 0.0, gs.size, 0.0, gs.rise])).then(*tm).then(gs.ctm);
+                        g2.font = None;
+                        g2.mode = 0;
+                        let res2 = t3.resources.clone().unwrap_or_else(|| res.clone());
+                        self.t3_depth += 1;
+                        let _ = self.run(&data, &res2, g2, 1);
+                        self.t3_depth -= 1;
+                    }
+                }
+                let tx = w * gs.size * gs.th + (gs.tc + if g.space { gs.tw } else { 0.0 }) * gs.th;
+                *tm = Mat([1.0, 0.0, 0.0, 1.0, tx, 0.0]).then(*tm);
+                continue;
+            }
+            // invisible text (mode 3) and clip modes draw nothing here
+            if matches!(gs.mode, 0..=2) {
+                // a font with no stand-in (Symbol, Zapf Dingbats) leaves its place: a thin box as wide as the glyph
+                if matches!(font.face, crate::font::Face::Nothing) && !g.space && g.width > 0.0 && !g.text.trim().is_empty() {
+                    let m = Mat([gs.size * gs.th, 0.0, 0.0, gs.size, 0.0, gs.rise]).then(*tm).then(gs.ctm);
+                    let mut p = Path::default();
+                    let (x0, x1) = (w * 0.1, w * 0.9);
+                    p.move_to(m.apply(x0, 0.0));
+                    p.line_to(m.apply(x1, 0.0));
+                    p.line_to(m.apply(x1, 0.7));
+                    p.line_to(m.apply(x0, 0.7));
+                    p.close();
+                    let st = Stroke { width: 0.6, cap: Cap::Butt, join: Join::Miter, miter_limit: 10.0, dash: vec![], phase: 0.0 };
+                    self.bm.fill(&stroke(&p.polys(), &st), Rule::NonZero, gs.fill, gs.fa * 0.5, gs.clip.as_ref());
+                }
+                if let Some(cmds) = outline(&font, &g) {
+                    let m = Mat([gs.size * gs.th, 0.0, 0.0, gs.size, 0.0, gs.rise]).then(*tm).then(gs.ctm);
+                    let mut p = Path::default();
+                    for c in cmds {
+                        match c {
+                            Cmd::Move(x, y) => p.move_to(m.apply(x, y)),
+                            Cmd::Line(x, y) => p.line_to(m.apply(x, y)),
+                            Cmd::Quad(x1, y1, x, y) => {
+                                // a quadratic as the cubic with the same curve
+                                let a = p.last().unwrap_or(m.apply(x1, y1));
+                                let q = m.apply(x1, y1);
+                                let e = m.apply(x, y);
+                                p.curve_to((a.0 + 2.0 / 3.0 * (q.0 - a.0), a.1 + 2.0 / 3.0 * (q.1 - a.1)), (e.0 + 2.0 / 3.0 * (q.0 - e.0), e.1 + 2.0 / 3.0 * (q.1 - e.1)), e);
+                            }
+                            Cmd::Cubic(x1, y1, x2, y2, x, y) => p.curve_to(m.apply(x1, y1), m.apply(x2, y2), m.apply(x, y)),
+                            Cmd::Close => p.close(),
+                        }
+                    }
+                    let subs = p.polys();
+                    let polys: Vec<Poly> = subs.iter().map(|s| s.0.clone()).collect();
+                    if gs.mode == 0 || gs.mode == 2 {
+                        self.bm.fill(&polys, Rule::NonZero, gs.fill, gs.fa, gs.clip.as_ref());
+                    }
+                    if gs.mode == 1 || gs.mode == 2 {
+                        let k = gs.ctm.scale();
+                        let st = Stroke { width: gs.width * k, cap: gs.cap, join: gs.join, miter_limit: gs.miter, dash: vec![], phase: 0.0 };
+                        self.bm.fill(&stroke(&subs, &st), Rule::NonZero, gs.stroke, gs.sa, gs.clip.as_ref());
+                    }
+                }
+            }
+            let tx = w * gs.size * gs.th + (gs.tc + if g.space { gs.tw } else { 0.0 }) * gs.th;
+            *tm = Mat([1.0, 0.0, 0.0, 1.0, tx, 0.0]).then(*tm);
+        }
+    }
+
+    fn form(&mut self, res: &Dict, name: &Name, gs: &Gs, depth: usize) -> Result<()> {
+        let Some(xo) = self.doc.dict_get(res, "XObject") else { return Ok(()) };
+        let Some(entry) = xo.as_dict().and_then(|d| d.get(name)) else { return Ok(()) };
+        let obj = self.doc.resolve(entry);
+        self.form_obj(res, &obj, gs, depth)
+    }
+
+    fn form_obj(&mut self, res: &Dict, obj: &Object, gs: &Gs, depth: usize) -> Result<()> {
+        let Object::Stream(s) = obj else { return Ok(()) };
+        if self.doc.dict_get(&s.dict, "Subtype").and_then(|o| o.as_name().map(|n| n == "Image")) == Some(true) {
+            self.picture(obj, gs);
+            return Ok(());
+        }
+        if self.doc.dict_get(&s.dict, "Subtype").and_then(|o| o.as_name().map(|n| n == "Form")) != Some(true) {
+            return Ok(());
+        }
+        let mut inner = gs.clone();
+        if let Some(m) = self.doc.dict_get(&s.dict, "Matrix").and_then(|m| {
+            let v: Vec<f64> = m.as_array()?.iter().take(6).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
+            (v.len() == 6).then(|| Mat([v[0], v[1], v[2], v[3], v[4], v[5]]))
+        }) {
+            inner.ctm = m.then(inner.ctm);
+        }
+        // the form's bounding box clips it
+        if let Some(b) = self.doc.dict_get(&s.dict, "BBox").and_then(|b| {
+            let v: Vec<f64> = b.as_array()?.iter().take(4).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
+            (v.len() == 4).then_some(v)
+        }) {
+            let c = inner.ctm;
+            let poly: Poly = vec![c.apply(b[0], b[1]), c.apply(b[2], b[1]), c.apply(b[2], b[3]), c.apply(b[0], b[3])];
+            let m = Mask::from_fill(self.bm.width, self.bm.height, &[poly], Rule::NonZero);
+            match inner.clip.as_mut() {
+                Some(c) => c.intersect(&m),
+                None => inner.clip = Some(m),
+            }
+        }
+        let own = self.doc.dict_get(&s.dict, "Resources").and_then(|r| r.as_dict().cloned());
+        let Ok(data) = self.doc.stream_data(obj, self.cancel) else { return Ok(()) };
+        self.run(&data, own.as_ref().unwrap_or(res), inner, depth + 1)
+    }
+
+    /// The mask an ExtGState soft mask makes: its group drawn on black (luminosity) or on black and white (alpha)
+    fn soft_mask(&mut self, res: &Dict, d: &Dict, gs: &Gs, depth: usize) -> Option<Mask> {
+        if self.sm_depth >= 2 {
+            return None;
+        }
+        let group = self.doc.dict_get(d, "G")?;
+        let luminosity = self.doc.dict_get(d, "S").and_then(|o| o.as_name().map(|n| n == "Luminosity")).unwrap_or(false);
+        let (w, h) = (self.bm.width, self.bm.height);
+        let lim = self.doc.limits().raster_pixels;
+        let draw = |me: &mut Self, backdrop: u8| -> Option<Vec<u8>> {
+            let mut bm = Bitmap::new(w, h, lim).ok()?;
+            for px in bm.data.chunks_mut(4) {
+                px[..3].fill(backdrop);
+            }
+            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1 };
+            let mut g = gs.clone();
+            g.clip = None;
+            g.smask_from = None;
+            g.fa = 1.0;
+            g.sa = 1.0;
+            g.blend = Blend::Normal;
+            g.fill = [0; 3];
+            g.stroke = [0; 3];
+            let _ = sub.form_obj(res, &group, &g, depth);
+            me.ops_left = sub.ops_left;
+            Some(sub.bm.data)
+        };
+        let black = draw(self, 0)?;
+        let mut data = vec![0u8; w * h];
+        if luminosity {
+            for (i, px) in black.chunks(4).enumerate() {
+                data[i] = ((px[0] as u32 * 77 + px[1] as u32 * 151 + px[2] as u32 * 28) >> 8) as u8;
+            }
+        } else {
+            let white = draw(self, 255)?;
+            for (i, (b, wt)) in black.chunks(4).zip(white.chunks(4)).enumerate() {
+                let diff = (0..3).map(|k| wt[k].saturating_sub(b[k]) as u32).max().unwrap_or(0);
+                data[i] = 255 - diff.min(255) as u8;
+            }
+        }
+        Some(Mask { width: w, height: h, data })
+    }
+}

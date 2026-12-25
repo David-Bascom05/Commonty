@@ -36,6 +36,8 @@ WALKED = {
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    # the viewer the apps share: every app that shows a PDF walks when it changes
+    "commonty-shared-pdf": ["files", "pages", "mail"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -63,6 +65,8 @@ SCREENS = {
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
     "app/web/screens/arrange.js": ["shell"],
+    # what the apps share (app/web/shared/<name>): walked with every app that shows it
+    "app/web/shared/pdf": ["files", "pages", "mail"],
 }
 PAGES = ["app/web", "app/isolation"]
 

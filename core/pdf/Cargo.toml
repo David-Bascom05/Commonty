@@ -1,0 +1,19 @@
+[package]
+name = "commonty-pdf"
+description = "Commonty's own PDF library: reads a PDF as it is (objects kept as they were read, with their places and revisions, so they can be written back unchanged), draws it with its own rasteriser, and is the base of the editor (docs/design/pdf.md). No outside PDF library; hostile input, so safe Rust only, with limits and a stop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# zlib/deflate and LZW, both already in the tree (git, photos-store; image)
+flate2 = "1"
+weezl = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+png = { version = "0.18", default-features = false }
+# reads TrueType and OpenType outlines; safe Rust, already in the tree (ab_glyph)
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }
+
+[dev-dependencies]
+sha2 = "0.10"

@@ -185,7 +185,7 @@ class Threads(unittest.TestCase):
 
 
 class Rule(unittest.TestCase):
-    PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
+    PLACED = {"plan": layers.RULES, "store": layers.CORE, "viewer": layers.SHARED, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
               "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}
 
     def wrong(self, a, b):
@@ -194,7 +194,7 @@ class Rule(unittest.TestCase):
         return got[0] == [(a, b, "ships")], got[1] == [(a, b, "tests")]
 
     def test_nothing_uses_what_is_above_it(self):
-        up = ["plan", "store", "device", "mail", "window"]
+        up = ["plan", "store", "viewer", "device", "mail", "window"]
         for i, low in enumerate(up):
             for high in up[i + 1:]:
                 self.assertEqual(self.wrong(low, high), (True, True), (low, high))
@@ -204,6 +204,15 @@ class Rule(unittest.TestCase):
         self.assertEqual(self.wrong("mail", "photos"), (True, True))
         self.assertEqual(self.wrong("photos", "mail"), (True, True))
         self.assertEqual(self.wrong("mail-ui", "mail"), (False, False))
+
+    def test_a_shared_viewer_is_below_the_apps_and_knows_none(self):
+        # app -> shared -> core, never back: an app may use it, it may use core, it uses no app and not the device
+        self.assertEqual(self.wrong("mail", "viewer"), (False, False))
+        self.assertEqual(self.wrong("photos", "viewer"), (False, False))
+        self.assertEqual(self.wrong("viewer", "store"), (False, False))
+        self.assertEqual(self.wrong("viewer", "mail"), (True, True))
+        self.assertEqual(self.wrong("viewer", "device"), (True, True))
+        self.assertEqual(self.wrong("store", "viewer"), (True, True))
 
     def test_a_test_fleet_is_for_tests(self):
         for a in ("store", "mail", "window"):
@@ -215,6 +224,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(layers.layer("core/storage/net"), layers.CORE)
         self.assertEqual(layers.layer("core/git/testing"), layers.TESTS)
         self.assertEqual(layers.layer("app/music"), "music")
+        self.assertEqual(layers.layer("app/shared/pdf"), layers.SHARED)
         self.assertIsNone(layers.layer("core/new"))
         self.assertIsNone(layers.layer("core/storages/x"))
 
