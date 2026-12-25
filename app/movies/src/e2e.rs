@@ -170,10 +170,35 @@ fn movies_place_not_saved_goes_with_the_next_save() {
     let full = Arc::new(commonty_storage::boxes::Faults::default());
     laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
     full.crash_after(0);
-    let _ = place(&titles[0]);
+    // storage refuses it: core's saves have it
+    place(&titles[0]).unwrap();
+    assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
+    // those refuse it too: it is noted as unsent
+    let saves = laptop.storage_dir().join("saves");
+    let aside = saves.with_extension("aside");
+    std::fs::rename(&saves, &aside).unwrap();
+    std::fs::write(&saves, b"no folder").unwrap();
+    let _ = movies(serde_json::json!({ "do": "place", "video": id(&titles[0]), "at": 9, "of": 60, "store": true }));
     assert_eq!(crate::movies::unsent(&laptop, "me"), vec![titles[0].clone()]);
+    std::fs::remove_file(&saves).unwrap();
+    std::fs::rename(&aside, &saves).unwrap();
     full.disarm();
     laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
     place(&titles[1]).unwrap();
     assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
+    // every change a person makes, with a sync holding the storage: kept at
+    // once, refused nowhere, waiting for nothing
+    with_a_sync_out(&laptop, || {
+        for v in [
+            serde_json::json!({ "do": "rate", "id": titles[1], "stars": 4 }),
+            serde_json::json!({ "do": "list", "id": titles[1], "on": true }),
+            serde_json::json!({ "do": "trash", "id": titles[1] }),
+            serde_json::json!({ "do": "restore", "id": titles[1] }),
+        ] { movies(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}")); }
+    });
+    crate::movies::close_libraries(&laptop);
+    let after = movies(serde_json::json!({ "do": "open" })).unwrap();
+    assert_eq!(after["films"].as_array().unwrap().len(), 2, "{after}");
+    assert_eq!(after["titles"][&titles[1]]["rating"], 4, "{after}");
+    assert_eq!(after["titles"][&titles[1]]["listed"], true, "{after}");
 }

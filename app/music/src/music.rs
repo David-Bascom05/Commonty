@@ -490,36 +490,41 @@ pub trait MusicExt {
 // ---- this device's storage, as the library reads and writes it -----------
 
 pub(crate) struct Store<'a>(pub(crate) &'a Device);
+impl Store<'_> {
+    fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("music") }
+}
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
-    // a small file by Device::save_file, larger ones as the uploader does
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        match self.saves().kept(name)? {
+            None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
+            Some(here) => here.ok_or_else(|| "no such file".into()),
+        }
+    }
+    // a small file by core's saves, larger ones as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.save_file(name, bytes);
+            return self.saves().write(name, bytes);
         }
         self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.saves().delete(name)
     }
-    // read as every device left it (conflict copies joined in), changed and written with the
-    // client held, so nothing arrives between (commonty_storage::merged::update)
+    // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| {
-            let now = commonty_storage::merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
+        self.saves().update_joined(name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         // the app's own names only: any other file under music/ is the person's,
         // and is never read, joined or freed as Music's
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix) && own_file(&l.name))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+        let mut all = self.0.with_client(|c| Ok(c.list_under(prefix).into_iter().filter(|l| own_file(&l.name))
+            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))?;
+        self.saves().overlay(prefix, &mut all)?;
+        Ok(all)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -984,6 +989,41 @@ mod tests {
         }
         assert_eq!(seen(), theirs, "theirs all listed, the app's own not");
         for n in theirs { assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), n.as_bytes(), "{n} unchanged"); }
+    }
+
+    // a playlist, a setting or a delete never waits for a sync that has the
+    // storage: kept and read back at once, and in storage after
+    #[cfg(unix)]
+    #[test]
+    fn what_a_person_changes_is_kept_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let s = Store(&d);
+        let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
+        let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        let (list, gone, new) = (id(1), id(2), id(3));
+        s.put(&list, b"one").unwrap();
+        s.put(&gone, b"old").unwrap();
+        let sync = commonty_app_device::testing::hold_client(&d);
+        s.update(&list, newest, &mut |was| { assert_eq!(was, Some(&b"one"[..])); Ok(Some(b"two".to_vec())) }).unwrap();
+        s.put(&new, b"new").unwrap();
+        s.delete(&gone).unwrap();
+        let there = || {
+            assert_eq!((s.get(&list).unwrap(), s.get(&new).unwrap()), (b"two".to_vec(), b"new".to_vec()));
+            assert!(s.get(&gone).is_err());
+            assert_eq!(s.list("music/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>(), [list.clone(), new.clone()]);
+        };
+        there();
+        drop(sync);
+        d.with_client_mut(|c| {
+            assert_eq!(c.get(&list).map_err(|e| e.to_string())?, b"two");
+            assert!(c.heads_of(&gone).is_empty());
+            Ok(())
+        })
+        .unwrap();
+        there();
     }
 
     #[test]
