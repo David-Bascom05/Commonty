@@ -169,11 +169,12 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   }
   // looked at again once the page has settled, never while it moves
   let settle = 0;
-  const later = () => { clearTimeout(settle); settle = setTimeout(place, 150); };
   let changed = 0;
+  const later = () => { clearTimeout(settle); clearTimeout(changed); changed = 0; settle = setTimeout(() => { settle = 0; place(); }, 150); };
   on(window, "resize", later);
   on(document, "scroll", later, { capture: true });
-  const changes = new MutationObserver((list) => { if (!changed && list.some((m) => !root.contains(m.target))) changed = setTimeout(() => { changed = 0; place(); }, 150); });
+  // a list that brings rows as it scrolls changes all the while: the scroll's own look, once it rests, is enough
+  const changes = new MutationObserver((list) => { if (!settle && !changed && list.some((m) => !root.contains(m.target))) changed = setTimeout(() => { changed = 0; place(); }, 150); });
   changes.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
 
   // The face: one decision a minute from the shell, no words. Now and then he
