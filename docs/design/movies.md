@@ -686,52 +686,15 @@ Not yet:
 - A family library's videos converted on boxes (the library owner's and
   members' boxes): they convert on the viewer's device.
 
-## Internal notes
+## Setting up and checking
 
-- Canvas (David's to look at before the screens are final):
-  https://claude.ai/artifact/LAETr3zRTMPZ1STWWYotL6 (Library, a show in
-  the ribbon, Player, Import).
-- Pull requests, all merged 2026-12-10: #173 this page, #178 the rules,
-  proofs, store and converter, #182 the screens and converting on the
-  device. Worktree `~/projects/Commonty-movies`.
-- The TMDB token (decided 2026-12-10): David sets it once with
-  `wrangler secret put TMDB_TOKEN --name commonty-users`; until then the
-  Worker answers 404 and nothing is looked up. Deploys keep it
-  (`deploy.sh` keeps secret bindings).
-- Checks: `ghbuild <worktree> movies` (the crates' tests, the
-  converter's against a real ffmpeg given to the check, failing without
-  it);
-  the Lean builds standalone with lake (no Mathlib); clippy 1.100 and the
-  walk through the scratchpad's `movies-walk/run.sh clippy|walk` (dev
-  shell from `devenv.sh`, rustup 1.100 for clippy in its own target).
-  The local walk stalls on window resizing under bare Xvfb before the
-  Movies steps; GitHub's Ubuntu walk is the gate.
-- Converting on boxes reaches boxes with the next box OS release
-  (`commonty.movies.enable`, on every storing box unless its facts say
-  `"movies": false`).
-- Handoff, next in order:
-  - Shared libraries are built (`app/tauri/src/movies.rs`: `with_movies`
-    opens a family library's namespace once per action, `Lazy` reads
-    outside one). Left: converting a family library's videos on boxes
-    (`placement::choose` with the owner's and members' facts, and handing a
-    box a shared file's chunks). The users Worker was deployed with the
-    `open` change from main at 308fc1cb (2026-12-10).
-  - Casting is ON again with verified receivers (2026-12-10, after #204
-    turned it off): Cast device authentication and AirPlay pairing as in
-    Casting above. Tests (`movies_cast.rs`, `movies_cast_auth.rs`,
-    `movies_airplay.rs`): fake receivers on local sockets, the test Cast
-    PKI made in the test with `rcgen` (the device key RSA via `rsa`), so no
-    key is committed. Refused, each ending with the fake having seen only
-    the challenge (no LAUNCH, no LOAD, no URL): Google's real pins, a chain
-    to no pin, a wrong nonce, an expired leaf, a signature over another
-    certificate, no intermediate, an error answer. AirPlay: a TV proving
-    another key or another pairing id gets only the first pair-verify
-    message, never `/play`; a wrong PIN pairs nothing; SRP is checked
-    against RFC 5054's vectors. Not tried on a real Chromecast or AirPlay
-    TV: none answered mDNS on the laptop's network. The first real
-    Chromecast is the check of the SHA-1 and long-term-date allowances;
-    the first real AirPlay TV the check of the PIN pairing headers
-    (`X-Apple-HKP: 3`, as pyatv sends).
-  - The VM test (`movies-convert-vm`) is the gate for the converter
-    service; run it on the laptop (`lapbuild <worktree> movies-convert-vm`),
-    as GitHub's AMD runners only advise on VM tests.
+- The TMDB token is set once with `wrangler secret put TMDB_TOKEN --name
+  commonty-users`; until then the Worker answers 404 and nothing is looked
+  up. Deploys keep it.
+- Converting runs on every storing box (`commonty.movies.enable`) unless its
+  facts say `"movies": false`; `movies-convert-vm` is the converter
+  service's VM test.
+- Converting a family library's videos on boxes is not built.
+- Casting verifies the receiver (Casting above). Its tests use fake
+  receivers on local sockets with test keys made in the test; it has not
+  been tried on a real Chromecast or AirPlay TV.
