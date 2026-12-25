@@ -865,31 +865,38 @@ impl Workspace {
         self.rows_of(&ids, now)
     }
 
-    /// Dragged: between two issues (their ids), and to a column's status
+    /// Dragged, one issue or several in their order: between two issues
+    /// (their ids; neither: the order stays), and to a column's or a group's
+    /// value. One action to undo
     fn move_issue(&mut self, a: &Value, now: i64) -> Result<Value, String> {
-        let id = s(a, "id");
-        let t = self.find(&id)?;
+        let ids = Self::ids(a)?;
+        let t = self.find(&ids[0])?;
+        for id in &ids {
+            if self.find(id)? != t {
+                return Err("the issues must be in one team".into());
+            }
+        }
         let team = &self.teams[t].team;
         let ord = |x: Option<String>| x.and_then(|x| team.issue(&x)).map(|i| i.order);
-        let (before, after) = (ord(opt(a, "after")), ord(opt(a, "before")));
-        let key = crate::order::between(before.as_deref(), after.as_deref());
-        let mut w = vec![(Key::new(Entity::Issue, &id, "order"), json!(key))];
-        if let Some(st) = opt(a, "status") {
-            if team.status_kind(&st).is_none() {
-                return Err("not a status of this team".into());
+        let (mut last, next) = (ord(opt(a, "after")), ord(opt(a, "before")));
+        let mut w = vec![];
+        if last.is_some() || next.is_some() {
+            for id in &ids {
+                let key = crate::order::between(last.as_deref(), next.as_deref());
+                w.push((Key::new(Entity::Issue, id, "order"), json!(key)));
+                last = Some(key);
             }
-            w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
         }
-        for f in ["assignee", "priority", "project", "milestone", "cycle"] {
+        for f in ["status", "assignee", "priority", "project", "milestone", "cycle"] {
             if let Some(v) = a.get(f) {
-                if f == "milestone" {
-                    self.milestone_fits(t, &id, v)?;
-                }
-                w.push((Key::new(Entity::Issue, &id, f), v.clone()));
+                self.set(&json!({ "ids": ids, "field": f, "value": v }), now)?;
             }
+        }
+        if let Some(c) = a.get("custom") {
+            self.set_custom(&json!({ "ids": ids, "field": c["field"], "value": c["value"] }), now)?;
         }
         self.write(t, now, w);
-        self.rows_of(&[id], now)
+        self.rows_of(&ids, now)
     }
 
     fn comment(&mut self, a: &Value, now: i64) -> Result<Value, String> {
