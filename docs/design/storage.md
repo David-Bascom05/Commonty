@@ -1245,7 +1245,8 @@ sync). Three rules, each a test:
    and never waits for the client to come back. A plain file saved while the
    client is out goes into the device's inbox (as saving while locked does,
    sealed to the account), is read back from memory at once, and is taken in
-   when the client is back. Only plain screen state goes that way (the apps
+   when the client is back, or before the client saves or deletes that very
+   file, whoever asks: the later save is always on top. Only plain screen state goes that way (the apps
    shown and their order, Photos' and Movies' preferences): a key, a counter,
    a grant or a record of who may do what goes into the catalog on the disk
    before it counts. No change is refused for a sync: while one waits, the

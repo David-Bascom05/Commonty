@@ -448,6 +448,10 @@ impl Held {
         }
     }
 
+    fn get(&self, file: &str) -> Option<&Arc<Kept>> {
+        self.0.values().find_map(|of| of.files.get(file))
+    }
+
     fn is_empty(&self) -> bool {
         self.0.values().all(|of| of.files.is_empty())
     }
@@ -1060,6 +1064,32 @@ impl Folder {
         Given(out)
     }
 
+    /// What waits of one name, given before storage saves or deletes it
+    /// itself: the later one is on top (`Client::kept_elsewhere`). `seen` as
+    /// for `give_first`. One being changed at this moment is left
+    fn give_name(&self, c: &mut Client, name: &str, seen: impl Fn(&Client)) {
+        let file = file_of(name);
+        if !self.held(&mut guard(&self.state)).get(&file).is_some_and(|k| k.kind != Kind::Sent) {
+            return;
+        }
+        let Some(busy) = self.busy_now(&file) else { return };
+        let changed = c.changed_in.clone();
+        let given = match self.kept(&file) {
+            Ok(Some(k)) if matches!(k.kind, Kind::Text | Kind::Removed) => self.give_one(c, &file, k).map(Some),
+            Ok(_) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        };
+        c.changed_in = changed;
+        match given {
+            Ok(Some((name, k))) => {
+                seen(c);
+                self.given(Given(vec![(busy, name, k)]));
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("a save waits: {e}"),
+        }
+    }
+
     // One in this device's storage: done with once the boxes have it
     fn sent(&self, c: &Client, file: &str, mut k: Kept, all: bool) -> Result<(), String> {
         if !all && !c.on_boxes(&k.open(c.ring()).map_err(|e| e.to_string())?.0) {
@@ -1269,6 +1299,20 @@ impl Device {
             Ok(c) => f.waiting(Some(c.ring())),
             Err(_) => f.waiting(None),
         }
+    }
+
+    // a file saved or deleted by any call goes over what waits here for it
+    pub(crate) fn saves_first(&self, c: &mut Client, epoch: u64) {
+        let saves = folder(&self.storage_dir());
+        // the client is the device's own: it does not keep the device
+        let device = Arc::downgrade(&self.0);
+        c.kept_elsewhere = Some(Arc::new(move |c, name| {
+            saves.give_name(c, name, |c| {
+                if let Some(d) = device.upgrade() {
+                    d.views.changed_still(c, epoch);
+                }
+            });
+        }));
     }
 
     // the uploader's part (send.rs): what is due goes into storage, the
