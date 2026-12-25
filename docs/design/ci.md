@@ -1261,7 +1261,10 @@ GitHub's container registry, as the private package `commonty/nix`
 (`.github/nix-store.py`); it is free only for now, and GitHub tells a month
 ahead. `STORE` in vm.yml, emptied, turns it off, and the tests then build
 everything themselves; to delete it, delete the package on GitHub. What no run
-used for two weeks goes, and the longest unused beyond 30 GB.
+used for two weeks goes, and the longest unused beyond 30 GB. It holds the
+crates of Cargo.lock and nothing else: no SDK, system, image or kernel module.
+It is off now: GitHub makes a package that a public repository's workflow
+creates public, and nothing is kept where a stranger can read.
 
 Any branch's run may write to the registry, so nothing there is believed: a
 file is asked for by its hash. Which file is which store path is told by an

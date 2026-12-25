@@ -6,6 +6,7 @@ import http.server
 import importlib.util
 import json
 import pathlib
+import re
 import tempfile
 import threading
 import unittest
@@ -143,6 +144,21 @@ class Store(unittest.TestCase):
             "/nix/store/source": {**i, "deriver": None},
             "/nix/store/x.drv": i,
         })), ["/nix/store/built"])
+
+    def test_only_crates_are_kept(self):
+        known = store.crates(pathlib.Path(__file__).parents[2] / "Cargo.lock")
+        self.assertTrue(known["commonty-storage-0.1.0"])
+        serde = next(k for k in known if re.fullmatch(r"serde-1[.0-9]+", k))
+
+        def kept(name):
+            return store.may_be_kept(f"/nix/store/{'a' * 32}-{name}", known)
+
+        for name in (f"{serde}.tar.gz", f"rust_{serde}", f"rust_{serde}-lib", "rust_commonty-storage-0.1.0-lib", "rust_commonty-storage-0.1.0-linked"):
+            self.assertTrue(kept(name), name)
+        for name in ("androidsdk", "android-sdk-ndk-27.0.12077973", "ndk-27.0.12077973.tar.gz", "nixos-system-box-26.05", "nixos-disk-image",
+                     "zfs-kernel-2.4.3-6.18", "ubuntu-24.04.qcow2", "windows.iso", "virtio-win-0.1.285", "vm-test-run-mail", "box-key.pem",
+                     "rust_box", "rust_unknown-1.0.0-lib", "commonty-storage-0.1.0.tar.gz", f"{serde}", f"rust_{serde}-linked", f"rust_{serde}-image", "rust_"):
+            self.assertFalse(kept(name), name)
 
     def test_unused_goes_then_the_longest_unused(self):
         now, day = 100 * 86400, 86400

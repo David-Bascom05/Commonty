@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
 
@@ -168,6 +169,23 @@ def ours(paths):
             and not any(s.startswith(NIXPKGS) for s in i.get("signatures") or [])}
 
 
+def crates(lock="Cargo.lock"):
+    with open(lock, "rb") as f:
+        return {f"{c['name']}-{c['version']}": "source" not in c for c in tomllib.load(f)["package"]}
+
+
+def may_be_kept(path, known):
+    """Only the crates of Cargo.lock, compiled or as crates.io hands them out,
+    and nothing else that was built: no SDK, system, image or kernel module"""
+    name = path.removeprefix("/nix/store/")[33:]
+    if name.endswith(".tar.gz"):
+        return known.get(name.removesuffix(".tar.gz")) is False
+    if not name.startswith("rust_"):
+        return False
+    name = name.removeprefix("rust_")
+    return name.removesuffix("-lib") in known or known.get(name.removesuffix("-linked"), False)
+
+
 def asked_for(paths):
     """Without what Nix never looks for in a cache: the small files it always
     writes itself (allowSubstitutes)"""
@@ -203,7 +221,8 @@ def push(registry, index, kept):
         raise SystemExit("::error::the store's package is not private: nothing more is kept (docs/design/ci.md, The store)")
     got = json.loads(subprocess.run(["nix", "path-info", "--all", "--json"], check=True, stdout=subprocess.PIPE).stdout)
     # a path taken from here has no derivation on this machine
-    built = ours(got if isinstance(got, dict) else {i["path"]: i for i in got})
+    built, known = ours(got if isinstance(got, dict) else {i["path"]: i for i in got}), crates()
+    built = {p: i for p, i in built.items() if may_be_kept(p, known)}
     found = {p: i for p, i in built.items() if not os.path.exists(i["deriver"])}
     found |= asked_for({p: i for p, i in built.items() if p not in found})
     done, bytes_ = [], []
@@ -237,7 +256,7 @@ def push(registry, index, kept):
 
     with concurrent.futures.ThreadPoolExecutor(16) as pool:
         list(pool.map(one, found))
-    print(f"{len(found)} paths of our own here, {len(done)} new ones kept, {sum(bytes_) / 1e6:.0f} MB")
+    print(f"{len(found)} crates built here, {len(done)} new ones kept, {sum(bytes_) / 1e6:.0f} MB")
 
 
 def stale(entries, now):
