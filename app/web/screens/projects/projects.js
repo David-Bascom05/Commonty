@@ -13,6 +13,7 @@ import { drawCalendar, forgetCalendar } from "./calendar.js";
 import * as settings from "./settings.js";
 import * as inbox from "./inbox.js";
 import * as links from "./links.js";
+import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import { act, addLine, backLink, drawIdle, field, note, seg } from "./parts.js";
 
@@ -96,7 +97,10 @@ const listNow = () => lists.get(listKey()) ?? lists.get(placeKey());
 
 async function loadList(p = place) {
   const k = listKey(p);
-  let ans = await ask(listAction(p));
+  const a = listAction(p);
+  let ans = await ask(a);
+  // filtered on since: the later answer is the one to show
+  if (a.filter !== shape(p).filter) return lists.get(k);
   // the same answer again: the one held stays, and what was drawn of it
   const held = lists.get(k);
   if (held && JSON.stringify(held) === JSON.stringify(ans)) ans = held;
@@ -247,14 +251,103 @@ function select(label, value, options, onchange, cls = "") {
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["label", "Label"], ["project", "Project"], ["cycle", "Cycle"], ["none", "None"]];
 const ORDERS = [["manual", "Manual"], ["priority", "Priority"], ["updated", "Updated"], ["created", "Created"], ["due", "Due date"], ["number", "Number"], ["title", "Title"]];
 
+const filterTerms = (s) => filters.terms(s.filter, fieldsHere().map((f) => f.name));
+
+function setFilter(s, list) {
+  s.filter = filters.text(list);
+  draw();
+  refresh();
+}
+
+// the teams whose issues the page shows, and their custom fields a menu of
+// values can filter by
+const teamsHere = () => (place.team ? [meta(place.team)] : (home?.teams ?? []).map((t) => meta(t.id))).filter(Boolean);
+const fieldsHere = () => teamsHere().flatMap((m) => m.fields ?? []);
+
+// What the menu can filter by: a term's key, its name, and its values as
+// [text, words, mark]. `one`: a value takes the last one's place
+function filterFields() {
+  const ms = teamsHere();
+  // the same name in two teams is one value: the text names, not ids
+  const names = (key, mark) => [...new Map(ms.flatMap((m) => m[key] ?? []).map((x) => [x.name.toLowerCase(), [x.name, x.name, mark?.(x)]])).values()];
+  const people = [["me", "Me"], ...names("people", (p) => el("span", { className: "pj-avatar", text: initials(p.name) }))];
+  const cycles = [...new Set(ms.flatMap((m) => m.cycles.map((c) => c.number)))].sort((a, b) => b - a);
+  const scale = [...new Map(ms.flatMap((m) => m.scale).map((x) => [x.value, [String(x.value), x.word]])).values()];
+  return [
+    { key: "status", name: "Status", values: [["open", "Any open"], ["closed", "Any closed"], ...names("statuses", (x) => el("span", { className: `pj-dot k-${x.kind}` }))] },
+    { key: "assignee", name: "Assignee", values: [["none", "No assignee"], ...people] },
+    { key: "priority", name: "Priority", values: [1, 2, 3, 4, 0].map((p) => [p ? PRIORITY[p].toLowerCase() : "none", PRIORITY[p], el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[p] })]) },
+    { key: "label", name: "Label", values: [["none", "No label"], ...names("labels", (l) => el("span", { className: "pj-swatch", style: `--c:${l.color}` }))] },
+    { key: "project", name: "Project", values: [["none", "No project"], ...names("projects")] },
+    { key: "milestone", name: "Milestone", values: [["none", "No milestone"], ...names("milestones")] },
+    { key: "cycle", name: "Cycle", values: [["none", "No cycle"], ["current", "This cycle"], ["next", "Next cycle"], ["previous", "Last cycle"], ...cycles.map((n) => [String(n), `Cycle ${n}`])] },
+    { key: "estimate", name: "Estimate", values: scale.length ? [["none", "No estimate"], ...scale] : [] },
+    { key: "due", name: "Due", one: true, values: [["overdue", "Overdue"], ["today", "Today"], ["<=1w", "Within a week"], ["<=1m", "Within a month"], ["any", "Any date"], ["none", "No date"]] },
+    { key: "creator", name: "Creator", values: people },
+    { key: "is", name: "Issue", values: [["blocked", "Blocked"], ["sub", "Sub-issue"], ["archived", "Archived"]] },
+    ...fieldsHere().filter((f) => ["select", "multiSelect", "person", "checkbox"].includes(f.kind)).map((f) => ({ key: f.name, name: f.name,
+      values: f.kind === "person" ? [["none", "Nobody"], ...people] : f.kind === "checkbox" ? [["yes", "Yes"], ["no", "No"]] : [["none", "None"], ...f.options.map((o) => [o.name, o.name])] })),
+  ].filter((f) => f.values.length > 1);
+}
+
+function filterMenu(s) {
+  const fields = filterFields();
+  picker("Filter by", fields.map((f, i) => ({ value: i, label: f.name })), { onpick: (i) => filterValues(s, fields[i]) });
+}
+
+// The values of one field, each turned on and off in its term: the one at
+// `i` in the text, or a new one
+function filterValues(s, f, i = -1) {
+  let list = filterTerms(s);
+  if (i < 0) i = list.findIndex((t) => t.key === f.key && !t.not && !t.op);
+  const said = (t) => t.values.map((v) => (t.op + v).toLowerCase());
+  const current = list[i] ? f.values.map(([v]) => v).filter((v) => said(list[i]).includes(v.toLowerCase())) : [];
+  picker(f.name, f.values.map(([value, label, mark]) => ({ value, label, mark })), { multi: !f.one, current, onpick: (value, on = true) => {
+    if (f.one) {
+      const [, op, v] = value.match(/^([<>]=?)?(.*)$/u);
+      const now = filters.term({ key: f.key, not: !!list[i]?.not, op, values: [v] });
+      setFilter(s, list[i] ? list.with(i, now) : [...list, now]);
+      return;
+    }
+    const n = list.length;
+    list = filters.flip(list, i, f.key, value, on);
+    // its last value off, the term went: the next one starts it again
+    i = list.length < n ? -1 : i < 0 ? list.length - 1 : i;
+    setFilter(s, list);
+  } });
+}
+
+// Each field filtered by, in words: is or is not, its values, and away
+function filterChips(s, list) {
+  const fields = filterFields();
+  const b = (label, className, onclick, aria) => el("button", { type: "button", className, ariaLabel: aria, title: label, onclick }, ...(aria ? [icon("x", 12)] : [label])); // the words of a filter, each pressed where it stands
+  return el("div", { className: "pj-chips", role: "group", ariaLabel: "Filters" }, ...list.map((t, i) => {
+    if (!t.key) return null;
+    const f = fields.find((x) => x.key === t.key);
+    const name = f?.name ?? t.key[0].toUpperCase() + t.key.slice(1);
+    const word = (v) => f?.values.find((x) => x[0].toLowerCase() === (t.op + v).toLowerCase())?.[1] ?? t.op + v;
+    const values = t.values.map(word).join(" or ");
+    return el("span", { className: "pj-by" }, el("span", { className: "k", text: name }),
+      b(t.not ? "is not" : "is", "is", () => setFilter(s, list.with(i, filters.term({ ...t, not: !t.not })))),
+      f ? b(values, "v", () => filterValues(s, f, i)) : el("span", { className: "v", text: values }),
+      b("Remove", "x", () => setFilter(s, list.toSpliced(i, 1)), `Remove the filter on ${name}`));
+  }), act("Clear", () => setFilter(s, []), { variant: "quiet", cls: "pj-chips-clear" }));
+}
+
 function toolbar(s, triage) {
+  const list = filterTerms(s);
+  const words = list.filter((t) => !t.key);
   // its value as the default one: setting `value` lays the whole page out
   // first, the rows about to go with it (50 ms of a board's 100)
-  const filter = el("input", { className: "pj-filter", type: "search", defaultValue: s.filter, placeholder: "Filter: assignee:me status:started label:bug due:<2w",
-    ariaLabel: "Filter", spellcheck: false,
-    onkeydown: (e) => { if (e.key === "Enter") { s.filter = filter.value; refresh(); } if (e.key === "Escape") filter.blur(); } });
+  const find = el("input", { className: "pj-filter", type: "search", defaultValue: filters.text(words), placeholder: "Find in this list",
+    title: "Words, or terms such as assignee:me due:<2w", ariaLabel: "Find in this list", spellcheck: false,
+    onkeydown: (e) => {
+      if (e.key === "Enter") setFilter(s, [...list.filter((t) => t.key), ...filterTerms({ filter: find.value })]);
+      if (e.key === "Escape") find.blur();
+    } });
   const bar = el("div", { className: "pj-bar" },
-    backTo(), el("h1", { className: "pj-title", text: title() }), filter);
+    backTo(), el("h1", { className: "pj-title", text: title() }), act("Filter", () => filterMenu(s), { ic: "filter", title: "Filter (F)" }), find);
+  if (list.length > words.length) bar.append(filterChips(s, list));
   if (!triage && place.kind !== "mine" && place.scope !== "deleted") {
     bar.append(seg("Layout", [["list", "List"], ["board", "Board"], ["calendar", "Calendar"]], s.layout, (v) => { s.layout = v; draw(); refresh(); }));
   }
@@ -594,7 +687,7 @@ function onKey(e) {
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickAssignee(targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickStatus(targets()),
     p: () => pickPriority(targets()), l: () => pickLabels(targets()), e: () => pickEstimate(targets()), D: () => pickDue(targets()),
-    g: () => { pendingG = Date.now(); }, "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
+    f: () => root.querySelector(".pj-filter") && filterMenu(shape()), g: () => { pendingG = Date.now(); }, "/": () => root.querySelector(".pj-filter")?.focus(), "?": () => keyList(),
   }[k];
   if (!act) return;
   e.preventDefault();
@@ -639,7 +732,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
-  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["/", "Filter"], ["Ctrl K", "Commands"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -1405,7 +1498,7 @@ function commandMenu() {
   if (document.querySelector(".c-veil")) return;
   const ids = targets();
   const cmds = [
-    ["New issue", () => createIssue()], ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
+    ["New issue", () => createIssue()], ...(root.querySelector(".pj-filter") ? [["Filter", () => filterMenu(shape())]] : []), ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
     ["Go to Inbox", () => moveTo({ kind: "inbox" })], ["Notification settings", () => moveTo({ kind: "notify" })], ["Settings", () => openSettings()],
     ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })],
     ...(home?.teams ?? []).flatMap((t) => [
