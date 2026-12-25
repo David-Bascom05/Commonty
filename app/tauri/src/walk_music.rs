@@ -14,6 +14,8 @@ const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
 ];
 
 // the player: its queue, where it is, whether it plays
+// how far the song is, moved by a jump alone
+static PLACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(41_000);
 static PLAYER: Mutex<Option<(Vec<String>, usize, bool)>> = Mutex::new(None);
 
 // a file of the Archive playing: its title, the key it was made ready under, whose, its picture
@@ -141,7 +143,7 @@ fn status() -> Value {
         Some((queue, at, playing)) => json!({
             "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
                 .or_else(|| queue.get(*at).and_then(|id| look(id))),
-            "track": queue.get(*at), "at": at, "ms": 41_000, "length": 232_000, "playing": playing, "locked": false,
+            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false,
             "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
@@ -192,6 +194,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(status())
         }
         "control" => {
+            PLACE.store(if action["op"] == "seek" { action["ms"].as_u64().unwrap_or(0) } else if action["op"] == "next" || action["op"] == "previous" { 41_000 } else { PLACE.load(Ordering::SeqCst) }, Ordering::SeqCst);
             if let Some(p) = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 match action["op"].as_str() {
                     Some("toggle") => p.2 = !p.2,

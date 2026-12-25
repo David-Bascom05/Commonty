@@ -796,6 +796,13 @@ over the page, with the order, the lyrics, the queue and where it plays; a
 second press, Esc or its button closes it. The artist's and the record's
 names in it lead to their pages.
 
+**Keys**, inside the app: on Music's page Space plays and pauses, the left and
+right arrows go 5 seconds back and on (several are one jump), and up and down
+go through the songs from the one in focus. What is typed in a field, a menu
+or a dialog stays there, and a button the keyboard stands on is pressed by
+Space as elsewhere. A keyboard's media keys (play, pause, stop, next,
+previous) work on every page of Commonty while its window has the focus.
+
 `+` beside "Your library" makes a
 playlist or a folder of playlists and nothing else; songs, podcasts and
 servers are added under "Add music". A song's row and an album have "Add to a

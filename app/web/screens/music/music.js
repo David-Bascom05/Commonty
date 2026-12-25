@@ -162,7 +162,7 @@ function startPolling() {
           if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(fail); }
         }
       }
-      if (starting) return;
+      if (starting || jumpTo !== null) return;
       const was = status;
       status = s;
       drawBar();
@@ -448,6 +448,7 @@ let newest = 0;
 let settled = null;
 function press(shown, action) {
   const mine = ++newest;
+  noJump();
   if (!starting) settled = status;
   status = { ...(status ?? {}), playing: true, ms: 0, error: null, ...shown };
   outputError = "";
@@ -1084,6 +1085,7 @@ const barError = (e) => (barFailure = barFailure?.text === String(e) ? barFailur
 
 // what the controls ask of the app: the speaker when one is played to
 function control(op, more = {}) {
+  if (op === "next" || op === "previous" || op === "jump") noJump(); // it was for the song before
   if (castTo) {
     const playingNow = Boolean(status?.playing);
     const go = op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
@@ -1187,6 +1189,42 @@ function drawBar() {
   }
 }
 
+// several presses of an arrow, or one held down, are one jump
+let jumpTo = null;
+let jumping = 0;
+function noJump() { clearTimeout(jumping); jumpTo = null; }
+function jumpBy(ms) {
+  if (!status?.track || !status.length) return;
+  jumpTo = Math.max(0, Math.min(status.length - 1000, (jumpTo ?? status.ms) + ms));
+  status = { ...status, ms: jumpTo };
+  drawBar();
+  clearTimeout(jumping);
+  jumping = setTimeout(() => { const to = jumpTo; control("seek", { ms: to }).then(() => { if (jumpTo === to) jumpTo = null; }); }, 200);
+}
+// The keys. A keyboard's own media keys work wherever in Commonty one is; Space, the arrows left and
+// right (5 seconds) and up and down (the songs) on Music's page, unless what has the focus takes them
+// (a keyboard's one key for play and pause comes as MediaPlay)
+const MEDIA = { MediaPlayPause: "toggle", MediaPlay: "toggle", MediaPause: "pause", MediaStop: "pause", MediaTrackNext: "next", MediaTrackPrevious: "previous" };
+function keyed(e) {
+  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return false;
+  const op = MEDIA[e.key];
+  if (op) { if (!status?.track || e.repeat) return Boolean(status?.track); if (op === "toggle") toggle(); else control(op); return true; }
+  if (![" ", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(e.key)) return false;
+  const at = e.target.closest ? e.target : document.body; // a key can come to the document itself
+  if (!page?.isConnected || e.shiftKey || document.querySelector("[aria-modal=true], dialog[open], .c-layer") || at.closest("input:not(.mu-seek), textarea, select, [contenteditable], [role=listbox], [role=menu]")) return false;
+  if (e.key === " ") {
+    // a button the keyboard stands on is pressed by it, as everywhere
+    if (!status?.track || at.closest("button, a")?.matches(":focus-visible")) return false;
+    if (!e.repeat) toggle();
+    return true;
+  }
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") { if (!status?.track || at.closest("[role=tablist], [role=radiogroup]")) return false; jumpBy(e.key === "ArrowLeft" ? -5000 : 5000); return true; }
+  const row = e.key === "ArrowDown" || e.key === "ArrowUp" ? at.closest(".mu-table tbody tr") : null;
+  const to = e.key === "ArrowDown" ? row?.nextElementSibling : row?.previousElementSibling;
+  to?.focus();
+  return Boolean(to);
+}
+
 // Queue and Lyrics: a press on the one open, a press anywhere outside it, and Esc close it
 function togglePanel(name) { panel = panel === name ? null : name; barShape = ""; drawBar(); }
 document.addEventListener("pointerdown", (e) => {
@@ -1196,6 +1234,7 @@ document.addEventListener("pointerdown", (e) => {
   drawBar();
 }, true);
 document.addEventListener("keydown", (e) => {
+  if (keyed(e)) return e.preventDefault();
   if (e.key === "Escape" && !panel && open && page?.isConnected) return openPlayer(false);
   if (e.key !== "Escape" || !panel || !page?.isConnected) return;
   panel = null;
