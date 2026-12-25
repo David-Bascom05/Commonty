@@ -298,6 +298,39 @@ mod t {
         assert!(load_memory(&st).unwrap().notes().is_empty());
     }
 
+    // told something by a person whose app ends at every step, also while a
+    // sync has the storage
+    #[test]
+    fn what_it_is_told_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::device::Device;
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        use commonty_monty::memory::Kind;
+        use commonty_monty::persist::{load_memory, save_memory};
+        super::register();
+        let before = |d: &Device| {
+            let mut mem = commonty_monty::memory::Memory::default();
+            mem.add("Anna is my sister", Kind::Person, Some(("c1".into(), 1)), true, 1).unwrap();
+            save_memory(&super::DeviceStore(d), &mem).unwrap();
+        };
+        let shows = |d: &Device| {
+            let mem = load_memory(&super::DeviceStore(d)).unwrap();
+            format!("{} {:?}", mem.on, mem.notes().iter().map(|n| n.text.clone()).collect::<Vec<_>>())
+        };
+        let told = |d: &Device| {
+            let id = load_memory(&super::DeviceStore(d)).unwrap().notes()[0].id.to_string();
+            super::command(&super::Monty::default(), &super::DeviceStore(d), &json!({ "do": "memory_edit", "id": id, "text": "Anna is my cousin" })).map(drop)
+        };
+        ended_at_every_step(&before, &told, &shows);
+        ended_at_every_step(
+            &before,
+            &|d| {
+                let _sync = hold_client(d);
+                told(d)
+            },
+            &shows,
+        );
+    }
+
     // kept at once during a sync, read back, and joined with another device's
     #[test]
     fn what_it_is_told_waits_for_no_sync() {
