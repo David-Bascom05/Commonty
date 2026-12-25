@@ -242,7 +242,17 @@ pub fn sidecar(name: &str) -> Option<(String, String)> {
     let base = name.rsplit_once('.')?.0;
     let mut parts: Vec<&str> = base.split('.').collect();
     // flags after the language ("Film.en.forced.srt"), then the language
-    while parts.len() > 1 && matches!(parts[parts.len() - 1].to_ascii_lowercase().as_str(), "forced" | "sdh" | "hi" | "cc" | "default" | "full" | "signs") { parts.pop(); }
+    // ("hi" is the hearing-impaired flag only after a language, "Film.en.hi.srt"; "Film.hi.srt" is Hindi)
+    let is_language = |w: &str| language_named(&w.to_ascii_lowercase()).is_some() || ((2..=3).contains(&w.len()) && w.bytes().all(|c| c.is_ascii_alphabetic()));
+    while parts.len() > 1 {
+        let flag = match parts[parts.len() - 1].to_ascii_lowercase().as_str() {
+            "hi" => parts.len() > 2 && is_language(parts[parts.len() - 2]),
+            "forced" | "sdh" | "cc" | "default" | "full" | "signs" => true,
+            _ => false,
+        };
+        if !flag { break; }
+        parts.pop();
+    }
     let mut lang = String::new();
     if parts.len() > 1 {
         let last = parts[parts.len() - 1].to_ascii_lowercase();

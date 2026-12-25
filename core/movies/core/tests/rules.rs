@@ -58,6 +58,8 @@ fn import_groups_films_and_episodes() {
     assert_eq!(sidecar("Arrival (2016).English.srt"), Some(("Arrival (2016)".into(), "eng".into())));
     assert_eq!(sidecar("Arrival (2016).en.forced.srt"), Some(("Arrival (2016)".into(), "en".into())));
     assert_eq!(sidecar("Arrival (2016).eng.SDH.srt"), Some(("Arrival (2016)".into(), "eng".into())));
+    assert_eq!(sidecar("Arrival (2016).hi.srt"), Some(("Arrival (2016)".into(), "hi".into())), "hi alone is Hindi");
+    assert_eq!(sidecar("Arrival (2016).en.hi.srt"), Some(("Arrival (2016)".into(), "en".into())), "hi after a language is the flag");
     assert_eq!(sidecar("Arrival (2016).fr.ass"), Some(("Arrival (2016)".into(), "fr".into())));
     assert_eq!(sidecar("Mr. Robot S01E01.srt"), Some(("Mr. Robot S01E01".into(), String::new())), "a dot in a name is not a language");
     assert_eq!(sidecar("Dr.No.1962.srt"), Some(("Dr.No.1962".into(), String::new())));
