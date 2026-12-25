@@ -309,8 +309,9 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
             let drawn = match p { Part::Sign(s) => with.sign(s, bold), Part::Words(_) => None };
             match (p, drawn) {
                 (Part::Sign(s), Some(Sign { at, .. })) => {
+                    // (a space that is not seen: readers put the words in the place of letters)
                     let said: String = with.named(s).1.encode_utf16().map(|u| format!("{u:04X}")).collect();
-                    cur.extend_from_slice(format!("/Span << /ActualText <FEFF{said}> >> BDC q {wide:.2} 0 0 {:.2} {x:.2} {:.2} cm /S{at} Do Q EMC\n", size * TALL, y - size * UP).as_bytes());
+                    cur.extend_from_slice(format!("/Span << /ActualText <FEFF{said}> >> BDC q BT 3 Tr /F1 {size} Tf {x:.2} {y:.1} Td ( ) Tj ET Q q {wide:.2} 0 0 {:.2} {x:.2} {:.2} cm /S{at} Do Q EMC\n", size * TALL, y - size * UP).as_bytes());
                 }
                 (Part::Words(t) | Part::Sign(t), _) => {
                     cur.extend_from_slice(format!("BT /{} {size} Tf {x:.2} {y:.1} Td (", if bold { "F2" } else { "F1" }).as_bytes());
@@ -467,8 +468,8 @@ mod tests {
         assert_eq!(t.matches("/Subtype /Image /Width 30 /Height 13").count(), 4);
         assert_eq!(t.matches(" Do Q EMC").count(), 4);
         // "go " is 556 + 556 + 278 thousandths of 11 wide, the picture 30/13 of its height
-        assert!(t.contains("(go ) Tj ET\n/Span << /ActualText <FEFFD83CDF89> >> BDC q 33.00 0 0 14.30 71.29 "), "{t}");
-        assert!(t.contains("BT /F1 11 Tf 104.29 "), "the words go on behind it: {t}");
+        assert!(t.contains("(go ) Tj ET\n/Span << /ActualText <FEFFD83CDF89> >> BDC q BT 3 Tr /F1 11 Tf 71.29 "), "{t}");
+        assert!(t.contains("q 33.00 0 0 14.30 71.29 ") && t.contains("BT /F1 11 Tf 104.29 "), "the words go on behind it: {t}");
         assert!(t.contains("<FEFF003A006300610074003A>") && !t.contains('?'));
         // without its picture: a mark, and one's own by its name
         let t = text(&super::export_pdf("T 🧱", &blocks, &With { own: &own, signs: &Signs::default() }));
