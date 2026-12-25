@@ -8,6 +8,8 @@ type Person = (&'static str, &'static str, &'static str);
 struct World {
     people: Vec<Person>,
     who: String,
+    // the boxes and the users service can take an ask
+    live: bool,
     links: Vec<String>,
 }
 
@@ -17,11 +19,15 @@ fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
     f(WORLD.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| World {
         people: vec![("aa", "ann", "friend"), ("cc", "cleo", "friend"), ("dd", "sam", "wants"), ("bb", "ben", "none"), ("ee", "lee", "none")],
         who: "anyone".into(),
+        live: true,
         links: vec![],
     }))
 }
 
 pub fn set(value: &Value) {
+    if let Some(live) = value["friendsLive"].as_bool() {
+        with(|w| w.live = live);
+    }
     if value["friendAsks"] == true {
         with(|w| stand(w, "ee", "wants"));
     }
@@ -46,6 +52,7 @@ pub fn people(action: &Value) -> Result<Value, String> {
         let id = action["person"].as_str().unwrap_or("");
         match action["do"].as_str().unwrap_or("") {
             "list" => {}
+            "count" if !w.live => return Ok(json!({ "count": null })),
             "count" => return Ok(json!({ "count": w.people.iter().filter(|p| p.2 == "wants").count() })),
             "find" => {
                 let p = w.people.iter().find(|p| action["name"] == p.1).ok_or("Nobody has that username.")?;

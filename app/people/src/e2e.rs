@@ -81,7 +81,6 @@ fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]])
     let state = dir.join(format!("state{n}"));
     std::fs::create_dir_all(&state).unwrap();
     let people = Arc::new(Inboxes::at(&state, store.clone()).unwrap());
-    people.take_key(al::month_of(now()), al::month_key(&STAMP, &SEED, al::month_of(now())).unwrap(), now()).unwrap();
     let _ = server.people.set(people.clone());
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -93,6 +92,21 @@ fn a_box(rt: &tokio::runtime::Runtime, dir: &Path, n: u8, accounts: &[[u8; 32]])
 impl World {
     /// `names` signed up, each on a device; the boxes serve them all
     fn new(names: &[&str]) -> (World, Vec<Device>) {
+        let (w, people) = World::not_live(names);
+        w.live();
+        (w, people)
+    }
+
+    // the boxes read this month's stamp key from the users service
+    fn live(&self) {
+        let month = al::month_of(now());
+        for b in &self.boxes {
+            b.people.take_key(month, al::month_key(&STAMP, &SEED, month).unwrap(), now()).unwrap();
+        }
+    }
+
+    // the same, before the users service gives stamps
+    fn not_live(names: &[&str]) -> (World, Vec<Device>) {
         let tmp = tempfile::tempdir().unwrap();
         let (admin_file, admin) = commonty_app_device::testing::ssh_key(tmp.path());
         let names_signer = SigningKey::from_bytes(&[77; 32]);
@@ -274,6 +288,30 @@ fn asked_by_name_answered_yes_and_ended() {
     assert!(names(ben, "friends").is_empty());
     ann.people(&Ask::Ask { person: id(ben) }).unwrap();
     w.until(&[ann, ben], "asked again", || names(ben, "asks") == ["ann"]);
+}
+
+// before the users service and the boxes can take an ask the window has no
+// Friends at all, and nothing is left on a box; then it comes by itself, and
+// stays when no box is in reach
+#[test]
+fn nothing_of_friends_shows_until_an_ask_can_be_taken() {
+    let (w, p) = World::not_live(&["ann"]);
+    let ann = &p[0];
+    let count = || ann.people(&Ask::Count).unwrap()["count"].clone();
+    rounds(ann);
+    assert_eq!((count(), list(ann)["unsent"].clone()), (Value::Null, json!(0)));
+    assert!(w.boxes.iter().all(|b| b.store.list("").unwrap().iter().all(|n| !n.contains("/people/"))));
+    w.live();
+    let again = || {
+        ann.lock(commonty_app_core::lock::Why::Asked);
+        ann.unlock(Some("654321")).unwrap();
+    };
+    again();
+    w.reach(ann);
+    w.until(&[ann], "it is there", || count() == 0);
+    drop(w._rt);
+    again();
+    assert_eq!(count(), 0);
 }
 
 #[test]

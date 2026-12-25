@@ -4,7 +4,9 @@ Status: decided 2026-12-25, being built. The list and what travels between two
 people: `core/people`; the inbox on the boxes: `core/storage/net/src/people.rs`; the
 stamps: `core/accounts/worker/src/allowance.rs`; on the device: `app/people`; the
 screen: `app/web/screens/people`. The picker follows. Asking works once the users
-Worker and the boxes run what this branch holds; until then it waits on the device.
+Worker gives stamps and the boxes take asks. Until one of a person's boxes has read
+the month's stamp key, the window has no Friends at all (`live` in
+`app/people/src/post.rs`); then it is there by itself.
 
 ## What it is
 
