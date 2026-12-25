@@ -17,7 +17,7 @@ import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
 import { filterBody, given, inForce } from "./filter.js";
-import { fields } from "./fields.js";
+import { columnId, fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
 import { ownImage, picture } from "../../shared/emoji/own.js";
@@ -27,7 +27,7 @@ import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./lin
 import { pageMenu } from "./menu.js";
 import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
-import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
+import { asDatabase, lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
 import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
 import { steps } from "./undo.js";
@@ -986,6 +986,39 @@ async function pageInside(b, mirror, kind) {
   stepInto(id, mirror.id, next?.id ?? b.id, true);
 }
 
+// a plain table becomes a database in its place. That is whole before the table
+// goes, which undo brings back
+const AT_ONCE = 1500; // edits in one call (the app takes 2,000)
+async function becomeDatabase(b, mirror) {
+  let id, whole = false;
+  try {
+    await flush();
+    id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind: "database" })).id;
+    // (one moment for all: their ids stand in the table's order)
+    const now = Date.now();
+    const all = asDatabase(b.table, newId, (c) => columnId(now, String(c).padStart(4, "0")));
+    for (let i = 0; i < all.length; i += AT_ONCE) await ask({ do: "db_edit", page: id, edits: all.slice(i, i + AT_ONCE) });
+    whole = true;
+  } catch (e) { fail(e); }
+  // (nor one where the person has gone on, or another device took the table out)
+  if (!whole || shown !== mirror.id || !view?.mirror.blocks.some((x) => x.id === b.id)) {
+    if (id) await ask({ do: "delete_page", page: id }).catch(fail);
+    return;
+  }
+  send({ do: "move_block", block: `page:${id}`, after: b.id });
+  if (b.depth) send({ do: "set_prop", block: `page:${id}`, key: "depth", value: b.depth });
+  send({ do: "set_prop", block: `page:${id}`, key: "inline", value: true });
+  // a step of its own: undone, the table is back and the database stays
+  step.cut();
+  send({ do: "delete_block", block: b.id });
+  step.cut();
+  await flush();
+  open.add(mirror.id);
+  await pages.changed(["pages"]);
+  await takeIn();
+  if (shown === mirror.id) view?.focusAt(`page:${id}`, 0);
+}
+
 // the page goes to Deleted, with its way back there
 async function removeLine(b, mirror) {
   mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
@@ -1097,7 +1130,7 @@ function rowEl(b, mirror, index, focusAt) {
       redrawBlocks(mirror, (mirror.blocks[index] ?? mirror.blocks.at(-1)).id, 0);
     };
     return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
-      line: (c) => textEl(c, mirror, focusAt), act: (edit, to) => shaped({ ...edit, block: b.id }, to), remove,
+      line: (c) => textEl(c, mirror, focusAt), act: (edit, to) => shaped({ ...edit, block: b.id }, to), remove, become: () => becomeDatabase(b, mirror),
       turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redrawBlocks(mirror, null, 0); } }));
   }
   if (b.type === "toc") {

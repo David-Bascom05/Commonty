@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 // (the kit's parts need a window: only what is worked out is tried here)
 const text = await readFile(new URL("./table.js", import.meta.url), "utf8");
-const { step, lines, place } = await import(`data:text/javascript,${encodeURIComponent(text.replace(/^import .*$/gm, ""))}`);
+const { asDatabase, step, lines, place } = await import(`data:text/javascript,${encodeURIComponent(text.replace(/^import .*$/gm, ""))}`);
 
 const c = (id) => ({ id });
 const t = { cols: ["x", "y"], rows: [{ id: "1", cells: [c("a"), c("b")] }, { id: "2", cells: [c(null), c("d")] }, { id: "3", cells: [c("e"), c("f")] }] };
@@ -58,4 +58,17 @@ test("a row dropped beside itself stays, and a paste is held to what a table hol
   assert.deepEqual([dropped(1, 0), dropped(1, 1), dropped(1, 2), dropped(1, 3)], [0, null, null, 2]);
   const words = Array.from({ length: 50 }, () => Array(100).fill(""));
   assert.deepEqual([tooMuch(words), tooMuch(words, 1), tooMuch(words, 0, 1)], [false, true, true]);
+});
+
+test("a database made of a table has its head, its kinds and its rows in order", () => {
+  const w = (...rows) => ({ cols: rows[0].map((_, i) => `k${i}`), rows: rows.map((r, i) => ({ id: `r${i}`, cells: r.map((text) => ({ id: text === null ? null : "x", text })) })) });
+  const make = (table) => { let n = 0; return asDatabase(table, () => `n${n++}`, (c) => `c${c}`); };
+  const all = make({ ...w(["Item", "Cost", "Code", ""], ["Tiles", "300", "007", ""], ["", "-1.5", "8", ""], ["Sink", null, "", "x"]), header: true });
+  assert.deepEqual(all.filter((e) => e.def).map((e) => [e.do, e.column, e.def.name, e.def.type]), [["set_column", "name", "Item", "text"], ["add_column", "c1", "Cost", "number"], ["add_column", "c2", "Code", "text"], ["add_column", "c3", "Column 4", "text"]]);
+  assert.deepEqual(all.filter((e) => e.do === "add_row").map((e) => e.row), ["n0", "n1", "n2"]);
+  assert.deepEqual(all.filter((e) => e.do === "set_cell").map((e) => [e.row, e.prop, e.value]), [["n0", "name", "Tiles"], ["n0", "c1", 300], ["n0", "c2", "007"], ["n1", "c1", -1.5], ["n1", "c2", "8"], ["n2", "name", "Sink"], ["n2", "c3", "x"]]);
+  // without a head the first row is a row; an empty column is no number
+  const plain = make(w(["1", ""], ["2", ""]));
+  assert.deepEqual(plain.filter((e) => e.def).map((e) => [e.def.name, e.def.type]), [["Name", "text"], ["Column 2", "text"]]);
+  assert.equal(plain.filter((e) => e.do === "add_row").length, 2);
 });
