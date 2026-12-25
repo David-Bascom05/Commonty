@@ -1,6 +1,9 @@
 #[path = "upload.rs"]
 mod upload;
 pub use upload::{Prepared, Upload};
+#[path = "take.rs"]
+mod take;
+pub use take::{take_reader, Held, TakeStep, STEP};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -3951,41 +3954,8 @@ impl Client {
         self.put_reader_at(clean_path(path)?, reader, Base::Head)
     }
 
-    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
-        let mut refs = Vec::new();
-        let mut size = 0u64;
-        let mut pinned = Vec::new();
-        let mut buf = vec![0u8; pipeline::SEGMENT];
-        loop {
-            let mut filled = 0;
-            while filled < buf.len() {
-                let n = reader.read(&mut buf[filled..])?;
-                if n == 0 {
-                    break;
-                }
-                filled += n;
-            }
-            if filled == 0 {
-                break;
-            }
-            let data = &buf[..filled];
-            let cuts = pipeline::cut(data);
-            let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
-            self.pin(&ids);
-            pinned.extend_from_slice(&ids);
-            let prepared = {
-                let known = |id: &Hash| self.has_chunk(id);
-                pipeline::prepare(data, &cuts, &ids, &known)?
-            };
-            refs.extend(self.append_chunks(prepared)?);
-            size += filled as u64;
-            if filled < buf.len() {
-                break;
-            }
-        }
-        let v = self.commit_on(&path, refs, size, false, base);
-        self.unpin(&pinned);
-        v
+    fn put_reader_at(&mut self, path: String, reader: impl Read, base: Base) -> Result<VersionId, Error> {
+        take::take_at(path, reader, base, &mut |step| step(self))
     }
 
     // Pins: chunks a save in progress uses. Cleanup treats them as used, so a
