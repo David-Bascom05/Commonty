@@ -8,6 +8,7 @@ crate: pub mod gitworld
 crate: pub mod local
 crate: pub mod prelude
 crate: pub mod shared
+crate: pub mod sites
 crate::beside: impl Beside<'_>
 crate::beside: impl GitStorage for Device
 crate::beside: impl Storage for Beside<'_>
@@ -73,6 +74,7 @@ crate::gitworld: impl World :: pub fn push_branch(&self, repo: &str, branch: &st
 crate::gitworld: impl World :: pub fn push_example(&self, repo: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String>
+crate::gitworld: impl World :: pub fn push_site(&self, repo: &str, text: &str) -> Result<(), String>
 crate::gitworld: impl World :: pub fn run(&self, action: Action) -> Result<Value, String>
 crate::gitworld: impl World :: pub fn storage(&self) -> PathBuf
 crate::gitworld: impl commonty_git::order::Order for MemoryOrder
@@ -83,6 +85,7 @@ crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
 crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn site() -> String
+crate::local: pub fn sites() -> Option<String>
 crate::prelude: pub use crate::beside::GitStorage
 crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
@@ -92,3 +95,7 @@ crate::shared: pub trait SharedGitExt
 crate::shared: pub trait SharedGitExt :: fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
 crate::shared: pub trait SharedGitExt :: fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
+crate::sites: pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[String])
+crate::sites: pub fn show(device: &Device, repo: &str) -> Result<String, String>
+crate::sites: pub fn show_all(device: &Device, repos: &[String])
+crate::sites: pub fn show_soon(device: &Device, repo: &str)

@@ -396,6 +396,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("secretSet", r#","name":"A","value":"v""#),
         repo("secretDelete", r#","name":"A""#),
         repo("onFailure", ""),
+        repo("site", ""),
+        repo("site", r#","change":{"to":"remove"}"#),
         repo("queue", r#","number":1,"on":true"#),
         repo("queuePass", ""),
         repo("queueSetting", r#","on":true"#),

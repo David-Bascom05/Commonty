@@ -24,6 +24,7 @@ crate::asking: pub const YES_LASTS: u64
 crate::asking: pub enum Held
 crate::asking: pub enum Held :: Refused
 crate::asking: pub enum Held :: Waits(&'static str)
+crate::http: pub fn answering(answers: impl Fn(&public::Request, u64) -> public::Answer + Send + Sync + 'static, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn router(server: Arc<Server>) -> Router
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May
@@ -110,6 +111,7 @@ crate::public: impl Public :: pub fn serve(&self, req: &Request, time: u64) -> A
 crate::public: impl Public :: pub fn take(&self, host: &str, signed: &Signed) -> bool
 crate::public: impl Public :: pub fn take_down(&self, bytes: &[u8], signature: &[u8; 64]) -> bool
 crate::public: impl Request<'_>
+crate::public: impl Request<'_> :: pub fn header(&self, name: &str) -> Option<&str>
 crate::public: impl Signed
 crate::public: impl Signed :: pub fn digest(&self) -> [u8; 32]
 crate::public: impl Signed :: pub fn open(&self, by: &[u8; 32]) -> Option<List>
@@ -120,6 +122,7 @@ crate::public: pub const WINDOW: u64
 crate::public: pub const WINDOW_BYTES: u64
 crate::public: pub const WINDOW_REQUESTS: u32
 crate::public: pub fn checked(chunks: &dyn Chunks, chunk: &Chunk, from: u64, to: u64) -> Option<Vec<u8>>
+crate::public: pub fn file(f: &File, req: &Request, cache: &str, plain: impl Fn(u16) -> Answer) -> Answer
 crate::public: pub fn host(bucket: &str, member: &str, domain: &str) -> String
 crate::public: pub struct Public
 crate::public: pub struct Request<'a>

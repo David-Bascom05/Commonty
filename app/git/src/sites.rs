@@ -1,0 +1,89 @@
+//! A repository's site brought to the boxes that answer for it
+//! (docs/design/sites.md, On a box): placed by this device, every box told
+//! which hold it, and those given what is live. All of it works on a copy of
+//! the client, so nothing a person does waits for an upload.
+
+use commonty_app_device::device::Device;
+use commonty_git::sites;
+use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
+use commonty_storage_net::remote::parse_spec;
+use std::collections::HashMap;
+
+/// Brings the boxes up to the site's records; what came of it, for a person.
+pub fn show(device: &Device, repo: &str) -> Result<String, String> {
+    let mut c = device.read_copy()?.read_copy();
+    let on: HashMap<[u8; 32], (u64, OnBox)> =
+        c.cat.boxes.iter().filter_map(|b| Some((parse_spec(&b.path)?.0, (b.place, OnBox(c.store(b.place)?.clone()))))).collect();
+    let there = |k: &[u8; 32]| on.get(k).is_some_and(|(place, _)| device.net.answering(*place));
+    let boxes: HashMap<[u8; 32], OnBox> = on.iter().map(|(k, (_, b))| (*k, OnBox(b.0.clone()))).collect();
+    let Some(at) = sites::now(&mut c, repo)? else {
+        // taken down: every box drops it, unless another repository has the
+        // address now
+        if let Some(label) = sites::gone(&mut c, repo).filter(|l| !commonty_git::siteapp::labels(&mut c).contains(l)) {
+            take_down(&label, boxes.values());
+        }
+        return Ok("no site".into());
+    };
+    if at.live.production.is_none() && at.live.previews.is_empty() {
+        return Ok("nothing to show yet".into());
+    }
+    let label = at.site.label.as_str();
+    let placer = c.read_copy();
+    let mut place = |wanted: &_, gen, held: &[[u8; 32]]| {
+        let mut tokens = |n: u32, key: Option<[u8; 32]>| match key.map(|k| device.take_tokens(n as usize, &k)) {
+            Some(Ok(t)) => t,
+            Some(Err(e)) => {
+                eprintln!("allowance for {label}: {e}");
+                vec![]
+            }
+            None => vec![],
+        };
+        device.net.place_service(&placer, wanted, gen, held, &mut tokens)
+    };
+    let signers = c.signers();
+    let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
+    let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
+    bring_up(label, at.site.mine_only, &signers, commonty_app_device::device::now(), &boxes, ways)
+}
+
+/// After a change to a site here: the boxes told behind what the person does.
+pub fn show_soon(device: &Device, repo: &str) {
+    let repo = repo.to_string();
+    device.behind("git", move |s| {
+        if let Err(e) = show(s.device(), &repo) {
+            eprintln!("the site of {repo}: {e}");
+        }
+    });
+}
+
+/// The same for each repository with a site, for what changed on another
+/// device and for boxes that went away.
+pub fn show_all(device: &Device, repos: &[String]) {
+    for repo in repos {
+        if let Err(e) = show(device, repo) {
+            eprintln!("the site of {repo}: {e}");
+        }
+    }
+}
+
+/// Each live site held against what was signed, as a visitor gets it
+/// (docs/design/sites.md, A box is not trusted). What is wrong is kept for the
+/// Site tab.
+pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[String]) {
+    if local.sites.is_none() {
+        return;
+    }
+    for repo in repos {
+        let mut pick = [0; 8];
+        let done = getrandom::getrandom(&mut pick).map_err(|e| e.to_string()).and_then(|()| {
+            // on a copy: nothing waits for a site that is slow to answer
+            let mut c = device.read_copy()?.read_copy();
+            commonty_git::siteapp::check(&mut c, local, repo, u64::from_le_bytes(pick))
+        });
+        match done {
+            Ok(None) => {}
+            Ok(Some(path)) => eprintln!("the site of {repo} answered {path} with something else than was deployed"),
+            Err(e) => eprintln!("the site of {repo} not checked: {e}"),
+        }
+    }
+}

@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub mod site;
+
 static TOLD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 type Opened = Result<(u64, Arc<dyn PieceStore>), Error>;
@@ -129,7 +131,7 @@ impl TestAgent {
         }
         let backend = Arc::new(FileBackend {
             storage: storage.to_path_buf(),
-            local: Local::new(&storage.join("agent-git"), username),
+            local: Local::new(&storage.join("agent-git"), username).with_sites(Some("sites.example".into())),
             deny: AtomicBool::new(false),
             asked: Mutex::new(Vec::new()),
             busy: Mutex::new(()),

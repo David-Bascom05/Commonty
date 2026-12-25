@@ -114,6 +114,12 @@ pub enum Git {
         workflows: Vec<String>,
     },
     SecretDelete { repo: String, name: String },
+    /// the repository's site, and a change to it, which commonty_git reads
+    Site {
+        repo: String,
+        #[serde(default)]
+        change: Option<serde_json::Value>,
+    },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -510,6 +516,10 @@ impl Git {
                     Ok(())
                 },
             ),
+            Git::Site { repo: r, change } => repo(r).and(match change {
+                Some(c) if c.to_string().len() > 16 << 10 => Err("too long".into()),
+                _ => Ok(()),
+            }),
             Git::OnFailure { repo: r, choice } => repo(r).and(match choice.as_deref() {
                 None | Some("finish" | "stop" | "default") => Ok(()),
                 _ => Err("finish, stop or default".into()),
@@ -638,6 +648,8 @@ mod tests {
         assert!(!ok(r#"{"do":"secretSet","repo":"a","name":"A","value":"v","branches":["a\nb"]}"#));
         assert!(!ok(&format!(r#"{{"do":"secretSet","repo":"a","name":"A","value":"{}"}}"#, "v".repeat((48 << 10) + 1))));
         assert!(ok(r#"{"do":"secretDelete","repo":"a","name":"A"}"#));
+        assert!(ok(r#"{"do":"site","repo":"a","change":{"to":"remove"}}"#));
+        assert!(!ok(&format!(r#"{{"do":"site","repo":"a","change":"{}"}}"#, "x".repeat(17 << 10))));
         assert!(ok(r#"{"do":"onFailure","repo":"a"}"#));
         assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
         assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
