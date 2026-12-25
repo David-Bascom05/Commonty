@@ -57,8 +57,13 @@ export const sendNow = async () => {
   await flush();
   cells.refused = (await cell) === false;
 };
+// what a lock took with it unsaved: said once Pages is open again, unless the person had agreed
+let lost = false, agreed = false;
+export const letGo = () => { agreed = true; };
 window.addEventListener("commonty-locked", () => {
-  edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget();
+  edits.empty();
+  lost = (edits.lost() || cells.open !== null || cells.under > 0 || cells.refused) && !agreed || lost;
+  agreed = false; cells.open = null; cells.refused = false; mirrors.clear(); reads.forget();
   tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = redrawTable = null; came.length = 0;
 });
 
@@ -228,7 +233,7 @@ function cellInput(page, col, row, state) {
     return s;
   }
   const kind = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
-  let had;
+  let had, pause;
   const take = () => {
     if (cells.open === take) cells.open = null;
     const v = i.value;
@@ -236,7 +241,9 @@ function cellInput(page, col, row, state) {
     had = v;
     return save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
   };
-  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; }, onchange: take });
+  const i = el("input", { type: kind, ariaLabel: col.name, onchange: take,
+    // saved at a pause too, so that none waits for the person to leave it (half a date is none)
+    oninput: () => { cells.open = take; clearTimeout(pause); if (kind !== "date") pause = setTimeout(() => { if (cells.open === take && !i.validity.badInput) take(); }, 1000); } });
   // (not over what has been typed since)
   put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; };
   put(cell);
@@ -1231,6 +1238,7 @@ export const pages = {
       const inSpace = Boolean(currentSpace()?.id);
       drawn = p;
       const spaces = hear(o);
+      if (lost) { lost = false; fail("The last words you typed may not have been saved before Commonty locked. Look at the page you were on."); }
       if (p.query) {
         wrap.firstChild.replaceWith(sidebar(null, spaces));
         const r = await ask({ do: "search", query: p.query });

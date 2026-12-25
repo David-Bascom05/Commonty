@@ -215,6 +215,17 @@ test("what no page took is held until the person takes it, or a lock", async () 
   }
 });
 
+test("what a lock took with it is said once, and nothing when all was taken", async () => {
+  for (const [mode, lost] of [["ok", false], ["behind", true], ["full", true], ["locked", true]]) {
+    const a = app();
+    a.mode = mode;
+    a.s.push("p", text("1", "words"), undefined, "");
+    await a.s.flush();
+    a.s.empty();
+    assert.deepEqual([a.s.lost(), a.s.lost()], [lost, false], mode);
+  }
+});
+
 test("a lock lets go of an answer that never came, or comes late", async () => {
   const sent = [], answers = [];
   const s = sender((c) => { sent.push(c.edits.map((e) => e.text)); return new Promise((ok) => answers.push(() => ok({ done: c.edits.length }))); }, () => {}, () => 1);

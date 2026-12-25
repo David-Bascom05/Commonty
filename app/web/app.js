@@ -458,15 +458,31 @@ async function askLeaving(what, go) {
   confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
     text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`, anytime: true,
     yes: word[0].toUpperCase() + word.slice(1),
-    onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
+    onyes: async () => { gone = true; pagesScreens.letGo(); try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed (a screen's own unsaved words too) and what was changed in
 // Files is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+// The page takes nothing more meanwhile: what stands in it is what was handed
+// over. `covered`: the computer locks, and nothing of it shows until the lock
+// screen does
+const still = (on) => { document.body.inert = on; };
+const cover = (on) => {
+  const c = $("cover");
+  if (c.matches(":popover-open") !== on) c.togglePopover(on);
+};
+window.addEventListener("commonty-locked", () => { still(false); cover(false); });
+const sent = async (covered = false) => {
+  still(true);
+  if (covered) cover(true);
+  else setTimeout(() => { if (!$("cover").matches(":popover-open")) still(false); }, 3000);
+  await within(Promise.all([current?.screen.flush?.(), pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
+};
 // closing, quitting or locking from outside the window waits for this
-window.addEventListener("commonty-ending", async () => {
-  await sent();
+window.addEventListener("commonty-ending", async ({ detail }) => {
+  // asked twice (the screen locks, the computer sleeps), and locked by now
+  if (detail?.covered && !status?.unlocked) return;
+  await sent(detail?.covered);
   invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
@@ -475,11 +491,13 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (holdsAny()) await askLeaving("lock", lockNow);
+  if (holdsAny()) { still(false); await askLeaving("lock", lockNow); }
   else await lockNow();
 }
-window.addEventListener("commonty-leaving", ({ detail }) =>
-  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
+window.addEventListener("commonty-leaving", ({ detail }) => {
+  still(false);
+  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail }));
+});
 
 // a short word after an action, or what went wrong (tone "error": the error
 // itself, so that it can be copied whole; `undo`: what takes it back)

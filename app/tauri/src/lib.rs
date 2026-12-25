@@ -495,9 +495,7 @@ pub fn run() {
             }
 
             let handle = app.handle().clone();
-            oslock::watch(Arc::new(move || {
-                handle.state::<Device>().lock(Why::SystemLocked)
-            }));
+            oslock::watch(Arc::new(move || leaving::lock(&handle, Why::SystemLocked)));
             frametest::run(app.handle().clone());
             #[cfg(target_os = "android")]
             {
@@ -536,7 +534,7 @@ pub fn run() {
                             let device = handle.state::<Device>();
                             if device.is_unlocked() {
                                 if let Some(why) = off.check(android::in_front(), android::phone_locked(), device::now()) {
-                                    device.lock(why);
+                                    leaving::lock(&handle, why);
                                 }
                             } else {
                                 off = Default::default();

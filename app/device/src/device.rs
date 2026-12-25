@@ -21,6 +21,29 @@ use crate::signin::{Config, Users};
 use commonty_accounts_worker::service::State;
 use commonty_app_authn::Authenticator;
 
+/// How long a locking computer leaves the window to hand over what was typed.
+/// Windows sleeps about 2 s after it says so: the keys are gone before that
+const HAND_OVER: std::time::Duration = std::time::Duration::from_millis(if cfg!(windows) { 1_500 } else { 2_000 });
+
+// By two clocks: one counts the time a computer sleeps, the other goes on
+// whatever the time is set to
+#[derive(Clone, Copy)]
+struct Asked {
+    wall: SystemTime,
+    awake: std::time::Instant,
+}
+
+impl Asked {
+    fn now() -> Asked {
+        Asked { wall: SystemTime::now(), awake: std::time::Instant::now() }
+    }
+
+    // `HAND_OVER` has passed, or the clock went back: no telling how long it was
+    fn over(&self) -> bool {
+        self.awake.elapsed() >= HAND_OVER || self.wall.elapsed().map_or(true, |t| t >= HAND_OVER)
+    }
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -229,6 +252,11 @@ pub struct Parts {
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
+    // locks that are not through: what they forget may still be there
+    ending: std::sync::atomic::AtomicUsize,
+    // the last lock that lets the window hand over first: which sitting it
+    // ends, and when it was asked for
+    lock_asked: Mutex<Option<(u64, Asked)>>,
     // writes this device had no room for (`refused_for_room`)
     no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
@@ -291,6 +319,8 @@ pub struct Parts {
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     pub(crate) before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    #[cfg(test)]
+    sitting_ended: Mutex<Option<Arc<std::sync::Barrier>>>,
     #[cfg(test)]
     pub(crate) before_told: Mutex<Option<Arc<std::sync::Barrier>>>,
     // run by a send between its uploads and its last step, with no client held
@@ -563,6 +593,8 @@ impl Device {
             arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
             #[cfg(test)]
             in_step: Mutex::new(None),
+            ending: Default::default(),
+            lock_asked: Default::default(),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
@@ -590,6 +622,8 @@ impl Device {
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
+            #[cfg(test)]
+            sitting_ended: Mutex::new(None),
             #[cfg(test)]
             before_told: Mutex::new(None),
             #[cfg(test)]
@@ -1021,8 +1055,7 @@ impl Device {
     /// Unlocked now, without waiting for the client while it is out on
     /// the network
     pub fn unlocked_now(&self) -> Result<(), String> {
-        use std::sync::atomic::Ordering;
-        if self.locking.load(Ordering::SeqCst) > 0 {
+        if self.is_locking() {
             return Err("locked".into());
         }
         let mut inner = self.inner();
@@ -1753,10 +1786,43 @@ impl Device {
     /// now on), and the key goes as soon as a request under way lets go
     pub fn lock(&self, why: Why) {
         use std::sync::atomic::Ordering;
+        self.ending.fetch_add(1, Ordering::SeqCst);
+        self.end(None, why);
+        self.ending.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    // `only`: that sitting, and none begun after it
+    fn end(&self, only: Option<u64>, why: Why) {
+        use std::sync::atomic::Ordering;
+        // one that is over refuses nothing of the next
+        if only.is_some_and(|s| self.sitting.load(Ordering::SeqCst) != s + 1) {
+            return;
+        }
+        // before the sitting is seen to end: no call is answered in between
         self.locking.fetch_add(1, Ordering::SeqCst);
+        // whoever ends it first is the one that locks
+        if only.is_some_and(|s| self.sitting.compare_exchange(s + 1, 0, Ordering::SeqCst, Ordering::SeqCst).is_err()) {
+            self.locking.fetch_sub(1, Ordering::SeqCst);
+            return;
+        }
+        #[cfg(test)]
+        {
+            let pause = self.sitting_ended.lock().unwrap().clone();
+            if let Some(pause) = pause {
+                pause.wait();
+                pause.wait();
+            }
+        }
         self.seen_session.store(0, Ordering::SeqCst);
-        self.end_sitting();
+        if only.is_none() {
+            self.end_sitting();
+        }
         let mut inner = self.inner();
+        if only.is_some_and(|s| s != inner.lock.epoch()) {
+            // idleness locked it meanwhile
+            self.locking.fetch_sub(1, Ordering::SeqCst);
+            return;
+        }
         // again: an unlock may have ended in between
         self.end_sitting();
         let why = inner.lock.lock(why);
@@ -1776,11 +1842,51 @@ impl Device {
         told();
     }
 
+    /// The computer or the phone locks: so does the app, as soon as `handed`
+    /// says the window gave what was typed last, and after `HAND_OVER` in any
+    /// case. From then on nothing is answered: a computer that slept meanwhile
+    /// wakes with the app locked. It ends `sitting`, the one there was when
+    /// the computer said so, and none begun after it. The keys are gone when it
+    /// returns, though another call locked: the computer may sleep then
+    pub fn lock_after(&self, sitting: u64, why: Why, handed: impl Fn() -> bool) {
+        use std::sync::atomic::Ordering;
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(2));
+        {
+            // of two at once the first says when the time is up
+            let mut asked = self.lock_asked.lock().unwrap_or_else(|e| e.into_inner());
+            if asked.is_none_or(|(s, _)| s < sitting) {
+                *asked = Some((sitting, Asked::now()));
+            }
+        }
+        while !handed() && !self.is_locking() && self.sitting.load(Ordering::SeqCst) == sitting + 1 {
+            pause();
+        }
+        self.ending.fetch_add(1, Ordering::SeqCst);
+        self.end(Some(sitting), why);
+        self.ending.fetch_sub(1, Ordering::SeqCst);
+        while self.inner().lock.epoch() == sitting || self.ending.load(Ordering::SeqCst) > 0 {
+            pause();
+        }
+    }
+
+    // A lock is under way, or the time one left the window is over
+    fn is_locking(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        let asked = *self.lock_asked.lock().unwrap_or_else(|e| e.into_inner());
+        asked.is_some_and(|(s, at)| self.sitting.load(Ordering::SeqCst) == s + 1 && at.over())
+    }
+
     /// The sitting now, None from the first moment of a lock. What holds a
     /// person's data installs what it read only if this is still the sitting
     /// it read it in, asked under the lock its own forgetting takes: then no
     /// lock is followed by content
     pub fn sitting(&self) -> Option<u64> {
+        if self.is_locking() {
+            return None;
+        }
         self.sitting.load(std::sync::atomic::Ordering::SeqCst).checked_sub(1)
     }
 
@@ -1827,8 +1933,7 @@ impl Device {
     /// call to a box; the device's own background work waits its turn
     #[track_caller]
     pub fn client_inner(&self, first: bool) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
-        use std::sync::atomic::Ordering;
-        if self.locking.load(Ordering::SeqCst) > 0 {
+        if self.is_locking() {
             return Err("locked".into());
         }
         #[cfg(test)]
@@ -1866,9 +1971,9 @@ impl Device {
         let holder = inner.holder;
         #[cfg(any(test, feature = "testing"))]
         if counted {
-            self.client_waits.fetch_add(1, Ordering::SeqCst);
+            self.client_waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
+        while inner.away && !self.is_locking() {
             // background work that waited its turn this long goes first too
             let left = BEHIND.saturating_sub(began.elapsed());
             if asks.0.is_none() && counted && left.is_zero() {
@@ -1889,7 +1994,7 @@ impl Device {
             self.back.notify_all();
         }
         drop(asks);
-        if self.locking.load(Ordering::SeqCst) > 0 {
+        if self.is_locking() {
             return Err("locked".into());
         }
         let why = inner.lock.tick(now());
@@ -2030,8 +2135,7 @@ impl Device {
     }
 
     fn save_file_by(&self, by: Option<&'static str>, name: &str, bytes: &[u8]) -> Result<(), String> {
-        use std::sync::atomic::Ordering;
-        if self.locking.load(Ordering::SeqCst) > 0 {
+        if self.is_locking() {
             return Err("locked".into());
         }
         let mut inner = self.inner();
@@ -2170,7 +2274,7 @@ impl Device {
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
         self.locked_now(&mut inner, why);
-        if upload && self.locking.load(std::sync::atomic::Ordering::SeqCst) == 0 && inner.lock.is_unlocked() {
+        if upload && !self.is_locking() && inner.lock.is_unlocked() {
             let epoch = inner.lock.epoch();
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
@@ -2192,7 +2296,7 @@ impl Device {
     /// and locked once a lock is asked for
     pub fn session(&self) -> Option<u64> {
         use std::sync::atomic::Ordering;
-        if self.locking.load(Ordering::SeqCst) > 0 {
+        if self.is_locking() {
             return None;
         }
         let mut inner = match self.inner.try_lock() {
@@ -2207,7 +2311,7 @@ impl Device {
         // the client out on the network (after an unlock, a sync) is still
         // this sitting's: a program's call waits for it, it is not locked out
         let s = (inner.lock.is_unlocked() && (inner.client.is_some() || inner.away)).then(|| inner.lock.epoch());
-        if self.locking.load(Ordering::SeqCst) > 0 {
+        if self.is_locking() {
             return None;
         }
         // stored while the state is held: a lock that comes after resets it
@@ -2471,6 +2575,128 @@ pub(crate) mod tests {
         }
         assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
         assert_eq!(d.with_client_mut(|_| Ok("ran")), Ok("ran"));
+    }
+
+    fn refused(d: &Device) {
+        assert_eq!((d.sitting(), d.session()), (None, None));
+        assert_eq!(d.unlocked_here(), Err("locked".into()));
+        assert_eq!(d.unlocked_now(), Err("locked".into()));
+        assert_eq!(d.with_client(|_| Ok("ran")), Err("locked".into()));
+        assert_eq!(d.with_client_mut(|_| Ok("ran")), Err("locked".into()));
+        assert_eq!(d.save_file("late", b"x"), Err("locked".into()));
+    }
+
+    // From the moment a sitting ends nothing of it is answered, though its
+    // keys are still to go
+    #[test]
+    fn nothing_is_answered_while_a_sitting_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let s = d.sitting().unwrap();
+        let pause = Arc::new(std::sync::Barrier::new(2));
+        *d.sitting_ended.lock().unwrap() = Some(pause.clone());
+        std::thread::scope(|t| {
+            t.spawn(|| d.lock_after(s, Why::SystemLocked, || true));
+            pause.wait();
+            let keys = d.inner().lock.is_unlocked();
+            let answers = [d.with_client(|_| Ok(())), d.with_client_mut(|_| Ok(())), d.unlocked_now(), d.unlocked_here()];
+            let sitting = d.sitting();
+            pause.wait();
+            assert!(keys, "the keys were still there");
+            assert_eq!(answers, std::array::from_fn(|_| Err("locked".into())));
+            assert_eq!(sitting, None);
+        });
+        *d.sitting_ended.lock().unwrap() = None;
+        refused(&d);
+    }
+
+    // The computer locks and leaves the window a moment for the last words:
+    // they are taken. Asleep in that moment, or the clock set back, it wakes
+    // with nothing answered and the keys gone, though the window never spoke
+    #[test]
+    fn a_computer_asleep_in_the_last_second_wakes_locked() {
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        let unlock = || {
+            d.unlock(Some("654321")).unwrap();
+            d.sitting().unwrap()
+        };
+        // when it was asked for, by the clock as it is after the sleep
+        let slept: [fn(SystemTime) -> SystemTime; 3] = [|t| t - HAND_OVER, |t| t - Duration::from_secs(3600), |t| t + Duration::from_secs(5)];
+        for then in slept {
+            let s = unlock();
+            // before the lock's own thread has run again
+            *d.lock_asked.lock().unwrap() = Some((s, Asked { wall: then(SystemTime::now()), awake: std::time::Instant::now() }));
+            assert!(d.inner().lock.is_unlocked());
+            refused(&d);
+            // and as soon as it runs, the keys go
+            let began = std::time::Instant::now();
+            d.lock_after(s, Why::SystemLocked, || false);
+            assert!(began.elapsed() < Duration::from_millis(500), "waited {:?}", began.elapsed());
+            assert!(!d.inner().lock.is_unlocked() && d.inner().client.is_none());
+            refused(&d);
+        }
+        // awake: what comes within the time is kept, then it locks
+        let s = unlock();
+        d.lock_after(s, Why::SystemLocked, || d.save_file("last", b"words").is_ok());
+        refused(&d);
+        let s = unlock();
+        assert_eq!(d.get_file("last").unwrap(), b"words");
+        // a window that says nothing: that long, no longer
+        let began = std::time::Instant::now();
+        d.lock_after(s, Why::SystemLocked, || false);
+        assert!((HAND_OVER * 9 / 10..HAND_OVER + Duration::from_secs(2)).contains(&began.elapsed()), "{:?}", began.elapsed());
+        refused(&d);
+    }
+
+    // The screen locks and the computer sleeps at once, the window silent for
+    // both: both return in time, the keys gone. What was asked of a sitting
+    // that is over leaves the next one alone, and so does one still waiting
+    #[test]
+    fn two_locks_at_once_end_one_sitting() {
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let s = d.sitting().unwrap();
+        let begin = |after: u64, handed: Arc<std::sync::atomic::AtomicBool>| {
+            let (d, (tx, rx)) = (d.clone(), std::sync::mpsc::channel());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(after));
+                d.lock_after(s, Why::SystemLocked, || handed.load(std::sync::atomic::Ordering::SeqCst));
+                let _ = tx.send(d.inner().client.is_none());
+            });
+            rx
+        };
+        let never = || Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let began = Instant::now();
+        for rx in [begin(0, never()), begin(300, never())] {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "back in time, the keys gone");
+        }
+        assert!(began.elapsed() < HAND_OVER + Duration::from_secs(2), "{:?}", began.elapsed());
+        refused(&d);
+        // the next sitting: a call for the one before, handed over or not
+        d.unlock(Some("654321")).unwrap();
+        let next = d.sitting().unwrap();
+        assert_ne!(next, s);
+        for handed in [false, true] {
+            let began = Instant::now();
+            d.lock_after(s, Why::SystemLocked, || handed);
+            assert!(began.elapsed() < Duration::from_millis(500), "{:?}", began.elapsed());
+            assert_eq!((d.sitting(), d.session()), (Some(next), Some(next)));
+        }
+        std::thread::sleep(HAND_OVER + Duration::from_millis(100));
+        assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"), "still unlocked after the time of the one before");
+        // it has a time of its own
+        let began = Instant::now();
+        d.lock_after(next, Why::SystemLocked, || false);
+        assert!((HAND_OVER * 9 / 10..HAND_OVER + Duration::from_secs(2)).contains(&began.elapsed()), "{:?}", began.elapsed());
+        refused(&d);
     }
 
     // A bad service (docs/design/layers.md): what it does to the devices of

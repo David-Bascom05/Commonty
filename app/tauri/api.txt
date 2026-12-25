@@ -134,6 +134,7 @@ crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Optio
 crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
 crate::leaving: #[cfg(desktop)] pub fn asks(app: &tauri::AppHandle, what: &str) -> bool
+crate::leaving: #[cfg(not(target_os = "ios"))] pub fn lock(app: &tauri::AppHandle, why: commonty_app_core::lock::Why)
 crate::leaving: impl Leaving
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn holds(&self) -> bool
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn yes(&self)
@@ -162,6 +163,7 @@ crate::oslock: #[cfg(target_os = "macos")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(windows)] pub fn windows_locking(msg: u32, wparam: usize) -> bool
 crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
+crate::oslock::mac_sleep: pub fn watch(on_lock: OnLock)
 crate::projects: pub fn file_of(ans: &Value) -> Result<(String, Vec<u8>), String>
 crate::projects: pub fn save(app: &tauri::AppHandle, device: &Device, inner: &Value) -> Result<Value, String>
 crate::services: impl commonty_app_passwords::passwords::Shell for PasswordsShell

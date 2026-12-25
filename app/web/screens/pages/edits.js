@@ -22,11 +22,11 @@ const typedOn = (a, edit, was) => edit.do === "set_text" && a.block === edit.blo
 
 // `ask` sends one command, `show` is told how things stand whenever that changes
 export function sender(ask, show, later = setTimeout) {
-  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0;
+  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0, lost = false;
   const state = () => ({ waiting: queue.length, unwritten: unwritten !== null, why, aside });
   let told = JSON.stringify(state());
   const tell = () => { const now = JSON.stringify(state()); if (now !== told) { told = now; show(state()); } };
-  const empty = () => { life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; };
+  const empty = () => { lost ||= queue.length > 0 || unwritten !== null || aside.length > 0; life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; };
   async function run() {
     while (queue.length || unwritten !== null) {
       const page = queue[0]?.page ?? unwritten;
@@ -85,6 +85,8 @@ export function sender(ask, show, later = setTimeout) {
     drop() { aside = []; tell(); },
     // at a lock: nothing a person wrote stays in the window
     empty() { empty(); tell(); },
+    // whether that took something with it that no page may have; asked once
+    lost() { const was = lost; lost = false; return was; },
   };
 }
 
