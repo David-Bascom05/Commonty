@@ -61,8 +61,28 @@ export function timer(t, after) {
 async function stop(t, after) {
   t.running = false;
   x.draw();
-  try { const r = await ask({ do: "timerStop" }); toast(r.logged ? `${r.hours} h logged` : "Under a minute: nothing logged"); } catch (e) { fail(e); }
+  try { const r = await ask({ do: "timerStop" }); toast(r.logged ? said(r) : "Under a minute: nothing logged"); } catch (e) { notLogged(e, after); }
   after();
+}
+
+const said = (r) => `${r.hours} h logged${r.key ? ` on ${r.key}` : ""}${r.ran > r.hours ? `, the most at once: it ran ${r.ran} h` : ""}`;
+
+// one timer runs: the hours of the one before are logged as this one starts
+export async function startTimer(issue, after) {
+  try { const { was } = await ask({ do: "timerStart", issue }); toast(was?.logged ? `Timer started. ${said(was)}` : "Timer started"); } catch (e) { notLogged(e, after); }
+  after();
+}
+
+// refused, the timer runs on with its hours: only the person lets go of them
+async function notLogged(why, after) {
+  const t = await ask({ do: "timer" }).catch(() => null); // `why` is said below
+  if (!t?.running) { fail(why); return; }
+  const p = popup({ title: "Hours not logged", className: "small", body: el("div", { className: "pj-form" }, el("c-notice", { failure: why }), el("p", { text: `The timer on ${t.key ?? "an issue"} still runs.` })),
+    foot: [el("c-button", { label: "Stop without logging", variant: "danger", onclick: async () => {
+      p.close();
+      try { await ask({ do: "timerStop", drop: true }); } catch (e) { fail(e); }
+      after();
+    } }), el("c-button", { label: "Keep it running", autofocus: true, onclick: () => p.close() })] });
 }
 
 const clock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -125,12 +145,11 @@ export function issueSection(v) {
   return el("section", { className: "pj-issue-time" }, el("h3", { text: `Time · ${e.hours} h` }),
     el("div", { className: "pj-toolrow" },
       el("c-button", { label: "Log time", size: "small", variant: "secondary", onclick: () => logTime(r.team, r.id, e.time, () => x.refresh()) }),
-      el("c-button", { label: running ? "Stop timer" : "Start timer", size: "small", variant: "secondary", onclick: async () => {
+      el("c-button", { label: running ? "Stop timer" : "Start timer", size: "small", variant: "secondary", onclick: () => {
         if (running) { stop(e.timer, () => x.refresh()); return; }
         e.timer = { running: true, issue: r.id, key: r.key, seconds: 0 };
         x.draw();
-        try { await ask({ do: "timerStart", issue: r.id }); } catch (err) { fail(err); }
-        x.refresh();
+        startTimer(r.id, () => x.refresh());
       } }),
       running ? timer(e.timer, () => x.refresh()) : null),
     entries(e.time, () => x.refresh(), false));

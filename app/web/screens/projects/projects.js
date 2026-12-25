@@ -126,7 +126,7 @@ async function refresh() {
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
     if (p.kind === "project") projectAns.set(p.project, await ask({ do: "project", id: p.project }));
     if (["list", "mine", "project"].includes(p.kind)) await loadList(p);
-    await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load() : null]);
+    await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load(p.team) : null]);
     if (ex.EXTRA_KINDS.includes(p.kind)) await ex.load(p);
     if (broken?.k === k) broken = null;
   } catch (e) {
@@ -148,7 +148,7 @@ function sayBroken(main) {
 
 // ---- the screen ----
 
-const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast };
+const kit = { ask, picker: (...a) => picker(...a), back: (...a) => backTo(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast, has: () => home?.links ?? {} };
 inbox.init(kit);
 links.init({ ...kit, go, openSite });
 
@@ -1981,8 +1981,8 @@ function commandMenu() {
   if (open) cmds.unshift(["Delete project", () => deleteProject(open.project, open.team.id)]);
   if (ids.length) {
     cmds.unshift(...issueActions(ids).map(([label, run]) => [`Set ${label.toLowerCase()}`, run]), ["Assign to me", () => setField(ids, "assignee", home?.me)],
-      ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
-      ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
+      ["Copy branch name", () => copyBranch()], ...(home?.links?.git ? [["Link pull request", () => links.linkPull(ids[0])]] : []),
+      ["Start timer", () => ex.startTimer(ids[0], refresh)],
       ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
   }
   picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });

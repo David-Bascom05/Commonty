@@ -265,6 +265,7 @@ crate::links: pub struct NoGit
 crate::links: pub struct NoLibrary
 crate::links: pub trait GitView: Send + Sync
 crate::links: pub trait GitView: Send + Sync :: fn branches(&self, repo: &str) -> Vec<String>
+crate::links: pub trait GitView: Send + Sync :: fn here(&self) -> bool
 crate::links: pub trait GitView: Send + Sync :: fn issues(&self, repo: &str) -> Vec<GitIssue>
 crate::links: pub trait GitView: Send + Sync :: fn merged_into_default(&self, repo: &str, n: u64) -> bool
 crate::links: pub trait GitView: Send + Sync :: fn pull(&self, repo: &str, n: u64) -> Option<Pull>
@@ -275,6 +276,7 @@ crate::links: pub trait GitView: Send + Sync :: fn repos(&self) -> Vec<Repo>
 crate::links: pub trait GitView: Send + Sync :: fn version(&self) -> u64
 crate::links: pub trait Library: Send + Sync
 crate::links: pub trait Library: Send + Sync :: fn file_name(&self, file: &str, photo: bool) -> Option<String>
+crate::links: pub trait Library: Send + Sync :: fn here(&self) -> bool
 crate::links: pub trait Library: Send + Sync :: fn offer(&self) -> Vec<(String, String, String)>
 crate::links: pub trait Library: Send + Sync :: fn page_title(&self, page: &str) -> Option<String>
 crate::local: #[derive(Default)] pub struct LocalAccess
