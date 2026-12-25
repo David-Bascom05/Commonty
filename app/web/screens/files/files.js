@@ -36,28 +36,35 @@ export const files = {
   service: "Files",
   render(p) {
     const folder = p.folder ?? "";
+    // a bucket is a folder of its own, its objects' slashes folders in it
+    const bucket = p.bucket ?? null;
+    const at = (f) => go("files", { folder: f, ...(bucket ? { bucket } : {}) });
+    const bucketed = (action) => invoke("buckets", { action });
+    let buckets = [];
     const find = el("c-search", { label: "Search", dataset: { monty: "files.search" }, oninput: () => draw() });
     let things = [];
-    const table = el("c-table", { className: "card", label: "Files", none: "Nothing found", picks: true, key: (r) => r.name, dataset: { monty: "files.table" }, onpick: (e) => e.detail.open(), columns: [
+    const table = el("c-table", { className: "card", label: "Files", none: "Nothing found", picks: true, key: (r) => r.id ?? r.name, dataset: { monty: "files.table" }, onpick: (e) => e.detail.open(), columns: [
       { label: "Name", cell: (r) => el("span", { className: "fname" }, icon(r.kind), el("span", { text: r.name, title: r.name })) },
       { label: "Changed", width: "140px", wide: true, cell: (r) => (r.time ? when(r.time, false) : "") },
       { label: "Size", width: "100px", narrow: "64px", align: "end", cell: (r) => r.sz },
     ] });
     const empty = el("c-empty", { icon: "folder", title: "No files yet", dataset: { monty: "files.table" } });
     const draw = () => {
-      if (!things.length) {
+      // the bucket names may come after an empty listing was drawn
+      if (!things.length && !buckets.length) {
         table.replaceWith(empty);
         return;
       }
       empty.replaceWith(table);
       const q = find.value.trim().toLowerCase();
-      const file = (t, name) => ({ name, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, namespace: t.namespace }) });
+      const file = (t, name) => ({ name, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, namespace: t.namespace, bucket }) });
       if (q) {
         table.items = things.filter((t) => t.name.toLowerCase().includes(q)).map((t) => file(t, t.name));
       } else {
         const here = inside(things, folder);
         table.items = [
-          ...here.folders.map((f) => ({ name: f.name, kind: "folder", time: f.time, sz: "", open: () => go("files", { folder: folder ? `${folder}/${f.name}` : f.name }) })),
+          ...(folder || bucket ? [] : buckets.map((b) => ({ id: `bucket:${b}`, name: b, kind: "folder", time: 0, sz: "Bucket", open: () => go("files", { bucket: b, folder: "" }) }))),
+          ...here.folders.map((f) => ({ name: f.name, kind: "folder", time: f.time, sz: "", open: () => at(folder ? `${folder}/${f.name}` : f.name) })),
           ...here.files.map((t) => file(t, t.name.slice(folder ? folder.length + 1 : 0))),
         ];
       }
@@ -65,25 +72,27 @@ export const files = {
     let asked = 0;
     const read = () => {
       const n = ++asked;
-      Promise.all([invoke("list_things"), parts()]).then(([t]) => { if (n === asked) { things = t; draw(); } }).catch(fail);
+      Promise.all([bucket ? bucketed({ do: "files", name: bucket }) : invoke("list_things"), parts()]).then(([t]) => { if (n === asked) { things = t; draw(); } }).catch(fail);
+      if (!bucket && !folder) Promise.all([bucketed({ do: "names" }), parts()]).then(([b]) => { if (n === asked && b.length) { buckets = b; draw(); } }).catch(() => {}); // the files show without the buckets
     };
     read();
     // another device changed a file: drawn again in place, where the list was
     // scrolled to, with what is searched for
     files.changed = (services) => { if (services.includes("files")) read(); };
     const crumbs = [];
-    if (folder) {
-      const parts = folder.split("/");
+    if (folder || bucket) {
+      const parts = folder ? folder.split("/") : [];
       crumbs.push(el("button", { type: "button", className: "up", text: "Files", onclick: () => go("files") }));
-      parts.forEach((part, i) => {
+      const names = bucket ? [bucket, ...parts] : parts;
+      names.forEach((part, i) => {
         crumbs.push(el("span", { className: "sep", text: "/" }));
-        crumbs.push(i === parts.length - 1 ? el("span", { text: part })
-          : el("button", { type: "button", className: "up", text: part, onclick: () => go("files", { folder: parts.slice(0, i + 1).join("/") }) }));
+        crumbs.push(i === names.length - 1 ? el("span", { text: part })
+          : el("button", { type: "button", className: "up", text: part, onclick: () => at(parts.slice(0, bucket ? i : i + 1).join("/")) }));
       });
     } else crumbs.push("Files");
     return el("div", { className: "files-page" },
       el("div", { className: "files-top" }, el("h1", {}, ...crumbs), find,
-        ...(folder ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") }),
+        ...(folder || bucket ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") }),
           status.filesFolder ? el("c-button", { label: "Files settings", variant: "secondary", size: "small", onclick: () => go("filesSettings") }) : null])),
       table);
   },
@@ -100,16 +109,17 @@ export const file = {
     const cut = name.lastIndexOf("/");
     const folder = cut > 0 ? name.slice(0, cut) : "";
     // a file of a page goes back to the page
-    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { folder }));
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { folder, ...(p.bucket ? { bucket: p.bucket } : {}) }));
     const main = el("main");
-    invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
+    (p.bucket ? invoke("buckets", { action: { do: "open", name: p.bucket, file: name } })
+      : invoke("open_thing", { name, namespace: p.namespace ?? null })).then((v) => {
       main.replaceChildren(v.text !== null ? el("div", { className: "page", text: v.text })
         : el("div", { className: "opaque" }, icon("file"), el("span", { text: `${size(v.size)}, not text` })));
     }).catch((e) => { fail(e); up(); });
     this.up = up;
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },
-        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: p.page ? "Page" : folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
+        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: p.page ? "Page" : folder ? folder.slice(folder.lastIndexOf("/") + 1) : p.bucket ?? "Files" })),
         el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
         el("span", { className: "fill" })),
       main);

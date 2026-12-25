@@ -1,7 +1,7 @@
 # Buckets
 
-S3 over Files. **Nothing here is built except limited keys** (limited-keys.md);
-the rest is the design.
+S3 over Files. What is built is under "Built and not yet", at the end; the rest
+is the design.
 
 ## In five minutes
 
@@ -167,6 +167,27 @@ MD5 for ETags needs David's word or our own.
 | Publishing to a wrong address | the list opens every file and names them all: the screen says so and asks first; HTTPS only, no redirect followed |
 | A removed public bucket still served | removing it withdraws it first, and fails if it cannot |
 
+## S3 on your own box: what it needs (not built)
+
+A box cannot write a private bucket with today's rules, and sealing it the
+file keys would not be enough: the Worker gives a writing ticket only to a
+member who has Write at the thing (`core/accounts/worker/src/content.rs`), and
+the ticket stops being good when the list of writers changes. So it takes a
+new kind of holder, which is a change to who may write and is the accounts
+rules' to decide before any code here:
+
+- The owner's device grants one box's key Write, never Delete, at one bucket,
+  signed into the access record like any grant, and sealed the bucket's keys.
+- The box asks for tickets with its own key; the Worker counts it among the
+  bucket's writers, so granting and ending it both change the writers digest
+  and every older ticket stops.
+- Ending it moves the bucket to a new epoch. A box that was switched off keeps
+  what it already had and can write nothing.
+- Its commits name the box, so readers can tell them from a member's.
+- Tests before it ships: a box writes its bucket and no other; it cannot
+  delete, grant or make keys; after the switch is off its next write is
+  refused and its old tickets too.
+
 ## Build
 
 1. Limited keys (limited-keys.md).
@@ -193,11 +214,17 @@ Built:
   127.0.0.1:41731 while unlocked; a lock stops it.
 - A key may be made to ask before it replaces or deletes (`asking.rs`): the
   program is told to try again, the question shows on Files, Buckets, a yes
-  holds for that key, step and bucket for ten minutes, and a day's silence or
-  a no refuses. Only on this computer's own address: questions do not travel
+  holds for that key, step and bucket for ten minutes (the question says so:
+  it is not for one file), and a day's silence or a no refuses. Only on this computer's own address: questions do not travel
   to other devices yet, and a locked app forgets them.
-- Screens: Files, Buckets (make, remove, keys) and Settings, Programs. A
-  bucket is not yet one of the folders Files lists, and no folder becomes one.
+- Screens: Files, Buckets (make, remove, keys) and Settings, Programs. Files
+  lists each bucket made on this device as a folder, marked, and opens its
+  objects; no folder becomes a bucket yet, and search does not look in them.
+- Tried in the running app on a virtual screen against a users service and
+  three boxes on one machine: a bucket, a key that asks, the AWS CLI and
+  rclone, a delete allowed, a lock during an upload (every upload that was
+  confirmed was there and whole). Not tried on a real device or box; s3fs
+  needs FUSE and is not tried.
 - Public serving (`public.rs`): the signed list, the order, chunks checked
   against their hashes, ranges, conditions, caching, the page sandbox, listing,
   limits, admin takedown. Nix reads a public bucket as a binary cache.

@@ -482,8 +482,15 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
+        // none where the walk shows an empty account or a shared space
+        "buckets" if args["action"]["do"] == "names" => {
+            let some = world().space.is_none() && things().as_array().is_some_and(|t| !t.is_empty());
+            Ok(if some { json!(["my-backups"]) } else { json!([]) })
+        }
+        "buckets" if args["action"]["do"] == "files" => Ok(json!([{ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 }])),
+        "buckets" if args["action"]["do"] == "open" => Ok(json!({ "name": "2025/notes.txt", "size": 120, "text": "notes" })),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
-            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
+            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups for 10 minutes, the first being old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
             "actions": ["get", "head", "list", "put"] }] })),
         // a new phone reads a computer's code; a signed-in one, a new device's
@@ -1615,6 +1622,9 @@ fn desktop() -> Vec<Step> {
         s("FilesSettingsBack", "__w.click('.files-page c-button button', 'Files')", ".files-page .pick"),
         s("FilesFolder", "__w.click('.files-page .pick', 'Photos')", ".files-page .pick"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", ".viewer .page"),
+        // a bucket is a folder of Files: opened, and a file in it read
+        s("FilesBucket", "__w.click('.viewer-bar .back-link'); setTimeout(() => __w.click('.files-page .pick', 'my-backups'), 500)", "=document.querySelector('.files-top h1')?.textContent === 'Files/my-backups' && [...document.querySelectorAll('.files-page .pick')].some((e) => e.textContent.trim() === '2025')"),
+        s("FilesBucketFile", "__w.click('.files-page .pick', '2025'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", "=document.querySelector('.viewer .page')?.textContent === 'notes' && document.querySelector('.viewer-bar .back-link')?.textContent === '2025'"),
         s("FilesBuckets", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.click('.files-top c-button button', 'Buckets'), 700)", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
