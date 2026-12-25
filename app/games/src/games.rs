@@ -2084,6 +2084,15 @@ mod kept_when_busy {
     use super::*;
     use commonty_app_device::testing::{alone, hold_client, PIN};
 
+    // The release and this version wrote the list in turn in one folder
+    #[test]
+    fn a_folder_two_versions_worked_in_has_the_last_list() {
+        crate::register();
+        commonty_app_device::testing::between(|d| {
+            assert_eq!(Live(d.this_sitting()).store_read(".commonty/games/1/worlds.json").unwrap().unwrap(), b"three");
+        });
+    }
+
     // The list of a game's backups changed by an app that ends at every step,
     // also while a sync has the storage
     #[test]

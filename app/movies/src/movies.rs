@@ -1191,6 +1191,19 @@ mod kept_when_busy {
     use super::*;
     use commonty_app_device::testing::{alone, hold_client, PIN};
 
+    // The release and this version wrote files and records in turn in one folder
+    #[test]
+    fn a_folder_two_versions_worked_in_has_every_change() {
+        crate::register();
+        commonty_app_device::testing::between(|d| {
+            let s = Store(d);
+            let mut all: Vec<_> = s.list("movies/x/").unwrap().into_iter().map(|(n, _)| (n.clone(), String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
+            all.sort();
+            let all: Vec<_> = all.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+            assert_eq!(all, [("movies/x/file", "two"), ("movies/x/made", "changed"), ("movies/x/record", "three")]);
+        });
+    }
+
     // A file changed, made and deleted, and a record changed, by an app that
     // ends at every step; the change also while a sync has the storage
     #[test]
