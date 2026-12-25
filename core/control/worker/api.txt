@@ -6,6 +6,7 @@ crate: pub mod compute
 crate: pub mod contracts
 crate: pub mod cost
 crate: pub mod deployment
+crate: pub mod domains
 crate: pub mod doors
 crate: pub mod durable
 crate: pub mod engine
@@ -321,6 +322,79 @@ crate::deployment: impl Deployment :: pub fn pin(&self, engine: &mut Engine, now
 crate::deployment: impl Engine
 crate::deployment: impl Engine :: pub fn box_release(&mut self, deployment: &Deployment, request: &crate::authority::ClientRequest, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<crate::wire::Envelope, String>
 crate::deployment: pub fn admit(engine: &mut Engine, release_keys: &[String], ci: Option<&commonty_provenance::Policy>, installed: &InstalledRelease, box_id: u64, now: u64) -> Result<(), String>
+crate::domains: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Certificate
+crate::domains: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Certificate :: Coming
+crate::domains: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Certificate :: None
+crate::domains: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Certificate :: Ready
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Seen
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Seen :: pub apex: Option<bool>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Seen :: pub hosts: BTreeMap<String, (Option<bool>, Option<At>)>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Seen :: pub proofs: Option<BTreeSet<String>>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Domains
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Domains :: pub last: u64
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Domains :: pub loose: BTreeMap<String, (String, u64)>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Domains :: pub names: BTreeMap<String, Name>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Domains :: pub open: bool
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub coming: u64
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub down: u64
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub id: Option<String>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub later: u64
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub points: bool
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub said: Option<(u64, String, Option<String>)>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub why: String
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Host :: pub works: bool
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Name
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Name :: pub apex: bool
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Name :: pub claims: BTreeMap<String, Claim>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Name :: pub holder: Option<String>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Name :: pub hosts: BTreeMap<String, Host>
+crate::domains: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Name :: pub looked: u64
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum At
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum At :: Kept { active: bool, certificate: Certificate, why: String }
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum At :: None
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Did
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Did :: Added(String)
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Did :: Done
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Did :: Failed(String)
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Did :: Saw(Seen)
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Add { base: String, holder: String, host: String }
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Check { base: String, host: String, id: String }
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Drop { id: String }
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Look { base: String, hosts: BTreeMap<String, Option<String>> }
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Open
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub asked: u64
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub at: u64
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub missing: u64
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub proven: bool
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub seen: u64
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub site: String
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub storage: String
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub www: bool
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub fleet: usize
+crate::domains: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Limits :: pub per_member: usize
+crate::domains: impl Domains
+crate::domains: impl Domains :: pub fn add(&mut self, account: &str, storage: &str, site: &str, domain: &Domain, ours: &[&str], limits: &Limits, now: u64) -> Result<(), String>
+crate::domains: impl Domains :: pub fn did(&mut self, step: &Step, did: Did, now: u64)
+crate::domains: impl Domains :: pub fn due(&self, limits: &Limits, now: u64) -> Option<Step>
+crate::domains: impl Domains :: pub fn is_empty(&self) -> bool
+crate::domains: impl Domains :: pub fn next(&self, now: u64) -> Option<u64>
+crate::domains: impl Domains :: pub fn of(&self, account: &str, target: &str, limits: &Limits, sign: &dyn Fn(&Word) -> Signed) -> Value
+crate::domains: impl Domains :: pub fn remove(&mut self, account: &str, domain: &Domain, now: u64) -> Result<(), String>
+crate::domains: impl Domains :: pub fn tidy(&mut self, member: impl Fn(&str) -> bool, now: u64)
+crate::domains: impl Name
+crate::domains: pub const A: u64
+crate::domains: pub const CNAME: u64
+crate::domains: pub const GONE: u64
+crate::domains: pub const KEEP: u64
+crate::domains: pub const NS: u64
+crate::domains: pub const TXT: u64
+crate::domains: pub const WAIT: u64
+crate::domains: pub fn at(v: &Value) -> At
+crate::domains: pub fn records(v: &Value, name: &str, kind: u64) -> Option<BTreeSet<String>>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Answer
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Answer :: pub tunnels: BTreeMap<u64, Option<String>>
 crate::doors: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Doors
@@ -346,6 +420,7 @@ crate::doors: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Make(u64)
 crate::doors: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Step :: Point(u64, String)
 crate::doors: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites
 crate::doors: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub domain: String
+crate::doors: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub own: Option<crate::domains::Limits>
 crate::doors: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Sites :: pub zone: String
 crate::doors: impl Doors
 crate::doors: impl Doors :: pub fn busy(&self) -> bool
@@ -356,6 +431,7 @@ crate::doors: impl Doors :: pub fn is_empty(&self) -> bool
 crate::doors: impl Sites
 crate::doors: impl Sites :: pub fn check(&self, own: Option<&str>) -> Result<(), String>
 crate::doors: impl Sites :: pub fn name(&self) -> String
+crate::doors: impl Sites :: pub fn target(&self) -> String
 crate::doors: pub const DOOR: &str
 crate::doors: pub const DOORS: usize
 crate::doors: pub const HINT: &str
@@ -417,12 +493,14 @@ crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub challenges: Challenges
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub compute: crate::compute::Computers
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub compute_policy: crate::compute::Policy
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub domains: crate::domains::Domains
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub doors: crate::doors::Doors
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub excluded: BTreeMap<String, u64>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub fleet: crate::fleet::Registry
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub jobs: crate::jobs::JobsMail
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub net: crate::network::Places
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub on_battery: BTreeMap<u64, Option<u8>>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub own_domains: Vec<String>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub owner_asks: BTreeMap<String, (u64, u32)>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub pinned: std::collections::BTreeSet<String>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub probe_cursor: u64
@@ -432,6 +510,7 @@ crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub replay: BTreeMap<String, Replay>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub replies: u64
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub resources: crate::resources::Catalog
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub sites_under: Option<crate::doors::Sites>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub slow_until: u64
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub state: State
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine :: pub tickets: crate::ticket::Tickets

@@ -217,55 +217,77 @@ read 2026-12-24:
   tunnel. The visitor's host name is the member's, which the wildcard rule does
   not match: the tunnel's last rule must lead to the box too. Read, not tried.
 
-**Design, not built.** To the member: they type `www.example.com` on the Site
-tab, which shows two DNS records to add and then, by itself, that the domain
-works.
+The member types `www.example.com` or `example.com` on the Site tab, which shows the
+DNS records to add and then, by itself, that the domain works.
 
 - **Whose a domain is.** Cloudflare only checks that a name leads to us. A name
   still pointing here after its site was taken down could then be added by
-  anyone. So the first record is ours: a TXT at `_commonty.www.example.com`
-  with a hash of the account and the domain. The controller reads it before it
-  asks Cloudflare for anything, and again before it gives the domain to another
-  account. The second record is the CNAME.
-- **The controller** adds and deletes the names at Cloudflare, for it has the
-  zone. The member's device asks it, as it does for a computer. It counts: 3 a
-  member, 100 in all (`customDomains`, fleet.json). [A name counts from the
-  moment it is added](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/quotas-and-billing/),
-  also while it waits, so one whose records are not there after three days is
-  deleted. At 100 the member is told that no more are free.
-- **What a box needs.** A statement signed by the controller: domain, account,
-  number. The device puts it beside the site's record, and the record names the
-  domains. A box serves a domain only with both, and for the statement with the
-  highest number, so no member can name another's domain. It has no end date,
-  or a member who is away for a month would lose their site: a domain taken
-  back gets no more visitors, because its name is deleted at Cloudflare.
-- **The door** finds the site by a list of domains in the file it reads
-  already (`doors`), after the wildcard's names. Any other host stays 404. The
-  tunnel's last rule becomes the box. Cloudflare's
-  [reference design](https://developers.cloudflare.com/reference-architecture/design-guides/extending-cloudflares-benefits-to-saas-providers-end-customers/)
-  has a tunnel behind the fallback address; ours is to be tried.
-- **The site's first address** goes on working and names the domain as
-  canonical. Previews stay under the sites' domain: a script in a pull request
-  must not run where the member's visitors are signed in.
-- **When their DNS changes.** Cloudflare calls a name that no longer leads here
-  [moved, and deletes it after seven days](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/validation-status/).
-  The Site tab says so with the record that is missing. The place is free again
-  once it is deleted.
+  anyone. So the first record is ours: a TXT at `_commonty.example.com` with a
+  hash of the account and the domain. Nothing is asked of Cloudflare before it
+  is seen, and it is looked at for as long as the domain is served. One found
+  by way of an alias does not count: a wildcard alias would let whoever has its
+  other end prove it.
+- **A wish holds nothing.** Anyone may type any domain. Only the record gives it
+  to them, so nobody keeps an owner from their own.
+- **`www` and the bare name** are one domain, of one member, for one site. The
+  one typed is the site's; the other leads to it, or shows the site itself while
+  the first does not work. A bare name takes no CNAME in plain DNS: it needs an
+  ALIAS (also called ANAME, or CNAME flattening). Where there is none, `www`
+  works alone. A name inside a domain, such as `blog.example.com`, has no `www`:
+  the controller sees by its NS records which kind it is.
+- **The certificate** is Cloudflare's to get and renew, by its own check over
+  HTTP, which needs nothing of the member while the name leads here. When it is
+  stuck for an hour, or a renewal for a day, the controller asks again.
+- **When a domain goes.** Taken away by its member, or by one who is a member no
+  more: its names are deleted at Cloudflare at the next step, within seconds, and
+  their certificates with them. Its record gone, by DNS that did answer: after a
+  day, or at once when another member's record stands there instead. DNS or
+  Cloudflare not answering takes nothing away.
+- **To another member** it goes only by a record just seen, and only after
+  Cloudflare has let the first one's names go.
+- **The hundred.** 3 a member, 100 names in all (`customDomains`, fleet.json).
+  [A name counts from the moment it is added](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/quotas-and-billing/),
+  also while it waits, so one that does not work after three days is deleted,
+  and added again once its record is there. At 100 the member is told that no
+  more are free.
+- **The controller** (`core/control/worker/src/domains.rs`) keeps all this as
+  one list and one next step, as for the tunnel. It looks every half minute
+  while the member is at it, every six hours once all is well. A member's device
+  asks it (`site-domain-add`, `site-domain-remove`, `site-domains`). It is off
+  unless the deployment's `sites_under` has `own`.
+- **What a box needs.** A word signed by the controller: name, member, site,
+  number, and where the name leads (`core/sites/names`). A box serves a name only
+  with one, and by the one with the highest number, so no member can name
+  another's domain. It has no end date, or a member who is away for a month would
+  lose their site: a domain taken back gets no more visitors, because its names
+  are deleted at Cloudflare.
+- **The names lead** to `domains.` under the sites' domain, which is Cloudflare's
+  fallback address and goes over to a new tunnel with the sites' own name.
+
+**Not built yet:** the word on a box and in its front door, the site's first
+address naming the domain as canonical, the Site tab.
+
+**Not tried:** anything at Cloudflare. Its names, statuses and calls are as its
+published API client has them (7.5.0, read 2026-12-25). Its
+[reference design](https://developers.cloudflare.com/reference-architecture/design-guides/extending-cloudflares-benefits-to-saas-providers-end-customers/)
+has a tunnel behind the fallback address; ours is to be tried.
+
+- **Previews** stay under the sites' domain: a script in a pull request must not
+  run where the member's visitors are signed in.
 - **Suspended** is by site, so it holds for its domains as well.
 - **My hardware only** gets no own domain on the shared tunnel, for the reason
   above (The way in).
 
-| Threat | To be met by |
+| Threat | Met by |
 | --- | --- |
-| A domain left pointing here is taken by another member | the TXT of the account, read again before it changes hands |
-| A member names another's domain in their record | the controller's statement for one account |
-| An old statement is shown again after a domain changed hands | the highest number a box has seen |
-| One member uses up the 100 | 3 a member, waiting ones deleted after three days |
+| A domain left pointing here is taken by another member | the TXT of the account, seen again before it changes hands |
+| A member names another's domain | the controller's word, for one member and one site |
+| An old word is shown again after a domain changed hands | the highest number on a box |
+| One member uses up the 100 | 3 a member, and names that do not work deleted after three days |
+| A member asks for a domain first, to keep its owner out | a wish without the record holds nothing |
 | A preview reads what a domain's visitors have stored | previews stay under the sites' domain |
 
-To build, each on its own: the controller's part against a Cloudflare made up in
-the tests; the statement in the record, box and door; the Site tab and
-`commonty site domain`. **David's:** turning Cloudflare for SaaS on.
+**David's:** turning Cloudflare for SaaS on.
 
 ## On a box
 

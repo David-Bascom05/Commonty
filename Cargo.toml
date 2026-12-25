@@ -45,6 +45,7 @@ members = [
     "core/buckets/files",
     "core/sites",
     "core/sites/box",
+    "core/sites/names",
     "core/sites/testing",
     "core/accounts/guests",
     "core/accounts/order",

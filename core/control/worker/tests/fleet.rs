@@ -1345,3 +1345,42 @@ fn a_members_game_server_and_its_chip_ins() {
     assert!(chip(&mut engine, 4, 0, 0, None).unwrap_err().contains("no such game server"));
     assert!(chip(&mut engine, 2, 0, 0, None).is_err(), "nor the owner");
 }
+
+// A member's device asks for a domain for a site of theirs (domains.rs):
+// only for a site under their own name, only where the deployment has them.
+#[test]
+fn a_member_asks_for_a_domain_for_their_own_site_only() {
+    use commonty_control_worker::domains::{Did, Limits, Seen, Step};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let asks = |e: &mut Engine, who: u8, op: &str, body: serde_json::Value| -> Result<serde_json::Value, String> {
+        ask(e, &signer, &key(who), op, body.to_string(), Some((&st, count)), &w.fleet).map(|a| serde_json::from_str(&a).unwrap())
+    };
+    let wish = json!({ "domain": "www.example.com", "site": "blog--david" });
+    assert!(asks(&mut engine, 2, "site-domain-add", wish.clone()).unwrap_err().contains("no-domains"), "off unless the deployment says so");
+    engine.sites_under = Some(commonty_control_worker::doors::Sites { domain: "sites.example".into(), zone: "z".into(), own: Some(Limits { fleet: 100, per_member: 3 }) });
+    engine.own_domains = vec!["commonty.org".into()];
+    assert!(asks(&mut engine, 77, "site-domain-add", wish.clone()).is_err(), "no member's device");
+    for (domain, site) in [("example.com", "blog--ravi"), ("git.commonty.org", "blog--david")] {
+        assert!(asks(&mut engine, 2, "site-domain-add", json!({ "domain": domain, "site": site })).is_err(), "{domain} {site}");
+    }
+    assert!(engine.domains.is_empty());
+    let v = asks(&mut engine, 2, "site-domain-add", wish).unwrap();
+    assert_eq!((&v["domains"][0]["domain"], &v["domains"][0]["hosts"][0]["value"]), (&json!("www.example.com"), &json!("domains.sites.example")));
+    // the record is of the account the names log says, and another sees nothing of it
+    let david = hex::encode(w.david);
+    assert_eq!(v["domains"][0]["proof"]["value"], json!(commonty_site_names::proof(&david, "example.com")));
+    assert_eq!(asks(&mut engine, 4, "site-domains", json!(null)).unwrap()["domains"], json!([]));
+    assert!(asks(&mut engine, 4, "site-domain-remove", json!({ "domain": "example.com" })).is_err());
+    // the state is stored and read back, and one that has none is as it was before
+    let kept: Engine = serde_json::from_str(&serde_json::to_string(&engine).unwrap()).unwrap();
+    assert_eq!(kept.domains, engine.domains);
+    let step = engine.domains.due(&Limits { fleet: 100, per_member: 3 }, now()).unwrap();
+    assert!(matches!(&step, Step::Look { base, .. } if base == "example.com"));
+    engine.domains.did(&step, Did::Saw(Seen::default()), now());
+    asks(&mut engine, 2, "site-domain-remove", json!({ "domain": "www.example.com" })).unwrap();
+    assert!(!serde_json::to_string(&engine).unwrap().contains("\"domains\""));
+}

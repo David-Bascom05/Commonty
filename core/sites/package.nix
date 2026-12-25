@@ -17,5 +17,5 @@ else if forBox then
   members.commonty-sites-box.build.overrideAttrs { meta.mainProgram = "commonty-site-box"; }
 else
   pkgs.linkFarm "commonty-sites-tests" (
-    lib.genAttrs [ "commonty-sites" "commonty-sites-box" ] (n: (rust.tested members.${n}).test)
+    lib.genAttrs [ "commonty-sites" "commonty-sites-box" "commonty-site-names" ] (n: (rust.tested members.${n}).test)
   )

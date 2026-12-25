@@ -973,6 +973,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-site-names" = rec {
+      packageId = "commonty-site-names";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-site-names";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-sites" = rec {
       packageId = "commonty-sites";
       build = internal.buildRustCrateWithFeatures {
@@ -8679,6 +8689,10 @@ rec {
             packageId = "commonty-provenance";
           }
           {
+            name = "commonty-site-names";
+            packageId = "commonty-site-names";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -10990,6 +11004,37 @@ rec {
           {
             name = "x509-parser";
             packageId = "x509-parser";
+          }
+        ];
+
+      };
+      "commonty-site-names" = rec {
+        crateName = "commonty-site-names";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sites/names; };
+        libName = "commonty_site_names";
+        dependencies = [
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
         ];
 
