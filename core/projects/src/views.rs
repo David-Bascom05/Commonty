@@ -16,6 +16,7 @@ pub enum Group {
     Priority,
     Label,
     Project,
+    Milestone,
     Cycle,
     Field(String),
 }
@@ -31,6 +32,7 @@ impl Group {
             "priority" => Group::Priority,
             "label" => Group::Label,
             "project" => Group::Project,
+            "milestone" => Group::Milestone,
             "cycle" => Group::Cycle,
             _ => Group::None,
         }
@@ -61,6 +63,7 @@ pub struct Names<'a> {
     pub statuses: &'a [Status],
     pub labels: &'a [Label],
     pub projects: &'a [Project],
+    pub milestones: &'a [Milestone],
     pub cycles: &'a [Cycle],
     pub people: &'a [crate::store::Person],
     pub fields: &'a [FieldDef],
@@ -111,6 +114,10 @@ fn keys_of(g: &Group, i: &Issue, n: &Names) -> Vec<(i64, String, String)> {
         Group::Project => match i.project.as_ref().and_then(|p| n.projects.iter().position(|x| &x.id == p)) {
             None => vec![(i64::MAX, String::new(), "No project".into())],
             Some(p) => vec![(p as i64, n.projects[p].id.clone(), n.projects[p].name.clone())],
+        },
+        Group::Milestone => match i.milestone.as_ref().and_then(|m| n.milestones.iter().position(|x| &x.id == m)) {
+            None => vec![(i64::MAX, String::new(), "No milestone".into())],
+            Some(p) => vec![(p as i64, n.milestones[p].id.clone(), n.milestones[p].name.clone())],
         },
         Group::Cycle => match (n.cycle_of)(i).and_then(|c| n.cycles.iter().position(|x| x.id == c)) {
             None => vec![(i64::MAX, String::new(), "No cycle".into())],
