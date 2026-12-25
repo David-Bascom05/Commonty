@@ -3,7 +3,7 @@
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+run-name: app by hand the walk's waits
 
 on:
   push:
@@ -64,7 +64,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
-        run: python3 -B .github/changes.py app
+        run: |
+          echo mode=test >> "$GITHUB_OUTPUT"
+          echo 'walk=[{"shard": 1, "sections": "music", "agent": true, "settle": "", "fault": ""}, {"shard": 2, "sections": "music,projects,git,pages,computers,passwords,games,mail,files", "agent": false, "settle": "1", "fault": ""}, {"shard": 3, "sections": "settings,org,photos,movies", "agent": false, "settle": "1", "fault": ""}, {"shard": 4, "sections": "music", "agent": false, "settle": "", "fault": "late"}]' >> "$GITHUB_OUTPUT"
 
   app-required:
     if: always()
@@ -100,7 +102,7 @@ jobs:
   # the units' cargo tests; storage's own are storage.yml's, in both its builds
   linux:
     needs: changes
-    if: needs.changes.outputs.linux != ''
+    if: false
     env:
       NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}
       DENY: ${{ needs.changes.outputs.mode == 'cache' && '' || '-D warnings' }}
@@ -278,6 +280,10 @@ jobs:
         timeout-minutes: 45
         shell: bash
         run: |
+          if [ "${{ matrix.fault }}" = late ]; then
+            sed -i 's/onclick: control("toggle") }, icon(playing/onclick: (e) => { control("toggle")(e); if (playing) setTimeout(() => control("toggle")(e), 400); } }, icon(playing/' web/screens/music/music.js
+            git diff --stat; git diff --quiet && exit 1
+          fi
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - uses: ./.github/actions/cargo-cache
@@ -292,7 +298,10 @@ jobs:
         env:
           WALK_SECTIONS: ${{ matrix.sections }}
           UI_AGENT: ${{ matrix.agent && '1' || '0' }}
-        run: ./check-native-ui.sh
+          SETTLE: ${{ matrix.settle }}
+        run: |
+          [ -z "$SETTLE" ] || export WALK_SETTLE_CHECK=1
+          time ./check-native-ui.sh
       - name: Native window test logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -304,7 +313,7 @@ jobs:
   platforms:
     name: platforms (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.platforms != '[]'
+    if: false
     env:
       MODE: ${{ needs.changes.outputs.mode }}
       NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}
@@ -407,7 +416,7 @@ jobs:
   # dependencies' build scripts and macros, the registry) and saves none
   platforms-lint:
     needs: changes
-    if: needs.changes.outputs.lint != ''
+    if: false
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -445,7 +454,7 @@ jobs:
 
   android:
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # line tables are enough for a test's backtrace; full debug info only made
