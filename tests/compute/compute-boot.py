@@ -1,4 +1,4 @@
-import json, shlex
+import json, shlex, time
 
 ID = "0123456789abcdef"
 CONF = "/etc/commonty-compute/config.json"
@@ -42,6 +42,22 @@ def booted(timeout=600):
         box.execute("journalctl --no-pager -u privnet | tail -30 >&2")
         internet.execute(ssh("true").replace("ssh -n -i", "ssh -n -v -i") + " 2>&1 | tail -20 >&2")
         raise
+
+def now():
+    # what its owner's page is told (now.sock)
+    said = json.loads(box.succeed("echo '{\"node\":\"craft.alice\"}' | socat -t 20 - UNIX-CONNECT:/run/commonty-compute/now.sock"))
+    return said["ok"]
+
+def cpu_settles(low, high, what):
+    # each look measures since the one before: asked until a whole look is
+    # of this load alone
+    seen = []
+    for _ in range(40):
+        time.sleep(3)
+        seen.append(now()["cpu"])
+        if seen[-1] is not None and low <= seen[-1] <= high:
+            return seen[-1]
+    raise AssertionError(f"{what}: the CPU was never from {low} to {high}: {seen}")
 
 start_all()
 for m in (lan, internet):
@@ -156,6 +172,30 @@ with subtest("stop wipes its key and sockets; disks only grow"):
     internet.succeed(ssh("test \"$(lsblk -bndo SIZE /dev/vdb)\" = %d" % (2 * GIB)))
     internet.wait_until_succeeds(ssh("test \"$(df -B1 --output=size /home | tail -1)\" -gt %d" % (GIB * 3 // 2)), timeout=60)
     internet.succeed(ssh("test \"$(cat /home/dana/keep)\" = kept"))
+
+with subtest("its numbers are its own: idle, one core of two busy, both, and its memory"):
+    order(dict(do="stop", id=ID))
+    order(dict(do="resize", settings=settings(homeBytes=2 * GIB, rootBytes=10 * GIB, cpuMillis=2000)))
+    order(dict(do="start", id=ID))
+    booted()
+    idle = cpu_settles(0.000001, 0.1, "idle")
+    print(f"idle: {idle}")
+    internet.succeed(ssh("sudo systemd-run --unit busy1 sh -c 'while :; do :; done'"))
+    print(f"one core of two: {cpu_settles(0.4, 0.65, 'one core busy')}")
+    internet.succeed(ssh("sudo systemd-run --unit busy2 sh -c 'while :; do :; done'"))
+    print(f"both cores: {cpu_settles(0.85, 1.0, 'both cores busy')}")
+    internet.succeed(ssh("sudo systemctl stop busy1 busy2"))
+    cpu_settles(0.000001, 0.1, "idle again")
+    # its memory without the box's page cache of its disks
+    said = now()
+    assert 0 < said["memory"]["used"] < said["memory"]["total"], said
+    unit = f"/sys/fs/cgroup$(systemctl show -P ControlGroup commonty-computer-{ID}.service)"
+    anon = int(box.succeed(f"awk '$1 == \"anon\" {{ print $2 }}' {unit}/memory.stat"))
+    assert abs(said["memory"]["used"] - min(anon, GIB)) < 64 << 20, (said, anon)
+    # its disks as the computer itself says
+    for mount, part in (("/", "root"), ("/home", "home")):
+        size = int(internet.succeed(ssh(f"df -B1 --output=size {mount} | tail -1")))
+        assert abs(said[part]["total"] - size) < size // 10, (part, said, size)
 
 with subtest("a node the records do not place on this box gets no NIC"):
     stray = "0011223344556677"
