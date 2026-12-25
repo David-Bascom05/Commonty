@@ -298,7 +298,8 @@ function playersSection(s, again) {
   });
   const members = s.invited.filter((p) => !p.guest);
   const row = (p, remove) => el("li", {},
-    el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : "member" }),
+    el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
+    can.invite && !p.guest && p.manager !== undefined ? el("button", { type: "button", className: "quiet", text: p.manager ? "Make member" : "Make manager", onclick: () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail) }) : null,
     can.invite ? el("button", { type: "button", className: "quiet", text: "Remove", onclick: remove }) : null);
   const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
   const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });
@@ -315,10 +316,13 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
+  const who = can.invite && s.members?.length ? el("select", { ariaLabel: "Member" }, ...s.members.map((m) => el("option", { value: m.id, text: m.name }))) : null;
   return el("div", {},
     el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
+    who ? el("div", { className: "addmember" }, who,
+      el("button", { type: "button", text: "Invite", onclick: () => ask({ do: "invite", id: s.id, who: who.value }).then(again, fail) })) : null,
     can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
     } }) : null, link);
