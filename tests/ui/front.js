@@ -119,6 +119,20 @@ const TESTS = {
     must(links.join() === `${to.issue("ann", "garden", 2)},${to.issue("ann", "garden", 14)}`, links.join());
     must(box.querySelector(".commit-card pre").textContent === "See #14, a#3, x/#5 and #0 <i>#6b</i>", box.querySelector(".commit-card pre").textContent);
   },
+  async "a page that did not load still leads away"() {
+    const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    const row = () => [...box.querySelectorAll(".git-row a")].map((a) => a.getAttribute("href"));
+    // a commit that is not there: the repository's name and tabs stay
+    await page({ repo: garden, commit: () => { throw "no such commit"; } }, to.commit("ann", "garden", id));
+    must(box.querySelector("main .notfound b").textContent === "Not found", "does not say so");
+    must(row().includes(to.home()) && box.querySelector(`c-repohead a[href="${to.commits("ann", "garden")}"]`), "no way to the commits");
+    // a repository that is not there: the row stays
+    await page({ repo: () => { throw "no such repository"; } }, to.repo("ann", "nothing"));
+    must(box.querySelector(".notfound") && row().includes(to.home()) && !box.querySelector("c-repohead"), "no way home");
+    // an address that is none
+    await page({}, "/ann/garden/nothing");
+    must(box.querySelector(".notfound") && row().includes(to.home()), "no way home from an address that is none");
+  },
 };
 
 const lines = [];
