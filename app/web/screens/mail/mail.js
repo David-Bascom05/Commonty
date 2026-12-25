@@ -6,6 +6,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { keeps } from "../../kit/keeps.js";
+import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -99,6 +100,9 @@ export const mail = {
     if (!p.open && !p.query) resume(screen);
     return root;
   },
+  // another device's mail or marks: the list drawn again in place, the open
+  // message left as it is
+  changed(services) { if (services.includes("mail")) load(); },
   leave() {
     // the frame goes back where it waits, emptied
     park();
@@ -201,53 +205,65 @@ function drawList() {
   const items = screen.items;
   if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
+    rows(items, []);
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("div", { className: "nothing" }, icon(view.folder === "sent" ? "sent" : "inbox", 40),
       el("b", { text: empty ? "Inbox is empty" : "Nothing here" }),
       empty ? el("span", {}, "Mail to ", el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), " lands here.") : null));
     return;
   }
-  const rows = [];
+  const list = [];
   let day = null;
   for (const e of screen.entries) {
     const today = isToday(e.received) ? "Today" : "Earlier";
-    if (today !== day) { day = today; rows.push(el("span", { className: "day", text: today })); }
+    if (today !== day) { day = today; list.push(today); }
+    list.push(e);
+  }
+  rows(items, list, (e) => {
+    if (typeof e === "string") return el("span", { className: "day", text: e });
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}`, onclick: () => open(e.id) },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
       el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }));
     row.dataset.id = e.id;
-    rows.push(row);
-  }
-  items.replaceChildren(...rows);
+    return row;
+  });
 }
 
 function drawDrafts() {
-  if (!screen.drafts.length) {
-    screen.items.replaceChildren(el("div", { className: "nothing" }, icon("file", 40), el("b", { text: "No drafts" })));
-    return;
-  }
-  screen.items.replaceChildren(...screen.drafts.map((d) => {
+  // (also ends the drawing of a longer list shown before)
+  rows(screen.items, screen.drafts, (d) => {
     const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) },
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
       d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
       d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
+    row.dataset.id = d.id;
     return row;
-  }));
+  });
+  if (!screen.drafts.length) {
+    screen.items.replaceChildren(el("div", { className: "nothing" }, icon("file", 40), el("b", { text: "No drafts" })));
+  }
 }
+
+// the open message's row marked, and no other
+function markOpen() {
+  for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
+  if (screen.open) rowOf(screen.open)?.classList.add("on");
+}
+const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
 
 async function open(id) {
   screen.open = id;
-  for (const r of screen.items.querySelectorAll(".msg")) r.classList.toggle("on", r.dataset.id === id);
+  markOpen();
   let m;
   try { m = await invoke("mail", { action: { do: "open", id } }); }
   catch (e) { fail(e); return; }
   if (!screen || screen.open !== id) return;
   screen.message = m;
   const e = screen.entries.find((x) => x.id === id);
-  if (e && !e.read) { e.read = true; screen.unread = Math.max(0, (screen.unread ?? 1) - 1); drawList(); drawFolders(); }
+  if (e && !e.read) { e.read = true; screen.unread = Math.max(0, (screen.unread ?? 1) - 1); rowOf(id)?.classList.remove("unread"); drawFolders(); }
   screen.root.classList.add("reading");
   if (phone.matches) $("header").update({ sub: true });
   drawReader();
@@ -259,7 +275,7 @@ function closeMessage() {
   screen.message = null;
   screen.root.classList.remove("reading");
   $("header").update({ sub: false });
-  for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
+  markOpen();
   drawReader();
 }
 
