@@ -1,0 +1,4 @@
+#!/bin/bash
+# the walk's Files section, isolated as check-native-ui.sh does it
+S=/tmp/pdf-try; B=${BIN:-/home/user/Commonty/target/debug/commonty-app}; M=${1:-walk}; D=$(mktemp -d -p /dev/shm); mkdir -p $D/{data,config,cache,state,run,tmp,etc} $S/shots; chmod 700 $D/run
+env -u WAYLAND_DISPLAY HOME=$D XDG_DATA_HOME=$D/data XDG_CONFIG_HOME=$D/config XDG_CACHE_HOME=$D/cache XDG_CONFIG_DIRS=$D/etc XDG_STATE_HOME=$D/state XDG_RUNTIME_DIR=$D/run TMPDIR=$D/tmp GDK_BACKEND=x11 PULSE_SERVER=unix:/nonexistent WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WALK_SECTIONS=files WALK_SHOT="$S/shot.sh" timeout 400 xvfb-run -a -s "-screen 0 1280x800x24 -dpi 96" dbus-run-session -- $B --$M > $S/${L:-$M}.log 2>&1; echo "$M ended $?" >> $S/${L:-$M}.log

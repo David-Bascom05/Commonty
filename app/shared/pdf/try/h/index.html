@@ -1,0 +1,8 @@
+<!DOCTYPE html><html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/kit/kit.css"><link rel="stylesheet" href="/screens/files/files.css"><link rel="stylesheet" href="/shared/pdf/pdf.css">
+<style>body{margin:0}#view{height:100vh;display:flex;flex-direction:column}</style><body class="frame-app"><div id="view"><div class="viewer"><div class="viewer-bar"><span class="vname">lease.pdf</span></div><main></main></div></div>
+<script type="module">
+import "/kit/button.js"; import "/kit/notice.js"; import "/kit/field.js"; import "/kit/tabs.js"; import "/kit/pin.js"; import "/kit/check.js"; import "/kit/select.js"; import { mountPdf } from "/shared/pdf/pdf.js";
+const n = new URLSearchParams(location.search).get("n") ?? 7;
+const session = Number(await (await fetch("/open/" + n)).text());
+window.v = mountPdf(document.querySelector("main"), { arrange: true, session, title: "lease.pdf", onClose() {}, call: async (a) => { const r = await fetch("/pdf", { method: "POST", body: JSON.stringify(a) }); if (!r.ok) throw await r.text(); return r.json(); }, tileUrl: (s, p, c) => `/tile/${s}/${p}/${c}` });
+</script></body></html>

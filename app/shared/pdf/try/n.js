@@ -1,0 +1,22 @@
+const { chromium, devices } = require('playwright'); const S = '/tmp/pdf-try/h/';
+const ok = (n, v, x = '') => console.log(v ? 'ok  ' : 'FAIL', n, x);
+(async () => { const b = await chromium.launch();
+ const run = async (opt, n) => { const c = await b.newContext(opt); c.setDefaultTimeout(4000); const p = await c.newPage(); p.on('pageerror', (e) => console.log('ERR', e.message)); p.on('console', (m) => m.type() === 'error' && console.log('CONSOLE', m.text())); await p.goto('http://127.0.0.1:8123/h/index.html?n=' + n); await p.waitForSelector('.pdfv-tile'); await p.waitForTimeout(300); return p; };
+ const btn = (p, l) => p.locator('.pdfv-marking c-button button', { hasText: new RegExp('^' + l + '$') }); const foot = (p, l) => p.locator('.c-popup-foot button', { hasText: l }); const top = (p, l) => p.locator('.pdfv-acts c-button button', { hasText: l });
+ const signs = (p) => p.locator('.pdfv-sign').count(); const pt = async (p, i, x, y) => { const r = await p.locator('.pdfv-page').nth(i).boundingBox(); return [r.x + x / 300 * r.width, r.y + y / 300 * r.width]; };
+ const saved = (p) => p.waitForFunction(() => document.querySelector('.pdfv-said').textContent === 'Saved');
+ let p = await run({ viewport: { width: 1200, height: 800 } }, 2);
+ await top(p, 'Mark').click(); await p.waitForSelector('.pdfv-marking'); await p.locator('c-tabs button', { hasText: 'Note' }).click();
+ await p.mouse.click(...await pt(p, 0, 250, 40)); await p.waitForSelector('.c-popup'); ok('typing at once', await p.evaluate(() => document.activeElement.tagName) === 'TEXTAREA');
+ await p.keyboard.type('Was 850 last year?'); await p.keyboard.press('Enter'); await p.keyboard.type('Ask Zoë €'); await p.screenshot({ path: S + 'n1.png' }); await foot(p, 'Add').click(); ok('added', await signs(p) === 1);
+ await p.mouse.click(...await pt(p, 0, 200, 200)); await foot(p, 'Add').click(); ok('no words, no note', await signs(p) === 1);
+ await btn(p, 'Save').click(); await saved(p); await btn(p, 'Done').click(); await p.waitForTimeout(150); await p.screenshot({ path: S + 'n2.png' });
+ await p.locator('.pdfv-sign').click(); ok('read', (await p.textContent('.c-popup-body')) === 'Was 850 last year?\nAsk Zoë €' && await p.locator('.c-popup textarea').count() === 0, await p.textContent('.c-popup-body')); await p.screenshot({ path: S + 'n3.png' }); await p.keyboard.press('Escape');
+ await top(p, 'Mark').click(); await p.waitForSelector('.pdfv-marking'); await p.locator('.pdfv-sign').click(); await p.locator('.c-popup textarea').fill('Changed'); await foot(p, 'Change').click(); ok('changed', await signs(p) === 1 && (await p.locator('.pdfv-mark').getAttribute('aria-label')).endsWith('Changed'));
+ await btn(p, 'Undo').click(); ok('undone', (await p.locator('.pdfv-mark').getAttribute('aria-label')).includes('850'));
+ await p.locator('.pdfv-sign').click(); await foot(p, 'Delete').click(); ok('deleted', await signs(p) === 0); await btn(p, 'Save').click(); await saved(p); ok('gone', await signs(p) === 0);
+ await p.locator('.pdfv-marks').first().focus(); await p.keyboard.press('ArrowRight'); await p.keyboard.press('Enter'); await p.waitForSelector('.c-popup'); await p.keyboard.type('By keyboard'); await foot(p, 'Add').click(); ok('by keyboard', await signs(p) === 1);
+ // a comment on a highlight
+ await p.locator('c-tabs button', { hasText: 'Highlight' }).click(); await p.mouse.click(...await pt(p, 0, 70, 111)); await p.waitForTimeout(100); await p.mouse.click(...await pt(p, 0, 70, 111)); await btn(p, 'Comment').click(); await p.keyboard.type('Which day?'); await foot(p, 'Change').click(); await btn(p, 'Save').click(); await saved(p); await btn(p, 'Done').click(); await p.waitForTimeout(150); await p.locator('.pdfv-says i:not(.pdfv-sign)').click(); ok('a highlight says it', (await p.textContent('.c-popup')).includes('Which day?')); await p.screenshot({ path: S + 'n4.png' });
+ p = await run({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, defaultBrowserType: undefined }, 2); await top(p, 'Mark').tap(); await p.waitForSelector('.pdfv-marking'); await p.locator('c-tabs button', { hasText: 'Note' }).tap(); await p.touchscreen.tap(...await pt(p, 0, 250, 40)); await p.locator('.c-popup textarea').fill('On the phone'); await foot(p, 'Add').tap(); await p.waitForTimeout(150); await p.screenshot({ path: S + 'n5.png' }); ok('phone', await signs(p) === 1 && await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+ await b.close(); })().catch((e) => { console.log('STOPPED', e.message.slice(0, 500)); process.exit(1); });
