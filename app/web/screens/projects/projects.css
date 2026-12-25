@@ -161,11 +161,6 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-issue-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--s5); align-items: start; }
 .pj-issue-main { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; padding-left: var(--s4); }
 .pj-props { position: sticky; top: var(--s3); display: flex; flex-direction: column; gap: 2px; padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
-.pj-prop { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: var(--s2); min-height: 32px; font-size: 13px; }
-.pj-prop .k { color: var(--ink-5); }
-.pj-prop .v { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: none; text-align: left; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font: inherit; color: var(--ink); min-width: 0; }
-.pj-prop .v:hover, .pj-prop .v:focus-visible { background: var(--paper); border-color: var(--edge); }
-.pj-prop .plain { color: var(--ink-4); padding: 4px 9px; }
 .pj-issue-head { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; font-size: 13px; color: var(--ink-4); }
 .pj-crumb { font-family: var(--mono); }
 .pj-issue-title { font: 700 24px var(--sans); color: var(--navy); border: 0; outline: none; padding: 4px 0; border-bottom: 1px solid transparent; }

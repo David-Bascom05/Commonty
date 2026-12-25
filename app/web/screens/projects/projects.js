@@ -7,6 +7,7 @@
 
 import { el, icon, link } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
+import "../../kit/property.js";
 import { invoke, fail, go, toast, when } from "../../app.js";
 import { to as gitTo } from "../git/git.js";
 import { timeline } from "./timeline.js";
@@ -1276,10 +1277,8 @@ function openIssue(id) {
 
 // one property in the issue's side column: its name, and its value as a
 // button that opens the picker
-function prop(label, value, onclick, key) {
-  return el("div", { className: "pj-prop", dataset: { name: label } }, el("span", { className: "k", text: label }),
-    el("button", { type: "button", className: "v", onclick, title: key ? `${label} (${key})` : label }, value));
-}
+// `run` none: shown, and not changed here
+const prop = (label, value, run, { key, none } = {}) => el("c-property", { className: "pj-prop", dataset: { name: label }, label, value, key, none, fixed: !run, onopen: run });
 
 function drawIssue() {
   const v = issues.get(place.id);
@@ -1298,17 +1297,17 @@ function drawIssue() {
     onblur: (e) => { const t = e.target.value.trim(); if (t && t !== r.title) setField(ids, "title", t); } });
   const desc = description({ text: v.description, open: openSite, save: (text) => { v.description = text; ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
-    prop("Status", [el("span", { className: `pj-dot k-${st?.kind}` }), st?.name ?? ""], () => pickStatus(ids), "S"),
-    prop("Priority", [el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[r.priority] }), PRIORITY[r.priority]], () => pickPriority(ids), "P"),
-    prop("Assignee", r.assignee ? [el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }), personName(m, r.assignee)] : "Nobody", () => pickAssignee(ids), "A"),
-    prop("Labels", labels.length ? labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })) : "None", () => pickLabels(ids), "L"),
-    m.scale.length ? prop("Estimate", r.estimate ? (m.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)) : "None", () => pickEstimate(ids), "E") : null,
-    prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : "None", () => pickCycle(ids)),
-    prop("Project", proj?.name ?? "None", () => pickProject(ids)),
-    milestonesOf(ids).length ? prop("Milestone", m.milestones.find((x) => x.id === r.milestone)?.name ?? "None", () => pickMilestone(ids)) : null,
-    prop("Due", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
+    prop("Status", [el("span", { className: `pj-dot k-${st?.kind}` }), st?.name ?? ""], () => pickStatus(ids), { key: "S" }),
+    prop("Priority", [el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[r.priority] }), PRIORITY[r.priority]], () => pickPriority(ids), { key: "P" }),
+    prop("Assignee", r.assignee ? [el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }), personName(m, r.assignee)] : null, () => pickAssignee(ids), { key: "A", none: "Nobody" }),
+    prop("Labels", labels.length ? labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })) : null, () => pickLabels(ids), { key: "L" }),
+    m.scale.length ? prop("Estimate", r.estimate ? (m.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)) : null, () => pickEstimate(ids), { key: "E" }) : null,
+    prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : null, () => pickCycle(ids)),
+    prop("Project", proj?.name, () => pickProject(ids)),
+    milestonesOf(ids).length ? prop("Milestone", m.milestones.find((x) => x.id === r.milestone)?.name, () => pickMilestone(ids)) : null,
+    prop("Due", r.due ? shortDate(r.due) : null, () => pickDue(ids), { key: "Shift D" }),
     ...ex.issueProps(v, prop, ids),
-    el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
+    prop("Created", `${v.creatorName}, ${when(r.created)}`));
   const head = el("div", { className: "pj-issue-head" },
     backTo(),
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
@@ -1535,14 +1534,15 @@ function drawProject() {
   const dateIn = (field, label) => el("label", { className: "pj-date" }, el("span", { text: label }), el("input", { type: "date", value: p[field] ?? "", onchange: (e) => setProject(field, e.target.value) }));
   const people = m.people.filter((x) => x.kind !== "guest" || p.members.includes(x.account));
   const face = (a) => el("span", { className: "pj-avatar", title: personName(m, a), text: initials(personName(m, a)) });
-  const pickLead = () => picker("Lead", [{ value: "", label: "No lead" }, ...people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) }))], { onpick: (a) => setProject("lead", a) });
-  const pickMembers = () => picker("Members", people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) })), { multi: true, current: p.members, onpick: (a, on) => {
+  const option = (x) => ({ value: x.account, label: x.name, mark: () => face(x.account) });
+  const pickLead = () => pick([], "Lead", [{ value: "", label: "No lead" }, ...people.map(option)], { value: p.lead ?? "", onpick: (a) => setProject("lead", a) });
+  const pickMembers = () => pick([], "Members", people.map(option), { many: true, value: p.members, onpick: (a, on) => {
     p.members = on ? [...p.members, a] : p.members.filter((y) => y !== a);
     setProject(`member:${a}`, on);
   } });
   const who = el("aside", { className: "pj-props pj-project-people", ariaLabel: "People" },
-    prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : "Nobody", pickLead),
-    prop("Members", p.members.length ? p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))) : "Nobody", pickMembers));
+    prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : null, pickLead, { none: "Nobody" }),
+    prop("Members", p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))), pickMembers, { none: "Nobody" }));
   const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
   const head = el("div", { className: "pj-bar" },
     backTo(),

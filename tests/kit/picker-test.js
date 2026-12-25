@@ -3,6 +3,7 @@
 // several, new ones, late ones. Counts and places, no clock
 import { el } from "/kit/dom.js";
 import { picker } from "/kit/picker.js";
+import "/kit/property.js";
 
 const bad = [], said = {};
 const check = (what, ok) => { if (!ok) bad.push(what); };
@@ -132,5 +133,28 @@ async function late() {
   b.remove();
 }
 
-try { for (const t of [places, keys, several, late]) await t(); } catch (e) { bad.push(`stopped: ${e.stack ?? e}`); }
+// a property (kit/property.js) and the list opened at it
+async function property() {
+  const got = [], b = button(0, 0);
+  const put = (props) => { const p = el("c-property", { label: "Status", style: "position:fixed;left:20px;top:80px;width:260px", ...props }); document.getElementById("view").append(p); return p; };
+  let p = put({ key: "S", value: ["Chore"], list: () => ({ items: few, value: "c", onpick: (v) => got.push(v) }) });
+  check("a property says its name, what it is and its key", p.button.ariaLabel === "Status, Chore" && p.button.title === "Status (S)" && p.textContent === "StatusChore");
+  press(p.button); await sleep(50);
+  const l = panel().getBoundingClientRect();
+  check("the list at the property", at() === "Chore" && p.expanded && (phone || l.top >= p.getBoundingClientRect().bottom));
+  key("ArrowUp"); key("ArrowUp"); key("Enter");
+  check("picked at a property", got.join() === "a" && !p.expanded && document.activeElement === p.button);
+  p.value = [];
+  check("a property with nothing", p.textContent === "StatusNone" && p.querySelector(".prop-none"));
+  p.remove();
+  p = put({ bare: true, icon: "issue", onopen: () => got.push("open") });
+  p.button.click();
+  check("a bare one", p.textContent === "Status" && got.at(-1) === "open" && !panel());
+  p.remove();
+  p = put({ fixed: true, value: "Today" });
+  check("a fixed one is no button", !p.querySelector("button") && p.textContent === "StatusToday");
+  p.remove(); b.remove();
+}
+
+try { for (const t of [places, keys, several, late, property]) await t(); } catch (e) { bad.push(`stopped: ${e.stack ?? e}`); }
 parent.postMessage({ said, bad }, "*");

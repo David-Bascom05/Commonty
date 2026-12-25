@@ -191,8 +191,9 @@ export function picker(anchor, { label, items, value = null, many = false, none 
   if (now) { all = items.map((o) => ({ ...o })); waits = false; }
   size(now ? all.length + new Set(all.map((o) => o.group).filter(Boolean)).size : SHOWN);
   const on = { el: panel, anchor: () => (anchor?.isConnected ? anchor : (anchor = find?.() ?? anchor)) };
-  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; onclose?.(); } });
+  const close = open(panel, { anchor, find, side, align, tabCloses: true, onclose: () => { turn++; clearTimeout(timer); if (shown === on) shown = null; if ("expanded" in anchor) anchor.expanded = false; onclose?.(); } });
   on.close = close;
+  if ("expanded" in anchor) anchor.expanded = true;
   shown = on;
   fill(first());
   if (!now) ask("");
