@@ -738,3 +738,17 @@ fn a_truetype_font_with_only_a_macintosh_table_is_drawn_by_the_code() {
     // symbolic fonts without an encoding take the same way
     assert_eq!(mac, draw_with(""));
 }
+
+#[test]
+fn a_sans_stand_in_follows_the_weight_and_slant_the_name_asks_for() {
+    let draw_named = |name: &str| {
+        let font = format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>");
+        ink(&draw(text_page(&font, "BT /F1 40 Tf 5 30 Td (Hxl) Tj ET", vec![])))
+    };
+    let (regular, bold, oblique) = (draw_named("Helvetica"), draw_named("Helvetica-Bold"), draw_named("Helvetica-Oblique"));
+    // heavier strokes: clearly more ink
+    assert!(bold.len() * 100 > regular.len() * 115, "{} vs {}", bold.len(), regular.len());
+    // the same glyphs slanted: the top moves right, the baseline stays
+    let top = |v: &[(usize, usize)]| { let y0 = v.iter().map(|p| p.1).min().unwrap(); v.iter().filter(|p| p.1 == y0).map(|p| p.0).sum::<usize>() / v.iter().filter(|p| p.1 == y0).count() };
+    assert!(top(&oblique) > top(&regular) + 3, "{} vs {}", top(&oblique), top(&regular));
+}

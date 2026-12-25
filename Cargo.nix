@@ -10557,7 +10557,7 @@ rec {
             name = "ttf-parser";
             packageId = "ttf-parser";
             usesDefaultFeatures = false;
-            features = [ "std" "glyph-names" ];
+            features = [ "std" "glyph-names" "variable-fonts" ];
           }
           {
             name = "weezl";
