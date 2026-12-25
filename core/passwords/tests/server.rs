@@ -612,6 +612,33 @@ fn screen_reads_and_writes() {
     assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
 }
 
+// the browser extension's two reads (extension.md): titles without a secret
+// for the browser's site, one login's values after a press, and a browser
+// that asks for one after another is stopped (a_rush_is_stopped)
+#[test]
+fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let fits = |o: &str| api.screen(&json!({ "do": "fits", "origin": o }));
+    assert!(fits("https://a.example").is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    let ids: Vec<String> = (0..12).map(|i| {
+        let item = json!({ "type": 1, "name": format!("Shop {i}"), "login": { "username": "ana", "password": format!("p{i}"), "uris": [{ "uri": "https://shop.example" }] } });
+        api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string()
+    }).collect();
+    let v = fits("https://shop.example").unwrap();
+    assert_eq!(v["logins"].as_array().unwrap().len(), 12);
+    assert!(!v.to_string().contains("\"p3\"") && !v.to_string().contains("password"));
+    assert_eq!(fits("https://other.example").unwrap()["logins"], json!([]));
+    let fill = |o: &str, id: &str| api.screen(&json!({ "do": "fill", "origin": o, "id": id }));
+    assert!(fill("https://other.example", &ids[0]).is_err());
+    for (i, id) in ids.iter().take(10).enumerate() {
+        assert_eq!(fill("https://shop.example", id).unwrap()["password"], format!("p{i}"));
+    }
+    assert!(fill("https://shop.example", &ids[10]).unwrap_err().contains("wait"));
+    assert!(fill("https://shop.example", &ids[2]).is_ok(), "one filled already goes on");
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for

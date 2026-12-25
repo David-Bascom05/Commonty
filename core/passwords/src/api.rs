@@ -80,6 +80,8 @@ struct Open {
     staged: Option<Staged>,
     /// one-use download addresses given out, by token
     downloads: std::collections::HashMap<String, (String, String, Instant)>,
+    /// logins filled in a browser in the last minute, by id
+    filled: Vec<(Instant, String)>,
 }
 
 /// An import shown before it is written: what the file holds, less the duplicates
@@ -107,6 +109,9 @@ struct Pending {
 const PENDING_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 const DOWNLOAD_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 const MOST_OUT: usize = 64;
+// different logins filled in a browser within the span: far more than a person fills
+const MOST_FILLED: usize = 10;
+const FILL_SPAN: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default)]
 struct Inner {
@@ -194,7 +199,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default() });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), pending_sends: Default::default(), staged: None, downloads: Default::default(), filled: Vec::new() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -287,6 +292,28 @@ impl Api {
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
                     "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
                 return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
+            }
+            // the browser extension (extension.md): what fits the browser's
+            // site, without a secret; then one login's values after a press
+            Some("fits") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                return Ok(json!({ "logins": crate::fit::list(o.vault.items.values(), &page) }));
+            }
+            Some("fill") => {
+                let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+                let id = id()?;
+                let r = o.vault.items.get(&id).ok_or("no such login")?;
+                let values = crate::fit::values(r, &page, action["near"] == true)?;
+                // a browser that asks for one login after another is not a person filling forms
+                let now = Instant::now();
+                o.filled.retain(|(t, _)| now.duration_since(*t) < FILL_SPAN);
+                if !o.filled.iter().any(|(_, i)| *i == id) {
+                    if o.filled.len() >= MOST_FILLED {
+                        return Err("many logins were filled just now: wait a minute".into());
+                    }
+                    o.filled.push((now, id));
+                }
+                return Ok(values);
             }
             Some("save") => {
                 let mut record = action["item"].clone();

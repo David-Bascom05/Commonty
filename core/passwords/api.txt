@@ -38,6 +38,7 @@ crate: pub mod api
 crate: pub mod cipher
 crate: pub mod crypto
 crate: pub mod emergency
+crate: pub mod fit
 crate: pub mod hub
 crate: pub mod icons
 crate: pub mod import
@@ -191,6 +192,21 @@ crate::emergency: pub trait Holder: Send + Sync :: fn keep(&self, grant: &str, w
 crate::emergency: pub trait Holder: Send + Sync :: fn refuse(&self, grant: &str) -> Result<(), Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn release(&self, grant: &str, now: Time) -> Result<Vec<String>, Refused>
 crate::emergency: pub trait Holder: Send + Sync :: fn request(&self, grant: &str, at: Time) -> Result<(), Refused>
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Here
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Fit :: Near(String)
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub host: String
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub https: bool
+crate::fit: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Site :: pub port: u16
+crate::fit: impl Site
+crate::fit: impl Site :: pub fn fits(&self, page: &Site) -> Option<Fit>
+crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
+crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
+crate::fit: pub fn asks(r: &Value) -> bool
+crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
+crate::fit: pub fn list<'a>(items: impl Iterator<Item = &'a Value>, page: &Site) -> Vec<Value>
+crate::fit: pub fn values(r: &Value, page: &Site, near: bool) -> Result<Value, String>
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Array(Vec<Pack>)
 crate::hub: #[derive(Debug, Clone, PartialEq)] pub enum Pack :: Bool(bool)
