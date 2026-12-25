@@ -24,6 +24,15 @@ pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     l
 }
 
+/// `local`, with which a new issue or pull request takes its number as the
+/// window's does, where the users service is there to ask
+pub fn counted(device: &Device, local: Local) -> Local {
+    let (Ok(users), Ok(account)) = (device.users(), device.account_key()) else { return local };
+    let Ok(key) = device.by("git").with_client_mut(|c| Ok(c.device_key())) else { return local };
+    let names_key = local.names_key;
+    local.with_counter(std::sync::Arc::new(Counter { users, account, device: key }), names_key)
+}
+
 #[cfg(test)]
 mod tests {
     // the running app's device is built from the fleet's settings, and what it
@@ -39,13 +48,4 @@ mod tests {
         assert!(named.is_some(), "fleet.json names the counter's key");
         assert_eq!(super::local(&device, &tmp.path().join("git"), "ann").names_key, named);
     }
-}
-
-/// `local`, with which a new issue or pull request takes its number as the
-/// window's does, where the users service is there to ask
-pub fn counted(device: &Device, local: Local) -> Local {
-    let (Ok(users), Ok(account)) = (device.users(), device.account_key()) else { return local };
-    let Ok(key) = device.by("git").with_client_mut(|c| Ok(c.device_key())) else { return local };
-    let names_key = local.names_key;
-    local.with_counter(std::sync::Arc::new(Counter { users, account, device: key }), names_key)
 }
