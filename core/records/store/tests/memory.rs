@@ -48,8 +48,8 @@ const F: [Text; 5] = [Text::new("subject"), Text::new("from"), Text::new("date")
 const TAGS: Set = Set::new("tags");
 const ENTRIES: usize = 100_000;
 /// MB, for both devices together. Never raised: what grows past these is mended
-const HELD: usize = 220;
-const MOST_HELD: usize = 850;
+const HELD: usize = 20;
+const MOST_HELD: usize = 250;
 
 #[test]
 fn two_devices_of_100_000_entries() {

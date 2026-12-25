@@ -9,12 +9,22 @@ use std::collections::BTreeMap;
 
 pub type Device = Replica<MemDisk, SimSeal>;
 
+/// A device that folds into pages every few changes and clears them out at
+/// once, so that both are tried all the time
+fn small(replica: &mut Device) {
+    replica.flush_at = 3;
+    replica.spare_pages = 16 << 10;
+}
+
+/// A settled checkpoint on a box: what it covers, its head and its pages
+pub type Settled = (u64, Vec<u8>, BTreeMap<Hash, Vec<u8>>);
+
 /// An untrusted box: batches written once, the settled checkpoint, and the one
 /// being agreed for each (access version, checkpoint before)
 #[derive(Default)]
 pub struct Box_ {
     pub batches: BTreeMap<(LogId, u64), Vec<u8>>,
-    pub settled: Option<(u64, Vec<u8>)>,
+    pub settled: Option<Settled>,
     pub candidates: BTreeMap<(u64, Option<Hash>), Vec<u8>>,
 }
 
@@ -123,6 +133,7 @@ impl World {
         let log = self.people[i].replica.log;
         let before = self.people[i].replica.applied().get(&log).map_or(0, |h| h.count);
         let mut probe = Replica::open(log, self.people[i].replica.disk.clone(), SimSeal, self.people[i].replica.access().clone()).expect("a journal in memory");
+        small(&mut probe);
         probe.disk.fuse = None;
         if let Ok(n) = probe.write(ops.clone(), time) {
             debug_assert_eq!(n, before);
@@ -162,8 +173,8 @@ impl World {
         p.replica.set_access(access);
         let b = &mut self.boxes[at];
         // a box's settled checkpoint first: the batches under it may be gone
-        if let Some((_, settled)) = &b.settled {
-            p.replica.start_from(settled);
+        if let Some((_, head, pages)) = &b.settled {
+            p.replica.start_from_head(head, |name| pages.get(name).cloned());
         }
         for ((log, n), sealed) in &b.batches {
             p.replica.receive(*log, *n, sealed);
@@ -176,9 +187,9 @@ impl World {
             b.put(log, n, sealed);
         }
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
-        if let Some(cp) = b.candidates.get(&key).and_then(|c| Checkpoint::decode(c)) {
+        if let Some(manifest) = b.candidates.get(&key) {
             if !p.replica.owes_ack() {
-                p.replica.verify(&cp);
+                p.replica.verify_manifest(manifest);
             }
         }
         let owes = p.replica.owes_ack();
@@ -193,6 +204,7 @@ impl World {
             }
         }
         self.publish(i, was);
+        self.people[i].replica.compact();
     }
 
     /// Puts what a device holds on both boxes, and drops what settled
@@ -209,10 +221,11 @@ impl World {
             }
         }
         let total: u64 = cp.frontier.values().map(|h| h.count).sum();
-        let Some(bytes) = p.replica.settled_bytes() else { return };
+        let (Some(head), Some(names)) = (p.replica.settled_head(), p.replica.page_names(cp)) else { return };
+        let pages: BTreeMap<Hash, Vec<u8>> = names.iter().filter_map(|n| Some((*n, p.replica.page(n)?))).collect();
         for b in &mut self.boxes {
             if b.settled.as_ref().is_none_or(|s| s.0 < total) {
-                b.settled = Some((total, bytes.clone()));
+                b.settled = Some((total, head.clone(), pages.clone()));
                 b.batches.retain(|(log, n), _| *n >= cp.frontier.get(log).map_or(0, |h| h.count));
             }
         }
@@ -228,7 +241,7 @@ impl World {
         if !self.boxes[b].candidates.contains_key(&key) {
             let Some(cp) = p.replica.make_checkpoint() else { return };
             for bx in &mut self.boxes {
-                bx.candidates.entry(key).or_insert_with(|| cp.encode());
+                bx.candidates.entry(key).or_insert_with(|| cp.manifest());
             }
         }
         self.sync(i, b);
@@ -251,9 +264,10 @@ impl World {
         let log = self.new_log();
         self.admit(log);
         let mut replica = Replica::open(log, MemDisk::default(), SimSeal, self.access.clone()).expect("a journal in memory");
+        small(&mut replica);
         for b in &self.boxes {
-            if let Some((_, settled)) = &b.settled {
-                replica.start_from(settled);
+            if let Some((_, head, pages)) = &b.settled {
+                replica.start_from_head(head, |name| pages.get(name).cloned());
             }
         }
         self.people.push(Person { replica, skew: 0 });
@@ -284,9 +298,10 @@ impl World {
         let log = self.new_log();
         self.admit(log);
         let mut fresh = Replica::open(log, MemDisk::default(), SimSeal, self.access.clone()).expect("a journal in memory");
+        small(&mut fresh);
         for b in &self.boxes {
-            if let Some((_, settled)) = &b.settled {
-                fresh.start_from(settled);
+            if let Some((_, head, pages)) = &b.settled {
+                fresh.start_from_head(head, |name| pages.get(name).cloned());
             }
         }
         for b in &self.boxes {
@@ -355,6 +370,7 @@ impl World {
                 let log = p.replica.log;
                 let access = p.replica.access().clone();
                 p.replica = Replica::open(log, disk, SimSeal, access).expect("a journal in memory");
+                small(&mut p.replica);
                 // a write not yet confirmed may still have reached the disk
                 self.adopt(i);
             }

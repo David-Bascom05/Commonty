@@ -11,7 +11,7 @@ use crate::state::Cells;
 use crate::{words, LogId, RecordId, Seal};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 const MAGIC: &[u8; 4] = b"CRV1";
 const ROWS: usize = 4096;
@@ -78,12 +78,61 @@ impl<'a> Column<'a> {
     }
 }
 
-/// A sealed blob, opened once when first looked at
+/// Where a built image is read from, a piece at a time: it need not be in memory
+pub trait Image: Send + Sync {
+    fn size(&self) -> usize;
+    /// `len` bytes from `at`; none if they cannot all be had
+    fn read(&self, at: usize, len: usize) -> Option<Vec<u8>>;
+}
+
+impl Image for Vec<u8> {
+    fn size(&self) -> usize {
+        self.len()
+    }
+    fn read(&self, at: usize, len: usize) -> Option<Vec<u8>> {
+        Some(self.get(at..at.checked_add(len)?)?.to_vec())
+    }
+}
+
+/// A sealed blob of the image
 struct Blob {
     at: (usize, usize),
     /// the number it was sealed under
     n: u64,
-    open: OnceLock<Vec<u8>>,
+}
+
+/// The most opened pages kept at hand, in bytes
+const CACHE: usize = 8 << 20;
+
+/// The blobs opened lately, the least used let go first
+#[derive(Default)]
+struct Cache {
+    held: BTreeMap<u64, (u64, Arc<Vec<u8>>)>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl Cache {
+    fn get(&mut self, n: u64) -> Option<Arc<Vec<u8>>> {
+        self.clock += 1;
+        let held = self.held.get_mut(&n)?;
+        held.0 = self.clock;
+        Some(held.1.clone())
+    }
+
+    fn put(&mut self, n: u64, bytes: Arc<Vec<u8>>) {
+        self.clock += 1;
+        self.bytes += bytes.len();
+        if let Some((_, old)) = self.held.insert(n, (self.clock, bytes)) {
+            self.bytes -= old.len();
+        }
+        while self.bytes > CACHE && self.held.len() > 1 {
+            let Some(oldest) = self.held.iter().min_by_key(|(_, v)| v.0).map(|(n, _)| *n) else { break };
+            if let Some((_, gone)) = self.held.remove(&oldest) {
+                self.bytes -= gone.len();
+            }
+        }
+    }
 }
 
 struct Page {
@@ -104,7 +153,8 @@ struct Index {
 }
 
 pub struct View<S: Seal> {
-    image: Vec<u8>,
+    image: Box<dyn Image>,
+    opened: Mutex<Cache>,
     seal: S,
     declared: Declared,
     tables: BTreeMap<String, Table>,
@@ -239,20 +289,24 @@ fn filed(declared: &Declared, table: &str, r: &Record) -> Vec<String> {
 
 impl<S: Seal + Sync> View<S> {
     /// Reads the directory only: what it costs grows with pages, not records
-    pub fn open(image: Vec<u8>, declared: Declared, seal: S) -> Option<View<S>> {
-        let mut r = Reader(&image);
+    pub fn open(image: impl Image + 'static, declared: Declared, seal: S) -> Option<View<S>> {
+        let size = image.size();
+        let head = image.read(0, size.min(MAGIC.len() + 10))?;
+        let mut r = Reader(&head);
         if r.raw(4)? != MAGIC {
             return None;
         }
-        let dir = seal.open(&PAGE_LOG, u64::MAX, r.bytes()?)?;
-        let base = image.len() - r.0.len();
+        let len = usize::try_from(r.varint()?).ok()?;
+        let from = head.len() - r.0.len();
+        let dir = seal.open(&PAGE_LOG, u64::MAX, &image.read(from, len)?)?;
+        let base = from + len;
         let mut n = 0u64;
         let mut blob = |d: &mut Reader| -> Option<Blob> {
             let at = base.checked_add(usize::try_from(d.varint()?).ok()?)?;
             let len = usize::try_from(d.varint()?).ok()?;
-            let at = (at, at.checked_add(len).filter(|end| *end <= image.len())?);
+            let at = (at, at.checked_add(len).filter(|end| *end <= size)?);
             n += 1;
-            Some(Blob { at, n: n - 1, open: OnceLock::new() })
+            Some(Blob { at, n: n - 1 })
         };
         let mut d = Reader(&dir);
         let mut tables = BTreeMap::new();
@@ -293,7 +347,7 @@ impl<S: Seal + Sync> View<S> {
             let table = d.str()?.to_string();
             by_word.insert(table, index(&mut d)?);
         }
-        d.done().then_some(View { image, seal, declared, tables, by_value, by_word, over: BTreeMap::new(), damaged: AtomicBool::new(false) })
+        d.done().then_some(View { image: Box::new(image), opened: Mutex::default(), seal, declared, tables, by_value, by_word, over: BTreeMap::new(), damaged: AtomicBool::new(false) })
     }
 
     /// Lays a record's state now over the image
@@ -312,13 +366,20 @@ impl<S: Seal + Sync> View<S> {
     }
 
     /// A blob that does not open reads as empty and marks the image damaged
-    fn bytes<'a>(&'a self, blob: &'a Blob) -> &'a [u8] {
-        blob.open.get_or_init(|| {
-            self.seal.open(&PAGE_LOG, blob.n, &self.image[blob.at.0..blob.at.1]).unwrap_or_else(|| {
-                self.damaged.store(true, Ordering::Relaxed);
-                Vec::new()
-            })
-        })
+    fn bytes(&self, blob: &Blob) -> Arc<Vec<u8>> {
+        if let Some(held) = self.opened.lock().ok().and_then(|mut c| c.get(blob.n)) {
+            return held;
+        }
+        let sealed = self.image.read(blob.at.0, blob.at.1 - blob.at.0);
+        let Some(plain) = sealed.and_then(|s| self.seal.open(&PAGE_LOG, blob.n, &s)) else {
+            self.damaged.store(true, Ordering::Relaxed);
+            return Arc::default();
+        };
+        let plain = Arc::new(plain);
+        if let Ok(mut cache) = self.opened.lock() {
+            cache.put(blob.n, plain.clone());
+        }
+        plain
     }
 
     /// Whether a page looked at did not open: the image is to be built again
@@ -338,7 +399,7 @@ impl<S: Seal + Sync> View<S> {
             'pages: for page in &t.pages {
                 let ids = self.bytes(&page.ids);
                 for row in 0..page.rows {
-                    let Some(id) = Self::id(ids, row) else { continue };
+                    let Some(id) = Self::id(&ids, row) else { continue };
                     if !self.over.contains_key(&(table.to_string(), id)) {
                         out.insert(id);
                         taken += 1;
@@ -365,11 +426,12 @@ impl<S: Seal + Sync> View<S> {
         let (mut low, mut high) = (0, page.rows);
         while low < high {
             let mid = (low + high) / 2;
-            match Self::id(ids, mid)?.cmp(id) {
+            match Self::id(&ids, mid)?.cmp(id) {
                 std::cmp::Ordering::Less => low = mid + 1,
                 std::cmp::Ordering::Greater => high = mid,
                 std::cmp::Ordering::Equal => {
-                    let value = Column::read(self.bytes(&page.columns[column]), page.rows)?.get(mid);
+                    let column = self.bytes(&page.columns[column]);
+                    let value = Column::read(&column, page.rows)?.get(mid);
                     return (!value.is_empty()).then(|| value.to_vec());
                 }
             }
@@ -393,7 +455,8 @@ impl<S: Seal + Sync> View<S> {
                         s.spawn(move || {
                             let mut found = Vec::new();
                             for page in pages {
-                                let Some(values) = Column::read(self.bytes(&page.columns[column]), page.rows) else { continue };
+                                let column = self.bytes(&page.columns[column]);
+                                let Some(values) = Column::read(&column, page.rows) else { continue };
                                 let mut ids = None;
                                 for row in 0..page.rows {
                                     let v = values.get(row);
@@ -430,7 +493,8 @@ impl<S: Seal + Sync> View<S> {
             if first.as_slice() > from && !matches(first) {
                 break;
             }
-            let mut r = Reader(self.bytes(blob));
+            let held = self.bytes(blob);
+            let mut r = Reader(&held);
             while !r.done() {
                 let Some((key, id)) = r.bytes().and_then(|k| Some((k, r.array()?))) else { break };
                 if key < from {

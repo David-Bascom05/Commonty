@@ -92,6 +92,11 @@ impl Cells {
         self.base.as_deref()
     }
 
+    /// The root of the base's list
+    pub(crate) fn root(&self) -> Option<Vec<u8>> {
+        self.base.as_ref().map(|b| b.root())
+    }
+
     /// What differs from the base; no values: gone
     pub(crate) fn changed(&self) -> &BTreeMap<Key, Vec<Value>> {
         &self.changed

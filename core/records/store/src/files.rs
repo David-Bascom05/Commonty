@@ -2,9 +2,9 @@
 //! the folder can lack any of them: that is reported, never read as a store
 //! with nothing in it.
 //!
-//! `log` names this device's log, `journal-<log>` holds its batches, `state`
-//! everything else the device alone knows, `access` who may write, `view` a
-//! copy that is made again, `lock` nothing.
+//! `log` names this device's log, `journal-<log>` holds its batches, `pages`
+//! the pages of its lists, `state` everything else the device alone knows,
+//! `access` who may write, `view` a copy that is made again, `lock` nothing.
 use crate::seal::Keys;
 use crate::store::{journal_path, Error};
 use commonty_records::codec::{Reader, Writer};

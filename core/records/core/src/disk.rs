@@ -2,7 +2,9 @@
 //! confirmed only after `sync`; a crash may lose or tear what came after the
 //! last one.
 use crate::codec::{Reader, Writer};
+use crate::checkpoint::PageStore;
 use std::io;
+use std::sync::Arc;
 
 pub trait Disk {
     fn append(&mut self, bytes: &[u8]) -> io::Result<()>;
@@ -10,6 +12,8 @@ pub trait Disk {
     fn read(&self) -> io::Result<Vec<u8>>;
     /// swaps the whole journal at once: after a crash it is the old or the new
     fn replace(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// where the pages of its lists are kept, the same store every time
+    fn pages(&self) -> Arc<dyn PageStore>;
 }
 
 /// One entry: its kind and length with a sum of their own, so a bad length is

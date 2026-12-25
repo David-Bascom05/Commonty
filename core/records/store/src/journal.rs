@@ -1,11 +1,14 @@
 //! The device's journal as a file: appended and synced before a write is
 //! confirmed, swapped whole by a rename.
-use commonty_records::Disk;
+use crate::pages::PageFile;
+use commonty_records::{Disk, PageStore};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub struct Journal {
+    pages: Arc<PageFile>,
     path: PathBuf,
     file: Option<File>,
 }
@@ -39,7 +42,8 @@ impl Journal {
         if new {
             sync_dir(&path)?;
         }
-        Ok(Journal { path, file: Some(file) })
+        let pages = Arc::new(PageFile::new(path.with_file_name("pages")));
+        Ok(Journal { pages, path, file: Some(file) })
     }
 
     fn file(&mut self) -> io::Result<&mut File> {
@@ -48,6 +52,9 @@ impl Journal {
 }
 
 impl Disk for Journal {
+    fn pages(&self) -> Arc<dyn PageStore> {
+        self.pages.clone()
+    }
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.file()?.write_all(bytes)
     }

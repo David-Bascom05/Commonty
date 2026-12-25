@@ -6,6 +6,7 @@
 //! the rest is kept for the person to choose.
 use crate::files::{check, journals, log_of, State, LINKED};
 use crate::journal::Journal;
+use commonty_records::Disk;
 use crate::store::{number, names, journal_path, lock, own, Accepts, Error, Store};
 use crate::seal::Keys;
 use commonty_records::replica::{clean, Cleaned};
@@ -101,7 +102,7 @@ impl Store {
         let path = journal_path(dir, &log);
         let journal = commonty_storage::kept::read(&path)?.unwrap_or_default();
         Store::expect_writers(dir, &keys, log)?;
-        let Cleaned { journal: whole, passed, unopened, base_unopened, no_base } = clean(&journal, &keys);
+        let Cleaned { journal: whole, passed, unopened, base_unopened, no_base } = clean(&journal, &keys, &Journal::new(path.clone())?.pages());
         // whole bytes that do not open, sealed under a key not held: the key is
         // what is missing
         let keyless = |sealed: &[u8], name: &str| crate::envelope::read(name, sealed).is_some_and(|e| !keys.has(e.generation));

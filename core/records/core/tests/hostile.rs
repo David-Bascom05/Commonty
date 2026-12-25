@@ -4,7 +4,11 @@
 use commonty_records::batch::{Batch, Kind, Op, OpRef};
 use commonty_records::checkpoint::{gather, page_names, read_cell, tree, Checkpoint, Head};
 use commonty_records::disk::{entries, frame};
-use commonty_records::{Cells, ListKeys};
+use commonty_records::{Cells, ListKeys, MemPages, PageStore};
+
+fn empty() -> std::sync::Arc<dyn PageStore> {
+    std::sync::Arc::new(MemPages::default())
+}
 
 fn keys() -> ListKeys {
     ListKeys { seal: [3; 32], cut: [4; 32] }
@@ -40,18 +44,18 @@ fn samples() -> Vec<Vec<u8>> {
         cells.apply(o, 4, OpRef { log: [1; 16], n: 0, index: i as u32 });
     }
     let frontier = [([1; 16], Head { count: 9, last: [5; 32], num: 40 })].into_iter().collect();
-    let (root, pages) = tree(&cells, &keys()).unwrap();
-    let cp = Checkpoint { access: 3, after: Some([9; 32]), frontier, floor: [([1; 16], 2)].into_iter().collect(), root, pages };
+    let root = tree(&cells, &keys(), &MemPages::default()).unwrap();
+    let cp = Checkpoint { access: 3, after: Some([9; 32]), frontier, floor: [([1; 16], 2)].into_iter().collect(), root };
     let mut journal = frame(1, &batch.encode());
-    journal.extend(frame(3, &cp.encode()));
+    journal.extend(frame(3, &cp.manifest()));
     // enough cells to have pages, so that hostile bytes reach a deeper root
     for i in 0..400u32 {
         let mut o = op(1, Kind::Latest);
         o.record[..4].copy_from_slice(&i.to_be_bytes());
         cells.apply(&o, 4, OpRef { log: [1; 16], n: 1, index: i });
     }
-    let (deep, _) = tree(&cells, &keys()).unwrap();
-    vec![batch.encode(), cp.encode(), cp.root.clone(), journal, cp.manifest(), deep]
+    let deep = tree(&cells, &keys(), &MemPages::default()).unwrap();
+    vec![batch.encode(), cp.root.clone(), journal, cp.manifest(), deep]
 }
 
 fn mutate(r: &mut Rng, base: &[u8]) -> Vec<u8> {
@@ -81,15 +85,15 @@ fn decode_all(bytes: &[u8]) {
         assert_eq!(Batch::decode(&b.encode()), Some(b.clone()));
         assert!(b.ops.len() <= bytes.len() && b.seen.len() <= bytes.len());
     }
-    if let Some(c) = Checkpoint::decode(bytes) {
-        assert_eq!(Checkpoint::decode(&c.encode()), Some(c.clone()));
-        let _ = c.cells(&keys());
-    }
     if let Some(c) = Checkpoint::decode_manifest(bytes) {
+        // what decodes, encodes to something that decodes the same
+        assert_eq!(Checkpoint::decode_manifest(&c.manifest()), Some(c.clone()));
         assert!(c.root.len() <= bytes.len() && c.frontier.len() <= bytes.len());
+        let _ = c.cells(&keys(), &empty());
     }
-    let _ = gather(bytes, &keys(), |_| Some(bytes.to_vec()));
-    let _ = page_names(bytes, &keys(), |_| None);
+    let mut any = |_: &commonty_records::Hash| Some(bytes.to_vec());
+    let _ = gather(bytes, &keys(), &MemPages::default(), Some(&mut any));
+    let _ = page_names(bytes, &keys(), &MemPages::default(), None);
     // a cell's key and its bytes, cut anywhere
     for at in [0, bytes.len() / 3, bytes.len() / 2, bytes.len()] {
         let _ = read_cell(&bytes[..at], &bytes[at..]);
@@ -105,7 +109,7 @@ fn hostile_bytes() {
     for s in &samples {
         decode_all(s);
     }
-    assert!(Batch::decode(&samples[0]).is_some() && Checkpoint::decode(&samples[1]).is_some());
+    assert!(Batch::decode(&samples[0]).is_some() && Checkpoint::decode_manifest(&samples[3]).is_some());
     let mut r = Rng(1);
     for i in 0..n {
         let base = &samples[(i % samples.len() as u64) as usize];

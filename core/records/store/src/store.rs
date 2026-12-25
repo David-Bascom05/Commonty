@@ -241,6 +241,7 @@ impl Store {
     /// Writes one batch: on this device when it returns, on the boxes at the
     /// next sync
     pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error> {
+        self.replica.compact();
         self.replica.write(ops, time).map(|_| ()).map_err(Error::Refused)
     }
 
@@ -502,6 +503,7 @@ impl Store {
                 self.pull(*b)?;
             }
         }
+        self.replica.compact();
         if let Some(e) = failed {
             return Err(e);
         }
@@ -709,10 +711,12 @@ impl Store {
         }
         // the pages first, and again if a box lost or dropped one
         let there: BTreeSet<String> = names(b, &self.keys.page_dir())?.into_iter().collect();
-        for (hash, page) in cp.pages.iter() {
+        let pages = self.replica.page_names(cp).ok_or(Error::Keys)?;
+        for hash in &pages {
             let name = self.keys.page_name(hash);
             if !there.contains(&name) {
-                let sealed = self.keys.seal_as(&name, page).ok_or(Error::Keys)?;
+                let page = self.replica.page(hash).ok_or(Error::Keys)?;
+                let sealed = self.keys.seal_as(&name, &page).ok_or(Error::Keys)?;
                 if let Err(e) = b.put(&name, &sealed) {
                     // another device may have put it just now
                     if !b.exists(&name)? {
@@ -734,9 +738,9 @@ impl Store {
                         let name = keys.page_name(hash);
                         get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
                     };
-                    let pages = get(b, &old)?.and_then(|bytes| self.keys.open_as(&old, &bytes)).and_then(|(plain, _)| self.replica.pages_under(&plain, page));
+                    let old_pages = get(b, &old)?.and_then(|bytes| self.keys.open_as(&old, &bytes)).and_then(|(plain, _)| self.replica.pages_under(&plain, page));
                     b.delete(&old)?;
-                    for page in pages.into_iter().flatten().filter(|p| !cp.pages.contains_key(p)) {
+                    for page in old_pages.into_iter().flatten().filter(|p| !pages.contains(p)) {
                         let name = self.keys.page_name(&page);
                         if b.exists(&name)? {
                             b.delete(&name)?;
@@ -797,7 +801,7 @@ impl Store {
                 }
             }
         }
-        let manifest = self.replica.offer_checkpoint().ok_or(Error::Refused(Refused::TooBig))?;
+        let manifest = self.replica.make_checkpoint().map(|c| c.manifest()).ok_or(Error::Refused(Refused::TooBig))?;
         let sealed = self.keys.seal_as(&name, &manifest).ok_or(Error::Keys)?;
         for b in able {
             b.put(&name, &sealed)?;
