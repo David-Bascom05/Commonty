@@ -1,6 +1,6 @@
 use super::*;
 use commonty_app_core::lock::Why;
-use commonty_app_device::testing::{alone, PIN};
+use commonty_app_device::testing::{alone, typed_elsewhere, PIN};
 use commonty_projects::notify::{Personal, PersonalFile};
 use commonty_projects::store::Log;
 use commonty_projects::testing;
@@ -8,8 +8,11 @@ use serde_json::json;
 use you::YOU;
 
 const WHO: &str = "ann";
+const T: &str = "0123456789abcdef0123456789abcdef";
 
 fn unlocked(dir: &std::path::Path) -> Device {
+    // as at the app's start: whatever test runs first or alone
+    register();
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     d
@@ -35,6 +38,17 @@ fn put(d: &Device, name: &str, bytes: &[u8]) {
     })
     .unwrap();
     Hooks.synced(d, &commonty_app_device::reads::services_of(name).into_iter().collect());
+    read_behind(d);
+}
+
+// what a sync brought is read behind the window: until that is over
+fn read_behind(d: &Device) {
+    catch_up(&d.this_sitting().unwrap(), WHO);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while d.this_sitting().unwrap().memory(|o: &mut Open| o.reading).unwrap() {
+        assert!(std::time::Instant::now() < until, "still reading");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 fn titles(d: &Device, team: &str) -> BTreeSet<String> {
@@ -43,7 +57,7 @@ fn titles(d: &Device, team: &str) -> BTreeSet<String> {
 
 fn log_on(d: &Device) -> SavedLog {
     let me = files(d).unwrap().0;
-    let mut log = log_of(d, &me, "t", "", false);
+    let mut log = log_of(d, &me, T, "", false);
     for name in files(d).unwrap().1.keys() {
         let (parts, on) = parts(d, name).unwrap();
         for p in parts {
@@ -57,7 +71,7 @@ fn log_on(d: &Device) -> SavedLog {
 fn the_saved_log_holds_what_every_log_promises() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let me = peer_of(&files(&d).unwrap().0, "t");
+    let me = peer_of(&files(&d).unwrap().0, T);
     let open = || Box::new(log_on(&d)) as Box<dyn Log>;
     testing::a_change_is_kept_once_and_found_by_its_stamp(open(), me);
     testing::changes_come_back_in_the_order_they_were_taken(open(), me);
@@ -70,7 +84,7 @@ fn the_saved_log_holds_what_every_log_promises() {
 fn a_long_log_is_many_files_and_comes_back_whole() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let me = peer_of(&files(&d).unwrap().0, "t");
+    let me = peer_of(&files(&d).unwrap().0, T);
     let long = "x".repeat(20 << 10);
     let mut log = log_on(&d);
     // one by one, then many at once, as an import
@@ -95,8 +109,8 @@ fn a_persons_own_projects_folder_is_left_to_them() {
     use commonty_app_core::apps::own_file;
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let theirs = ["music/song.mp3", "projects/house/plan.pdf", "projects/teams/house/plan.txt", "projects/teams/notes"];
-    for n in &theirs[..3] {
+    let theirs = ["music/song.mp3", "projects/house/plan.pdf", "projects/teams/house/0123456789abcdef/3", "projects/teams/house/plan.txt", "projects/teams/notes"];
+    for n in &theirs[..4] {
         put(&d, n, n.as_bytes());
     }
     let seen = || {
@@ -104,13 +118,13 @@ fn a_persons_own_projects_folder_is_left_to_them() {
         v.sort();
         v
     };
-    assert_eq!(seen(), theirs[..3]);
+    assert_eq!(seen(), theirs[..4], "before first use");
     let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "s1" })).unwrap());
     ask(&d, json!({ "do": "create", "team": team, "title": "Paint the door" })).unwrap();
     let project = id(ask(&d, json!({ "do": "newProject", "team": team, "name": "Move" })).unwrap());
     ask(&d, json!({ "do": "addCost", "team": team, "project": project, "amount": 40, "what": "Paint" })).unwrap();
     ask(&d, json!({ "do": "setReach", "kind": "assigned", "reach": "off" })).unwrap();
-    put(&d, theirs[3], theirs[3].as_bytes());
+    put(&d, theirs[4], theirs[4].as_bytes());
     again(&d);
     assert_eq!(titles(&d, &team), ["Paint the door".to_string()].into());
     assert_eq!(seen(), theirs);
@@ -202,6 +216,25 @@ fn a_file_that_cannot_be_read_stops_projects_and_is_not_written_over() {
 }
 
 #[test]
+fn what_another_device_wrote_and_cannot_be_read_yet_holds_up_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
+    let name = Name { team: team.clone(), money: false, peer: 5, n: 0 }.to_string();
+    // named by a sync, and not to be read now
+    put(&d, &name, b"junk");
+    ask(&d, json!({ "do": "create", "team": team, "title": "Here" })).unwrap();
+    assert_eq!(titles(&d, &team), ["Here".to_string()].into());
+    // it can be read: in by itself, beside what was made meanwhile
+    put(&d, &name, json!({ "v": 1, "team": team, "space": "", "changes": [testing::change(1, 5, "a")] }).to_string().as_bytes());
+    read_behind(&d);
+    let held = || with(&d, WHO, |w| w.teams[0].team.changes().iter().any(|c| c.stamp.peer == 5)).unwrap();
+    assert!(held());
+    again(&d);
+    assert!(held() && titles(&d, &team).contains("Here"));
+}
+
+#[test]
 fn a_change_that_is_not_on_the_disk_is_not_said_to_be_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
@@ -247,10 +280,151 @@ fn two_devices_own_files_become_one() {
     assert_eq!((left.others.len(), Personal::from_bytes(&left.bytes).unwrap()), (0, both));
 }
 
+// another device's text came while this one's still waits to be sent: the next
+// change is saved over both, not refused
+#[test]
+fn a_change_is_saved_while_the_last_one_waits_beside_another_devices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let (mut a, mut b) = (Personal::default(), Personal::default());
+    a.set_sub("one", true, 10);
+    b.set_sub("two", true, 20);
+    You::read(d.saves(APP)).save(a.to_bytes()).unwrap();
+    // the other's is the newer, by the seconds storage tells them apart by
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    typed_elsewhere(&d, YOU, &b.to_bytes());
+    let was = d.saves(APP).read(YOU).unwrap().unwrap();
+    assert!(!was.stamp.waits() && was.others.len() == 1 && was.others[0].stamp.waits(), "the other's first, this device's beside it");
+    let mut you = You::read(d.saves(APP));
+    let mut both = Personal::from_bytes(&you.load().unwrap().unwrap()).unwrap();
+    assert!(both.subscribed("one") && both.subscribed("two"));
+    both.set_sub("three", true, 30);
+    you.save(both.to_bytes()).unwrap();
+    let left = d.saves(APP).read(YOU).unwrap().unwrap();
+    assert_eq!((left.others.len(), Personal::from_bytes(&left.bytes).unwrap()), (0, both));
+}
+
 #[test]
 fn a_locked_app_answers_nothing_and_asks_no_service() {
     let tmp = tempfile::tempdir().unwrap();
     let d = alone(tmp.path());
     assert_eq!(handle(&d, &json!({ "do": "home" })).unwrap_err(), "locked");
     assert_eq!(import_api(&d, &json!({ "do": "importApi", "format": "github", "repo": "me/x", "token": "x" })).unwrap_err(), "locked");
+}
+
+// every word of an answer the first version gave is in today's; today's may say more
+fn says_as_much(now: &Value, then: &Value, at: &str) {
+    match (now, then) {
+        (Value::Object(n), Value::Object(t)) => t.iter().for_each(|(k, v)| says_as_much(n.get(k).unwrap_or(&Value::Null), v, &format!("{at}.{k}"))),
+        (Value::Array(n), Value::Array(t)) => {
+            assert_eq!(n.len(), t.len(), "{at}");
+            n.iter().zip(t).enumerate().for_each(|(i, (n, t))| says_as_much(n, t, &format!("{at}[{i}]")));
+        }
+        _ => assert_eq!(now, then, "{at}"),
+    }
+}
+
+// older.json: one team's files as two older versions of this app left them (by
+// commit: the first one, and the one before members, icons, milestones on
+// views, templates, favourites and initiatives), each after it opened and saved
+// an issue and a project that carry those. `after`: made on a newer device;
+// `between`: made on the older, added to on the newer, saved on the older
+// again; `at_once`: each wrote, not knowing of the other (what the newer
+// wrote, what the older wrote); `taken_in`: the older then took in the newer's and saved.
+// Release 0.14 has no Projects and writes none of these files
+#[test]
+fn an_older_app_between_loses_nothing_of_the_newer() {
+    let older: Value = serde_json::from_str(include_str!("older.json")).unwrap();
+    for (version, cases) in older.as_object().unwrap() {
+        for (case, was) in cases.as_object().unwrap() {
+            let sides = was["files"].as_array().unwrap();
+            // both at once: whichever is taken in last, it comes out the same
+            let turns: Vec<Vec<&Value>> = if sides.len() == 2 { vec![vec![&sides[0], &sides[1]], vec![&sides[1], &sides[0]]] } else { vec![vec![&sides[0]]] };
+            let mut gate = BTreeSet::new();
+            for (turn, sides) in turns.iter().enumerate() {
+                let tmp = tempfile::tempdir().unwrap();
+                let d = unlocked(tmp.path());
+                for (i, side) in sides.iter().enumerate() {
+                    for (name, text) in side.as_object().unwrap() {
+                        let text = serde_json::to_vec(text).unwrap();
+                        if i > 0 && name == YOU {
+                            typed_elsewhere(&d, name, &text);
+                        } else {
+                            put(&d, name, &text);
+                        }
+                    }
+                }
+                let met = case == "at_once" || case == "taken_in";
+                for _ in 0..2 {
+                    again(&d);
+                    all_there(&d, &was["ids"], met, &format!("{version}, {case}, {turn}"));
+                }
+                gate.insert(ask(&d, json!({ "do": "issue", "id": was["ids"]["gate"] })).unwrap()["issue"]["title"].to_string());
+            }
+            // one title typed on both: one of the two, the same one either way
+            assert_eq!(gate.len(), 1, "{version}, {case}: {gate:?}");
+        }
+    }
+}
+
+// what the newer wrote and what the older wrote on the same issue and project;
+// `met`: the newer changed its own once more while the older wrote
+fn all_there(d: &Device, ids: &Value, met: bool, at: &str) {
+    let tell = |a: Value| ask(d, a.clone()).unwrap_or_else(|e| panic!("{at}: {a}: {e}"));
+    let i = |n: &str| ids[n].as_str().unwrap_or_else(|| panic!("{at}: {n}"));
+    let (page, said) = (tell(json!({ "do": "project", "id": i("project") })), tell(json!({ "do": "issue", "id": i("door") })));
+    let (p, q) = (&page["project"], &said["issue"]);
+    let team = tell(json!({ "do": "team", "team": i("team") }));
+    let (text, goal, title) = if met { ("All in boxes", "Our new home", "Broken again") } else { ("Everything in boxes", "A new home", "Broken") };
+    // the newer's
+    assert_eq!((&p["members"], &p["lead"], &p["icon"], &p["description"], &p["initiative"]), (&json!(["ann"]), &json!("ann"), &json!("home"), &json!(text), &ids["goal"]), "{at}");
+    let goals = tell(json!({ "do": "roadmap" }))["initiatives"].clone();
+    says_as_much(&goals, &json!([{ "id": i("goal"), "name": goal, "description": "By spring", "target": "2027-03-01" }]), at);
+    assert_eq!((&q["project"], &q["milestone"]), (&ids["project"], &ids["stage"]), "{at}");
+    says_as_much(&page["milestones"], &json!([{ "id": i("stage"), "name": "Keys", "issues": 1 }]), at);
+    says_as_much(&team["issueTemplates"], &json!([{ "id": i("fault"), "name": "Fault", "title": title, "description": "Where?", "priority": 2, "project": i("project"),
+        "milestone": i("stage"), "estimate": 3, "labels": [i("label")] }]), at);
+    let views: BTreeSet<(&str, &str)> = team["views"].as_array().unwrap().iter().map(|v| (v["name"].as_str().unwrap(), v["group"].as_str().unwrap())).collect();
+    assert_eq!(views, [("By milestone", "milestone"), ("Mine by milestone", "milestone")].into(), "{at}");
+    let stars: BTreeSet<String> = tell(json!({ "do": "home" }))["favourites"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
+    assert_eq!(stars, ["issue", "project", "view"].map(String::from).into(), "{at}");
+    // the older's
+    assert_eq!(said["description"], "Two coats", "{at}");
+    says_as_much(q, &json!({ "title": "Paint the front door", "priority": 1, "estimate": 5, "due": "2027-01-20", "assignee": "ann" }), at);
+    says_as_much(p, &json!({ "name": "Move house", "state": "started", "start": "2027-01-04", "target": "2027-03-10" }), at);
+    assert!(said["comments"].to_string().contains("Green, please") && page["updates"].to_string().contains("Boxes came"), "{at}");
+    let kinds = tell(json!({ "do": "notifySettings" }))["kinds"].clone();
+    assert!(kinds.as_array().unwrap().contains(&json!({ "kind": "assigned", "reach": "off" })), "{at}: {kinds}");
+}
+
+// first.json: the files the version David tried first (70805d665) wrote, with
+// the answers it gave. They are read whole, written on, and read again
+#[test]
+fn what_the_first_version_wrote_is_read_whole_and_written_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let first: Value = serde_json::from_str(include_str!("first.json")).unwrap();
+    let team = first["team"].as_str().unwrap();
+    let files = first["files"].as_object().unwrap();
+    for (name, text) in files {
+        assert!(commonty_app_core::apps::own_file(name), "{name}");
+        put(&d, name, &serde_json::to_vec(text).unwrap());
+    }
+    let made: Vec<&str> = first["issues"].as_array().unwrap().iter().map(|v| v["issue"]["id"].as_str().unwrap()).collect();
+    let same = || {
+        for (i, then) in made.iter().zip(first["issues"].as_array().unwrap()) {
+            says_as_much(&ask(&d, json!({ "do": "issue", "id": i })).unwrap(), then, i);
+        }
+        says_as_much(&ask(&d, json!({ "do": "money", "team": team })).unwrap()["costs"], &first["costs"], "costs");
+        says_as_much(&ask(&d, json!({ "do": "notifySettings" })).unwrap()["kinds"], &first["kinds"], "kinds");
+    };
+    same();
+    again(&d);
+    same();
+    let new = id(ask(&d, json!({ "do": "create", "team": team, "title": "Hang the lamp" })).unwrap());
+    ask(&d, json!({ "do": "set", "ids": [made[2]], "field": "title", "value": "Order the tiles" })).unwrap();
+    again(&d);
+    let keys: BTreeSet<String> = made.iter().copied().chain([&*new]).map(|i| ask(&d, json!({ "do": "issue", "id": i })).unwrap()["issue"]["key"].as_str().unwrap().to_string()).collect();
+    assert_eq!(keys.len(), made.len() + 1, "{keys:?}");
+    assert_eq!(titles(&d, team), ["Paint the door", "Mend the gate", "Order the tiles", "Hang the lamp"].map(String::from).into());
 }

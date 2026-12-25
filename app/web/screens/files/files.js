@@ -3,7 +3,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, size, when } from "../../app.js";
+import { invoke, go, fail, size, when, status } from "../../app.js";
+export { filesSettings } from "./settings.js";
 
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
@@ -91,7 +92,8 @@ export const files = {
     } else crumbs.push("Files");
     return el("div", { className: "files-page" },
       el("div", { className: "files-top" }, el("h1", {}, ...crumbs), find,
-        ...(folder || bucket ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") })])),
+        ...(folder || bucket ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") }),
+          status.filesFolder ? el("c-button", { label: "Files settings", variant: "secondary", size: "small", onclick: () => go("filesSettings") }) : null])),
       table);
   },
   back() { return false; },
@@ -106,7 +108,8 @@ export const file = {
     const name = p.name ?? "";
     const cut = name.lastIndexOf("/");
     const folder = cut > 0 ? name.slice(0, cut) : "";
-    const up = () => go("files", { folder, ...(p.bucket ? { bucket: p.bucket } : {}) });
+    // a file of a page goes back to the page
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { folder, ...(p.bucket ? { bucket: p.bucket } : {}) }));
     const main = el("main");
     (p.bucket ? invoke("buckets", { action: { do: "open", name: p.bucket, file: name } })
       : invoke("open_thing", { name, namespace: p.namespace ?? null })).then((v) => {
@@ -116,7 +119,7 @@ export const file = {
     this.up = up;
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },
-        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: folder ? folder.slice(folder.lastIndexOf("/") + 1) : p.bucket ?? "Files" })),
+        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: p.page ? "Page" : folder ? folder.slice(folder.lastIndexOf("/") + 1) : p.bucket ?? "Files" })),
         el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
         el("span", { className: "fill" })),
       main);

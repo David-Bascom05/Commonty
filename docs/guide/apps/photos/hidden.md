@@ -1,0 +1,20 @@
+---
+title: Hide photos
+description: Keep some photos out of the timeline, behind your PIN or fingerprint.
+---
+
+## Hide one
+
+1. Open the photo.
+2. Click **Hide**.
+
+## See hidden photos
+
+1. Open **Photos**, then **Hidden**.
+2. Type your PIN if asked and click **Unlock**.
+
+To bring one back, open it there and click **Unhide**. Hidden photos close again when you leave.
+
+## Related
+
+- [Lock and PIN](../../start-here/lock-and-pin.md)

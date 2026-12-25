@@ -225,13 +225,18 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, and an open page, attach.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
                 tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => "true",
                 tauri::DragDropEvent::Leave => "false",
-                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(&window.state::<Device>(), paths.clone()); "'dropped'" }
+                tauri::DragDropEvent::Drop { paths, .. } => {
+                    let device = window.state::<Device>();
+                    movies::dropped(&device, paths.clone());
+                    commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    "'dropped'"
+                }
                 _ => return,
             };
             if let Some(w) = window.app_handle().get_webview_window("main") {
@@ -431,6 +436,12 @@ pub fn run() {
             app.manage(agent::Agent::default());
             app.manage(monty::Monty::default());
             agent::start(app.handle());
+            // the walk and the tests turn the switch, and mount nothing
+            if walk::on() || agenttest::on() || livecheck::on() || doortest::on() || frametest::on() {
+                commonty_app_files::start_nowhere(&app.state::<Device>());
+            } else {
+                commonty_app_files::start(&app.state::<Device>());
+            }
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
@@ -540,6 +551,11 @@ pub fn run() {
                     if !told.get() {
                         tell::feed(&handle, &p);
                     }
+                    // and programs that wait (git.md, Programs), now that the
+                    // change is taken in
+                    if p.services().contains(&"git") {
+                        commonty_git::changes::tell();
+                    }
                     // what the signal's topics did not name (mail's files), and
                     // Photos again now its library is read
                     let named = p.services();
@@ -600,6 +616,9 @@ pub fn run() {
                 if !changed.is_empty() {
                     tell::changed(&handle, &changed);
                 }
+                if changed.contains(&"git") {
+                    commonty_git::changes::tell();
+                }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
                 if device.with_client(|_| Ok(())).is_ok() && (commonty_app_git::ci::ci_due(device::now()) || synced) {
@@ -623,6 +642,11 @@ pub fn run() {
         })
         .on_window_event(window_event)
         .invoke_handler(handler())
-        .run(context)
-        .expect("the app could not start");
+        .build(context)
+        .expect("the app could not start")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                commonty_app_files::stop();
+            }
+        });
 }

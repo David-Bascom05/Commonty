@@ -27,6 +27,7 @@ commonty-app-authn = { path = "../authn" }
 # the device, and each service of the app on it (src/services.rs)
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-app-files = { path = "../files" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
@@ -158,6 +159,8 @@ base64 = "0.22"
 tempfile = "3"
 # the certificate trusted from inside the app (nsstest.rs)
 commonty-loopback = { path = "../../core/loopback" }
+# a device unlocked with no account (agent.rs tests)
+commonty-app-device = { path = "../device", features = ["testing"] }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
 rcgen = "0.14"
 rsa = "0.10"

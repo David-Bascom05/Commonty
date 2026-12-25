@@ -15,5 +15,26 @@ pub fn site() -> String {
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands())
+    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands());
+    // the names counter's key: pull requests are read with it, by the CI
+    // pass too (pulls.rs)
+    l.names_key = device.cfg.names_key;
+    l
+}
+
+#[cfg(test)]
+mod tests {
+    // the running app's device is built from the fleet's settings, and what it
+    // reads repositories with carries the names counter's key: without it no
+    // pull request's opening counts
+    // the device stand-in is Unix-only (commonty_app_device::testing)
+    #[cfg(unix)]
+    #[test]
+    fn the_running_apps_repositories_are_read_with_the_names_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = commonty_app_device::testing::again(tmp.path());
+        let named = commonty_app_device::signin::Config::from_fleet().names_key;
+        assert!(named.is_some(), "fleet.json names the counter's key");
+        assert_eq!(super::local(&device, &tmp.path().join("git"), "ann").names_key, named);
+    }
 }
