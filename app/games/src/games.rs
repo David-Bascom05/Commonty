@@ -263,23 +263,20 @@ fn listed(src: &dyn Source, thing: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Someone may still join `thing` by the records: an invite list's members or
-/// managers, or a guest's grant
-fn people_left(src: &dyn Source, thing: &str) -> bool {
-    !listed(src, thing).is_empty() || !src.players_of(thing).is_empty()
-}
-
-/// A network name for a new server of game `g` none of `taken` has
-pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
+/// A new server's network name: its game's, with a random ending. Who may
+/// join hangs on `game:<owner>:<name>` (invite lists, guests' grants), and no
+/// device can know it holds every record ever made for a plain name, so none
+/// is taken twice
+pub fn new_name(g: &Game, ending: [u8; 3]) -> String {
     let mut base = label(&g.id);
-    base.truncate(34);
+    base.truncate(33);
     while base.ends_with('-') {
         base.pop();
     }
     if base.is_empty() {
         base = "server".into();
     }
-    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|n| !taken.contains(n)).unwrap_or(base)
+    format!("{base}-{}", hex::encode(ending))
 }
 
 /// The controller's refusal of a new server as a person reads it: without
@@ -1119,31 +1116,16 @@ impl Games {
         let g = catalogue().game(a["game"].as_str().unwrap_or_default()).ok_or("a game from the library")?;
         let settings = settings_ask(&g.id, a)?;
         let key = src.ssh_key()?;
-        let mut taken: BTreeSet<String> = self.at(&**src, |st| st.games())?.iter().filter_map(|c| c["name"].as_str().map(String::from)).collect();
         let mut id = [0u8; 8];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let id = hex::encode(id);
         let mut tries = 0;
-        let account = src.me()?.1;
-        let mut left = 0;
         let c = loop {
-            let name = new_name(g, &taken);
-            // the records still hold who could join an earlier server of this
-            // name: a new one by it would let them in
-            if people_left(&**src, &commonty_accounts_guests::game_thing(&account, &name)) {
-                left += 1;
-                if left > 100 {
-                    return Err("could not find a name nobody is invited to".into());
-                }
-                taken.insert(name);
-                continue;
-            }
-            match src.controller("game-create", &create_ask(&id, &name, g, a["placement"].as_str().unwrap_or("any"), &key)) {
-                // a name a computer of theirs has, which this list does not show
-                Err(e) if e.contains("by that name already") && tries < 4 => {
-                    tries += 1;
-                    taken.insert(name);
-                }
+            let mut ending = [0u8; 3];
+            getrandom::getrandom(&mut ending).map_err(|e| e.to_string())?;
+            match src.controller("game-create", &create_ask(&id, &new_name(g, ending), g, a["placement"].as_str().unwrap_or("any"), &key)) {
+                // a computer of theirs has that very name
+                Err(e) if e.contains("by that name already") && tries < 4 => tries += 1,
                 r => break r.map_err(|e| refused(e, &g.name))?,
             }
         };
@@ -1774,6 +1756,8 @@ mod tests {
         // grant, and the name the controller was last asked for
         listed: Mutex<Vec<String>>,
         granted: Mutex<Vec<String>>,
+        // lists this device holds and cannot read
+        garbled: Mutex<Vec<String>>,
         asked_name: Mutex<String>,
     }
 
@@ -1837,6 +1821,9 @@ mod tests {
             self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect()
         }
         fn invites(&self, thing: &str) -> Option<Value> {
+            if self.garbled.lock().unwrap().iter().any(|t| t == thing) {
+                return Some(json!({ "body": "{\"thing\":" }));
+            }
             if self.listed.lock().unwrap().iter().any(|t| t == thing) {
                 return Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": [], "invited": [hex::encode([3u8; 32])] }).to_string() }));
             }
@@ -1968,11 +1955,56 @@ mod tests {
             let _ = g.handle(src.clone(), &json!({ "do": "create", "game": id, "settings": {} }));
             f.asked_name.lock().unwrap().clone()
         };
-        let game = "valheim";
-        assert_eq!(asked(game), "valheim");
         f.listed.lock().unwrap().push(thing("valheim"));
         f.granted.lock().unwrap().push(thing("valheim-2"));
-        assert_eq!(asked(game), "valheim-3", "no one invited before is on the new server");
+        let (first, second) = (asked("valheim"), asked("valheim"));
+        assert!(first.starts_with("valheim-") && second.starts_with("valheim-") && first != second, "{first} {second}");
+        for n in [first, second] {
+            assert!(n != "valheim-2" && listed(&*src, &thing(&n)).is_empty(), "no one invited before is on the new server");
+        }
+    }
+
+    // a new server's thing, made while this device holds `before`; `after`
+    // then arrives. Whoever is on it is returned: nobody may be
+    fn who_is_on_a_new_server(before: impl Fn(&Fake, &str), after: impl Fn(&Fake, &str)) -> Vec<String> {
+        let (g, f, src) = fake(1_000);
+        let thing = |n: &str| commonty_accounts_guests::game_thing(&[1; 32], n);
+        // the name an earlier server of this game had
+        let earlier = thing("valheim");
+        before(&f, &earlier);
+        let _ = g.handle(src.clone(), &json!({ "do": "create", "game": "valheim", "settings": {} }));
+        let new = thing(&f.asked_name.lock().unwrap());
+        after(&f, &earlier);
+        listed(&*src, &new).into_iter().chain(src.players_of(&new).into_iter().map(|p| p.0)).collect()
+    }
+
+    fn list_arrives(f: &Fake, thing: &str) {
+        f.garbled.lock().unwrap().clear();
+        f.listed.lock().unwrap().push(thing.into());
+    }
+
+    // a new device, or offline: the lists are not here yet
+    #[test]
+    fn with_no_lists_a_new_server_has_its_owner_alone() {
+        assert!(who_is_on_a_new_server(|_, _| {}, list_arrives).is_empty());
+    }
+
+    #[test]
+    fn with_a_list_that_does_not_read_a_new_server_has_its_owner_alone() {
+        assert!(who_is_on_a_new_server(|f, t| f.garbled.lock().unwrap().push(t.into()), list_arrives).is_empty());
+    }
+
+    #[test]
+    fn an_older_list_arriving_late_puts_nobody_on_a_new_server() {
+        // the list of the server before this one is here, the one of the
+        // server before that is not
+        let older = |f: &Fake, _: &str| list_arrives(f, &commonty_accounts_guests::game_thing(&[1; 32], "valheim-2"));
+        assert!(who_is_on_a_new_server(older, list_arrives).is_empty());
+    }
+
+    #[test]
+    fn a_guests_grant_arriving_late_puts_nobody_on_a_new_server() {
+        assert!(who_is_on_a_new_server(|_, _| {}, |f, t| f.granted.lock().unwrap().push(t.into())).is_empty());
     }
 
     // a box that stops answering takes who is on with it, never what it said
@@ -2255,9 +2287,8 @@ mod tests {
         assert!(disk - root >= v.disk_bytes.unwrap().div_ceil(GIB) * 2, "{disk}");
         // a game with no depot size is taken as 4 GiB: twice that and 4 GiB of room, past the root
         assert_eq!(disk_gib(g("terraria")), 20);
-        let taken: BTreeSet<String> = ["valheim".to_string(), "valheim-2".to_string()].into();
-        assert_eq!(new_name(v, &taken), "valheim-3");
-        assert_eq!(new_name(g("minecraft"), &BTreeSet::new()), "minecraft");
+        assert_eq!(new_name(v, [0x3f, 0xa9, 0xc1]), "valheim-3fa9c1");
+        assert_eq!(new_name(g("minecraft"), [0, 0, 1]), "minecraft-000001");
         assert_eq!(port(v, &json!({})), 2456);
         assert_eq!(port(g("minecraft"), &json!({ "SERVER_PORT": "25570" })), 25570);
     }
