@@ -301,9 +301,8 @@ pub fn on_path_in(name: &str, path: &str) -> Option<std::path::PathBuf> {
     std::env::split_paths(path).map(|d| d.join(name)).find(|f| runnable(f))
 }
 
-/// The person's terminal, running `commonty computer ssh <name>`; an error
-/// that says why when none opened
-pub fn open_terminal(name: &str) -> Result<(), String> {
+/// The commonty command, for a computer of this name
+fn commonty_command(name: &str) -> Result<std::path::PathBuf, String> {
     if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || name.is_empty() {
         return Err("not a computer's name".into());
     }
@@ -311,6 +310,70 @@ pub fn open_terminal(name: &str) -> Result<(), String> {
     if !cmd.is_file() {
         return Err("Turn on Developer settings first: they put the commonty command on this computer".into());
     }
+    Ok(cmd)
+}
+
+/// The same command in a terminal of the app's own (terminal.rs)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn terminal_here(name: &str, cols: u16, rows: u16, sitting: &Sitting) -> Result<u64, String> {
+    let mut c = std::process::Command::new(commonty_command(name)?);
+    let vars: Vec<(String, String)> = std::env::vars().collect();
+    #[cfg(target_os = "linux")]
+    let vars = desktop_env(vars).0;
+    c.args(["computer", "ssh", name]);
+    // what the app was started from says nothing of this terminal
+    c.env_clear().envs(vars.into_iter().filter(|(k, _)| !["TERMINFO", "COLUMNS", "LINES"].contains(&k.as_str())));
+    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
+    let (one, typing) = crate::terminal::run(c, cols, rows)?;
+    let n = sitting.memory(|t: &mut crate::terminal::Terminals| t.add(&one)).unwrap_or_else(|| Err("locked".into()));
+    if n.is_err() {
+        one.end(9);
+        return n;
+    }
+    let device = sitting.device();
+    device.behind("computers", move |_| typing.run());
+    device.behind("computers", move |s| one.read(|| {
+        if let Some(tell) = s.device().page.get().filter(|_| s.now()) {
+            tell(&["computers-terminal"]);
+        }
+    }));
+    n
+}
+
+/// What the page tells and asks of a terminal by its number; `memory` gives
+/// the open ones
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn terminal_told(action: &Value, memory: impl Fn(&mut dyn FnMut(&mut crate::terminal::Terminals))) -> Result<Value, String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let n = action["terminal"].as_u64().ok_or("which terminal")?;
+    let size = |k: &str| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| (1..=1000).contains(n)).ok_or("no such size");
+    let mut one = Err("locked".to_string());
+    memory(&mut |t| one = t.of(n));
+    match action["do"].as_str().unwrap_or("") {
+        "terminalTake" => {
+            let t = one?.take();
+            return Ok(json!({ "data": b64.encode(t.data), "ended": t.ended }));
+        }
+        "terminalType" => one?.typed(b64.decode(action["data"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?)?,
+        "terminalSize" => one?.resize(size("cols")?, size("rows")?)?,
+        _ => memory(&mut |t| t.close(n)),
+    }
+    Ok(Value::Null)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const NOT_HERE: &str = "A computer's terminal in the app is on Linux and Mac only";
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn terminal_here(_: &str, _: u16, _: u16, _: &Sitting) -> Result<u64, String> {
+    Err(NOT_HERE.into())
+}
+
+/// The person's terminal, running `commonty computer ssh <name>`; an error
+/// that says why when none opened
+pub fn open_terminal(name: &str) -> Result<(), String> {
+    let cmd = commonty_command(name)?;
     #[cfg(target_os = "linux")]
     {
         open_terminal_linux(&cmd, name, terminals(std::env::var("TERMINAL").ok()), std::env::vars().collect())
@@ -480,6 +543,21 @@ impl ComputersExt for Device {
                 let c = self.computer_by_id(sitting, &username, id)?;
                 open_terminal(c["name"].as_str().unwrap_or_default())?;
                 Ok(json!({ "opened": true }))
+            }
+            // the same in the app's own terminal: its number, then what it
+            // prints, what is typed, its size and its end by that number
+            "terminalHere" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                let c = self.computer_by_id(sitting, &username, id)?;
+                let size = |k: &str, or: u16| action[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(or).min(1000);
+                let n = terminal_here(c["name"].as_str().unwrap_or_default(), size("cols", 80), size("rows", 24), sitting)?;
+                Ok(json!({ "terminal": n }))
+            }
+            "terminalTake" | "terminalType" | "terminalSize" | "terminalClose" => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                return terminal_told(action, |f| { sitting.memory(|t: &mut crate::terminal::Terminals| f(t)); });
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                Err(NOT_HERE.into())
             }
             what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;

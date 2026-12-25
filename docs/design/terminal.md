@@ -12,13 +12,22 @@ reads is hostile.
   reads for 8 ms at a time, then the page has its turn; `write()` is done
   when its bytes are read, so who waits for it holds no more than one piece.
 
-Not yet: Computers and Games using it.
+- Computers: with Settings, Developer settings, "Open terminal in" on Commonty
+  (the person's own terminal is the default), Open terminal shows it in the
+  app. `app/computers/src/terminal.rs` runs the same `commonty computer ssh`
+  there, in a pseudo-terminal of the app's: the same way, questions and key,
+  and nothing new on the box. The page takes what is printed at its own pace,
+  at most 256 KB held, and the program waits. Up to 8 at once; each goes on
+  while other pages are open. Linux and Mac, as the command is.
+
+Not yet: Games using it.
 
 ## Threats
 
 What the machine prints is not trusted: its owner may have been broken into,
 and `cat` of a file prints whatever the file holds. Each has a test in
-`tests/web/terminal.test.mjs` or `terminal_view.test.mjs`.
+`tests/web/terminal.test.mjs` or `terminal_view.test.mjs`, or in
+`app/computers/src/terminal.rs`.
 
 | It could | So |
 |---|---|
@@ -30,6 +39,8 @@ and `cat` of a file prints whatever the file holds. Each has a test in
 | have a paste press keys, or end the paste early | a paste loses its control characters; its line ends are Enter |
 | fill the memory | limits on lines, cells, marks, a sequence's numbers and text, and answers (`LIMITS`) |
 | hold the page up | no few bytes ask for much work: a repeat stays within a line, a scroll within the screen. The reader is given small pieces, and the page has its turn between them; a program's wish to hold the drawing back ends after 150 ms |
+| go on after the lock | the open ones are the sitting's memory: a lock ends the programs and what they started, and the page empties |
+| keep the app unlocked by printing | taking what was printed is not the person being here |
 | leave the screen in a state that breaks what reads it | random bytes, cut at random: the screen is always sound, and the same however the bytes were cut |
 
 ## Proof

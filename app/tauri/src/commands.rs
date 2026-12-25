@@ -503,11 +503,17 @@ pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_j
     buckets::act(&Window(app.clone()), buckets::PORT, action)
 })}
 
+// what a machine prints is taken by the page itself: it does not keep the app
+// unlocked (docs/design/terminal.md)
+fn by_the_person(computers: &serde_json::Value) -> bool {
+    computers["do"] != "terminalTake"
+}
+
 /// Remote computers (docs/design/compute.md): made, listed, started,
 /// stopped, to Trash and back, purged
 #[tauri::command(async)]
 pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
+    if by_the_person(&action) { device.activity(); }
     device.computers(&action)
 })}
 
@@ -1040,6 +1046,12 @@ mod registered {
     // a command in COMMANDS the handler list in lib.rs lacks fails in the window only
     // ("Command pages not found"); and a window script that invokes a name no command
     // has fails the same way. Both are held here, for every app
+    #[test]
+    fn a_terminal_s_output_does_not_keep_the_app_unlocked() {
+        assert!(!super::by_the_person(&serde_json::json!({ "do": "terminalTake", "terminal": 1 })));
+        assert!(super::by_the_person(&serde_json::json!({ "do": "terminalType", "terminal": 1 })));
+    }
+
     #[test]
     fn every_command_is_registered_and_every_name_the_screens_invoke_is_a_command() {
         let lib = include_str!("lib.rs");
