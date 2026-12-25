@@ -41,6 +41,21 @@ class Case(unittest.TestCase):
             return changes.plan(workflow, base, NOW, event, QUEUE if base and ref == MAIN and event == "workflow_dispatch" else ref)
 
 
+class Desktop(unittest.TestCase):
+    def test_a_core_change_for_windows_with_a_page_change_tests_every_desktop_unit(self):
+        # app/core runs for its page audits only: it does not stand in for the
+        # desktop units the Windows-only core change reaches
+        plan = units.plan(["core/storage/store/src/lib.rs", "app/web/kit/tip.js"], changes.NAMES, changes.DEPS)
+        self.assertIn("commonty-app-core", plan["audits"])
+        self.assertEqual(sorted(changes.desktop_units(plan)), sorted(changes.DESKTOP))
+        with mock.patch.object(changes, "git", lambda *a: "#[cfg(windows)]\nfn f() {}"):
+            self.assertTrue(changes.platform_change(["core/storage/store/src/lib.rs", "app/web/kit/tip.js"], BASE, NOW))
+
+    def test_a_desktop_change_with_a_page_change_tests_that_unit_and_the_audits(self):
+        plan = units.plan(["app/photos/src/photos.rs", "app/web/kit/tip.js"], changes.NAMES, changes.DEPS)
+        self.assertEqual(sorted(changes.desktop_units(plan)), ["commonty-app-core", "commonty-app-photos"])
+
+
 class Asked(Case):
     def test_a_complete_run_asks_for_everything(self):
         app = self.plan("app")
