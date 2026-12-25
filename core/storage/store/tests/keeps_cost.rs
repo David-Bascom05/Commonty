@@ -110,7 +110,7 @@ impl PieceStore for Near {
 }
 
 struct Three {
-    dir: TempDir,
+    _dir: TempDir,
     c: Client,
     boxes: Vec<Arc<Near>>,
     asked: Asked,
@@ -121,7 +121,7 @@ impl Three {
     fn new() -> Three {
         let dir = TempDir::new().unwrap();
         let (c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
-        let mut t = Three { dir, c, boxes: Vec::new(), asked: Arc::default() };
+        let mut t = Three { _dir: dir, c, boxes: Vec::new(), asked: Arc::default() };
         for _ in 0..3 {
             t.add();
         }
@@ -132,6 +132,7 @@ impl Three {
         }
         t.c.sync().unwrap();
         assert_eq!(t.sync(), 0, "nothing changed, nothing asked");
+        assert_eq!(t.c.waiting_uploads(), 0, "nothing still waits to go up");
         assert!(t.stripes() >= 8, "{} stripes", t.stripes());
         t.names(&[1, 2, 3]);
         t
@@ -151,22 +152,30 @@ impl Three {
         self.asked.lock().unwrap().len()
     }
 
-    fn signed(&self) -> String {
-        std::fs::read_to_string(self.dir.path().join("laptop/keeps-signed")).unwrap()
+    // one pass over what is due: how many were, and how many got a new record
+    fn pass(&self) -> (usize, usize) {
+        let k = self.c.keeps_due();
+        while k.step() {}
+        k.save();
+        assert_eq!(k.done(), k.due(), "one was left");
+        (k.due(), k.signed())
     }
 
-    // every stripe there is, as the last signing listed them
     fn stripes(&self) -> usize {
-        self.signed().lines().count() - 2
+        self.c.cat.bundles.values().filter(|b| b.stripe.is_some()).count()
     }
 
-    // the places the last signing rested on
+    // the places every stripe's last signing had an answer from
     #[track_caller]
     fn names(&self, places: &[u64]) {
-        let text = self.signed();
-        let context = text.lines().nth(1).unwrap();
-        let named: Vec<u64> = context.split('@').next().unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect();
-        assert_eq!(named, places, "{context}");
+        let text = std::fs::read_to_string(self.c.dir().join("keeps-signed")).unwrap();
+        assert_eq!(text.lines().count(), self.stripes(), "a mark a stripe: {text}");
+        for line in text.lines() {
+            let mark: Vec<&str> = line.split(' ').collect();
+            let [_name, _record, _at, _places, answered, _refused, _head] = mark[..] else { panic!("{line}") };
+            let answered: Vec<u64> = answered.split(',').map(|p| p.parse().unwrap()).collect();
+            assert_eq!(answered, places, "{line}");
+        }
     }
 }
 
@@ -183,13 +192,31 @@ fn a_box_gone_and_back_signs_every_keep_record_once_each_time() {
     assert_eq!(t.sync(), 0);
 }
 
+// A record is about the boxes with a piece of the stripe: a new box has none
 #[test]
-fn a_box_added_signs_every_keep_record_once() {
+fn a_box_added_signs_only_what_goes_to_it() {
     let mut t = Three::new();
     t.add();
-    assert_eq!(t.sync(), t.stripes(), "added: every record again");
-    t.names(&[1, 2, 3, 4]);
-    assert_eq!(t.sync(), 0, "and only once");
+    assert_eq!(t.sync(), 0, "no piece is there yet");
+    t.names(&[1, 2, 3]);
+    // signed beside the client, as the app does: a recovery commit reads the
+    // records too, and is not counted here
+    t.c.keeps_elsewhere = true;
+    t.c.put("f8", b"file 8").unwrap();
+    t.c.sync().unwrap();
+    assert_eq!(t.pass(), (1, 0), "the new stripe alone, its record written by the upload");
+    assert_eq!(t.pass(), (0, 0), "and only once");
+}
+
+// What such a box holds that no stripe's record names is found within the hour
+#[test]
+fn an_hour_on_every_keep_record_is_looked_at_and_none_signed_anew() {
+    let mut t = Three::new();
+    t.add();
+    assert_eq!(t.sync(), 0);
+    t.c.clock = Some(t.c.now() + 3600);
+    assert_eq!(t.pass(), (t.stripes(), 0));
+    assert_eq!(t.pass(), (0, 0), "and only once");
 }
 
 // A repair signs on what it found itself, so the next sync has nothing to redo

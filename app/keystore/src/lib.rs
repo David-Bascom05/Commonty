@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 mod file;
+#[cfg(any(target_os = "linux", windows, test))]
+mod long;
 pub use file::{FileStore, STRONG_KIB, STRONG_PASSES};
 #[cfg(target_os = "linux")]
 mod secret;

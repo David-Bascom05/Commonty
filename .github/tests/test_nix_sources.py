@@ -147,6 +147,9 @@ def problems(root):
             t = re.search(r"cargoTestFlags\s*=\s*\[(.*?)\];", text, re.S)
             if t:
                 tested = set(re.findall(r'"-p"\s+"([\w-]+)"', t.group(1)))
+                # without its -p a crate's name is a filter, which nearly no test's name matches
+                for n in sorted(set(re.findall(r'"(\w[\w-]*)"', t.group(1))) & set(crates) - tested):
+                    out.append(f"{nf.relative_to(root)}: {n} in cargoTestFlags has no \"-p\" before it")
             for d in re.findall(r"\bcd ([\w/-]+)", text):
                 if d in by_dir:
                     built.add(by_dir[d])
