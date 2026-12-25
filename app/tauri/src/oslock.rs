@@ -16,7 +16,9 @@ pub fn watch(on_lock: OnLock) {
     use zbus::zvariant::OwnedObjectPath;
 
     const LOGIN1: &str = "org.freedesktop.login1";
-    let Ok(conn) = Connection::system() else {
+    // the agent test locks its own login session (agenttest.rs)
+    let conn = if crate::agenttest::on() { Connection::session() } else { Connection::system() };
+    let Ok(conn) = conn else {
         eprintln!("no system bus: the app will not lock with the computer");
         return;
     };

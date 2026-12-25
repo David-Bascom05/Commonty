@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod cover;
 mod doortest;
 mod frametest;
 mod headless;
@@ -69,6 +70,7 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::unlock,
         commands::lock,
+        commands::lock_drawn,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -396,7 +398,8 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 background::tray(app)?;
-                let started_hidden = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                // started again for a page that hung: the window as it was
+                let started_hidden = cover::again::was_open(&dir, device::now()).map_or_else(|| std::env::args().any(|a| a == background::BACKGROUND_ARG), |open| !open);
                 if started_hidden && settings.background {
                     if let Some(w) = app.get_webview_window("main") {
                         w.hide()?;
@@ -404,6 +407,7 @@ pub fn run() {
                 }
             }
 
+            cover::start(app.handle());
             let handle = app.handle().clone();
             oslock::watch(Arc::new(move || {
                 handle.state::<Device>().lock(Why::SystemLocked)

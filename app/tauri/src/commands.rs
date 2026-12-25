@@ -95,6 +95,12 @@ pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)
 }
 
+/// What the page shows was drawn after this lock: it may be seen again (cover.rs)
+#[tauri::command(async)]
+pub fn lock_drawn(app: tauri::AppHandle, lock: u64) {
+    crate::cover::lift(&app, lock)
+}
+
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
