@@ -98,6 +98,47 @@ fn the_isolation_hook_passes_the_commands_only() {
     assert_eq!(names, commonty_app_core::commands::COMMANDS);
 }
 
+fn tauri_source(name: &str) -> String {
+    let path = place("COMMONTY_APP_TAURI", "../tauri").join("src").join(name);
+    // \r\n where Windows checked the file out
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
+}
+
+// a command the handler list in lib.rs lacks fails in the window only
+// ("Command pages not found"), and so does a name a screen invokes that is
+// no command
+#[test]
+fn every_command_is_registered_and_every_name_the_screens_invoke_is_a_command() {
+    let lib = tauri_source("lib.rs");
+    let commands = commonty_app_core::commands::COMMANDS;
+    for c in commands {
+        assert!(lib.contains(&format!("commands::{c},")), "{c} is a command but lib.rs's handler list lacks commands::{c}");
+    }
+    let mut seen = 0;
+    for (file, text) in scripts().iter().filter(|(f, _)| !f.starts_with("vendor/")) {
+        for part in text.split("invoke(\"").skip(1) {
+            let name = part.split('"').next().unwrap();
+            seen += 1;
+            assert!(commands.contains(&name), "{file} invokes {name:?}, which is not a command");
+        }
+    }
+    assert!(seen > 20, "only {seen} invokes found: the scan reads nothing");
+}
+
+#[test]
+fn every_command_answers_only_in_the_sitting_it_was_asked_in() {
+    use commonty_app_core::commands::{COMMANDS, WHILE_LOCKED};
+    // `activity` answers nothing, and `try_now` whether the services answer
+    const NOTHING_TO_HOLD_BACK: &[&str] = &["activity", "try_now"];
+    let source = tauri_source("commands.rs");
+    for name in COMMANDS.iter().filter(|c| !WHILE_LOCKED.contains(c) && !NOTHING_TO_HOLD_BACK.contains(c)) {
+        let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("no command {name} in commands.rs"));
+        let body = &source[at + 1..];
+        let body = &body[..body.find("\n#[tauri::command").unwrap_or(body.len())];
+        assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
+    }
+}
+
 // every secret field (the device PIN to unlock or asked again, a password,
 // the recovery key, a security key's PIN) is read only through take(), which
 // empties it as it reads, straight into the call it is for; no script of the
