@@ -207,7 +207,7 @@ function drawList() {
   const items = screen.items;
   if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
-    rows(items, [], () => null);
+    rows(items, [], () => el("span"));
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("c-empty", { className: "nothing", icon: view.folder === "sent" ? "sent" : "inbox", title: empty ? "Inbox is empty" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
