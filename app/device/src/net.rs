@@ -1804,6 +1804,7 @@ mod reach_tests {
     }
 
     /// Waits up to 10 s for what another thread is about to do
+    #[cfg(unix)]
     fn until(what: &str, f: impl Fn() -> bool) {
         let began = Instant::now();
         while !f() {
