@@ -374,6 +374,8 @@ export function side(at) {
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
   });
+  // on a phone the menu is a row wider than the window
+  requestAnimationFrame(() => { const b = nav.querySelector('[aria-selected="true"]'); if (b) nav.scrollLeft = b.offsetLeft - nav.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2; });
   return nav;
 }
 
