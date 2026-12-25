@@ -3,8 +3,12 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, size, when, status } from "../../app.js";
+import { invoke, go, fail, size, when, status, toast } from "../../app.js";
+import { mineOn } from "../../apps.js";
 export { filesSettings } from "./settings.js";
+
+// audio and video Dictation can transcribe (docs/design/dictation.md, Recordings in Files)
+const MEDIA = /\.(mp3|m4a|aac|wav|flac|ogg|opus|wma|amr|3gp|mp4|m4v|mov|mkv|webm|avi)$/i;
 
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
@@ -111,7 +115,16 @@ export const file = {
       el("div", { className: "viewer-bar" },
         el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: p.page ? "Page" : folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
         el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
-        el("span", { className: "fill" })),
+        el("span", { className: "fill" }),
+        // the transcript is written beside the recording, as `<name>.transcript.vtt`; a page's file has no folder to write in
+        !p.page && !p.namespace && status.apps?.includes("dictation") && mineOn("dictation") && MEDIA.test(name)
+          ? el("c-button", { label: "Transcribe", size: "small", variant: "secondary", onclick: async (e) => {
+            const b = e.currentTarget;
+            b.disabled = true;
+            toast("Transcribing…");
+            try { const r = await invoke("dictation", { action: { do: "transcribe", path: name } }); toast(`Transcript saved as ${r.name.slice(r.name.lastIndexOf("/") + 1)}`); } catch (x) { fail(x); }
+            b.disabled = false;
+          } }) : null),
       main);
   },
   back() { this.up?.(); return true; },

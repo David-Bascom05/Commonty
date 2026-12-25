@@ -77,6 +77,7 @@ crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<Str
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
@@ -203,6 +204,7 @@ crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value,
 crate::walk_crash: pub fn settings() -> (bool, bool)
 crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
+crate::walk_dictation: pub fn dictation(action: &Value) -> Result<Value, String>
 crate::walk_games: impl Source for Stand
 crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>

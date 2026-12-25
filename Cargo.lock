@@ -1474,6 +1474,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-engine"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-ai-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-app"
 version = "0.14.0"
 dependencies = [
@@ -1490,6 +1513,7 @@ dependencies = [
  "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-dictation",
  "commonty-app-files",
  "commonty-app-games",
  "commonty-app-git",
@@ -1527,6 +1551,7 @@ dependencies = [
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
+ "commonty-voice",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1665,6 +1690,26 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-app-dictation"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "commonty-app-device",
+ "commonty-transport",
+ "commonty-voice",
+ "commonty-voice-mic",
+ "commonty-voice-net",
+ "commonty-voice-portal",
+ "commonty-voice-run",
+ "commonty-voice-typemac",
+ "commonty-voice-typewin",
+ "commonty-voice-typex",
+ "hex",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3021,6 +3066,86 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-voice"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-voice-mic"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "cpal",
+]
+
+[[package]]
+name = "commonty-voice-net"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ai-runtime",
+ "commonty-transport",
+ "commonty-voice",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-voice-portal"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "zbus",
+]
+
+[[package]]
+name = "commonty-voice-run"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
+ "commonty-voice",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-voice-typemac"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "commonty-voice-typewin"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "windows",
+]
+
+[[package]]
+name = "commonty-voice-typex"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "libloading 0.8.9",
 ]
 
 [[package]]

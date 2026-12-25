@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/ai/engine",
     "core/ci/core",
     "core/ci/client",
     "core/ci/workflow",
@@ -24,6 +25,15 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/ai/runtime",
+    "core/voice",
+    "core/voice/mic",
+    "core/voice/run",
+    "core/voice/net",
+    "core/voice/typex",
+    "core/voice/portal",
+    "core/voice/typewin",
+    "core/voice/typemac",
     "core/monty/api",
     "core/monty/all",
 
@@ -106,6 +116,7 @@ members = [
     "app/computers",
     "app/passwords",
     "app/games",
+    "app/dictation",
     "app/updater",
     "app/tauri",
     "app/agent",

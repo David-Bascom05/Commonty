@@ -1,0 +1,71 @@
+/* Dictation: a sidebar and one reading column */
+
+.dic-page { display: flex; height: 100%; min-height: 0; width: 100%; background: var(--ground); }
+.dic-side { flex: 0 0 220px; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line-soft); min-height: 0; }
+.dic-nav { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); text-decoration: none; font-weight: 600; font-size: var(--t); color: var(--head); white-space: nowrap; }
+.dic-nav:hover, .dic-nav.on { background: var(--picked); color: var(--head); }
+.dic-side .grow, .dic-tools .grow { flex: 1; }
+.dic-main { flex: 1; min-width: 0; display: flex; justify-content: center; padding: 28px 24px 96px; overflow-y: auto; }
+.dic-column { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 16px; }
+.dic-column > * { flex-shrink: 0; }
+.dic-title { font-size: var(--t-xl); font-weight: 600; letter-spacing: -.02em; color: var(--head); }
+
+.dic-bar { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0; }
+.dic-modes { width: auto; }
+.dic-rec { width: 84px; height: 84px; border-radius: 50%; border: 0; background: var(--green); color: var(--paper); display: grid; place-items: center; cursor: pointer; }
+.dic-rec:hover { background: var(--green-dark); }
+.dic-rec.live { background: var(--danger); outline: 8px solid var(--warn-bg); }
+.dic-rec:focus-visible { border-radius: 50%; outline: 2px solid var(--focus); outline-offset: 2px; }
+.dic-time { font: 600 var(--t) var(--mono); color: var(--ink-3); min-height: 22px; }
+.dic-heard { margin: 0; min-height: 1.4em; font-size: var(--t-md); text-align: center; color: var(--ink-2); }
+.dic-note { max-width: 480px; }
+.dic-keep { align-self: center; }
+.dic-hint { margin: 0; font-size: var(--t-sm); color: var(--ink-3); }
+
+.dic-list { display: flex; flex-direction: column; gap: 6px; }
+.dic-row { display: flex; align-items: flex-start; gap: 4px; padding: 12px 14px; background: var(--paper); border-radius: var(--r-md); }
+.dic-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dic-say { font-size: var(--t); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dic-meta { font-size: var(--t-sm); color: var(--ink-4); }
+
+.dic-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dic-tools c-search { flex: 1 1 200px; min-width: 0; }
+.dic-crumbs { display: flex; gap: 2px; flex-wrap: wrap; }
+.dic-crumb { padding: 4px 8px; border-radius: var(--r-sm); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); text-decoration: none; }
+.dic-crumb:hover { background: var(--picked); color: var(--ink); }
+.dic-crumb + .dic-crumb::before { content: "/"; margin-right: 8px; color: var(--ink-5); }
+.dic-file { display: flex; align-items: center; gap: 12px; min-height: 48px; background: var(--paper); padding: 12px 14px; border-radius: var(--r-md); font-size: var(--t); color: var(--ink); text-decoration: none; }
+.dic-file:hover { background: var(--panel); color: var(--ink); }
+.dic-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dic-doc { display: flex; flex-direction: column; gap: 12px; }
+.dic-name-edit input { font-size: var(--t-lg); font-weight: 600; }
+.dic-edit { min-height: 52vh; resize: vertical; font: 400 var(--t)/1.65 var(--sans); border: 1px solid var(--edge); border-radius: var(--r-md); padding: 14px 16px; background: var(--paper); color: var(--ink); }
+
+.dic-models { display: flex; flex-direction: column; gap: 8px; }
+.dic-models:empty { display: none; }
+.dic-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; background: var(--paper); border-radius: var(--r-md); }
+.dic-model .dic-name { flex: 1 1 200px; white-space: normal; font-weight: 600; }
+.dic-model .wide { flex-basis: 100%; }
+.dic-progress { display: block; flex: 1 1 140px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.dic-fill { display: block; height: 100%; background: var(--accent); transition: width .4s ease; }
+
+/* the recorder bar, inside the app's one window */
+.dic-float { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--navy-deep); box-shadow: var(--shadow-pop); font: 600 var(--t-sm) var(--sans); max-width: calc(100vw - 32px); }
+.dic-fdot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-off); flex: none; }
+.dic-float.live .dic-fdot { background: var(--danger-ink); }
+.dic-ftime { font: 600 var(--t-sm) var(--mono); min-width: 34px; }
+.dic-fmeter { width: 48px; height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; flex: none; }
+.dic-flevel { display: block; height: 100%; width: 0; background: var(--accent); }
+.dic-fheard { max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dic-fheard:empty { display: none; }
+
+/* Settings, Dictation */
+.dictation-tab c-row c-field { width: 220px; }
+.dic-fix { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 720px) {
+  .dic-page { flex-direction: column; }
+  .dic-side { flex-direction: row; flex: none; padding: 6px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+  .dic-main { padding: 16px 16px 96px; }
+  .dic-fmeter { display: none; }
+}

@@ -283,6 +283,7 @@ pub trait MoviesExt {
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
     fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>;
     fn movies_token(&self) -> Result<String, String>;
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: &dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
     fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
@@ -588,6 +589,37 @@ impl MoviesExt for Device {
         Ok((v.size, v.container.clone(), commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"), v.duration_ms as f64 / 1000.0))
     }
     fn movies_token(&self) -> Result<String, String> { Ok(opened(self, &self.movies_space())?.token) }
+
+    /// Subtitles made on this computer for a video that has none (docs/design/dictation.md,
+    /// Subtitles for Movies): its sound decoded in ffmpeg's containment and handed to
+    /// `transcribe` (the window's: Movies never uses Dictation), what comes back kept with
+    /// the video. `transcribe` is given the samples and a check that the sitting still stands,
+    /// and answers the language heard and the WebVTT
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value, transcribe: &dyn Fn(&[f32], &dyn Fn() -> bool) -> Result<(String, String), String>) -> Result<Value, String> {
+        self.unlocked_here()?;
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let space = self.movies_space();
+        let o = opened(self, &space)?;
+        let video = id_of(action, "video")?.to_string();
+        let anyway = action["anyway"].as_bool().unwrap_or(false);
+        let (size, container, text_tracks, sidecars) = {
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let v = m.library().videos.get(&video).ok_or("no such video")?;
+            (v.size, v.container.clone(), v.tracks.iter().filter(|t| t.kind == "text").count(), v.subtitles.len())
+        };
+        // made only for a video with none, unless asked anyway
+        if !(anyway || (text_tracks == 0 && sidecars == 0)) {
+            return Err("That video already has subtitles".into());
+        }
+        let handle = app.clone();
+        let v2 = video.clone();
+        let read: commonty_movies_convert::serve::Ranges = Arc::new(move |at, len| tauri::Manager::state::<Device>(&handle).movie_range(&v2, at, len));
+        let pcm = commonty_movies_convert::audio::pcm_of(&container, size, read, std::time::Duration::from_secs(4 * 3600))
+            .ok_or("This computer cannot decode that video safely")?;
+        let (lang, vtt) = transcribe(&pcm, &|| sitting.now())?;
+        self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).add_subtitle(b, &video, &lang, &vtt))?;
+        Ok(json!({ "lang": lang }))
+    }
 
     /// Files and folders the person picked, read for the Import screen:
     /// parsed and grouped here; the window sees names, never paths.
@@ -1069,6 +1101,12 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
         // picture subtitles inside the file, burned in by a converter
         "burn": v.tracks.iter().filter(|t| t.kind == "text").enumerate()
             .filter(|(_, t)| commonty_movies_core::subtitles::is_image(&t.codec)).map(|(i, t)| json!({ "n": i, "lang": t.language })).collect::<Vec<_>>() })
+}
+
+/// A recording's or film's sound as 16 kHz mono samples, decoded in the containment
+/// conversions run in: what the window hands to Dictation for the recordings it transcribes.
+pub fn decode_audio(extension: &str, total: u64, read: Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>) -> Option<Vec<f32>> {
+    commonty_movies_convert::audio::pcm_of(extension, total, read, std::time::Duration::from_secs(3600))
 }
 
 /// The library's first screen in one call, from this device alone.

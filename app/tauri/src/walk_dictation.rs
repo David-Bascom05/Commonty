@@ -1,0 +1,120 @@
+// The walk's Dictation, made up: a speech model that is downloaded when asked, a
+// recorder that hears two words and makes no sound, two things said, a folder
+// and three texts (what the real one says: app/dictation/src/lib.rs, `dictation`)
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+struct Said {
+    model: bool,
+    // what is being recorded: "dictate" or "meeting"
+    recording: Option<String>,
+    history: Vec<Value>,
+    texts: Vec<Value>,
+    device: Value,
+    account: Value,
+    vocabulary: Value,
+}
+
+static STATE: Mutex<Option<Said>> = Mutex::new(None);
+
+fn text(id: &str, kind: &str, folder: &str, title: &str, words: &str) -> Value {
+    json!({ "id": id, "kind": kind, "folder": folder, "title": title, "text": words, "created": 1_790_000_000u64, "edited": 1_790_000_000u64 })
+}
+
+fn begin() -> Said {
+    Said {
+        model: false,
+        recording: None,
+        history: vec![
+            json!({ "id": "h2", "text": "The ferry leaves at seven, so be there at half past six.", "app": "Thunderbird", "lang": "en", "at": 1_790_000_500u64 }),
+            json!({ "id": "h1", "text": "Buy bread and milk.", "app": "Notes", "lang": "en", "at": 1_790_000_100u64 }),
+        ],
+        texts: vec![
+            text("n1", "dictation", "", "Shopping", "Bread, milk and a lamp."),
+            text("n2", "dictation", "Travel", "Ferry", "Seven o'clock from the north pier."),
+            text("m1", "meeting", "", "Harbour plan", "We begin in May."),
+        ],
+        device: json!({ "hotkey": "Ctrl+Alt+Space", "command_hotkey": "Ctrl+Alt+C", "languages": [], "helper": false }),
+        account: json!({ "clean_up": true, "clean_up_chinese": false, "history": "month", "subtitles_for_movies": false,
+            "modes": [{ "app": "KeePassXC", "mode": "raw", "never": true }, { "app": "Konsole", "mode": "code", "never": false }] }),
+        vocabulary: json!({ "words": [{ "text": "Commonty", "edited": 1, "deleted": false }], "corrections": [] }),
+    }
+}
+
+fn model(role: &str, name: &str, size: u64, ready: bool, required: bool, note: &str) -> Value {
+    json!({ "role": role, "name": name, "size": size, "ready": ready, "required": required, "note": note, "from": "huggingface.co", "got": null, "kept": 0, "paused": false })
+}
+
+pub fn dictation(action: &Value) -> Result<Value, String> {
+    let mut held = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let s = held.get_or_insert_with(begin);
+    let asked = |name: &str| action[name].as_str().unwrap_or_default().to_string();
+    let has = |v: &Value, q: &str| ["title", "text"].iter().any(|k| v[*k].as_str().unwrap_or_default().to_lowercase().contains(&q.to_lowercase()));
+    match asked("do").as_str() {
+        "state" => Ok(json!({ "account": s.account, "device": s.device, "vocabulary": s.vocabulary, "counts": { "history": s.history.len(), "library": s.texts.len() } })),
+        "models" => Ok(json!({ "models": [
+            model("ears", "Qwen3-ASR 0.6B", 1_019_142_080, s.model, true, "speech, in 30 languages and 22 Chinese dialects"),
+            model("brain", "Qwen3.5 2B", 1_280_835_840, true, false, "tidies what you said"),
+        ] })),
+        "download" => {
+            s.model = true;
+            Ok(json!({ "ok": true }))
+        }
+        "status" => Ok(json!({ "hotkey": "on", "notice": null, "kept": false, "trigger": null })),
+        "level" => Ok(json!({ "level": if s.recording.is_some() { 0.2 } else { 0.0 }, "recording": s.recording.as_ref().map(|_| 2), "heard": s.recording.as_ref().map(|_| "good morning") })),
+        // the shortcut's recording, which the window did not start
+        "start" => {
+            s.recording = Some(asked("mode"));
+            Ok(json!({ "recording": true }))
+        }
+        "stop" => {
+            let mode = s.recording.take().ok_or("Not recording")?;
+            if mode == "meeting" {
+                s.texts.push(text("m2", "meeting", "", "Good morning", "Good morning."));
+            } else {
+                s.history.insert(0, json!({ "id": "h3", "text": "Good morning.", "app": null, "lang": "en", "at": 1_790_000_900u64 }));
+            }
+            Ok(json!({ "text": "Good morning." }))
+        }
+        "note" => Ok(json!({ "ok": true })),
+        "history" => Ok(json!({ "records": s.history.iter().filter(|r| has(r, &asked("query"))).collect::<Vec<_>>() })),
+        "deleteHistory" => {
+            s.history.retain(|r| r["id"] != action["id"]);
+            Ok(json!({ "ok": true }))
+        }
+        "library" => {
+            let (q, folder) = (asked("query"), asked("folder"));
+            let kinds = action["kinds"].as_array().cloned().unwrap_or_default();
+            let of_kind: Vec<&Value> = s.texts.iter().filter(|t| kinds.contains(&t["kind"])).collect();
+            let entries: Vec<&&Value> = of_kind.iter().filter(|t| if q.is_empty() { t["folder"] == folder.as_str() } else { has(t, &q) }).collect();
+            let folders: Vec<&str> = of_kind.iter().filter(|_| q.is_empty() && folder.is_empty()).filter_map(|t| t["folder"].as_str()).filter(|f| !f.is_empty()).collect();
+            Ok(json!({ "entries": entries, "folders": folders }))
+        }
+        "put" => {
+            let mut e = action["entry"].clone();
+            e["edited"] = json!(1_790_001_000u64);
+            match s.texts.iter_mut().find(|t| t["id"] == e["id"]) {
+                Some(t) => *t = e.clone(),
+                None => s.texts.push(e.clone()),
+            }
+            Ok(json!({ "entry": e }))
+        }
+        "remove" => {
+            s.texts.retain(|t| t["id"] != action["id"]);
+            Ok(json!({ "ok": true }))
+        }
+        "setAccount" => {
+            s.account = action["account"].clone();
+            Ok(json!({ "account": s.account }))
+        }
+        "setDevice" => {
+            s.device = action["device"].clone();
+            Ok(json!({ "device": s.device }))
+        }
+        "setVocabulary" => {
+            s.vocabulary = action["vocabulary"].clone();
+            Ok(json!({ "vocabulary": s.vocabulary }))
+        }
+        _ => Err("not something Dictation does".into()),
+    }
+}

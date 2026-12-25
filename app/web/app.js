@@ -33,6 +33,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
+import * as dictationScreens from "./screens/dictation/dictation.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -116,6 +117,7 @@ const screens = {
   ...moviesScreens.screens,
   ...projectsScreens.screens,
   ...musicScreens.screens,
+  ...dictationScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
   docs: docsScreens.docs,

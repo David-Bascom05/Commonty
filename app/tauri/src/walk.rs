@@ -223,7 +223,7 @@ fn walk_apps() -> Vec<&'static str> {
 /// but those the person turned off in Settings, Apps. The steps that look at
 /// Home hold to these names (window.__home), so an app the build or Home
 /// leaves out is a walk that fails
-pub(crate) const HOME: [&str; 11] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "Games", "Computers", "Passwords"];
+pub(crate) const HOME: [&str; 12] = ["Mail", "Files", "Photos", "Movies", "Music", "Pages", "Git", "Projects", "Dictation", "Games", "Computers", "Passwords"];
 
 // Settings, Apps, made up: the account's choices and what still runs (a
 // game server)
@@ -405,6 +405,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
         "music" => what == "open",
+        // what was said and written is in the device's own copy, the recorder in its memory
+        "dictation" => true,
         // Pages is answered from the device's own documents
         "pages" => true,
         "git" => what == "repos",
@@ -470,6 +472,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
         "music" => crate::walk_music::music(&args["action"]),
+        "dictation" => crate::walk_dictation::dictation(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -1360,6 +1363,28 @@ fn desktop() -> Vec<Step> {
         s("MusicAddMenu", "document.querySelector('.mu-start .mu-play').click()", "=[...document.querySelectorAll('.mu-pop button')].map((b) => b.textContent)[0] === 'Add songs…'"),
         s("MusicFirstSongs", "document.querySelector('.mu-pop button').click()", "=document.querySelectorAll('.mu-qt').length >= 2 && !document.querySelector('.mu-start') && !document.querySelector('.mu-pop')"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // Dictation (dictation.md, The app): the model it needs, a recording from the
+        // page and one the shortcut started, what was said found again, a text
+        // opened and changed, and Dictation in Settings with its way back
+        s("Dictation", "import('./app.js').then((m) => m.go('dictation'))", "=document.querySelectorAll('.dic-model').length === 1 && document.querySelector('.dic-model .dic-name').textContent.startsWith('Qwen3-ASR 0.6B · 1.0 GB') && document.querySelectorAll('.dic-row').length === 2 && document.querySelector('.dic-float').hidden"),
+        s("DictationModel", "__w.click('.dic-model c-button button', 'Download')", "=!document.querySelector('.dic-models').children.length"),
+        s("DictationRecord", "document.querySelector('.dic-rec').click()", "=document.querySelector('.dic-rec.live').getAttribute('aria-label') === 'Stop' && document.querySelector('.dic-modes').hidden && document.querySelector('.dic-heard').textContent === 'good morning' && !document.querySelector('.dic-float').hidden"),
+        s("DictationSaid", "document.querySelector('.dic-rec').click()", "=!document.querySelector('.dic-rec.live') && document.querySelectorAll('.dic-row').length === 3 && document.querySelector('.dic-say').textContent === 'Good morning.' && document.querySelector('.dic-float').hidden"),
+        // typing goes on in the field while its answers come in
+        s("DictationSearch", "document.querySelector('.dic-column c-search input').focus(); __w.type('.dic-column c-search input', 'ferry')", "=document.querySelectorAll('.dic-row').length === 1 && document.activeElement === document.querySelector('.dic-column c-search input')"),
+        s("DictationShortcut", "window.__TAURI__.core.invoke('dictation', { action: { do: 'start', mode: 'dictate' } }).then(() => import('./app.js')).then((m) => m.go('home'))", "=document.querySelector('.home-page') && !document.querySelector('.dic-float').hidden && document.querySelector('.dic-fheard').textContent === 'good morning' && document.querySelector('.dic-float c-button').textContent === 'Stop'"),
+        s("DictationShortcutStop", "__w.click('.dic-float c-button button', 'Stop')", "=document.querySelector('.dic-float').hidden"),
+        s("DictationNotes", "import('./app.js').then((m) => m.go('dictationNotes'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Travel,Shopping'"),
+        s("DictationFolder", "__w.click('.dic-file', 'Travel')", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Ferry' && document.querySelector('.dic-crumbs').textContent === 'NotesTravel'"),
+        s("DictationText", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value.startsWith('Seven') && document.querySelector('.dic-name-edit input').value === 'Ferry'"),
+        s("DictationTyped", "__w.type('.dic-edit', 'Eight now.')", "=document.querySelector('.dic-tools [role=status]').textContent === 'Saved'"),
+        s("DictationTextBack", "__w.click('.dic-tools c-button button', 'Notes')", "=!document.querySelector('.dic-edit') && document.querySelectorAll('.dic-file').length === 1"),
+        s("DictationKept", "__w.click('.dic-file', 'Ferry')", "=document.querySelector('.dic-edit')?.value === 'Eight now.'"),
+        s("DictationMeetings", "import('./app.js').then((m) => m.go('dictationMeetings'))", "=[...document.querySelectorAll('.dic-file .dic-name')].map((n) => n.textContent).join() === 'Harbour plan'"),
+        s("DictationSettings", "__w.click('.dic-nav', 'Settings')", "=document.querySelectorAll('.dictation-tab c-row').length >= 12 && document.querySelector('.dictation-tab c-field input').value === 'Ctrl+Alt+Space'"),
+        s("DictationSettingsBack", "__w.click('.dictation-tab c-button button', 'Dictation')", "=document.querySelector('.dic-rec')"),
+        // Settings opens on its last tab: the first, for the steps after
+        s("DictationLeft", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),
@@ -2322,7 +2347,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "dictation", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -2330,6 +2355,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Mail", "mail"),
     ("Photos", "photos"),
     ("Music", "music"),
+    ("Dictation", "dictation"),
     ("Movies", "movies"),
     ("VideoHevc", "photos"),
     ("Files", "files"),

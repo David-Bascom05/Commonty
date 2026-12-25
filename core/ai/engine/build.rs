@@ -1,0 +1,85 @@
+// Builds the vendored whisper.cpp and ggml (CPU) and our C layer with CMake,
+// then links them statically. No download: everything is in vendor/.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn run(cmd: &mut Command) {
+    let status = cmd.status().expect("cmake must be installed to build the engine");
+    assert!(status.success(), "engine build step failed: {cmd:?}");
+}
+
+fn find_libs(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).expect("the engine's build folder") {
+        let p = e.expect("the engine's build folder").path();
+        if p.is_dir() {
+            find_libs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "a" || x == "lib") {
+            out.push(p);
+        }
+    }
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=native");
+    println!("cargo:rerun-if-changed=vendor");
+    let target = |what: &str| std::env::var(format!("CARGO_CFG_TARGET_{what}")).unwrap_or_default();
+    let (os, windows_ms) = (target("OS"), target("ENV") == "msvc");
+    // the phone's app has no engine: Dictation's Android part is not built yet (lib.rs, `native!`)
+    if os == "android" {
+        return;
+    }
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("engine");
+    let jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).to_string();
+    let mut configure = Command::new("cmake");
+    configure
+        .arg("-S").arg(manifest.join("native"))
+        .arg("-B").arg(&out)
+        .arg("-DCMAKE_BUILD_TYPE=Release")
+        .arg("-DCMAKE_POLICY_VERSION_MINIMUM=3.5");
+    if os == "macos" {
+        // the processor this app is for, which may be the other Mac's
+        configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if target("ARCH") == "aarch64" { "arm64" } else { "x86_64" }));
+    }
+    run(&mut configure);
+    run(Command::new("cmake")
+        .arg("--build").arg(&out)
+        .args(["--config", "Release", "--target", "commonty_engine", "-j", &jobs]));
+
+    let mut libs = Vec::new();
+    find_libs(&out, &mut libs);
+    // consumers before what they use: engine, whisper, then ggml's parts
+    let rank = |name: &str| match name {
+        "commonty_engine" => 0,
+        "mtmd" | "whisper" | "llama" => 1,
+        "ggml" => 2,
+        "ggml-cpu" | "ggml-vulkan" => 3,
+        "commonty_vk" => 4,
+        "ggml-base" => 5,
+        _ => 6,
+    };
+    let mut names: Vec<(i32, String, PathBuf)> = libs
+        .iter()
+        .filter_map(|p| {
+            let stem = p.file_stem()?.to_str()?;
+            // `ggml.a` on Windows, `libggml.a` elsewhere
+            let stem = stem.strip_prefix("lib").unwrap_or(stem).to_string();
+            Some((rank(&stem), stem, p.parent()?.to_path_buf()))
+        })
+        .collect();
+    names.sort();
+    for (_, name, dir) in &names {
+        println!("cargo:rustc-link-search=native={}", dir.display());
+        println!("cargo:rustc-link-lib=static={name}");
+    }
+    // the C++ library and what ggml asks of the system
+    let system: &[&str] = match os.as_str() {
+        "macos" => &["c++", "framework=Accelerate"],
+        "windows" if windows_ms => &["advapi32"],
+        "windows" => &["stdc++", "advapi32"],
+        _ => &["stdc++", "m", "pthread", "dl"],
+    };
+    for lib in system {
+        println!("cargo:rustc-link-lib={lib}");
+    }
+}

@@ -104,6 +104,9 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./dictation/build.rs
+    # the speech engine's, which builds nothing for a phone
+    ../core/ai/engine/build.rs
     ./passwords/build.rs
     ./updater/build.rs
     ./tauri/tauri.conf.json

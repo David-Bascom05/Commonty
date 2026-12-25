@@ -39,6 +39,9 @@ commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
+# Dictation: settings, history, the library (docs/design/dictation.md)
+commonty-app-dictation = { path = "../dictation" }
+commonty-voice = { path = "../../core/voice" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }

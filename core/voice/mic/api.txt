@@ -1,0 +1,17 @@
+# commonty-voice-mic: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Config(String)
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoDevice
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Stream(String)
+crate: impl Mic
+crate: impl Mic :: pub fn level(&self) -> f32
+crate: impl Mic :: pub fn open(device: Option<&str>, sink: impl FnMut(&[f32]) + Send + 'static) -> Result<Mic, Error>
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: impl<F: FnMut(&[f32])> Feed<F>
+crate: impl<F: FnMut(&[f32])> Feed<F> :: pub fn convert<T: Sample>(&mut self, data: &[T]) where f32: cpal::FromSample<T>,
+crate: impl<F: FnMut(&[f32])> Feed<F> :: pub fn f32(&mut self, data: &[f32])
+crate: impl<F: FnMut(&[f32])> Feed<F> :: pub fn new(rate: u32, channels: usize, level: Arc<AtomicU32>, sink: F) -> Self
+crate: pub fn devices() -> Vec<String>
+crate: pub struct Feed<F: FnMut(&[f32])>
+crate: pub struct Mic

@@ -40,6 +40,7 @@ const allowed = new Set([
   "crash",
   "buckets",
   "projects",
+  "dictation",
   "passwords",
   "explain",
 ]);

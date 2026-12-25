@@ -875,6 +875,9 @@ in
   # the users Worker as Cloudflare runs it: the wasm builds
   accounts-worker = pkgs.callPackage ../core/accounts/worker.nix { };
 
+  # the shared model runtime, Dictation's core and the ggml engine, tests run
+  # (docs/design/dictation.md, Tests)
+  ai = pkgs.callPackage ../core/ai/package.nix { };
   # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
   # (docs/design/buckets.md)
   buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };

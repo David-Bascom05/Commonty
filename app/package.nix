@@ -10,9 +10,13 @@
   wrapGAppsHook3,
   makeDesktopItem,
   copyDesktopItems,
+  cmake,
   pkg-config,
   openssl,
   tpm2-tss,
+  # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+  libx11,
+  libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
   # Music's player: the sound output (cpal) and the Opus decoder
@@ -63,6 +67,11 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./dictation/build.rs
+    # the speech engine, built with CMake from its vendored source
+    ../core/ai/engine/build.rs
+    ../core/ai/engine/native
+    ../core/ai/engine/vendor
     ./passwords/build.rs
     ./updater/build.rs
     ./tauri/tauri.conf.json
@@ -138,6 +147,8 @@ let
       "-p"
       "commonty-app-games"
       "-p"
+      "commonty-app-dictation"
+      "-p"
       "commonty-app-updater"
     ];
     doCheck = runTests;
@@ -163,7 +174,10 @@ let
       git
       ffmpeg-headless
     ];
+    # CMake is the speech engine's build script's, not this package's
+    dontUseCmakeConfigure = true;
     nativeBuildInputs = [
+      cmake
       pkg-config
       wrapGAppsHook3
       copyDesktopItems
@@ -208,7 +222,8 @@ let
     # the tray icon's library is opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";
