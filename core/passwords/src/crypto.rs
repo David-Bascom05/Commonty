@@ -609,11 +609,13 @@ mod tests {
         assert!(check(&sealed[..sealed.len() - 16], &key).is_err(), "a block cut");
         assert!(check(&sealed[..sealed.len() - 1], &key).is_err(), "a byte cut");
         assert_eq!(check(&sealed, &SymKey::new()), Err(Error::Mac), "another key");
-        // a good MAC over a padding that is wrong still ends the reading with an error
+        // a good MAC over a padding that is wrong still ends the reading with an error:
+        // the last block opens to sixteen zero bytes, never a padding (a zeroed last
+        // block of ciphertext opened to a valid one about once in 256 runs)
         let iv = random::<16>();
-        let mut ct = Enc::new(&key.enc.into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(&plain_of(40));
-        let last = ct.len() - 16;
-        ct[last..].copy_from_slice(&[0u8; 16]);
+        let mut plain = plain_of(32);
+        plain.extend([0u8; 16]);
+        let ct = Enc::new(&key.enc.into(), &iv.into()).encrypt_padded_vec::<aes::cipher::block_padding::NoPadding>(&plain);
         let mut open = key.open_stream(iv, std::io::Cursor::new(&ct), ct.len() as u64);
         assert!(open.read_to_end(&mut Vec::new()).is_err());
     }
