@@ -2063,11 +2063,15 @@ fn desktop() -> Vec<Step> {
         // a database: a table, a cell edit, and its other views
         s("PagesDatabase", "__w.click('.pages-side .pt .label', 'Costs')", "=document.querySelectorAll('.dbtable tbody tr').length === 2 && [...document.querySelectorAll('.dbtable th .dbsort')].map((b) => b.textContent.replace(/[↑↓]/g, '')).join() === 'Name,Cost,Double,Due,Status'"),
         s("PagesCellEdit", "(() => { const i = document.querySelector('.dbtable tbody tr input[aria-label=Cost]'); i.value = '350'; i.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent2 = r; }), 400); })()", "=window.__sent2?.some((b) => b.kinds.includes('set_cell'))"),
+        // the name's column stays where it is while the others scroll
+        s("PagesTableSide", "document.querySelector('.dbscroll').style.maxWidth = '260px'; document.querySelector('.dbscroll').scrollLeft = 200", "=(() => { const b = document.querySelector('.dbscroll'), l = b.getBoundingClientRect().left; return b.scrollLeft > 100 && [...b.querySelectorAll('tr > :first-child')].every((c) => Math.abs(c.getBoundingClientRect().left - l) < 2); })()"),
         s("PagesBoard", "__w.click('.dbmodes button', 'Board')", "=document.querySelectorAll('.lane').length === 3 && document.querySelectorAll('.card-b').length === 2"),
         s("PagesList", "__w.click('.dbmodes button', 'List')", "=document.querySelectorAll('.dbrow').length === 2"),
         s("PagesGallery", "__w.click('.dbmodes button', 'Gallery')", "=document.querySelectorAll('.gcard').length === 2"),
         s("PagesCalendar", "__w.click('.dbmodes button', 'Calendar')", "=!!document.querySelector('.calgrid') && [...document.querySelectorAll('.calrow')].some((r) => r.textContent === 'Tiles')"),
         s("PagesTimeline", "__w.click('.dbmodes button', 'Timeline')", "=[...document.querySelectorAll('.tlbar')].some((b) => b.textContent === 'Tiles')"),
+        // a short bar's name is beside it, whole
+        s("PagesTimelineNames", "0", "=[...document.querySelectorAll('.tlbar.short')].some((b) => { const n = b.querySelector('span'), r = n.getBoundingClientRect(); return n.textContent === 'Tiles' && r.left >= b.getBoundingClientRect().right && n.scrollWidth <= n.clientWidth; })"),
         // a page again: comments, history, search, an embed, the buttons
         s("PagesBack", "__w.click('.pages-side .pt .label', 'Welcome')", "=document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome'"),
         // a page made inside this one: its line, the way up, and back to the same line
