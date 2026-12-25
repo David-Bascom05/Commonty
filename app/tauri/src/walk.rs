@@ -2238,6 +2238,10 @@ fn phone() -> Vec<Step> {
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
+        s("PhoneProjects", "import('./app.js').then((m) => m.go('projects', { place: { kind: 'mine' } }))", ".pj-new"),
+        // two issues one after the other, each pressed where a finger would: what
+        // lies there takes the press, a message over the button too
+        s("PhoneProjectsTwoMade", "(async () => { const rest = (ms) => new Promise((r) => setTimeout(r, ms)); window.__made = []; document.querySelector('.pj-new').click(); for (const t of ['Oil the hinge', 'Paint the gate']) { await rest(500); __w.type('.pj-in-title', t); const b = [...document.querySelectorAll('.c-popup-foot button')].find((x) => x.textContent === 'Create and another'), r = b.getBoundingClientRect(); document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).click(); window.__made.push(document.querySelector('.pj-in-title').value === ''); } })()", "=window.__made?.join() === 'true,true' && document.querySelectorAll('.c-toast').length === 2 && (() => { const b = document.querySelector('.c-popup-foot button'), r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()"),
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
@@ -2337,6 +2341,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhonePhotos", "photos"),
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
+    ("PhoneProjects", "projects"),
     ("PhoneSettings", "settings"),
     ("PhoneLocked", "shell"),
 ];

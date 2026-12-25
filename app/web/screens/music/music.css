@@ -148,7 +148,7 @@
 @media (prefers-reduced-motion: reduce) { .mu-page * { transition: none !important; } }
 
 /* a playlist from outside */
-.mu-modal { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(5, 12, 22, .7); }
+.mu-modal { position: absolute; inset: 0 0 auto; height: min(100%, calc(100vh - var(--header))); z-index: 20; padding-top: var(--told, 0); display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; background: rgba(5, 12, 22, .7); }
 .mu-modal-card { width: min(680px, calc(100% - 32px)); max-height: calc(100% - 48px); display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: 12px; background: #1B3350; box-shadow: 0 12px 40px rgba(0, 0, 0, .6); overflow: hidden; }
 .mu-modal-head { display: flex; align-items: center; justify-content: space-between; }
 .mu-modal-head h2 { font-size: 20px; }

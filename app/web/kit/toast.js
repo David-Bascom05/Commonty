@@ -3,7 +3,9 @@
 //   toast("Moved to Trash", { undo: () => restore() });
 //   toast(e, { tone: "error" });     an error, a failure or a string
 // An error has Copy details, and stays until closed or 30 s untouched. It
-// waits while the mouse or the focus is on it; three at most
+// waits while the mouse or the focus is on it; three at most. While a dialog
+// is open they are above it, the last one alone, and the dialog makes room
+// (--told): they never lie over its buttons
 "use strict";
 
 import { el, icon } from "./dom.js";
@@ -12,6 +14,8 @@ import { adopt } from "./style.js";
 
 adopt("toast", `
 .c-toasts { position: fixed; left: 50%; bottom: 32px; z-index: 80; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: var(--s2); width: max-content; max-width: min(640px, calc(100vw - 32px)); }
+.c-toasts.above { top: calc(var(--header) + 12px); bottom: auto !important; }
+.c-toasts.above > .c-toast:not(:last-child) { display: none; }
 .c-toast { display: flex; align-items: center; gap: var(--s3); max-width: 100%; min-height: 46px; padding: 6px 8px 6px 18px; border-radius: var(--r-md); background: var(--navy); color: #fff; font: 500 var(--t) var(--sans); box-shadow: var(--shadow-pop); animation: c-toast .15s ease-out; }
 @keyframes c-toast { from { opacity: 0; transform: translateY(8px); } }
 .c-toast .words { flex: 1; padding: 6px 0; overflow-wrap: anywhere; }
@@ -25,6 +29,30 @@ adopt("toast", `
 `);
 
 let place = null;
+
+// While messages are shown: which dialog is open, and how much room it leaves
+let watch = null, roomy = null;
+function room() {
+  const some = Boolean(place?.isConnected && place.children.length);
+  const box = some ? [...document.querySelectorAll('[aria-modal="true"]')].pop()?.parentElement ?? null : null;
+  place?.classList.toggle("above", Boolean(box));
+  if (roomy && roomy !== box) roomy.style.removeProperty("--told");
+  roomy = box;
+  const px = box && `${place.offsetHeight + 20}px`; // from the header: 12 above them, 8 below
+  if (box && box.style.getPropertyValue("--told") !== px) box.style.setProperty("--told", px);
+  if (some) return;
+  watch?.disconnect();
+  watch = null;
+  window.removeEventListener("resize", room);
+}
+function watched() {
+  if (!watch) {
+    watch = new MutationObserver(room);
+    watch.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("resize", room);
+  }
+  room();
+}
 
 export function toast(text, { tone = "", undo = null, undoLabel = "Undo", ms = tone === "error" ? 30000 : undo ? 7000 : 4000 } = {}) {
   const wrong = tone === "error" ? keep(failure(text)) : null;
@@ -46,6 +74,7 @@ export function toast(text, { tone = "", undo = null, undoLabel = "Undo", ms = t
   if (wrong) t.says = words;
   place.append(t);
   while (place.children.length > 3) place.firstChild.remove();
+  watched();
   wait();
   return close;
 }

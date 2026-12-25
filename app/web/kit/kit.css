@@ -439,9 +439,10 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 
 /* popup (popup.js): the page below the header dimmed and blurred */
 .i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); }
-.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; place-items: center; padding: var(--s6);
+/* --told: the room the messages above it take (toast.js) */
+.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; grid-template-rows: minmax(var(--told, 0px), 1fr) minmax(0, auto) minmax(0, 1fr); justify-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
-.c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;
+.c-popup { grid-row: 2; width: min(600px, 100%); display: flex; flex-direction: column;
   background: var(--paper); color: var(--ink); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); }
 .c-popup.small { width: min(440px, 100%); }
 .c-popup-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: 20px 24px 0; }
@@ -465,4 +466,4 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 @keyframes c-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .c-spin { animation: none; border-right-color: currentColor; opacity: .6; } }
 .c-btn[aria-busy=true]:disabled { opacity: .8; }
-@media (max-width: 720px) { .c-veil { padding: var(--s3); align-items: end; } }
+@media (max-width: 720px) { .c-veil { padding: var(--s3); grid-template-rows: minmax(var(--told, 0px), 1fr) minmax(0, auto); } }
