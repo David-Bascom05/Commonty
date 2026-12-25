@@ -64,7 +64,7 @@ fn look(id: &str) -> Option<Value> {
     let (r, song) = id.split_once('/')?;
     let i = at(&json!(r)).ok()?;
     let s = record_songs(i).into_iter().find(|s| s["id"] == song)?;
-    Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song } }))
+    Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song, "title": RECORDS[i].0, "by": RECORDS[i].1 } }))
 }
 
 // the playlists and the folders, as the walk leaves them
