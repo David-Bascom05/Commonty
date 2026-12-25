@@ -142,7 +142,8 @@ in
         name: member:
         member
         // {
-          build = beside name;
+          # overridden, it is built alone, as crate2nix has it
+          build = beside name // { inherit (member.build) override; };
           alone = member.build;
           testSource = sources.${name} or (source dirs.${name} false);
         }
