@@ -628,13 +628,9 @@ function developer() {
       toast(`Saved ${path}: commonty stick --claim ${path}`);
     } catch (e) { fail(e); }
   };
-  const here = el("c-select", { bare: true, size: "small", label: "Open terminal in", value: status.settings.terminalHere ? "here" : "own",
-    onchange: () => setting("terminalHere", here.value === "here"), options: [{ value: "own", label: "Your terminal" }, { value: "here", label: "Commonty" }] });
   return el("div", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
     services,
-    // the command it runs is not on Windows yet
-    /Win/.test(navigator.platform) ? null : section("Computers", rows(el("c-row", { icon: "terminal", title: "Open terminal in", end: here }))),
     section("Install sticks", rows(ticket)),
     left, programs);
 }

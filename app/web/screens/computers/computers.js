@@ -10,6 +10,7 @@ import { popup, confirmPopup } from "../../kit/popup.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
+import { computersSettings, hasSettings } from "./settings.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
 let sitting = 0;
@@ -35,6 +36,8 @@ const nows = new Map();
 const looking = new Map();
 // the looks while a page is open; none once it is left
 let ticker = 0;
+// the open form for a new computer reads the room again when the list comes
+let onRoom = null;
 
 const WORDS = {
   running: ["Running", "ok"], starting: ["Starting", "wait"], stopping: ["Stopping", "wait"],
@@ -173,6 +176,7 @@ export function forgetSession() {
   doing.clear();
   failed.clear();
   listError = null;
+  onRoom = null;
 }
 
 function adopt(r) {
@@ -182,11 +186,12 @@ function adopt(r) {
   for (const [id, now] of Object.entries(r.nows ?? {})) {
     if (!(nows.get(id)?.at >= now.at)) nows.set(id, now);
   }
+  onRoom?.();
 }
 
 async function load() {
   let r;
-  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); throw e; }
+  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); onRoom?.(); throw e; }
   listError = r.error ?? null;
   adopt(r);
   for (const id of doing.keys()) {
@@ -208,6 +213,14 @@ function look(c) {
 // a running computer's part of a whole, null while not known; undefined for
 // one that does not run
 const partOf = (c, p) => (c.state !== "running" ? undefined : p?.used != null && p.total ? p.used / p.total : null);
+
+// `next` in the place of `old` where it says something else: what is the same
+// stays, with what is marked in it, and is not read out again
+function put(old, next) {
+  if (old.isEqualNode(next)) return old;
+  old.replaceWith(next);
+  return next;
+}
 
 // what of a card its box's word changes
 function cardNow(c) {
@@ -294,6 +307,7 @@ function newComputer() {
   where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
+  let making = false;
   function fit() {
     const r = room?.[where.value];
     warn.hidden = where.value !== "any";
@@ -302,10 +316,12 @@ function newComputer() {
       cores.limit(r.cores);
       memory.limit(r.memory);
       limit.textContent = `up to ${plural(r.cores, "core")} · ${fmt(r.memory)} GB on ${r.box}`;
+    } else if (!known) {
+      limit.textContent = listError ? `What your boxes have room for did not come: ${listError}` : "";
     } else {
       limit.textContent = "No room right now";
     }
-    make.disabled = !r;
+    make.disabled = making || !r;
     sum();
   }
   function sum() {
@@ -321,20 +337,21 @@ function newComputer() {
     size,
     field("Runs on", where, warn, half),
     el("button", { type: "submit", hidden: true }));
-  const p = popup({ title: "New computer", className: "cp-pop", body,
+  const p = popup({ title: "New computer", className: "cp-pop", body, onclose: () => { onRoom = null; },
     foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
   async function create() {
     name.error = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name.value) ? null : "Lowercase letters, digits and dashes, a letter or digit at each end";
     if (name.error) { name.focus(); return; }
-    make.disabled = true;
+    making = make.disabled = true;
     try {
       const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value });
       known = [...(known ?? []), c];
       p.close();
       go("computer", { id: c.id });
-    } catch (err) { fail(err); make.disabled = false; }
+    } catch (err) { fail(err); making = make.disabled = false; }
   }
   make.onclick = create;
+  onRoom = fit;
   fit();
   name.focus();
 }
@@ -353,6 +370,17 @@ export const computers = {
       error.hidden = !listError;
       if (listError) error.failure = `${known ? "The list may be out of date" : "The list did not come"}: ${listError}`;
     };
+    // each computer's card, kept while its list says the same: the focus and
+    // what is under the pointer stay through every look
+    const cards = new Map(); // id -> { is, at }
+    const cardOf = (c) => {
+      const is = JSON.stringify([c, doing.get(c.id)?.what, osName(c)]);
+      let had = cards.get(c.id);
+      if (had?.is !== is) { had = { is, at: card(c) }; cards.set(c.id, had); }
+      return had.at;
+    };
+    const add = el("button", { type: "button", className: "cp-card cp-add", onclick: newComputer }, icon("plus", 20), "New computer");
+    let inTrash = "";
     const draw = (list) => {
       said();
       // a late answer for a page already left
@@ -360,9 +388,13 @@ export const computers = {
       const live = list.filter((c) => !gone(c));
       const run = live.filter((c) => c.state === "running");
       summary.textContent = `${run.length} running · ${plural(run.reduce((a, c) => a + c.cores, 0), "core")} · ${fmt(run.reduce((a, c) => a + c.memory, 0))} GB in use`;
-      grid.replaceChildren(...live.map(card),
-        el("button", { type: "button", className: "cp-card cp-add", onclick: newComputer }, icon("plus", 20), "New computer"));
+      const now = [...live.map(cardOf), add];
+      if (now.length !== grid.children.length || now.some((x, i) => x !== grid.children[i])) grid.replaceChildren(...now);
       const out = list.filter(gone);
+      // a Purge asked about in its row is still asked about
+      const is = JSON.stringify(out);
+      if (is === inTrash) return;
+      inTrash = is;
       trash.hidden = out.length === 0;
       trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
         ...out.map((c) => trashRow(c, again)));
@@ -373,16 +405,18 @@ export const computers = {
       const at = grid.querySelector(`.cp-card[data-id="${CSS.escape(id)}"]`);
       if (!c || !at) return;
       const parts = cardNow(c);
-      at.querySelector(".cp-pill").replaceWith(parts.pill);
-      at.querySelector(".cp-spec").replaceWith(parts.spec);
-      at.querySelector(".cp-bars").replaceWith(parts.bars);
+      put(at.querySelector(".cp-pill"), parts.pill);
+      put(at.querySelector(".cp-spec"), parts.spec);
+      put(at.querySelector(".cp-bars"), parts.bars);
     };
     const looks = () => { for (const c of known ?? []) if (c.state === "running") look(c).then(() => seen(c.id)); };
     const again = () => load().then((l) => { draw(l); looks(); }).catch(() => { if (known) draw(known); else said(); });
     page.append(
       el("div", { className: "cp-top" },
         el("div", {}, el("h1", { text: "Computers" }), summary),
-        el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer")),
+        el("div", { className: "cp-top-acts" },
+          hasSettings() ? el("c-button", { label: "Computers settings", variant: "secondary", size: "small", onclick: () => go("computersSettings") }) : null,
+          el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer"))),
       error, grid, trash);
     // drawn at once from what this device has: the last list this run,
     // else the one kept from before; the controller asked behind
@@ -435,14 +469,19 @@ function activityPanel(now) {
 }
 
 // Open terminal: busy while the device finds and starts one (it waits a
-// moment to see the terminal did not fail), and what went wrong said
+// moment to see the terminal did not fail), and what went wrong said. In the
+// app where the person chose so, or where there is no terminal to start
 function terminalButton(c) {
   const b = el("button", { type: "button", className: "c-btn primary" }, icon("terminal", 16), "Open terminal");
   b.onclick = async () => {
-    if (status?.settings?.terminalHere) { go("computerTerminal", { id: c.id, name: c.name }); return; }
+    const here = () => go("computerTerminal", { id: c.id, name: c.name });
+    if (status?.settings?.terminalHere) { here(); return; }
     b.disabled = true;
     b.ariaBusy = "true";
-    try { await ask({ do: "terminal", id: c.id }); } catch (err) { fail(`Could not open a terminal: ${err}`); }
+    try {
+      const { opened } = await ask({ do: "terminal", id: c.id });
+      if (!opened && b.isConnected) { here(); return; }
+    } catch (err) { fail(`Could not open a terminal: ${err}`); }
     b.disabled = false;
     b.ariaBusy = null;
   };
@@ -457,10 +496,16 @@ export const computer = {
     const root = el("div", { className: "cp-page" });
     let last = null;
     const parts = {};
+    const back = () => el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") });
     const draw = (c) => {
       if (!root.isConnected && root.childElementCount) return;
       if (!c) { go("computers"); return; }
       last = c;
+      // the same as it is drawn: only its box's word is new, and an open
+      // menu stays open
+      const is = JSON.stringify([c, doing.get(c.id)?.what, failed.get(c.id), osName(c)]);
+      if (parts.is === is) { redrawNow(); return; }
+      parts.is = is;
       const now = nows.get(c.id);
       const d = doing.get(c.id);
       // the one asked for busy with a spinner, the others held while it goes
@@ -483,7 +528,7 @@ export const computer = {
       parts.now = nowPanel(c, now);
       parts.activity = activityPanel(now);
       root.replaceChildren(el("div", { className: "cp-one" },
-        el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") }),
+        back(),
         el("div", { className: "cp-hero" },
           el("span", { className: "cp-tile big" }, icon("terminal", 40)),
           el("div", { className: "cp-hero-body" },
@@ -498,7 +543,7 @@ export const computer = {
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              terminalButton(c),
+              Object.assign(terminalButton(c), { disabled: c.state !== "running" }),
               el("button", { type: "button", className: "c-btn", disabled: true }, icon("code", 16), "Open in VS Code")),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
@@ -510,23 +555,28 @@ export const computer = {
       if (!c || !root.isConnected || !parts.now) return;
       const now = nows.get(c.id);
       for (const [k, make] of [["pill", () => pill(c, now)], ["now", () => nowPanel(c, now)], ["activity", () => activityPanel(now)]]) {
-        const next = make();
-        parts[k].replaceWith(next);
-        parts[k] = next;
+        parts[k] = put(parts[k], make());
       }
     };
     const find = (l) => l.find((x) => x.id === p.id);
-    const refresh = () => load().then((l) => draw(find(l))).catch(fail);
+    // with nothing kept to show, the page itself says what went wrong
+    const refresh = () => load().then((l) => draw(find(l))).catch((e) => {
+      if (last) { fail(e); return; }
+      import("../../kit/empty.js");
+      root.replaceChildren(back(), el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => { refresh().then(lookNow); } }) }));
+    });
     const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
-    if (c) { draw(c); lookNow(); }
+    if (c) { draw(c); lookNow(); } else root.append(back());
     refresh().then(lookNow);
     clearInterval(ticker);
     let n = 0;
+    let told = false;
     ticker = setInterval(() => {
       if (!root.isConnected) { clearInterval(ticker); return; }
       n += 1;
-      if (last && busy(last)) refresh();
+      // while it does not come it is asked for again, and told of once
+      if (last && busy(last)) load().then((l) => { told = false; draw(find(l)); }).catch((e) => { if (!told) fail(e); told = true; });
       lookNow();
     }, 4000);
     return root;
@@ -534,4 +584,4 @@ export const computer = {
   leave() { clearInterval(ticker); },
 };
 
-export const screens = { computers, computer, computerTerminal };
+export const screens = { computers, computer, computerTerminal, computersSettings };
