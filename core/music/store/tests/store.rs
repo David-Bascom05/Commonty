@@ -978,6 +978,36 @@ fn servers_added_on_one_device_reach_the_other_and_a_removal_cannot_be_undone_by
     assert!(a.servers().items.len() <= 20);
 }
 
+#[test]
+fn folders_of_playlists_reach_the_other_device_and_removing_one_leaves_its_playlists() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let p = Music::new_playlist("Sunday", 100).unwrap();
+    let id = p.id.clone();
+    a.save_playlist(&mine, p).unwrap();
+    let (quiet, loud) = (a.add_folder(&mine, "Quiet", 100).unwrap(), a.add_folder(&mine, "Loud", 101).unwrap());
+    a.place_playlist(&mine, &id, Some(&quiet), 102).unwrap();
+    t.look(&mut b, 200);
+    assert_eq!((b.folders().active().count(), b.folders().of(&id)), (2, Some(quiet.as_str())));
+    // each device moves or names a different thing without having looked: both words stand
+    b.place_playlist(&mine, &id, Some(&loud), 300).unwrap();
+    a.name_folder(&mine, &quiet, "Very quiet", false, 301).unwrap();
+    t.look(&mut a, 400);
+    t.look(&mut b, 400);
+    assert_eq!(a.folders(), b.folders());
+    assert_eq!((a.folders().of(&id), a.folders().items[&quiet].name.as_str()), (Some(loud.as_str()), "Very quiet"));
+    // a folder removed: its playlist is there, in none, and nothing goes into the folder again
+    a.name_folder(&mine, &loud, "Loud", true, 500).unwrap();
+    assert_eq!((a.folders().of(&id), a.playlists().count()), (None, 1));
+    assert!(a.place_playlist(&mine, &id, Some(&loud), 501).is_err());
+    // two words in the same second: the second one said stands
+    a.place_playlist(&mine, &id, Some(&quiet), 600).unwrap();
+    a.place_playlist(&mine, &id, None, 600).unwrap();
+    assert_eq!(a.folders().of(&id), None);
+    assert!(a.add_folder(&mine, "  ", 1).is_err() && a.add_folder(&mine, "x\u{7}", 1).is_err());
+}
+
 // ---- the person's own records under music/p/: copies left by two devices, and a record that cannot be read
 
 // storage as the person's own answers it: a record two devices wrote at once is kept as a
@@ -1067,6 +1097,7 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
         ("music/p/podcasts", Box::new(|m, mi| m.subscribe(mi, "https://f.example/a.xml", "A", 10)), Box::new(|m, mi| m.subscribe(mi, "https://f.example/b.xml", "B", 20))),
         ("music/p/servers", Box::new(|m, mi| m.add_server(mi, "s1", commonty_music_store::mine::Source { name: "H".into(), base: "https://x.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 10, removed: false })),
             Box::new(|m, mi| m.add_server(mi, "s2", commonty_music_store::mine::Source { name: "G".into(), base: "https://y.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 20, removed: false }))),
+        ("music/p/folders", Box::new(|m, mi| m.name_folder(mi, "f1", "A", false, 10)), Box::new(|m, mi| m.name_folder(mi, "f2", "B", false, 20))),
         ("music/p/pl/p1", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
             Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),
         ("music/p/marks/me", Box::new(|m, mi| m.mark(mi, &Item::Track("t1".into()), true, None, 10)), Box::new(|m, mi| m.mark(mi, &Item::Track("t2".into()), true, Some(4), 20))),

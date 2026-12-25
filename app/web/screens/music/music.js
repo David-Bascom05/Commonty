@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail } from "../../app.js";
 import { suggestions } from "./search.js";
+import { playlists } from "./playlists.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -36,7 +37,7 @@ const art = (name) => (name && base ? `${base}${name.includes("/") ? name : `mu/
 // what timing the walk reads
 window.__music = { first: -1, play: -1, answered: 0, before: -1 };
 
-const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
+const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], folders: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
 const whole = (l) => ({ ...nothing(), ...l });
 
 const clock = (ms) => {
@@ -47,6 +48,8 @@ const minutes = (ms) => {
   const m = Math.round((ms || 0) / 60000);
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 };
+// a button that is a picture alone
+const round = (label, name, onclick, className = "") => el("c-iconbutton", { label, icon: name, size: "small", className, onclick });
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // An item without a picture of its own: a gradient of its own colour,
@@ -260,6 +263,17 @@ function menu(button, items) {
   else readMenu().then((open) => { if (button.isConnected) open(button, list); }, fail);
 }
 
+// A change to the playlists: on the page at once where its outcome is known, then kept. Refused,
+// the page goes back to what is kept and says why. `here(library, id)`: the library with it done.
+function change(op, here) {
+  const redraw = () => { if (!page?.isConnected) return; const top = page.querySelector(".mu-main").scrollTop; drawSide(whole(lib)); drawMain(); page.querySelector(".mu-main").scrollTop = top; };
+  const made = op.op === "new" || op.op === "newFolder";
+  if (!made) { lib = here(whole(lib)); redraw(); }
+  return ask({ do: "playlist", ...op }).then((r) => { if (made) { lib = here(whole(lib), r.id); redraw(); } return r; },
+    (e) => { fail(e); ask({ do: "open" }).then((l) => { lib = l; redraw(); }, () => {}); return null; }); // what was refused is said; what is drawn stays
+}
+const lists = playlists({ library: () => whole(lib), change, menu, show: (v) => show(v) });
+
 function openMenu(button) {
   const run = (folders) => ask({ do: "importPick", folders }).then((s) => { lib = { ...lib, import: s }; if (s.running) followImport(); else drawMain(); }, fail);
   menu(button, [
@@ -311,14 +325,30 @@ function drawNote() {
 // ---- the sidebar
 
 function savedItems(l) {
-  const lists = {
+  const saved = {
     albums: l.albums.map((a) => ({ key: `a:${a.id}`, name: a.title, sub: `Album · ${a.artist || "Unknown artist"}`, art: a.art, to: { kind: "album", id: a.id } })),
     playlists: l.playlists.map((p) => ({ key: `p:${p.id}`, name: p.name, sub: `Playlist · ${plural(p.tracks.length, "song")}`, to: { kind: "playlist", id: p.id } })),
     artists: l.artists.map((a) => ({ key: `r:${a.id}`, name: a.name, sub: "Artist", round: true, to: { kind: "artist", id: a.id } })),
     servers: servers.map((v) => ({ key: `v:${v.id}`, name: v.name, sub: v.http ? "Server · not encrypted" : "Server", to: { kind: "server", id: v.id } })),
     podcasts: podcasts.map((p) => ({ key: `c:${p.feed}`, name: p.title || p.feed, sub: "Podcast", to: { kind: "podcast", id: p.feed } })),
   };
-  return lists[chip] ?? [];
+  return saved[chip] ?? [];
+}
+
+// the folders the person opened or closed, on this device while the app runs
+const shut = new Set();
+// playlists as they stand in the sidebar: each folder with its own under it, then those in none
+function inFolders(l, draw) {
+  const own = [...l.playlists].sort(lists.byName);
+  const items = new Map(savedItems(l).map((i) => [i.to.id, i]));
+  return [...[...l.folders].sort(lists.byName).flatMap((f) => {
+    const open = !shut.has(f.id);
+    const row = el("div", { className: "mu-folder" },
+      el("button", { type: "button", className: "mu-item", ariaExpanded: String(open), onclick: () => { if (open) shut.add(f.id); else shut.delete(f.id); drawSide(whole(lib)); } },
+        icon("folder"), el("b", { text: f.name })),
+      round(`More for ${f.name}`, "more", (e) => lists.ofFolder(e.currentTarget, f)));
+    return [row, ...(open ? own.filter((p) => p.folder === f.id).map((p) => { const n = draw(items.get(p.id)); n.classList.add("in"); return n; }) : [])];
+  }), ...own.filter((p) => !p.folder).map((p) => draw(items.get(p.id)))];
 }
 
 function drawSide(l) {
@@ -327,16 +357,18 @@ function drawSide(l) {
     icon(name), el("span", { text }));
   const chips = ["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
     text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }));
-  const items = savedItems(l).map((i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
-    cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub }))));
+  const draw = (i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
+    cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub })));
+  const items = chip === "playlists" ? inFolders(l, draw) : savedItems(l).map(draw);
   side.replaceChildren(
     el("div", { className: "mu-panel" },
       nav("all", view.kind === "home", "Home", () => show({ kind: "home" }))),
     el("div", { className: "mu-panel mu-lib" },
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
-        el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
+        el("button", { type: "button", className: "mu-plus", ariaLabel: "New playlist or folder", text: "+", onclick: (e) => lists.plus(e.currentTarget) })),
       el("div", { className: "mu-chips" }, ...chips),
       el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
+      el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
       el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings")));
 }
 
@@ -393,8 +425,8 @@ function shelf(title, cards, more) {
   const by = (way) => () => row.scrollBy({ left: way * row.clientWidth * 0.8, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   return el("section", { className: "mu-shelf" },
     el("div", { className: "mu-shelfhead" }, el("h2", { text: title }), more ? el("button", { type: "button", className: "mu-link", text: "Show all", onclick: more }) : null,
-      cards.length > 4 ? el("span", { className: "mu-ways" }, el("button", { type: "button", className: "mu-ctl", ariaLabel: `${title}: back`, onclick: by(-1) }, icon("back")),
-        el("button", { type: "button", className: "mu-ctl on", ariaLabel: `${title}: more`, onclick: by(1) }, icon("back"))) : null),
+      cards.length > 4 ? el("span", { className: "mu-ways" }, round(`${title}: back`, "back", by(-1)),
+        round(`${title}: more`, "back", by(1), "on")) : null),
     row);
 }
 
@@ -457,7 +489,7 @@ function homeView(l) {
   const home = el("div", { className: "mu-home" });
   fillHome(home, l);
   // the sidebar holds this on a wide window
-  return [el("div", { className: "mu-homehead" }, el("span", { className: "grow" }), el("button", { type: "button", className: "mu-btn", text: "Add music", onclick: (e) => openMenu(e.currentTarget) })), home];
+  return [el("div", { className: "mu-homehead" }, el("span", { className: "grow" }), el("button", { type: "button", className: "mu-btn", text: "New playlist", onclick: (e) => lists.plus(e.currentTarget) }), el("button", { type: "button", className: "mu-btn", text: "Add music", onclick: (e) => openMenu(e.currentTarget) })), home];
 }
 function drawHome() {
   const home = page.querySelector(".mu-home");
@@ -528,28 +560,32 @@ function grid(title, action, none) {
 const rowView = () => grid(view.title, { do: "catalogueRow", source: view.source, key: view.key }, "Nothing here just now.");
 const makerView = () => grid(view.name, { do: "catalogueArtist", source: view.source, name: view.name }, "Nothing else by them.");
 
-// songs in a table: { key, title, sub, ms, play }
+// songs in a table: { key, title, sub, ms, play, more }
 function table(rows) {
   return el("table", { className: "mu-table" },
     el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))),
     el("tbody", {}, ...rows.map((s, i) => el("tr", { dataset: { id: s.key }, tabIndex: 0, onclick: s.play, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) s.play(); } },
       numCell(i + 1, s.title, s.play),
       el("td", {}, el("b", { text: s.title }), el("small", { text: s.sub || "Unknown artist" })),
-      el("td", { className: "r", text: s.ms ? clock(s.ms) : "" })))));
+      el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
+        s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); s.more(e.currentTarget); }, "mu-more") : null)))));
 }
 
 // a gradient header, a play button and a track table, for an album, a playlist or an artist
-function listing({ kind, title, byline, art_, ids, hueOf }) {
+function listing({ kind, title, byline, art_, ids, hueOf, list }) {
   const all = songs();
-  const rows = ids.map((id) => all.get(id)).filter(Boolean);
+  // each with its place in a playlist, where a song may stand twice or be gone
+  const rows = ids.map((id, at) => ({ ...all.get(id), at })).filter((r) => r.id);
   const head = el("div", { className: "mu-hero" }, cover(hueOf ?? title, art_, ""),
     el("div", {}, el("span", { className: "kind", text: kind }), el("h1", { text: title }), el("span", { className: "by" }, ...byline)));
   head.style.setProperty("--h", hue(hueOf ?? title));
   return [head,
     el("div", { className: "mu-actions" },
-      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play"))),
-    table(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(rows.map((r) => r.id), i) }))),
-    rows.length ? null : el("p", { className: "mu-empty", text: "Nothing in here yet." })];
+      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play")),
+      list ? round(`More for ${title}`, "more", (e) => lists.ofPlaylist(e.currentTarget, list)) : null,
+      !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, rows.map((r) => r.id))) : null),
+    table(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(rows.map((r) => r.id), i), more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
+    rows.length ? null : el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." })];
 }
 
 // a podcast: its episodes newest first, where the person got to, Play from there
@@ -699,7 +735,7 @@ function serverAdd() {
     ask({ do: "serverAdd", name: name.value, base: base.value, user: user.value, password: pass.value }).then((r) => ask({ do: "servers" }).then((p) => { servers = p.servers; close(); chip = "servers"; show({ kind: "server", id: r.id }); }), (e) => { says(note, e); });
   };
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Add a server" },
-    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Add a server" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))),
+    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Add a server" }), round("Close", "x", close)),
       el("div", { className: "mu-modal-body" }, name, base, user, pass, note, el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-play wide", text: "Add", onclick: go })))));
   modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter") go(); });
   page.append(modal);
@@ -743,7 +779,7 @@ function podcastFollow() {
     } });
   body.append(url, term, results, el("div", { className: "mu-modal-row" }, opml, el("button", { type: "button", className: "mu-btn", text: "Follow", onclick: () => url.value.trim() && follow(url.value.trim()) })));
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Follow a podcast" },
-    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Follow a podcast" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))), body));
+    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Follow a podcast" }), round("Close", "x", close)), body));
   modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); if (e.key === "Enter" && e.target === url && url.value.trim()) follow(url.value.trim()); });
   page.append(modal);
   url.focus();
@@ -758,7 +794,7 @@ function albumView(l) {
 function playlistView(l) {
   const p = l.playlists.find((x) => x.id === view.id);
   if (!p) return el("p", { className: "mu-empty", text: "That playlist is not here any more." });
-  return listing({ kind: "Playlist", title: p.name, ids: p.tracks, byline: [plural(p.tracks.length, "song")] });
+  return listing({ kind: "Playlist", title: p.name, ids: p.tracks, list: p, byline: [plural(p.tracks.length, "song")] });
 }
 function artistView(l) {
   const a = l.artists.find((x) => x.id === view.id);
@@ -1053,7 +1089,7 @@ function playlistImport() {
       el("div", { className: "mu-lines" }, ...rows), el("div", { className: "mu-modal-row" }, el("button", { type: "button", className: "mu-btn", text: "Back", onclick: () => body.replaceChildren(text, el("div", { className: "mu-modal-row" }, pick, go_)) }), save));
   }
   const modal = el("div", { className: "mu-modal", role: "dialog", ariaModal: "true", ariaLabel: "Import a playlist" },
-    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Import a playlist" }), el("button", { type: "button", className: "mu-ctl", ariaLabel: "Close", onclick: close }, icon("x"))), body));
+    el("div", { className: "mu-modal-card" }, el("div", { className: "mu-modal-head" }, el("h2", { text: "Import a playlist" }), round("Close", "x", close)), body));
   modal.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   page.append(modal);
   text.focus();

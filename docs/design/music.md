@@ -766,7 +766,17 @@ button in its number's place (under the pointer, always without one; pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the
 newest press is the one that plays. Not yet:
-playlists and folders under `+`, Music's own settings.
+Music's own settings.
+
+`+` beside "Your library" (on a phone, "New playlist" on Home) makes a
+playlist or a folder of playlists and nothing else; songs, podcasts and
+servers are added under "Add music". A song's row and an album have "Add to a
+playlist". A change is on the page at once and then kept; one refused is
+taken back and says why. Folders are one record of the person's own
+(`music/p/folders`): the folders by id, and for each playlist the folder it
+was last put in, the later word of each standing. The playlists do not name
+their folder, so an app from before folders cannot drop it by writing a
+playlist. A folder removed leaves its playlists, in none.
 
 Search (`app/web/screens/music/search.js`) stands under the header's own
 field. At each letter the results behind it follow (the person's own at once,
@@ -1017,6 +1027,13 @@ T23 A catalogue plays what it may not.
     Met: only licences known to allow it, read again from the item.
     Test: noncommercial, unknown and missing licences, and an item only
     lent, are refused.
+T24 A change to playlists on one device undoes another's: a song taken that
+    is not the one seen, a folder's removal that takes its playlists along.
+    Met: a song is taken by its place and its id together; folders are apart
+    from playlists, and each folder's and each place's later word stands.
+    Test: two devices change different things unseen and both stand; a wrong
+    song at a place is refused; a folder removed leaves its playlists; a
+    folders record that cannot be read is never written over.
 ```
 
 ## Libraries

@@ -307,6 +307,48 @@ pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str]
     Ok(json!({ "id": id, "songs": kept }))
 }
 
+/// What the window does with playlists and their folders. Answers the id of what was made or changed.
+pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, now: i64) -> Result<Value, String> {
+    let word = |k: &str| action[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let id = word("id");
+    let named = || word("name").ok_or("give it a name".to_string());
+    let songs = |m: &Music| -> Vec<TrackRef> { action["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| m.track(id).is_some()).map(|id| TrackRef::new(ME, id)).collect() };
+    // a playlist changed: this change is the newest word on it
+    let change = |m: &mut Music, mine: &Mine, with: &dyn Fn(&mut commonty_music_store::mine::Playlist)| -> Result<Value, String> {
+        let mut p = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).cloned().ok_or("that playlist is not there any more")?;
+        with(&mut p);
+        p.changed = now.max(p.changed + 1);
+        m.save_playlist(mine, p)?;
+        Ok(json!({ "id": id }))
+    };
+    let folder = |m: &Music| m.folders().active().find(|(i, _)| Some(i.as_str()) == id).map(|(i, f)| (i.clone(), f.name.clone())).ok_or("that folder is not there any more".to_string());
+    match action["op"].as_str() {
+        Some("new") => {
+            if word("folder").is_some_and(|f| !m.folders().active().any(|(id, _)| id == f)) { return Err("that folder is not there any more".into()); }
+            let mut p = Music::new_playlist(named()?, now)?;
+            p.tracks = songs(m);
+            let id = p.id.clone();
+            m.save_playlist(mine, p)?;
+            if let Some(f) = word("folder") { m.place_playlist(mine, &id, Some(f), now)?; }
+            Ok(json!({ "id": id }))
+        }
+        Some("add") => { let more = songs(m); change(m, mine, &|p| p.tracks.extend(more.iter().cloned())) }
+        // the song at a place, if it is still the one there
+        Some("take") => {
+            let (at, song) = (action["at"].as_u64().ok_or("no place")? as usize, word("song").ok_or("no song")?);
+            if m.playlist(id.unwrap_or_default()).and_then(|p| p.tracks.get(at)).is_none_or(|t| t.id != song) { return Err("the playlist changed meanwhile: look again".into()); }
+            change(m, mine, &|p| { p.tracks.remove(at); })
+        }
+        Some("rename") => { let name = named()?; change(m, mine, &|p| p.name = name.into()) }
+        Some("remove") => change(m, mine, &|p| p.deleted = true),
+        Some("place") => { m.place_playlist(mine, id.ok_or("no playlist")?, word("folder"), now)?; Ok(json!({ "id": id })) }
+        Some("newFolder") => Ok(json!({ "id": m.add_folder(mine, named()?, now)? })),
+        Some("renameFolder") => { let (id, _) = folder(m)?; m.name_folder(mine, &id, named()?, false, now)?; Ok(json!({ "id": id })) }
+        Some("removeFolder") => { let (id, name) = folder(m)?; m.name_folder(mine, &id, &name, true, now)?; Ok(json!({ "id": id })) }
+        _ => Err("not something Music does".into()),
+    }
+}
+
 /// The library as the window draws it: every song, the albums and artists
 /// they group into, the person's playlists.
 pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
@@ -319,9 +361,12 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
     })).collect();
     let artists: Vec<Value> = g.artists.values().map(|a| json!({ "id": a.key, "name": a.name, "albums": a.albums.len(), "tracks": a.tracks })).collect();
     let playlists: Vec<Value> = lib.playlists().map(|p| json!({
-        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter(|t| t.space == lib.space()).map(|t| &t.id).collect::<Vec<_>>(),
+        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter(|t| t.space == lib.space()).map(|t| &t.id).collect::<Vec<_>>(), "folder": lib.folders().of(&p.id),
     })).collect();
-    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "loose": g.loose, "trash": lib.trash().len() })
+    let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
+    folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
+    let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
+    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "folders": folders, "loose": g.loose, "trash": lib.trash().len() })
 }
 
 // ---- Import --------------------------------------------------------------
@@ -696,6 +741,10 @@ impl MusicExt for Device {
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
                 save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, now() as i64)
             }
+            Some("playlist") => {
+                let store = Store(self);
+                change_playlists(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action, now() as i64)
+            }
             // podcasts: followed in the person's own storage, listed and played from the web
             // speakers on this network: asked for by the person opening the picker, never in the background
             Some("outputs") => {
@@ -1051,7 +1100,7 @@ mod tests {
         let id = "0123456789abcdef0123456789abcdef";
         let mbid = "01234567-89ab-cdef-0123-456789abcdef";
         let lib = [Library::track(id), Library::lyrics(id), Library::looked_up(mbid), Library::art(&id[..24]), Library::original(id), Library::small(id), Library::gone(id), Some(Library::settings())];
-        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
+        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::folders()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
         for n in lib.iter().flatten().map(|n| n.as_str()).chain(own.iter().flatten().map(|n| n.as_str())) {
             assert!(own_file(n) && own_file(&format!("{n} (conflict from desk)")), "{n}");
         }
@@ -1230,7 +1279,7 @@ mod tests {
             let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
             lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap()
         };
-        let (a, _b) = (add("Harbour Lights", "The Low Tide Choir", 1), add("Rope and Rail", "The Low Tide Choir", 2));
+        let (a, b) = (add("Harbour Lights", "The Low Tide Choir", 1), add("Rope and Rail", "The Low Tide Choir", 2));
         let r = read_playlist(&lib, "The Low Tide Choir - Harbour Lights\nSomebody - A Song Nobody Has\nlow tide choir - harbour lights (remastered)\n").unwrap();
         let lines = r["lines"].as_array().unwrap();
         assert_eq!(lines.len(), 3);
@@ -1241,10 +1290,35 @@ mod tests {
         let mine = Mine(&mem);
         let saved = save_playlist(&mut lib, &mine, " Sunday ", &[a.as_str(), "nope"], 200).unwrap();
         assert_eq!(saved["songs"], 1);
-        let p = lib.playlists().next().unwrap();
+        let p = lib.playlists().next().unwrap().clone();
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
         assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
+
+        // what `+` and a playlist's own page do, each the newest word even within one second
+        let id = p.id.clone();
+        let mut does = |v: Value| change_playlists(&mut lib, &mine, &v, 200);
+        does(json!({ "op": "add", "id": id, "tracks": [b, a, "nope"] })).unwrap();
+        does(json!({ "op": "rename", "id": id, "name": " Monday " })).unwrap();
+        let quiet = does(json!({ "op": "newFolder", "name": "Quiet" })).unwrap()["id"].clone();
+        does(json!({ "op": "new", "name": "Empty", "folder": quiet })).unwrap();
+        does(json!({ "op": "place", "id": id, "folder": quiet })).unwrap();
+        // a song is taken by its place and only when it is the one seen there
+        assert!(does(json!({ "op": "take", "id": id, "at": 1, "song": a })).is_err());
+        does(json!({ "op": "take", "id": id, "at": 1, "song": b })).unwrap();
+        for bad in [json!({ "op": "new", "name": " " }), json!({ "op": "add", "id": "none", "tracks": [] }), json!({ "op": "removeFolder", "id": id }), json!({ "op": "new", "name": "x", "folder": "none" }), json!({ "op": "take", "id": id, "at": 9, "song": a }), json!({})] { assert!(does(bad.clone()).is_err(), "{bad}"); }
+        let look = |lib: &Music| { let v = library_json(lib, "t"); (v["playlists"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["tracks"].as_array().unwrap().len(), p["folder"].clone())).collect::<Vec<_>>(), v["folders"].as_array().unwrap().len()) };
+        let (lists, folders) = look(&lib);
+        assert!(lists.contains(&("Monday".into(), 2, quiet.clone())) && lists.contains(&("Empty".into(), 0, quiet.clone())), "{lists:?}");
+        assert_eq!(folders, 1);
+        // a folder removed leaves its playlists; a playlist removed takes no more songs
+        change_playlists(&mut lib, &mine, &json!({ "op": "removeFolder", "id": quiet }), 200).unwrap();
+        let (lists, folders) = look(&lib);
+        assert!(folders == 0 && lists.contains(&("Monday".into(), 2, Value::Null)), "{lists:?}");
+        change_playlists(&mut lib, &mine, &json!({ "op": "remove", "id": id }), 200).unwrap();
+        assert!(look(&lib).0.iter().all(|p| p.0 != "Monday"));
+        assert!(change_playlists(&mut lib, &mine, &json!({ "op": "add", "id": id, "tracks": [a] }), 200).is_err());
+        assert!(lib.track(&b).is_some(), "its songs stay in the library");
     }
 
     // from the press to the first sound, for a song of one's own: the queue made, the

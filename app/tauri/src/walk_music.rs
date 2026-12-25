@@ -3,7 +3,7 @@
 // and says where it is (what the real player says, music.rs `status_json`)
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
     ("s1", "Harbour Lights", "The Low Tide Choir", "Night Ferry", 232_000, true),
@@ -56,6 +56,44 @@ fn look(id: &str) -> Option<Value> {
     Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song } }))
 }
 
+// the playlists and the folders, as the walk leaves them
+static LISTS: LazyLock<Mutex<(Vec<Value>, Vec<Value>)>> = LazyLock::new(|| Mutex::new((vec![json!({ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"], "folder": null })], vec![])));
+fn change(action: &Value) -> Result<Value, String> {
+    let mut both = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (lists, folders) = &mut *both;
+    let id = action["id"].clone();
+    if action["op"] == "new" {
+        let id = format!("p{}", lists.len() + 1);
+        lists.push(json!({ "id": id, "name": action["name"], "tracks": action["tracks"], "folder": action["folder"] }));
+        return Ok(json!({ "id": id }));
+    }
+    if action["op"] == "newFolder" {
+        let id = format!("f{}", folders.len() + 1);
+        folders.push(json!({ "id": id, "name": action["name"] }));
+        return Ok(json!({ "id": id }));
+    }
+    if action["op"] == "removeFolder" {
+        folders.retain(|f| f["id"] != id);
+        for p in lists.iter_mut().filter(|p| p["folder"] == id) { p["folder"] = Value::Null; }
+        return Ok(json!({ "id": id }));
+    }
+    if action["op"] == "remove" { lists.retain(|p| p["id"] != id); return Ok(json!({ "id": id })); }
+    let p = lists.iter_mut().find(|p| p["id"] == id).ok_or("that playlist is not there any more")?;
+    let tracks = p["tracks"].as_array_mut().ok_or("no songs")?;
+    match action["op"].as_str() {
+        Some("add") => tracks.extend(action["tracks"].as_array().ok_or("no songs")?.iter().cloned()),
+        Some("take") => {
+            let at = action["at"].as_u64().ok_or("no place")? as usize;
+            if tracks.get(at) != Some(&action["song"]) { return Err("the playlist changed meanwhile: look again".into()); }
+            tracks.remove(at);
+        }
+        Some("rename") => p["name"] = action["name"].clone(),
+        Some("place") => p["folder"] = action["folder"].clone(),
+        _ => return Err("not something Music does".into()),
+    }
+    Ok(json!({ "id": id }))
+}
+
 fn library() -> Value {
     if EMPTY.load(Ordering::SeqCst) {
         return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "playlists": [], "loose": [], "trash": 0,
@@ -74,7 +112,7 @@ fn library() -> Value {
             { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": ["s1", "s2", "s3"] },
             { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": ["s4", "s5"] },
         ],
-        "playlists": [{ "id": "p1", "name": "Sunday morning", "tracks": ["s1", "s4"] }],
+        "playlists": LISTS.lock().unwrap_or_else(|e| e.into_inner()).0, "folders": LISTS.lock().unwrap_or_else(|e| e.into_inner()).1,
         "loose": [], "trash": 0,
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] },
         "player": status(),
@@ -97,6 +135,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "open" => Ok(library()),
         "refresh" | "remove" => Ok(json!({ "ok": true })),
+        "playlist" => change(action),
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),
         // what was picked is in the library at once

@@ -221,6 +221,7 @@ crate::names: impl Library :: pub fn small(content: &str) -> Option<Library>
 crate::names: impl Library :: pub fn track(id: &str) -> Option<Library>
 crate::names: impl Personal
 crate::names: impl Personal :: pub fn as_str(&self) -> &str
+crate::names: impl Personal :: pub fn folders() -> Personal
 crate::names: impl Personal :: pub fn history(device: &str, month: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn marks(space: &str) -> Option<Personal>
 crate::names: impl Personal :: pub fn playlist(id: &str) -> Option<Personal>
