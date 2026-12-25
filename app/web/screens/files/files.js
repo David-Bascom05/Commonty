@@ -187,6 +187,7 @@ export const files = {
       ...(mine && !l.some((t) => t.app) ? ["-",
         l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         { label: "Move", icon: "folder", onpick: move },
+        { label: "Download", icon: "download", onpick: () => store.download(l) },
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
@@ -303,7 +304,7 @@ export const files = {
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: x, title: x }) : up(x, parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Move", "folder", move), act("Delete", "trash", remove)] : []),
+        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), act("Move", "folder", move), act("Delete", "trash", remove)] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -391,25 +392,36 @@ export const files = {
       foot.hidden = !u;
       foot.replaceChildren(...(u ? [icon(u.did === "moved" ? "folder" : "trash", 16), el("span", { className: "t", text: `${u.count === 1 ? u.name : u.count} ${u.did}` }), small("Undo", store.undo)] : []));
     };
-    // all that is on its way, wherever it goes
+    // all that is on its way, in and out, wherever it goes: its lines stay
+    // while they say the same, so a button pressed is there to be let go of
     let comingAs = "";
+    const words = (v) => [`${v.done} of ${v.count}`, `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}`];
     const drawComing = () => {
-      const u = key ? null : store.uploads();
-      coming.hidden = !u || !(u.active || u.asks > 1);
-      const as = coming.hidden ? "" : JSON.stringify(u.active ? [u.paused] : [u.asks]);
-      const words = u && [`${u.done} of ${u.count}`, `${size(u.sent)} of ${size(u.total)}${u.left ? `, ${left(u.left)}` : ""}`];
-      if (as && as === comingAs && u.active) {
-        far(coming, { sent: u.sent, total: u.total });
-        coming.querySelector("b").textContent = words[0]; coming.querySelector(".q").textContent = words[1];
+      const u = key ? null : store.uploads(), d = u?.down;
+      const as = JSON.stringify([u?.active ? [Boolean(u.paused)] : u?.asks > 1 ? u.asks : null, d?.active ? true : d?.missing ? d.failed : null]);
+      if (as === comingAs) {
+        for (const [cls, v] of [["in", u], ["out", d]]) {
+          const e = v?.active && coming.querySelector(`.fs-line.${cls}`);
+          if (!e) continue;
+          far(e, { sent: v.sent, total: v.total });
+          [e.querySelector("b").textContent, e.querySelector(".q").textContent] = words(v);
+        }
+        return;
       }
-      if (as === comingAs) return;
       comingAs = as;
-      if (!as) { coming.replaceChildren(); return; }
+      const line = (...parts) => el("div", { className: "fs-line" }, ...parts);
+      const going = (cls, ic, label, v, ...acts) => el("div", { className: `fs-line ${cls}` }, icon(ic, 16), el("b", { text: words(v)[0] }), progress(label, v.total ? (v.sent / v.total) * 100 : 0),
+        el("span", { className: "q", text: words(v)[1] }), ...acts);
       const all = (how) => () => store.upload({ do: "answer", id: null, how });
-      coming.replaceChildren(...(u.active ? [icon("upload", 16), el("b", { text: words[0] }), progress("Uploading", u.total ? (u.sent / u.total) * 100 : 0),
-        el("span", { className: "q", text: words[1] }),
-        act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null }))]
-        : [el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))]));
+      const lines = [
+        u?.active ? going("in", "upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null })))
+          : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))) : null,
+        d?.active ? going("out", "download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
+          : d?.missing ? line(icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: d.failed.map((f) => `${f.name}: ${f.why}`).join("\n") }),
+            small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" }))) : null,
+      ].filter(Boolean);
+      coming.hidden = !lines.length;
+      coming.replaceChildren(...lines);
     };
     const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
