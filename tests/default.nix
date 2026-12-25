@@ -1081,19 +1081,8 @@ in
       inherit (pkgs) lib;
       rust = import ../core/rust.nix { inherit pkgs lib; };
       members = (rust.workspace { }).workspaceMembers;
-      # what os/ installs on a box
-      shipped = [
-        "commonty"
-        "commonty-ci-executor"
-        "commonty-compute-program"
-        "commonty-control-agent"
-        "commonty-git-box"
-        "commonty-mail-box"
-        "commonty-movies-convert"
-        "commonty-storage-net"
-      ];
       crates = lib.unique (
-        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) shipped
+        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) rust.shipped
       );
       named = f: builtins.match "(.*[-_])?(test|tests|testing|test-util|test-utils)([-_].*)?" f != null;
       bad = lib.concatMap (
@@ -1101,7 +1090,23 @@ in
         map (f: "${c.crateName} ${c.version}: ${f}") (
           lib.filter (f: named f || lib.elem f (rust.testOnly.${c.crateName} or [ ])) (c.crateFeatures or [ ])
         )
-      ) crates;
+      ) crates
+      # what the programs share is libraries' features: of our own crates each
+      # has what it asks for alone (core/rust.nix)
+      ++ lib.concatMap (
+        p:
+        let
+          own = b: lib.listToAttrs (
+            map (c: lib.nameValuePair c.crateName (lib.sort lib.lessThan c.crateFeatures)) (
+              lib.filter (c: members ? ${c.crateName}) ([ b ] ++ b.completeDeps)
+            )
+          );
+          alone = own members.${p}.alone;
+        in
+        lib.mapAttrsToList (n: f: "${p} alone builds ${n} with [${toString (alone.${n} or [ ])}], the box's with [${toString f}]") (
+          lib.filterAttrs (n: f: f != alone.${n} or null) (own members.${p}.build)
+        )
+      ) rust.shipped;
     in
     pkgs.runCommand "shipped-features" { } (
       if bad == [ ] then

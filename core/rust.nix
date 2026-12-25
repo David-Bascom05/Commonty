@@ -38,6 +38,17 @@ let
     # off in a release (core/storage/store/src/protection.rs)
     commonty-storage = [ "home-loss-protection" ];
   };
+  # what os/ installs on a box
+  shipped = [
+    "commonty"
+    "commonty-ci-executor"
+    "commonty-compute-program"
+    "commonty-control-agent"
+    "commonty-git-box"
+    "commonty-mail-box"
+    "commonty-movies-convert"
+    "commonty-storage-net"
+  ];
   # a package set for the tests of home-loss protection itself
   # (tests/default.nix, protected): every member that knows the feature
   rootFeatures = [
@@ -46,7 +57,7 @@ let
   ++ lib.optional (pkgs.commontyHomeLossProtection or false) "home-loss-protection";
 in
 {
-  inherit testOnly;
+  inherit testOnly shipped;
 
   # the workspace's members; `sources`: crate name -> another source than its own
   workspace =
@@ -80,24 +91,59 @@ in
         // {
           tokio = attrs: { features = lib.filter (f: !(lib.elem f testOnly.tokio)) (attrs.features or [ ]); };
         }
-        // lib.mapAttrs (name: dir: _: {
-          src =
-            sources.${name} or (source dir [
-              "tests"
-              "benches"
-              "examples"
-            ]);
-        }) dirs;
-      shipped = import ../Cargo.nix {
+        // lib.mapAttrs (
+          name: dir: attrs:
+          {
+            src =
+              sources.${name} or (source dir [
+                "tests"
+                "benches"
+                "examples"
+              ]);
+          }
+          # a Worker's crate without its entry points, which only wasm has
+          // lib.optionalAttrs (lib.hasSuffix "-worker" name) {
+            features = lib.remove "library" (attrs.features or [ ]);
+          }
+        ) dirs;
+      cargo = import ../Cargo.nix {
         inherit pkgs rootFeatures;
         defaultCrateOverrides = overrides;
       };
+      # a library has one set of features for all the box's programs, as Cargo
+      # gives a workspace: resolved for each program alone, 121 of 608 crates
+      # had several, and all above them were compiled for each
+      beside =
+        member:
+        (cargo.internal.builtRustCratesWithFeatures {
+          packageId = "box";
+          features = [ ];
+          runTests = false;
+          buildRustCrateForPkgsFunc =
+            pkgs: pkgs.buildRustCrate.override { defaultCrateOverrides = overrides; };
+          crateConfigs = cargo.internal.crates // {
+            box = {
+              crateName = "box";
+              dependencies = map (name: {
+                inherit name;
+                inherit (cargo.workspaceMembers.${name}) packageId;
+                features = rootFeatures;
+              }) (lib.unique (shipped ++ [ member ]));
+            };
+          };
+        }).crates.${cargo.workspaceMembers.${member}.packageId};
     in
-    shipped
+    cargo
     // {
       workspaceMembers = lib.mapAttrs (
-        name: member: member // { testSource = sources.${name} or (source dirs.${name} [ ]); }
-      ) shipped.workspaceMembers;
+        name: member:
+        member
+        // {
+          build = beside name;
+          alone = member.build;
+          testSource = sources.${name} or (source dirs.${name} [ ]);
+        }
+      ) cargo.workspaceMembers;
     };
 
   # a member with its unit and integration tests run; pipefail, as crate2nix
@@ -107,7 +153,7 @@ in
   # does under `cargo test` (its dependencies stay as built, and cached)
   tested =
     member:
-    member.build.override (old: {
+    member.alone.override (old: {
       runTests = true;
       testPreRun = "set -o pipefail";
       crateOverrides = old.crateOverrides // {
