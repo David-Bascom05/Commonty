@@ -58,7 +58,7 @@ export function invoke(name, args) {
     if (mine !== locks) throw failure("locked");
     const { action } = args ?? {}, act = typeof action?.do === "string" ? ` ${action.do}` : "";
     const f = failure(e, { action: { name: name + act, fields: Object.keys(action ?? args ?? {}).filter((k) => k !== "do") }, stack: places(from.stack).slice(1) });
-    if (status?.unlocked && f.text !== "locked") keep(f);
+    if (opened && f.text !== "locked") keep(f);
     throw f;
   });
 }

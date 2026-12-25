@@ -96,6 +96,8 @@ async function run() {
     await settle(); await settle();
     late();
     await slow;
+    // and one asked by what goes on behind the page, a draft saved again
+    await invoke("mail", { action: { do: "list" } }).catch(() => 0);
     await settle();
     if (document.body.textContent.includes(SAYS)) bad.add(`still said after ${what}`);
     if (recent().length) bad.add(`still kept after ${what}: ${recent()}`);
