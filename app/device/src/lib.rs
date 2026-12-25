@@ -16,6 +16,7 @@ pub mod control;
 pub mod crash;
 pub mod device;
 pub mod devkey;
+pub mod emoji;
 pub mod feed;
 pub mod guest_words;
 pub mod hooks;

@@ -13,6 +13,7 @@ crate: pub mod pages_pdf
 crate: pub mod prelude
 crate: pub trait PagesExt
 crate: pub trait PagesExt :: fn pages(&self, action: &Value) -> Result<Value, String>
+crate: pub use crate::pages::
 crate::attach: impl Kept
 crate::attach: impl PageFilesExt for Device
 crate::attach: impl Read for Kept
@@ -27,6 +28,7 @@ crate::attach: pub trait PageFilesExt :: fn page_file_to(&self, path: &str, to: 
 crate::attach: pub trait PageFilesExt :: fn page_files_dropped(&self, paths: Vec<PathBuf>)
 crate::attach: pub trait PageFilesExt :: fn page_files_take_dropped(&self) -> Vec<PathBuf>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
+crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub icons: Vec<String>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
 crate::pages: impl Pages
@@ -34,6 +36,7 @@ crate::pages: impl Pages :: pub fn edited_elsewhere(&mut self, page: &str, devic
 crate::pages: impl Pages :: pub fn handle(&mut self, action: &Value) -> Result<Value, String>
 crate::pages: impl Pages :: pub fn new(device: DeviceKey) -> Pages
 crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, String)>)
+crate::pages: pub const DEEPEST: u64
 crate::pages: pub const KINDS: &[&str]
 crate::pages: pub const MARKS: &[&str]
 crate::pages: pub const MAX_IMPORT_BYTES: usize
@@ -41,11 +44,15 @@ crate::pages: pub const MAX_IMPORT_FILES: usize
 crate::pages: pub const MAX_TEXT: usize
 crate::pages: pub const PRIVATE: &str
 crate::pages: pub const ROOT: &str
+crate::pages: pub const TONES: &[&str]
+crate::pages: pub const VALUED: &[&str]
 crate::pages: pub fn clean_name(name: &str) -> String
 crate::pages: pub fn diff(old: &str, new: &str) -> (usize, usize, String)
+crate::pages: pub fn exported(out: &Value) -> Result<(String, Vec<u8>), String>
 crate::pages: pub fn hex(id: &DocId) -> String
 crate::pages: pub fn sidebar_id(section: &str) -> DocId
 crate::pages: pub fn unhex(s: &str) -> Option<DocId>
+crate::pages: pub fn web_address(v: &str) -> bool
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use files::
@@ -59,6 +66,7 @@ crate::pages::db: pub const MAX_CELL: usize
 crate::pages::db: pub const MAX_COLUMNS: usize
 crate::pages::db: pub const MAX_ROWS: usize
 crate::pages::db: pub fn from_cell(c: &Cell) -> Value
+crate::pages::db: pub fn said(v: &Value, options: &Value) -> Option<String>
 crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
 crate::pages::files: impl Pages
 crate::pages::files: impl Pages :: pub fn files_of(&mut self, page: &str) -> Result<Vec<String>, String>
@@ -68,6 +76,7 @@ crate::pages::files: pub fn file_parts(path: &str) -> Option<(&str, &str)>
 crate::pages::files: pub fn file_path(page: &str, name: &str) -> Result<String, String>
 crate::pages::lines: impl Pages
 crate::pages::links: impl Pages
+crate::pages::rows: impl Pages
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64
@@ -106,6 +115,8 @@ crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<St
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
+crate::pages::table: pub const MAX_CELLS: usize
+crate::pages::table: pub const NOTE: &str
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
@@ -125,13 +136,16 @@ crate::pages_boxes: pub struct Fetched<'a> :: pub got: BTreeMap<String, Result<V
 crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
 crate::pages_md: pub const MAX_NOTES: usize
+crate::pages_md: pub fn cells(b: &Value, write: impl Fn(&Value) -> String) -> Vec<Vec<String>>
 crate::pages_md: pub fn enml_blocks(enml: &str) -> Vec<Value>
 crate::pages_md: pub fn escape(t: &str) -> String
 crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String
 crate::pages_md: pub fn export_markdown(title: &str, blocks: &[Value]) -> String
+crate::pages_md: pub fn headings(blocks: &[Value]) -> Vec<(usize, String)>
 crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String>
 crate::pages_md: pub fn import_html(html: &str) -> (String, Vec<Value>)
 crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
+crate::pages_md: pub fn outline(blocks: &[Value]) -> Vec<(usize, usize)>
 crate::pages_pdf: pub const MAX_PAGES: usize
 crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8>
 crate::prelude: pub use crate::PagesExt

@@ -14,6 +14,18 @@ export function asked(text, at) {
   return { from: at - query.length - (m[2] === undefined ? 1 : 2), query };
 }
 
+// the word behind a "/" right before the cursor, within a line
+export function commandAsked(text, at) {
+  const m = /[\s(]\/([^\s/]{0,30})$/.exec(text.slice(0, at));
+  return m ? { from: at - m[1].length - 1, to: at, query: m[1] } : null;
+}
+
+// the word behind a ":" right before the cursor, for an emoji
+export function emojiAsked(text, at) {
+  const m = /(?:^|[\s(]):(\p{L}[\p{L}\p{N}_-]{1,30})$/u.exec(text.slice(0, at));
+  return m ? { from: at - m[1].length - 1, to: at, query: m[1].replace(/[_-]/g, " ") } : null;
+}
+
 // the pages for it: titles that begin with the words, then those that hold them
 export function pagesFor(tree, query, most = 8) {
   const q = query.trim().toLowerCase();

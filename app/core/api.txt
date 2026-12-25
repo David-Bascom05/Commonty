@@ -4,6 +4,7 @@ crate: pub mod apps
 crate: pub mod audit
 crate: pub mod commands
 crate: pub mod crash
+crate: pub mod emoji
 crate: pub mod files
 crate: pub mod git
 crate: pub mod lock
@@ -363,6 +364,27 @@ crate::crash: pub fn scrub(message: &str, fixed: bool) -> String
 crate::crash: pub fn shown(r: &Report) -> String
 crate::crash: pub fn source_path(file: &str) -> String
 crate::crash: pub struct Waiting
+crate::emoji: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct List
+crate::emoji: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub emoji: BTreeMap<String, Emoji>
+crate::emoji: #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)] pub struct List :: pub more: Map<String, Value>
+crate::emoji: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Emoji
+crate::emoji: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Emoji :: pub at: u64
+crate::emoji: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Emoji :: pub by: String
+crate::emoji: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Emoji :: pub more: Map<String, Value>
+crate::emoji: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Emoji :: pub name: String
+crate::emoji: pub const FILE: &str
+crate::emoji: pub const MOST: usize
+crate::emoji: pub const NAME_MOST: usize
+crate::emoji: pub const PICTURES: &str
+crate::emoji: pub const PICTURE_MOST: usize
+crate::emoji: pub const SIDE_MOST: u32
+crate::emoji: pub fn a_name(typed: &str) -> Result<String, &'static str>
+crate::emoji: pub fn a_picture(b: &[u8]) -> bool
+crate::emoji: pub fn an_id(id: &str) -> bool
+crate::emoji: pub fn bytes(l: &List) -> Vec<u8>
+crate::emoji: pub fn merge(base: Option<&List>, a: &List, b: &List) -> List
+crate::emoji: pub fn parse(bytes: &[u8]) -> Option<List>
+crate::emoji: pub fn picture_file(id: &str) -> Option<String>
 crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }
