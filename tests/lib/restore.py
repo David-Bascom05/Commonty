@@ -21,19 +21,23 @@ def save(box, out):
     copy_files(tpm, out / "box-swtpm", kept)
 
 
-def restore(box, worker, laptop):
-    """the enrolled box, the unlock service that knows it, and the admin's files"""
+def restore(box, worker, laptop, boot=False):
+    """the enrolled box, the unlock service that knows it, and the admin's
+    files; `boot`: the box starts with the others, and asks until the service is up"""
     saved = pathlib.Path(str(nix["fixture"]))
     copy_files(saved, box.state_dir, DISKS)
     names = [f.name for f in (saved / "box-swtpm").iterdir()]
     copy_files(saved / "box-swtpm", box.state_dir / "box-swtpm", names)
     worker.start()
-    worker.wait_for_unit("unlock.service")
+    laptop.start()
+    if boot:
+        box.start(allow_reboot=True)
+    else:
+        worker.wait_for_unit("unlock.service")
     worker.wait_for_unit("dnsmasq.service")
     worker.copy_from_host(str(saved / "state.json"), "/var/lib/unlock/state.json")
     worker.succeed("systemctl restart unlock.service")
     worker.wait_for_open_port(8000)
-    laptop.start()
     laptop.wait_for_unit("multi-user.target")
     laptop.copy_from_host(str(saved / "fleet.tar"), "/tmp/fleet.tar")
     laptop.succeed("tar -xf /tmp/fleet.tar -C /tmp")

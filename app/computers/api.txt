@@ -14,6 +14,7 @@ crate::computers: impl ComputersExt for Device
 crate::computers: impl Connects
 crate::computers: impl Mergeable for Connects
 crate::computers: impl OfSitting for KeptKey
+crate::computers: impl OfSitting for Said
 crate::computers: impl Paced
 crate::computers: impl Paced :: pub const fn new() -> Paced
 crate::computers: impl Paced :: pub fn changed(&mut self, who: &str, now: u64, c: &Value)

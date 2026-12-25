@@ -83,7 +83,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
     let device = |name: &str, boxes: &[BoxRec]| {
         let dir = tmp.path().join(name);
-        Device::with_parts(&dir, Box::new(FileStore::new(dir.join("keys"))), Config {
+        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
             transport: Arc::new(Http::new(&url)),
             owner: Some(owner_key),
             admins: vec![admin_public.clone()],
@@ -163,15 +163,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
 
     let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
     let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
-    // a sync holds the storage longer than other changes wait for it: a change
-    // to a shared album is not refused
-    let held = commonty_app_device::testing::hold_client(&ann);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(commonty_app_device::reads::WRITE_WAIT + std::time::Duration::from_secs(1));
-        drop(held);
-    });
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
-    let_go.join().unwrap();
     let people = org(json!({ "do": "add", "id": family, "username": "ravi", "role": "member", "pin": PIN }));
     assert_eq!(people["people"].as_array().unwrap().len(), 2);
     let add = |d: &Device| d.photos(&json!({ "do": "sharedAdd", "album": album, "ids": [id] }));

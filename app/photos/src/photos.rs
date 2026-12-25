@@ -12,7 +12,7 @@ use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
-use commonty_photos_store::{joined, Added, Blobs, Photos};
+use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
@@ -39,6 +39,15 @@ struct Opened {
     lib: Arc<RwLock<Photos>>,
     token: String,
     fitted: Arc<Fitted>,
+    // the one photo zoomed into, its original decoded (render's Deep)
+    deep: Arc<Mutex<Zoomed>>,
+}
+// which photo the window is zoomed into, and its pixels once they are here;
+// never held while they are read, so leaving it never waits for a box
+#[derive(Default)]
+struct Zoomed { id: Option<[u8; 32]>, deep: Option<Arc<commonty_photos_render::Deep>> }
+impl Opened {
+    fn zoomed(&self) -> std::sync::MutexGuard<'_, Zoomed> { self.deep.lock().unwrap_or_else(|e| e.into_inner()) }
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -123,69 +132,31 @@ pub fn recap(device: &Device) {
 
 pub struct Store<'a>(pub &'a Device);
 
-// Entries and albums: records every device changes, saved through core's
-// saves, with how two sides of one are joined
-fn record(name: &str) -> Option<merged::Join> {
-    let of = |folder: &str| name.starts_with(folder) && !name.contains(" (conflict from ");
-    if of("photos/e/") { return Some(joined::entry); }
-    of("photos/a/").then_some(joined::album as merged::Join)
-}
-
-impl Store<'_> {
-    fn saves(&self) -> commonty_app_device::saves::Saves { self.0.saves("photos") }
-}
-
 impl Blobs for Store<'_> {
-    // read with no client held while the boxes answer (plans.rs); a record
-    // changed here and not in storage yet, as changed
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
-        match record(name) {
-            // no mark, as nearly always: known at once, no file gone through
-            _ if name.starts_with("photos/gone/") && self.0.with_client(|c| Ok(c.heads_of(name).is_empty()))? => Err(format!("{name} is not there")),
-            Some(join) if self.saves().waits() => self.saves().update_joined(name, join, &mut |_| Ok(None))?.ok_or_else(|| format!("{name} is not there")),
-            _ => match self.saves().kept(name)? {
-                Some(kept) => kept.ok_or_else(|| format!("{name} is not there")),
-                None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
-            },
-        }
-    }
+    // read with no client held while the boxes answer (plans.rs)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
     // a small file by Device::save_file (plain screen state into the inbox
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if name.starts_with("photos/a/") {
-            return self.saves().update_joined(name, joined::album, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ());
-        }
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.saves().write(name, bytes);
+            return self.0.by("photos").save_file(name, bytes);
         }
         self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        if name.starts_with("photos/a/") {
-            let s = self.saves();
-            while let Some(stamp) = s.stamp(name)? { s.remove(name, stamp).map_err(|e| e.to_string())?; }
-            return Ok(());
-        }
-        self.saves().delete(name)
+        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
-    // on this device's disk when it returns, a sync under way or not
+    // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.saves().update_joined(name, join, change)
+        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        let stamp = |v: &commonty_storage::VersionId| format!("{}.{}", v.device, v.seq);
-        let mut all: Vec<(String, String)> = self.0.with_client(|c| Ok(match &c.heads_of(prefix)[..] {
-            // one file, by its whole name: looked up, the others not gone through
-            [one] => vec![(prefix.to_string(), stamp(&one.id))],
-            _ => c.list_under(prefix).into_iter().map(|l| (l.name, stamp(&l.version))).collect(),
-        }))?;
-        // what storage has not heard of yet: made, changed or let go here
-        self.saves().overlay(prefix, &mut all)?;
-        Ok(all)
+        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
+            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -194,8 +165,7 @@ impl Blobs for Store<'_> {
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -375,7 +345,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -468,7 +438,10 @@ impl PhotosExt for Device {
 
     /// Hidden locked again (the person left it): its next opening asks again.
     fn photos_close_hidden(&self) -> Result<Value, String> {
-        if let Some(s) = self.this_sitting() { s.memory(|h: &mut HiddenUntil| h.0 = 0); }
+        if let Some(s) = self.this_sitting() {
+            s.memory(|h: &mut HiddenUntil| h.0 = 0);
+            if let Some(o) = open(&s) { *o.zoomed() = Zoomed::default(); }
+        }
         Ok(json!({ "ok": true }))
     }
 
@@ -477,6 +450,8 @@ impl PhotosExt for Device {
     /// storage's state, only for a person who has used Photos on this device.
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        // it frees originals: only on what the others wrote, taken in lately
+        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
@@ -637,6 +612,40 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
+        if what == "deep" {
+            // the person zoomed in: the original, from this device or read
+            // from the boxes, decoded for its pieces ("/<token>/d/...")
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            let o = opened(self)?;
+            let had = {
+                let mut z = o.zoomed();
+                // the last one's memory goes before this one's is taken
+                if z.id != Some(i) { *z = Zoomed { id: Some(i), deep: None }; }
+                z.deep.clone()
+            };
+            let deep = match had {
+                Some(d) => d,
+                None => {
+                    let made = Arc::new(commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?)?);
+                    let mut z = o.zoomed();
+                    // left meanwhile, or Hidden closed: nothing is kept
+                    if z.id != Some(i) { return Err("no longer shown".into()); }
+                    z.deep = Some(made.clone());
+                    made
+                }
+            };
+            let (width, height) = deep.size();
+            return Ok(json!({ "width": width, "height": height }));
+        }
+        if what == "deepDone" {
+            // left, or another photo shown: its memory is let go
+            let i = id(action)?;
+            let o = opened(self)?;
+            let mut z = o.zoomed();
+            if z.id == Some(i) { *z = Zoomed::default(); }
+            return Ok(json!({ "ok": true }));
+        }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
@@ -731,6 +740,16 @@ impl PhotosExt for Device {
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
         if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
+        if kind == "d" {
+            // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
+            let mut at = rest.splitn(3, '/');
+            let level = at.next().and_then(|l| l.parse().ok()).ok_or("no such picture")?;
+            let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
+            let i = at.next().and_then(commonty_photos_core::fingerprint::parse).ok_or("no such picture")?;
+            o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open())?;
+            let held = { let z = o.zoomed(); z.deep.clone().filter(|_| z.id == Some(i)) }.ok_or("no such picture")?;
+            return Ok((held.piece(level, c, r)?, "image/jpeg", false));
+        }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),
@@ -897,44 +916,5 @@ mod tests {
         assert!(r[1]["id"].is_string(), "{r}");
         // storage's own refusals begin with the name: said once
         assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
-    }
-}
-
-// What a sync holding the storage would have refused is kept by core's saves
-#[cfg(all(test, unix))]
-mod kept_when_busy {
-    use super::*;
-    use commonty_app_device::testing::{alone, hold_client, PIN};
-
-    #[test]
-    fn a_write_and_a_delete_are_kept_while_a_sync_holds_the_storage() {
-        crate::register();
-        let tmp = tempfile::tempdir().unwrap();
-        let d = alone(tmp.path());
-        d.unlock(Some(PIN)).unwrap();
-        let s = Store(&d);
-        let listed = || s.list("photos/x/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
-        s.put("photos/x/changed", b"one").unwrap();
-        s.put("photos/x/gone", b"old").unwrap();
-        assert_eq!(s.get("photos/x/changed").unwrap(), b"one");
-
-        let sync = hold_client(&d);
-        s.put("photos/x/changed", b"two").unwrap();
-        s.delete("photos/x/gone").unwrap();
-        assert_eq!(s.get("photos/x/changed").unwrap(), b"two", "read back at once");
-        assert!(s.get("photos/x/gone").is_err(), "deleted at once");
-        assert_eq!(listed(), ["photos/x/changed"]);
-        drop(sync);
-
-        // given to storage before the next change there
-        d.with_client_mut(|c| {
-            assert_eq!(c.get("photos/x/changed").map_err(|e| e.to_string())?, b"two");
-            assert!(c.heads_of("photos/x/gone").is_empty(), "the delete reached storage");
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(s.get("photos/x/changed").unwrap(), b"two");
-        assert!(s.get("photos/x/gone").is_err());
-        assert_eq!(listed(), ["photos/x/changed"]);
     }
 }

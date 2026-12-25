@@ -14,6 +14,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
 use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
 use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
@@ -36,6 +37,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
+#[path = "e2e_drafts.rs"]
+mod drafts;
+
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
     fn test_box_fetch(&self, dir: &Path) -> usize;
@@ -51,44 +55,6 @@ impl BoxFetch for Device {
         let owner = self.with_client(|c| Ok(c.owner())).unwrap();
         // a box keeps each owner's blobs under o/<owner>/; this test's boxes
         // are folders the devices use as that owner's space directly
-        struct Space(DirStore, String);
-        impl PieceStore for Space {
-            fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
-                self.0.put(n.strip_prefix(&self.1).unwrap_or(n), b)
-            }
-            fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
-                self.0.get(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
-                self.0.get_range(n.strip_prefix(&self.1).unwrap_or(n), o, l)
-            }
-            fn exists(&self, n: &str) -> std::io::Result<bool> {
-                self.0.exists(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn delete(&self, n: &str) -> std::io::Result<()> {
-                self.0.delete(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
-                let inner = p.strip_prefix(&self.1).unwrap_or(p);
-                Ok(self.0.list(inner)?.into_iter().map(|n| format!("{}{n}", self.1)).collect())
-            }
-            fn free(&self) -> std::io::Result<u64> {
-                self.0.free()
-            }
-            fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
-                commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
-            }
-            fn space(&self) -> std::io::Result<(u64, u64)> {
-                self.free().map(|f| (f, 0))
-            }
-            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
-                Ok(vec![])
-            }
-            fn takes_checkpoints(&self) -> std::io::Result<bool> {
-                Ok(true)
-            }
-            commonty_storage::no_retention!();
-        }
         let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
         commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None).map(|r| r.stored)
@@ -233,33 +199,41 @@ fn world(tmp: &Path) -> World {
     World { tmp: tmp.to_path_buf(), url, mail, owner: owner_key, admins: vec![admin_public], hold: hold.verifying_key().to_bytes(), hold_key: hold, svc, u, david, laptop, _node: Box::new(_node) }
 }
 
+fn device_at(dir: &Path, url: &str, mail: &str, owner: Key, admins: Vec<String>, hold: Key, boxes: Vec<BoxRec>) -> Device {
+    Device::with_parts(
+        dir,
+        Box::new(FileStore::new(dir.join("keys"))),
+        Config {
+            transport: Arc::new(Http::new(url)),
+            owner: Some(owner),
+            admins,
+            boxes,
+            mail_url: Some(mail.into()),
+            mail_keys: vec![hold],
+            names_key: None,
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        },
+        None,
+        None,
+    )
+}
+
 impl World {
+    // the device of this name's folder, as a start of the app finds it
+    fn device(&self, name: &str, boxes: Vec<BoxRec>) -> Device {
+        device_at(&self.tmp.join(name), &self.url, &self.mail, self.owner, self.admins.clone(), self.hold, boxes)
+    }
+
     // a member signed up on a device of their own, with a box
     fn member(&self, name: &str) -> (Device, std::path::PathBuf) {
         let secret = new_secret().unwrap();
         let ik = invite_key(&secret);
         self.u.invite(&self.david, &self.laptop, &Speaker::public(&ik), None, None).unwrap();
-        let dir = self.tmp.join(name);
-        let d = Device::with_parts(
-            &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
-            Config {
-                transport: Arc::new(Http::new(&self.url)),
-                owner: Some(self.owner),
-                admins: self.admins.clone(),
-                boxes: vec![],
-                mail_url: Some(self.mail.clone()),
-                mail_keys: vec![self.hold],
-                names_key: None,
-                users_url: None,
-                storage_url: None,
-                storage_key: None,
-                transport_relays: Vec::new(),
-                domain: "commonty.org".into(),
-            },
-            None,
-            None,
-        );
+        let d = self.device(name, vec![]);
         d.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: name.into() }).unwrap();
         d.test_sign_up(pin()).unwrap();
         let box_dir = self.tmp.join(format!("{name}-box"));
@@ -570,6 +544,47 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     }
 }
 
+// A folder as a box's store, its names with a prefix before them. It has room
+// whatever the disk the test runs on: a box above its fill limit takes no mail
+struct Space(DirStore, String);
+impl PieceStore for Space {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        self.0.put(n.strip_prefix(&self.1).unwrap_or(n), b)
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+        self.0.get(n.strip_prefix(&self.1).unwrap_or(n))
+    }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
+        self.0.get_range(n.strip_prefix(&self.1).unwrap_or(n), o, l)
+    }
+    fn exists(&self, n: &str) -> std::io::Result<bool> {
+        self.0.exists(n.strip_prefix(&self.1).unwrap_or(n))
+    }
+    fn delete(&self, n: &str) -> std::io::Result<()> {
+        self.0.delete(n.strip_prefix(&self.1).unwrap_or(n))
+    }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
+        let inner = p.strip_prefix(&self.1).unwrap_or(p);
+        Ok(self.0.list(inner)?.into_iter().map(|n| format!("{}{n}", self.1)).collect())
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.0.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
+
 // Mail taken in through the app's own path (`Reach` and the network): kept,
 // shown, and the mail service's copy dropped only once the boxes hold it as
 // safely as they can
@@ -652,8 +667,9 @@ fn mail_taken_in_on(kind: Kind, protected: bool) {
         let commonty_mail_box::Answer::Json(listed) = listed else { panic!("the hold's list") };
         listed.as_array().unwrap().len()
     };
+    let roomy = Space(DirStore::open(&box_dir).unwrap(), String::new());
     let at_the_box = NoAck(commonty_mail_box::HttpHold::new(&mail, Box::new(Signer(device_key.clone()))));
-    assert!(commonty_mail_box::round(&at_the_box, &hex::encode(account), &hex::encode(owner), &space, None).is_err());
+    assert!(commonty_mail_box::round(&at_the_box, &hex::encode(account), &hex::encode(owner), &roomy, None).is_err());
     let queued = || space.list(&commonty_mail_box::mail_prefix(&hex::encode(owner))).map(|names| names.len()).unwrap_or(0);
     assert_eq!((held(), queued()), (1, 1));
 

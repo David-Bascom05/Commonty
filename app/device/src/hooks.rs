@@ -198,28 +198,35 @@ fn lanes() -> std::sync::MutexGuard<'static, Lanes> {
 }
 
 std::thread_local! {
-    static CLIENT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // the devices whose client this thread has, each with the sitting it is of
+    static CLIENT_OUT: std::cell::RefCell<Vec<(usize, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// While it lives, this thread has the client: no service is waited for
 pub(crate) struct ClientOut(());
 
 impl ClientOut {
-    pub(crate) fn begin() -> ClientOut {
-        CLIENT_OUT.with(|c| c.set(c.get() + 1));
+    pub(crate) fn begin(device: usize, sitting: u64) -> ClientOut {
+        CLIENT_OUT.with(|c| c.borrow_mut().push((device, sitting)));
         ClientOut(())
     }
 }
 
 impl Drop for ClientOut {
     fn drop(&mut self) {
-        CLIENT_OUT.with(|c| c.set(c.get() - 1));
+        CLIENT_OUT.with(|c| c.borrow_mut().pop());
     }
+}
+
+/// Whether this thread has the client of this sitting: one of a sitting that
+/// ended comes back to nobody
+pub(crate) fn has_client(device: usize, sitting: u64) -> bool {
+    CLIENT_OUT.with(|c| c.borrow().contains(&(device, sitting)))
 }
 
 // `f` as this thread would run it, on another: the program it answers, and
 // whether it is background work to the relay
-fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+pub(crate) fn as_here<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
     use commonty_storage_net::relay_budget::{background, effective, Urgency};
     let behind = effective(Urgency::Urgent) == Urgency::Background;
     let f = commonty_agent::server::carry(f);
@@ -296,7 +303,7 @@ impl<T> Asked<T> {
         if self.busy.is_some_and(|b| b >= most) {
             return self.answer.try_recv().ok();
         }
-        if CLIENT_OUT.with(|c| c.get()) > 0 {
+        if CLIENT_OUT.with(|c| !c.borrow().is_empty()) {
             return None;
         }
         match self.answer.recv_timeout(end.saturating_duration_since(Instant::now())) {

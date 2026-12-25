@@ -8,8 +8,10 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::{DynamicImage, ImageReader, RgbImage};
 use std::io::Cursor;
 
+mod deep;
 mod edit;
 mod text;
+pub use deep::Deep;
 pub use edit::edited;
 pub use text::{layer, Layer};
 
