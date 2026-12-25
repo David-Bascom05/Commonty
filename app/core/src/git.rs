@@ -273,6 +273,10 @@ pub enum Git {
         #[serde(default)]
         checks: Vec<String>,
     },
+    /// the branch and tag rules
+    Rulesets { repo: String },
+    RulesetSave { repo: String, set: serde_json::Value },
+    RulesetDelete { repo: String, name: String },
     /// what the member hears of (git.md, Notifications)
     Notifications {
         #[serde(default)]
@@ -557,6 +561,9 @@ impl Git {
             Git::QueueSetting { repo: r, depth, checks } => repo(r)
                 .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
                 .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),
+            Git::Rulesets { repo: r } => repo(r),
+            Git::RulesetSave { repo: r, set } => repo(r).and(if set.to_string().len() <= 64 * 1024 { Ok(()) } else { Err("too long".into()) }),
+            Git::RulesetDelete { repo: r, name } => repo(r).and(if !name.is_empty() && name.len() <= 100 && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a rule set's name".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
             Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
