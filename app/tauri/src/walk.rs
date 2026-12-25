@@ -1200,6 +1200,17 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
 // tileStats), how often anything asked the page where an element of Photos
 // is (each such read lays the page out again if it changed), the web
 // process's main-thread CPU time a frame (walkCpu) and the frames' gaps
+// What the steps of "a conversion asked for ahead" use (PlayerPrepared*): counting the conversions
+// the walk's device runs, resting the pointer on the bar, jumping, opening the film again
+const PREP_KIT: &str = "window.__prep = { wait: (ms) => new Promise((r) => setTimeout(r, ms)),\
+  ask: (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }),\
+  counts() { return this.ask({ do: 'convertCounts' }); },\
+  bar: () => document.querySelector('.mv-player .mv-seek'),\
+  away(not = -999) { const v = __mv.v(); const loaded = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 3 <= t && t < v.buffered.end(i) + 3) return true; return false; }; return [20, 60, 100, 140, 170].find((t) => !loaded(t) && Math.abs(t - v.currentTime) > 10 && Math.abs(t - not) > 20) ?? 170; },\
+  rest(to) { const bar = this.bar(), r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / __mv.v().duration) * r.width, clientY: r.top + 4 })); },\
+  go(to) { const bar = this.bar(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); },\
+  async landed(to, most = 8000) { const v = __mv.v(), t0 = performance.now(); while (performance.now() - t0 < most) { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - to) < 3) return performance.now() - t0; await this.wait(30); } return -1; },\
+  async reopen() { document.querySelector('.mv-player .mv-p-top button')?.click(); await this.wait(700); __mv.card('.mv-shelf').click(); await this.wait(900); [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(); await this.wait(3000); } };";
 const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } }),\
   reads() { let n = 0; const undo = []; const ours = (e) => e instanceof Element && (e.closest('.ph-page') || e.matches?.('.ph-scroll'));\
     const wrap = (proto, k) => { const d = Object.getOwnPropertyDescriptor(proto, k); if (!d) return; undo.push(() => Object.defineProperty(proto, k, d));\
@@ -1458,6 +1469,38 @@ fn desktop() -> Vec<Step> {
         // first decoding), so the best of the frames around it is judged
         s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } let span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span && window.__sb && !window.__sb.updating) { const cut = c.from < len / 2 ? [len / 2, len - 10] : [10, len / 2]; c.evicted = cut.map((x) => x.toFixed(1)).join('-'); window.__sb.remove(cut[0], cut[1]); await new Promise((r) => window.__sb.addEventListener('updateend', r, { once: true })); span = [cut[0] + 5, cut[1] - 5]; } if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
             r#"=(() => { const c = window.__mvClean, f = (r) => r ? `${r.psnr.toFixed(1)} dB at ${r.at.toFixed(2)}, best ${r.frame} frames off (${r.tried})` : 'none'; window.__note = c && `${c.evicted ? `all of it here, ${c.evicted} let go; ` : ''}${c.stage} (${Object.entries(c.ms).map(([k, x]) => k + ' ' + x).join(', ')}): from ${c.from?.toFixed(1)} to ${c.to?.toFixed(1)}, landed at ${c.land?.now?.toFixed(2)}, events ${(c.ev ?? []).join(' ')}, first picture ${f(c.first)}, 1.5 s on ${f(c.later)}`; return c?.stage === 'done' && c.first.psnr >= 30 && c.later.psnr >= 30 && !__mv.v().paused; })()"#),
+        // jumps timed from the key or the bar to the new picture (the frame the window draws after it landed), five
+        // of each, all said; judged are the ones the page holds to: a far jump after the pointer rested, 300 ms, and
+        // a jump back inside what is loaded, 150 (the goals are 100 and 300; a far jump the pointer did not rest
+        // for pays the conversion's start, and is said)
+        s("PlayerJumpTimes", r#"(async () => { try { await __w.world({ moviesRtt: Number(new URLSearchParams(location.search).get('rtt') || window.__rtt || 0) }); const v = __mv.v(), p = __mv.p(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+            if (v.paused) { __mv.b('Play').click(); await pause(500); }
+            const key = (k) => p.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+            const jump = (act, target) => new Promise((done) => { const t0 = performance.now(); act(); const tick = () => { if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) < 2.5) requestAnimationFrame(() => done(performance.now() - t0)); else if (performance.now() - t0 > 6000) done(6000); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+            const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+            const out = {};
+            const bars = (to) => () => { bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); };
+            const log = (name, ms, to) => (window.__jumpLog ??= []).push(`${name}: ${ms} (to ${to.toFixed(1)}, at ${v.currentTime.toFixed(1)})${name === 'far forward' ? (window.__farStages = JSON.stringify(window.__movies.stages ?? {}), '') : ''}${ms > 1500 ? ' ' + (window.__movies.trace ?? []).slice(-16).join(' | ') : ''}`);
+            // three rounds, each from a place of its own that nothing has loaded: on to it
+            // (not timed), then a key ten seconds on and back (inside what is loaded), the bar
+            // far on (past it), and the bar back to the place it was (what was played)
+            const times = { 'near forward': [], 'near back': [], 'far forward': [], 'far after resting': [], 'far back': [] };
+            // (the film is three minutes: a third round has no place of its own left to go far to)
+            for (const [origin, away] of [[10, 130], [50, 165], [90, null]]) {
+              await jump(bars(origin), origin); await pause(1800);
+              const o = v.currentTime;
+              let to = o + 10; let ms = Math.round(await jump(() => key('ArrowRight'), to)); times['near forward'].push(ms); log('near forward', ms, to);
+              await pause(700); to = v.currentTime - 10; ms = Math.round(await jump(() => key('ArrowLeft'), to)); times['near back'].push(ms); log('near back', ms, to);
+              if (away === null) continue;
+              // the pointer rests on the bar where it will click: the stream is begun ahead
+              const rest = (to) => { const r = bar.getBoundingClientRect(); bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + (to / v.duration) * r.width, clientY: r.top + 4 })); };
+              await pause(700); to = away; ms = Math.round(await jump(bars(to), to)); times['far forward'].push(ms); log('far forward', ms, to);
+              await pause(1200); const o2 = v.currentTime, w2 = Math.max(5, o2 - 40); rest(w2); await pause(1200); ms = Math.round(await jump(bars(w2), w2)); times['far after resting'].push(ms); log('far after resting', ms, w2);
+              await pause(1200); to = o; ms = Math.round(await jump(bars(o), o)); times['far back'].push(ms); log('far back', ms, to);
+            }
+            for (const [k, t] of Object.entries(times)) out[k] = { times: t, median: med(t) };
+            window.__jumps = out; } catch (e) { window.__jumpErr = String(e); } })()"#,
+            r#"=(() => { const j = window.__jumps; window.__note = (window.__jumpErr ?? '') + (window.__jumpLog ?? []).join(' | '); if (!j) return false; window.__note = Object.entries(j).map(([k, x]) => `${k} ${x.median} ms (${x.times.join(' ')})`).join('; ') + `; far forward spent (ms from the ask): ${window.__farStages}`; return j['far after resting'].median <= 300 && j['near back'].median <= 150; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
@@ -1472,6 +1515,20 @@ fn desktop() -> Vec<Step> {
         // played on with them: the picture goes on, the sound as it was
         s("PlayerSubtitlesPlay", "document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.b('Play').click()",
             r#"=!__mv.v().paused && __mv.v().muted === window.__mvSound[0] && __mv.v().volume === window.__mvSound[1]"#),
+        // what the file holds and this cannot read is in the menu, said, and not a choice
+        s("PlayerCaptionsUnread", r#"(async () => { __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); const u = document.querySelector('.mv-menu .item.unread'); window.__mvUnread = [u?.textContent, u?.getAttribute('aria-disabled'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent]; u?.click(); await new Promise((r) => setTimeout(r, 200)); window.__mvUnread.push(!!document.querySelector('.mv-menu'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent); __mv.b('Subtitles').click(); })()"#,
+            r#"=(window.__note = `unread ${JSON.stringify(window.__mvUnread)}`) && /French.*bzip2 compression/.test(window.__mvUnread?.[0] ?? '') && window.__mvUnread[1] === 'true' && window.__mvUnread[2] === 'English' && window.__mvUnread[3] === true && window.__mvUnread[4] === 'English' && !document.querySelector('.mv-menu')"#),
+        // a jump while it plays: the line of where it lands, soon after
+        s("PlayerCaptionsJump", r#"(() => { window.__capAt = performance.now(); __mv.v().currentTime = 100.4; })()"#,
+            r#"=(() => { const v = __mv.v(), want = (t) => { const n = Math.floor(t / 2); return n >= 1 && n <= 89 && t - 2 * n < 1.8 ? `eng line ${n}` : ''; }; const got = document.querySelector('.mv-subs')?.textContent ?? ''; window.__note = `at ${v.currentTime.toFixed(2)} shows "${got}"`; return performance.now() - window.__capAt > 1200 && v.currentTime > 100 && v.currentTime < 108 && got !== '' && [0, 0.3, 0.5].some((d) => got === want(v.currentTime - d)); })()"#),
+        // a subtitle read that answers slowly never holds the player: the controls
+        // answer at once, and the lines come when it does
+        s("PlayerCaptionsSlow", r#"(async () => { await __w.world({ subtitleLag: 3000 }); window.__capSlow = { t0: performance.now() }; __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'German').click(); const t = performance.now(); __mv.b('Pause').click(); window.__capSlow.paused = await new Promise((r) => { const tick = () => (__mv.v().paused ? r(performance.now() - t) : performance.now() - t > 1500 ? r(-1) : requestAnimationFrame(tick)); tick(); }); __mv.b('Play').click(); window.__capSlow.at = performance.now(); })()"#,
+            r#"=(window.__note = `pause answered in ${Math.round(window.__capSlow?.paused)} ms; shows "${document.querySelector('.mv-subs')?.textContent}" ${Math.round(performance.now() - (window.__capSlow?.at ?? 0))} ms after`) && window.__capSlow?.paused >= 0 && window.__capSlow.paused < 400 && /^ger line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
+        // refused (storage busy): said plainly in the player, playback goes on
+        // untouched, and the next choice reads again
+        s("PlayerCaptionsRefused", r#"(async () => { await __w.world({ subtitleLag: 0, subtitleRefused: true }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); await new Promise((r) => setTimeout(r, 600)); window.__capRefused = { said: document.querySelector('.mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error, line: document.querySelector('.mv-subs')?.textContent }; await __w.world({ subtitleRefused: false }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); })()"#,
+            r#"=(window.__note = `refused: ${JSON.stringify(window.__capRefused)}; then "${document.querySelector('.mv-subs')?.textContent}"`) && /could not be loaded/.test(window.__capRefused?.said ?? '') && window.__capRefused.playing && window.__capRefused.line === '' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '') && !document.querySelector('.mv-menu')"#),
         // a seek past what is here, its stream begun while a piece is still
         // being appended (a 1080p film's pieces append slowly): it lands and
         // plays. The stream's start is held until a long append is under
@@ -1499,6 +1556,10 @@ fn desktop() -> Vec<Step> {
         // resumed from the title, with a TV now on the network; the sound as left
         s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
             r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
+        // the choice stays chosen: English was the last, and the film opened
+        // again has English on, with no one asking
+        s("PlayerCaptionsRemembered", "",
+            r#"=(window.__note = `opened again, shows "${document.querySelector('.mv-subs')?.textContent}", button ${__mv.b('Subtitles').ariaPressed}`) && __mv.b('Subtitles').ariaPressed === 'true' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
         // paused with every control showing, the TV's too, and a long film's
         // time held in place: the row fits the window here, and the layout
         // check after the step finds it fits at each size down to a phone's
@@ -1516,6 +1577,25 @@ fn desktop() -> Vec<Step> {
         // black player waiting (its exit status in the note, its words in the log)
         s("PlayerConvertDies", r#"__w.world({ convertDies: true }).then(() => { __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(), 800); })"#,
             r#"=(window.__note = document.querySelector('.mv-player .mv-note')?.textContent) && /the conversion stopped: ffmpeg stopped before its first picture \(exit status: \d+\)/.test(window.__note)"#),
+        // a conversion asked for ahead (the pointer resting on the bar) that fails after the click took it never fails the jump: asked again the ordinary way
+        s("PlayerPreparedReopen", r#"(async () => { await __w.world({ convertDies: false, convertFails: 0, tv: true }); await __prep.reopen(); })()"#,
+            r#"=!!document.querySelector('.mv-player') && !__mv.v().paused && !document.querySelector('.mv-player .mv-note')?.textContent"#),
+        s("PlayerPreparedFails", r#"(async () => { const p = __prep; await __w.world({ convertFails: 1, moviesRtt: 500 }); const to = p.away(); p.rest(to); await p.wait(650); p.go(to); const ms = await p.landed(to); await __w.world({ convertFails: 0, moviesRtt: 0 }); window.__pf = { ms: Math.round(ms), said: document.querySelector('.mv-player .mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error }; })()"#,
+            r#"=(() => { const f = window.__pf; if (!f) return false; window.__note = JSON.stringify(f); return f.ms >= 0 && f.ms < 4000 && !f.said && f.playing; })()"#),
+        // a box converts for others too: the pointer moving slowly along the bar starts no conversion after another
+        s("PlayerPreparedPace", r#"(async () => { const p = __prep, c0 = await p.counts(); let most = 0; for (let i = 1; i <= 10; i++) { p.rest(i * 17); await p.wait(330); most = Math.max(most, (await p.counts()).running); } await p.wait(1500); const c1 = await p.counts(); window.__pace = { asked: c1.asked - c0.asked, most: most - c0.running, after: c1.running - c0.running }; })()"#,
+            r#"=(() => { const x = window.__pace; if (!x) return false; window.__note = JSON.stringify(x); return x.asked <= 2 && x.most <= 1 && x.after <= 1; })()"#),
+        // an error lets the one asked for ahead go at once
+        s("PlayerPreparedGoesError", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; await __w.world({ convertFails: 1 }); p.go(p.away(to)); await p.wait(1000); window.__pg = { base, resting, after: (await p.counts()).running, said: document.querySelector('.mv-player .mv-note')?.textContent }; await __w.world({ convertFails: 0 }); })()"#,
+            r#"=(() => { const g = window.__pg; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base && !!g.said; })()"#),
+        // casting lets it go at once
+        s("PlayerPreparedGoesCast", r#"(async () => { const p = __prep; await p.reopen(); const base = (await p.counts()).running; const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; __mv.b('Play on a TV').click(); await p.wait(1000); window.__pc = { base, resting, after: (await p.counts()).running }; })()"#,
+            r#"=(() => { const g = window.__pc; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === g.base + 1 && g.after <= g.base; })()"#),
+        // closing the player, and next the lock (which ends the player), let it go at once
+        s("PlayerPreparedGoesClose", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; document.querySelector('.mv-player .mv-p-top button').click(); await p.wait(1000); window.__pk = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+            r#"=(() => { const g = window.__pk; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
+        s("PlayerPreparedGoesLock", r#"(async () => { const p = __prep; await p.reopen(); const to = p.away(); p.rest(to); await p.wait(1500); const resting = (await p.counts()).running; (await import('./screens/movies/movies.js')).forgetSession(); await p.wait(1000); window.__pl = { resting, after: (await p.counts()).running, closed: !document.querySelector('.mv-player') }; })()"#,
+            r#"=(() => { const g = window.__pl; if (!g) return false; window.__note = JSON.stringify(g); return g.resting === 2 && g.after === 0 && g.closed; })()"#),
         s("PlayerDone", "document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
@@ -2515,14 +2595,17 @@ pub fn run(app: tauri::AppHandle) {
             crate::testexit::end(1);
         };
         // what goes wrong in the page is kept for the report
+        // WALK_RTT_MS: the link to wherever the film is converted takes this long to answer
+        // (a home network about 5 ms, a relay about 120): PlayerJumpTimes says what jumps cost then
+        let rtt: u64 = std::env::var("WALK_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let _ = w.eval(format!(
-            "window.__errors = []; window.__steps = [];\
+            "window.__errors = []; window.__steps = []; window.__rtt = {rtt};\
              window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
              window.__home = {home:?};\
-             {HELPERS}{SCROLL_KIT}{LAYOUT}", home = HOME
+             {HELPERS}{SCROLL_KIT}{PREP_KIT}{LAYOUT}", home = HOME
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
