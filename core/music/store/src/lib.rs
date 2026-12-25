@@ -29,7 +29,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Item, Mark, Marks, Played, Playlist, Queue, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -86,6 +86,8 @@ macro_rules! own {
 }
 own!(Subscriptions, Subscriptions::valid);
 own!(Servers, Servers::valid);
+own!(Folders, Folders::valid);
+own!(Saved, Saved::valid);
 own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
@@ -106,6 +108,8 @@ fn join_history(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
 fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     if name == Personal::podcasts().as_str() { Some(join_of::<Subscriptions>) }
     else if name == Personal::servers().as_str() { Some(join_of::<Servers>) }
+    else if name == Personal::folders().as_str() { Some(join_of::<Folders>) }
+    else if name == Personal::saved().as_str() { Some(join_of::<Saved>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
@@ -291,6 +295,10 @@ struct Own {
     #[serde(default)]
     servers: Servers,
     #[serde(default)]
+    folders: Folders,
+    #[serde(default)]
+    saved: Saved,
+    #[serde(default)]
     settings: Settings,
 }
 
@@ -308,6 +316,9 @@ struct Local {
     stamps: BTreeMap<String, String>,
     #[serde(default)]
     mine_stamps: BTreeMap<String, String>,
+    // READS of the version that wrote those stamps; one before it drops this
+    #[serde(default)]
+    reads: u32,
     // keyed fingerprints of originals, for storing the same bytes once
     #[serde(default)]
     prints: BTreeMap<String, String>,
@@ -324,6 +335,11 @@ struct Local {
     #[serde(default)]
     seen_marks: BTreeMap<String, i64>,
 }
+
+/// Counted up with each new kind of record of the person's (`Own`): a version
+/// without it stamps such an object as read and keeps nothing of it, so with
+/// another count they are all read once more.
+const READS: u32 = 1;
 
 /// What `fetch` read from storage with nothing held.
 pub struct Fetched {
@@ -472,7 +488,8 @@ impl Music {
         let disk = Disk::new(dir, key)?;
         let parts_dir = dir.join("parts");
         std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
-        let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if local.reads != READS { local.mine_stamps.clear(); local.reads = READS; }
         let standing = Standing { role: None, rung: None, rights: Default::default() };
         Ok(Music { disk, cache_key, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
             space: space.into(), lib, me: me.into(), position: 0, record_seen: i64::MIN, stale: false, standing, local, changes: AtomicU64::new(0),
@@ -827,6 +844,14 @@ impl Music {
         } else if n == Personal::servers().as_str() {
             if let Ok(s) = serde_json::from_slice::<Servers>(bytes) {
                 if s.valid() { own.servers = own.servers.merge(&s); }
+            }
+        } else if n == Personal::folders().as_str() {
+            if let Ok(f) = serde_json::from_slice::<Folders>(bytes) {
+                if f.valid() { own.folders = own.folders.merge(&f); }
+            }
+        } else if n == Personal::saved().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Saved>(bytes) {
+                if s.valid() { own.saved = own.saved.merge(&s); }
             }
         } else if n == Personal::queue().as_str() {
             if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
@@ -1356,6 +1381,8 @@ impl Music {
     }
 
     pub fn playlists(&self) -> impl Iterator<Item = &Playlist> { self.local.own.playlists.values().filter(|p| !p.deleted) }
+    /// One of the person's playlists, a removed one too.
+    pub fn playlist(&self, id: &str) -> Option<&Playlist> { self.local.own.playlists.get(id) }
     pub fn marks(&self, space: &str) -> Option<&Marks> { self.local.own.marks.get(space) }
     pub fn queue(&self) -> Option<&Queue> { self.local.own.queue.as_ref() }
     pub fn subscriptions(&self) -> &Subscriptions { &self.local.own.subscriptions }
@@ -1445,6 +1472,53 @@ impl Music {
         let here = match self.local.own.playlists.get(&merged.id) { Some(h) => h.merge(&merged), None => merged };
         self.local.own.playlists.insert(here.id.clone(), here);
         self.save()
+    }
+
+    pub fn saved(&self) -> &Saved { &self.local.own.saved }
+
+    /// A catalogue's record saved, or (with `removed`) no longer.
+    pub fn save_record(&mut self, mine: &Mine, mut r: Record) -> Result<(), String> {
+        let key = format!("{}/{}", r.source, r.id);
+        if let Some(was) = self.local.own.saved.items.get(&key) { r.at = r.at.max(was.at + 1); }
+        let mut c = Saved::default();
+        c.items.insert(key, r);
+        if !c.valid() { return Err("not a record".into()); }
+        let here = self.local.own.saved.clone();
+        let merged = Self::write_own(mine, Personal::saved().as_str(), &|there: Option<Saved>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many saved records".to_string() } else { e })?;
+        self.local.own.saved = merged;
+        self.save()
+    }
+
+    pub fn folders(&self) -> &Folders { &self.local.own.folders }
+
+    fn say_folders(&mut self, mine: &Mine, change: Folders) -> Result<(), String> {
+        if !change.valid() { return Err("not a folder".into()); }
+        let here = self.local.own.folders.clone();
+        let merged = Self::write_own(mine, Personal::folders().as_str(), &|there: Option<Folders>| here.merge(&there.unwrap_or_default()).merge(&change)).map_err(|e| if e.contains("not a record") { "too many folders".to_string() } else { e })?;
+        self.local.own.folders = merged;
+        self.save()
+    }
+
+    /// A new folder for playlists; its id.
+    pub fn add_folder(&mut self, mine: &Mine, name: &str, now: i64) -> Result<String, String> {
+        let id = random_id()?;
+        self.name_folder(mine, &id, name, false, now)?;
+        Ok(id)
+    }
+
+    /// A folder's name, or that it is gone: its playlists stay, in none.
+    pub fn name_folder(&mut self, mine: &Mine, id: &str, name: &str, removed: bool, now: i64) -> Result<(), String> {
+        let mut c = Folders::default();
+        c.items.insert(id.into(), Folder { name: name.into(), at: self.local.own.folders.items.get(id).map_or(now, |f| now.max(f.at + 1)), removed });
+        self.say_folders(mine, c)
+    }
+
+    /// A playlist into a folder, or out of the one it is in.
+    pub fn place_playlist(&mut self, mine: &Mine, playlist: &str, folder: Option<&str>, now: i64) -> Result<(), String> {
+        if folder.is_some_and(|f| !self.local.own.folders.active().any(|(id, _)| id == f)) { return Err("that folder is not there any more".into()); }
+        let mut c = Folders::default();
+        c.places.insert(playlist.into(), Place { folder: folder.map(Into::into), at: self.local.own.folders.places.get(playlist).map_or(now, |p| now.max(p.at + 1)) });
+        self.say_folders(mine, c)
     }
 
     /// A star or rating on a track, album or artist of this library.
