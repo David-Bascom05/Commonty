@@ -678,7 +678,7 @@ function sidebar(page, spaces) {
 // a page saved as a file (export.js)
 function exportPopup(page) {
   const under = (id) => tree.filter((n) => n.parent === id).reduce((n, k) => n + 1 + under(k.id), 0);
-  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page) });
+  exportPage(page, { ask, ready: flush, fail, toast, inside: under(page), pictureOf: async (file) => { await readEmoji(file); return drawnEmoji.get(file); } });
 }
 
 async function copyPage(page) {

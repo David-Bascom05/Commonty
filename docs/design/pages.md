@@ -828,6 +828,13 @@ the document model in JavaScript).
   - "Saved", with the file's name, Open and Show in folder (Open alone on a
     phone, whose dialog tells no folder). What went wrong is said in the
     window, and the choice stays.
+  - A PDF's words are in Helvetica, which every reader has and which knows
+    Western European letters alone. What it lacks, emoji, other scripts and
+    the person's own emoji, the window draws with the system's fonts, a small
+    picture each (`export_signs`, `export.js`), and the app sets it in the
+    line, with its words for a reader that searches or copies. A text from
+    right to left has its words drawn right and stands in the order it was
+    typed in. An export without a window has "?" there, or the emoji's name.
   - The window learns the file's name and never its place, and asks for it
     with the number the place was given (`app/tauri/src/page_export.rs`). A
     lock drops that. Before 2026-12-25 the window made a download of it,
