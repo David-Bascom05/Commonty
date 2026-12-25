@@ -8,7 +8,7 @@
 //! The window's blocks have ids of its own until the engine has given them
 //! real ones (a block it made while typing is `new-…`); `alias` maps one to
 //! the other for the page, so later edits find the block.
-use commonty_pages_engine::{Block, Doc, PageNode, Span};
+use commonty_pages_engine::{Block, Doc, PageNode, Span, Tracked};
 use commonty_pages_core::update::{DeviceKey, DocId, DocKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -110,6 +110,9 @@ pub fn diff(old: &str, new: &str) -> (usize, usize, String) {
 // Its number is used once while the app runs: one from before a lock is of no page after it
 static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+// Steps to undo, for edits that name none: above every number the window gives
+static STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 63);
+
 // A page as a window has drawn it. `doc`: the document as it was then, once
 // something from another device has come in since
 struct View {
@@ -193,6 +196,8 @@ impl Pages {
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
+            Some("undo") => self.back(action, true),
+            Some("redo") => self.back(action, false),
             Some("export") => self.export(action),
             Some("import") => self.import(action),
             Some("history") => self.history(action),
@@ -331,8 +336,8 @@ impl Pages {
     }
 
     // The window's edits are made on the page as it was drawn, and the document
-    // joins them with what came since
-    fn edit_on(&mut self, page: &str, id: DocId, edits: &[Value], on: Option<u64>) -> Result<(usize, Option<String>), String> {
+    // joins them with what came since. `step`: that of an edit which names none
+    fn edit_on(&mut self, page: &str, id: DocId, edits: &[Value], on: Option<u64>, step: u64) -> Result<(usize, Option<String>), String> {
         let mut view = None;
         if let Some(n) = on {
             const OLD: &str = "the page was read again since";
@@ -344,24 +349,73 @@ impl Pages {
             }
         }
         let Some(view) = view else {
-            for (done, e) in edits.iter().enumerate() { if let Err(why) = self.one(page, id, e) { return Ok((done, Some(why))); } }
+            for (done, e) in edits.iter().enumerate() {
+                let (did, r) = self.tracked(page, |p| p.one(page, id, e))?;
+                self.page_doc(page)?.keep_step(did, Some(e["step"].as_u64().unwrap_or(step)));
+                if let Err(why) = r { return Ok((done, Some(why))); }
+            }
             return Ok((edits.len(), None));
         };
         let doc = self.pages.insert(id, view).ok_or("no such page")?;
-        let mut out = (edits.len(), None);
+        let (mut out, mut steps) = ((edits.len(), None), vec![]);
         for (done, e) in edits.iter().enumerate() {
-            if let Err(why) = self.one(page, id, e) { out = (done, Some(why)); break; }
+            let r = self.tracked(page, |p| p.one(page, id, e)).and_then(|(did, r)| {
+                steps.push((did, e["step"].as_u64().unwrap_or(step)));
+                r
+            });
+            if let Err(why) = r { out = (done, Some(why)); break; }
         }
         let view = self.pages.insert(id, doc).ok_or("no such page")?;
         let main = self.pages.get_mut(&id).ok_or("no such page")?;
         // the person may have deleted what came since, or written where another device deleted
         self.looked.insert(id, false);
         let mut same = main.follow(&view).map_err(err)?;
+        for (did, step) in steps { main.keep_step(did, Some(step)); }
         let views = self.views.entry(id).or_default();
         for v in views.iter_mut().skip(1) { if let Some(d) = &mut v.doc { same &= d.follow(&view).map_err(err)?; } }
         if let Some(v) = views.first_mut() { v.doc = Some(view); }
         if !same { return Err("the page could not take the change".into()); }
         Ok(out)
+    }
+
+    // What `f` changes in a page, and what takes that back
+    fn tracked<T>(&mut self, page: &str, f: impl FnOnce(&mut Pages) -> T) -> Result<(Tracked, T), String> {
+        self.page_doc(page)?.track_undo();
+        let r = f(self);
+        Ok((self.page_doc(page)?.tracked(), r))
+    }
+
+    /// Takes back the last step this device made in the page (or, with `undo`
+    /// false, makes it again); what others wrote stays. `at`: where to show it
+    fn back(&mut self, a: &Value, undo: bool) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let id = unhex(page).ok_or("not a page")?;
+        let u = loop {
+            let d = self.page_doc(page)?;
+            let done = if undo { d.undo() } else { d.redo() };
+            // (one that failed may have changed something all the same)
+            self.touched.push(id);
+            let Some(u) = done.map_err(err)? else { return Ok(json!({ "did": false })) };
+            let mut did = u.at.is_some() || u.other.is_empty();
+            for (what, was, now) in &u.other {
+                let (section, node) = self.find(page).ok_or("no such page")?;
+                // changed by another device since: theirs stays
+                if (if what == "title" { &node.title } else { &node.icon }) != now { continue; }
+                let sb = self.sidebar(&section)?;
+                sb.set_page(&node.id, what, was).map_err(err)?;
+                let sid = sb.id();
+                self.touched.push(sid);
+                did = true;
+            }
+            // nothing left of that one: the one before it
+            if did { break u; }
+        };
+        let at = u.at.map(|(b, at)| {
+            // by the name the window knows it by
+            let b = self.alias.iter().find(|((p, _), real)| *p == id && **real == b).map_or(b, |((_, k), _)| k.clone());
+            json!({ "block": b, "start": at, "end": at })
+        });
+        Ok(json!({ "did": true, "at": at }))
     }
 
     fn read(&mut self, page: &str) -> Result<Value, String> {
@@ -589,6 +643,7 @@ impl Pages {
         // made on the page as it is here: the window reads it again
         self.views.remove(&unhex(&page).ok_or("not a page")?);
         let d = self.page_doc(&page)?;
+        d.track_undo();
         for b in now { d.delete_block(&b).map_err(err)?; }
         for b in &old {
             let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
@@ -597,6 +652,8 @@ impl Pages {
             if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
             for k in ["name", "namespace", "photo"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
         }
+        let did = d.tracked();
+        d.keep_step(did, None);
         self.touched.push(unhex(&page).ok_or("not a page")?);
         // the window's block ids no longer mean anything here
         self.alias.retain(|(p, _), _| *p != unhex(&page).unwrap_or_default());
@@ -745,15 +802,21 @@ impl Pages {
         let each = a["each"] == true;
         let mut out = json!({ "ok": true });
         let mut done = 0;
+        // the edits of one command are one step, but for those that say of which they are
+        let step = STEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         while done < edits.len() {
-            let (n, why) = match self.edit_on(&page, id, &edits[done..], a["on"].as_u64()) {
+            let (n, why) = match self.edit_on(&page, id, &edits[done..], a["on"].as_u64(), step) {
                 Err(why) if each => (0, Some(why)),
                 r => r?,
             };
             done += n;
             let Some(why) = why else { break };
             if !each { return Err(why); }
-            if edits[done]["do"] == "set_text" && self.put_down(&page, id, &edits[done]).is_ok() {
+            if edits[done]["do"] == "set_text" && {
+                let (did, r) = self.tracked(&page, |p| p.put_down(&page, id, &edits[done]))?;
+                self.page_doc(&page)?.keep_step(did, Some(edits[done]["step"].as_u64().unwrap_or(step)));
+                r.is_ok()
+            } {
                 done += 1;
                 out["put"] = json!(true);
                 continue;
@@ -779,6 +842,7 @@ impl Pages {
                 sb.set_page(&node.id, "title", t).map_err(err)?;
                 let sid = sb.id();
                 self.touched.push(sid);
+                self.page_doc(page)?.track_other("title", &node.title, t);
             }
             Some("set_icon") => {
                 // one emoji or a few characters, never markup-sized
@@ -789,6 +853,7 @@ impl Pages {
                 sb.set_page(&node.id, "icon", i).map_err(err)?;
                 let sid = sb.id();
                 self.touched.push(sid);
+                self.page_doc(page)?.track_other("icon", &node.icon, i);
             }
             Some("set_text") => {
                 let t = s("text")?;
@@ -1445,6 +1510,85 @@ pub(crate) mod tests {
         b.pull(&mb).unwrap();
         // the window has moved on from the older drawing: it is there now
         assert_eq!((texts(&mut a, &page), texts(&mut b, &page)), ("Xab!|cdY?| and more".into(), "Xab!|cdY?| and more".into()));
+    }
+
+    // What the window did at once is one step, also on a drawing older than what is
+    // here; the title too; and what the other device wrote stays
+    #[test]
+    fn a_page_goes_back_and_again_a_step_at_a_time() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, one) = first(&mut a);
+        types(&mut a, &mut ma, &page, &one, "ab").unwrap();
+        b.pull(&mb).unwrap();
+        let (_, n) = drawn(&mut a, &page, None);
+        let theirs = drawn(&mut b, &page, None).0;
+        types(&mut b, &mut mb, &page, &theirs[0].0, "Xab").unwrap();
+        a.pull(&ma).unwrap();
+        on(&mut a, &page, n, json!([{ "do": "split", "block": one, "at": 1, "new": "w2", "type": "text", "step": 5 }, { "do": "set_type", "block": "w2", "type": "h1", "step": 5 }]));
+        on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "bc", "step": 6 }, { "do": "set_title", "title": "Nam", "step": 7 }, { "do": "set_icon", "icon": "N", "step": 7 }, { "do": "set_title", "title": "Named", "step": 7 }]));
+        on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "bcd", "step": 8 }]));
+        on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "bcde", "step": 8 }]));
+        assert_eq!(texts(&mut a, &page), "Xa|bcde");
+        let turn = |p: &mut Pages, d: &str| { let r = p.handle(&json!({ "do": d, "page": page })).unwrap(); (r["did"] == true, r["at"]["block"].as_str().map(str::to_string), r["at"]["start"].clone()) };
+        let w2 = || Some("w2".to_string());
+        assert_eq!((turn(&mut a, "undo"), texts(&mut a, &page)), ((true, w2(), json!(2)), "Xa|bc".into()));
+        assert_eq!((turn(&mut a, "undo").0, a.find(&page).unwrap().1.title), (true, String::new()));
+        assert_eq!(a.find(&page).unwrap().1.icon, "");
+        assert_eq!((turn(&mut a, "undo"), texts(&mut a, &page)), ((true, w2(), json!(1)), "Xa|b".into()));
+        assert_eq!((turn(&mut a, "undo").1, texts(&mut a, &page)), (Some(one.clone()), "Xab".into()));
+        for _ in 0..4 { assert!(turn(&mut a, "redo").0); }
+        assert!(!turn(&mut a, "redo").0);
+        assert_eq!((texts(&mut a, &page), a.find(&page).unwrap().1.title), ("Xa|bcde".into(), "Named".into()));
+        // typed on the old drawing, before the window has read what was undone: not lost
+        on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "bcdef", "step": 9 }]));
+        assert_eq!(texts(&mut a, &page), "Xa|bcde|f");
+        assert!(turn(&mut a, "undo").0);
+        // read again, all is as ever
+        let (_, n) = drawn(&mut a, &page, None);
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "bcdef" }]))["done"], 1);
+        assert_eq!(texts(&mut a, &page), "Xa|bcdef");
+        a.after_edit(&mut ma, 0).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!(texts(&mut b, &page), "Xa|bcdef");
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+        // a command whose edits name no step is one; the other device undoes only its own
+        edit(&mut a, &page, json!([{ "do": "delete_block", "block": "w2" }, { "do": "set_text", "block": one, "text": "" }]));
+        turn(&mut a, "undo");
+        assert_eq!(texts(&mut a, &page), "Xa|bcdef");
+        assert!(turn(&mut b, "undo").0);
+        assert_eq!(texts(&mut b, &page), "a|bcdef");
+        assert!(!turn(&mut b, "undo").0);
+        // a title another device changed since stays, and the step before it goes
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": one, "text": "Xa!" }]));
+        edit(&mut a, &page, json!([{ "do": "set_title", "title": "Ours" }]));
+        let (section, node) = a.find(&page).unwrap();
+        a.sidebar(&section).unwrap().set_page(&node.id, "title", "Theirs").unwrap();
+        assert!(turn(&mut a, "undo").0);
+        assert_eq!((texts(&mut a, &page), a.find(&page).unwrap().1.title), ("Xa|bcdef".into(), "Theirs".into()));
+        // what is locked away is not to be taken back
+        let mut again = Pages::new(ma.device());
+        again.pull(&ma).unwrap();
+        assert_eq!(again.handle(&json!({ "do": "undo", "page": page })).unwrap(), json!({ "did": false }));
+    }
+
+    // A page made as it was at an earlier time is a step like any other
+    #[test]
+    fn a_version_put_back_can_be_undone() {
+        let mut p = pages();
+        let (page, one) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": one, "text": "old" }]));
+        let v = p.handle(&json!({ "do": "history", "page": page })).unwrap()["versions"][0].clone();
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": one, "text": "old and new" }, { "do": "mark", "block": one, "start": 0, "end": 3, "key": "bold" },
+            { "do": "add_block", "after": one, "new": "w2", "type": "todo" }, { "do": "set_prop", "block": "w2", "key": "checked", "value": true }]));
+        let now = p.read(&page).unwrap()["blocks"].clone();
+        p.handle(&json!({ "do": "history_restore", "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap();
+        assert_eq!(texts(&mut p, &page), "old");
+        p.handle(&json!({ "do": "undo", "page": page })).unwrap();
+        let mut back = p.read(&page).unwrap()["blocks"].clone();
+        for (b, n) in back.as_array_mut().unwrap().iter_mut().zip(now.as_array().unwrap()) { b["id"] = n["id"].clone(); }
+        assert_eq!(back, now);
     }
 
     // text came in at several places at once: the cursor stays at its letter

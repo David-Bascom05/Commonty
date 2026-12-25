@@ -17,6 +17,7 @@ import { iconButton } from "./icons.js";
 import { KINDS, found, shortcut } from "./kinds.js";
 import { pageMenu } from "./menu.js";
 import { moved, parted, turns } from "./take.js";
+import { steps } from "./undo.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -58,8 +59,9 @@ window.addEventListener("commonty-locked", () => {
   tree = []; problems = []; deleted = {}; drawn = {}; held = null; view = redrawTable = null;
 });
 
+const step = steps();
 function send(edit, was) {
-  edits.push(shown, edit, mirrors.get(shown)?.drawn, was);
+  edits.push(shown, { ...edit, step: step.of(shown, edit, was) }, mirrors.get(shown)?.drawn, was);
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -168,6 +170,44 @@ function drawTaken({ mirror, title, icon: field }, data) {
   closeSlash();
   redrawBlocks(mirror, place && on, place);
 }
+
+// Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y: the last step this device made in the open
+// page is taken back, or made again. The app does it, then the page is read
+function turnBack(kind) {
+  const v = view;
+  if (!v?.title.isConnected || composing) return;
+  closeSlash();
+  step.cut();
+  reads.next(async () => {
+    await flush();
+    // (what waits goes first; the line above the page says why it does)
+    if (!v.title.isConnected || edits.waits(v.mirror.id)) return;
+    const made = edits.made();
+    const r = await ask({ do: kind, page: v.mirror.id, each: true });
+    // (undone, but not on the disk yet: it goes there with the next edit)
+    if (r.wait || r.unwritten) fail(r.wait ?? r.unwritten);
+    if (!r.did) return;
+    const data = await readPage(v.mirror.id, v.mirror.drawn);
+    if (!v.title.isConnected) return;
+    // typed meanwhile: that goes first
+    if (composing || edits.made() !== made) { takeLater(); return; }
+    drawTaken(v, data);
+    const n = tree.find((x) => x.id === v.mirror.id);
+    if (n) { n.title = v.mirror.title; document.querySelector(".pt.on .label").textContent = v.mirror.title || "Untitled"; }
+    if (r.at) v.focusAt(r.at.block, r.at);
+    if (data.more) takeLater();
+  }).catch(fail);
+}
+// in the page, or with nothing chosen on it; a field of its own keeps its own undo
+const onPage = (e) => !e || e === document.body || (e.closest(".pages-screen .pbody") && !e.matches("input:not([type=checkbox]), textarea"));
+document.addEventListener("keydown", (e) => {
+  if (!view?.title.isConnected || !(e.ctrlKey || e.metaKey) || e.altKey || !onPage(document.activeElement)) return;
+  const key = e.key.toLowerCase();
+  const kind = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" && !e.shiftKey ? "redo" : null;
+  if (!kind) return;
+  e.preventDefault();
+  turnBack(kind);
+});
 
 // ---- databases: the table view ----
 
@@ -630,6 +670,8 @@ function menuOf(page, spaces) {
   const words = node?.kind !== "database";
   return pageMenu([
     { note: space ? `Shared with ${space}` : node?.section === "shared" ? "Shared with you" : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, "-",
+    words && { label: "Undo", icon: "undo", run: () => turnBack("undo") },
+    words && { label: "Redo", icon: "redo", run: () => turnBack("redo") },
     words && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
     words && { label: "History", icon: "clock", run: () => historyPopup(page) },
     words && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
@@ -856,6 +898,9 @@ function onInput(b, text, mirror) {
   let value = plain(text);
   const s = b.type === "text" && shortcuts ? shortcut(value) : null;
   if (s) {
+    // as typed, first: one undo gives that back
+    sendText(b, value);
+    step.cut();
     b.type = s.type;
     value = s.rest;
     send({ do: "set_type", block: b.id, type: s.type });
@@ -1033,7 +1078,7 @@ function pageView(page, data) {
   mirrors.set(page, mirror);
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
     dataset: { placeholder: "Untitled" }, textContent: mirror.title,
-    oninput: () => { mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title });
+    oninput: () => { const was = mirror.title; mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title }, was);
       const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; document.querySelector(".pt.on .label").textContent = mirror.title || "Untitled"; } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
   const body = el("div", { className: "blocks", ariaLabel: "Page" });
@@ -1067,7 +1112,7 @@ function pageView(page, data) {
       drawBlocks(mirror, nb.id, 0);
     } });
   const field = iconPicker(page, data.icon ?? "");
-  view = { mirror, title, icon: field };
+  view = { mirror, title, icon: field, focusAt };
   return el("article", { className: "pbody" }, field, title, body, tail);
 }
 
@@ -1093,6 +1138,12 @@ export const pages = {
       el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     view = redrawTable = null;
     composing = late = false;
+    // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
+    wrap.addEventListener("beforeinput", (e) => {
+      if (!/^history(Undo|Redo)$/.test(e.inputType) || !onPage(e.target)) return;
+      e.preventDefault();
+      turnBack(e.inputType === "historyUndo" ? "undo" : "redo");
+    });
     wrap.addEventListener("compositionstart", () => { composing = true; });
     // its last input event comes with it: after that
     wrap.addEventListener("compositionend", () => setTimeout(() => { composing = false; if (late) takeIn(); }));

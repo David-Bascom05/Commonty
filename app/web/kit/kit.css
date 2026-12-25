@@ -73,7 +73,7 @@ button { font: inherit; color: inherit; }
 .icon.s22 { width: 22px; height: 22px; } .icon.s34 { width: 34px; height: 34px; } .icon.s40 { width: 40px; height: 40px; }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
-.i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }
+.i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); } .i-undo { --i: url(icons/undo.svg); } .i-redo { --i: url(icons/redo.svg); }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
 .i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
 .i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); }

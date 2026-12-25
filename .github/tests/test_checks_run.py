@@ -81,6 +81,7 @@ FILES = {
     "app/web/screens/pages/icons.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/icons.test.mjs}"),
     "app/web/screens/pages/kinds.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/kinds.test.mjs}"),
     "app/web/screens/pages/take.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/take.test.mjs}"),
+    "app/web/screens/pages/undo.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/undo.test.mjs}"),
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
     "app/web/shared/photo/look.test.mjs": ("tests/default.nix", "${../app/web/shared/photo/look.test.mjs}"),
     "app/web/screens/photos/steps.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/steps.test.mjs}"),
