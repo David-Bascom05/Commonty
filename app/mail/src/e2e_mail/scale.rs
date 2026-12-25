@@ -128,8 +128,15 @@ fn fifty_thousand_real_messages() {
         assert_eq!(ann.test_box_fetch(ann_box), 1);
     };
 
-    // the first sync sends the whole mailbox to the box: what the person can
-    // do meanwhile, with new mail waiting
+    // as in the app: the uploader sends the bundles, a sync does not (it would
+    // for its whole budget of 10 s, whatever it was asked for)
+    ann.with_client_mut(|c| {
+        c.upload_elsewhere = true;
+        Ok(())
+    })
+    .unwrap();
+    let waiting = || ann.with_client(|c| Ok(c.cat.bundles.values().filter(|b| b.state == commonty_storage::catalog::BundleState::Sealed).count())).unwrap();
+    // what the person can do during the first sync, with new mail waiting
     arrive("one");
     let done = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -144,8 +151,22 @@ fn fifty_thousand_real_messages() {
         timed("during the sync: mark a message", || ann.mail(&serde_json::from_value(json!({ "do": "mark", "id": id(2), "read": false, "spam": null })).unwrap()).map(drop).unwrap_or_else(|e| println!("  refused: {e}")));
         println!("sync still running: {}", !done.load(std::sync::atomic::Ordering::SeqCst));
     });
-    timed("new mail: taken in after the sync", || ask(ann, json!({ "do": "takeIn" })));
-    arrive("two");
-    timed("new mail: one message, mailbox already synced", || ask(ann, json!({ "do": "takeIn" })));
-    timed("list after it", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+    std::thread::scope(|s| {
+        s.spawn(|| ann.upload_loop());
+        arrive("two");
+        while !ann.uploading() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        timed(&format!("new mail: one message, {} bundles still to go up", waiting()), || ask(ann, json!({ "do": "takeIn" })));
+        timed("the rest of the mailbox goes up", || {
+            while waiting() > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+        arrive("three");
+        timed("new mail: one message, all on the box", || ask(ann, json!({ "do": "takeIn" })));
+        timed("list after it", || ask(ann, json!({ "do": "list", "filter": { "limit": 100 } })));
+        // the uploader ends with the sitting
+        ann.lock(Why::Asked);
+    });
 }
