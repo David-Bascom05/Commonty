@@ -12,6 +12,8 @@ pub mod restore;
 pub mod schedule;
 pub mod settings;
 pub mod store;
+pub mod usb_restore;
+pub mod usb_tools;
 pub mod view;
 
 pub use commonty_backup as engine;
