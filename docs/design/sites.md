@@ -274,7 +274,15 @@ DNS records to add and then, by itself, that the domain works.
 - **The site's first address** goes on working and names the domain as canonical,
   so search engines keep one of the two.
 
-**Not built yet:** the Site tab.
+- **The member's device** (`app/git/src/domains.rs`) asks the controller when the
+  Site tab is open, twice a minute at most while a record is awaited, and once
+  each half hour with its look at the sites. It gives every box the words, and
+  takes from a box one the controller no longer gives. When the controller does
+  not answer, nothing changes and only the domain's card says so.
+- **A site taken down** gives its domains back by the record that says it was
+  taken down. A site a device cannot read keeps them.
+- **`commonty site domain`** shows and does the same. Each change is asked in the
+  app first, and a program let into one repository changes no other's domain.
 
 **Not tried:** anything at Cloudflare. Its names, statuses and calls are as its
 published API client has them (7.5.0, read 2026-12-25). Its
@@ -492,7 +500,8 @@ CI's VM.
 
 Not yet: the tunnel itself (its code and tests are there, no controller is set
 to make it), the users Worker's order for withdrawals, the check on the pull
-request, a page to report a site on, automatic scanning, own domains, and
-a list of all sites. Each deployment keeps all
+request, a page to report a site on, automatic scanning, and a list of all
+sites. Members' own domains are built and tested against a made-up DNS and
+Cloudflare, and no controller is set to take any. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
 long as it keeps any.

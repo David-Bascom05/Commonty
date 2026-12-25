@@ -4,6 +4,7 @@
 import { failure } from "./kit/failure.js";
 import "./kit/late.js";
 import { render, to } from "./screens/git/git.js";
+import { nameIn } from "./screens/git/domains.js";
 
 const bad = [], asked = [];
 const is = (got, want, what) => { if (got !== want) bad.push(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
@@ -11,10 +12,15 @@ const deployment = (id, summary, more) => ({ id, summary, commit: id.repeat(40),
 const base = { domain: "sites.example", name: "garden", branch: "main", plan: { framework: "Vite", install: "npm ci", build: "npm run build", output: "dist" } };
 const site = { label: "garden--david", branch: "main", held: false, wrong: null, openPreviews: false, mineOnly: false,
   deployments: [deployment("b", "Second", { live: true }), deployment("a", "First"), deployment("c", "Beans", { pull: 2 })] };
-let now = { ...base, site: null };
+let now = { ...base, site: null }, names = { open: false, domains: [] };
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: true }),
   site: async () => { if (now.id) throw now; return now; },
+  siteDomains: async (r, wish) => {
+    if (wish.add || wish.remove) asked.push(`domains ${Object.keys(wish)} ${Object.values(wish)}`);
+    if (names.id) throw names;
+    return names;
+  },
   openDeployment: async (r, id) => { asked.push(`open ${id}`); },
   changeSite: async (r, what) => {
     asked.push(Object.values(what).join(" "));
@@ -132,6 +138,55 @@ try {
   now = { ...base, site: { ...site, again: "own" } };
   await page(to.site("david", "garden"));
   is(`${$(".site-again c-select").value} ${$(".site-again c-select").disabled}`, "own true", "a schedule the member wrote is left to them");
+
+  now = { ...base, site };
+  await page(to.site("david", "garden"));
+  is($(".site-domains").hidden, true, "nothing of domains before they are open");
+  const proof = { name: "_commonty.example.com", value: "commonty=ab", seen: false, missing: 0 };
+  const at = (name, record, more) => ({ name, record, value: "domains.sites.example", seen: false, works: false, why: "", ...more });
+  const domain = { domain: "example.com", site: "garden--david", looked: 1, proof, hosts: [at("example.com", "ALIAS"), at("www.example.com", "CNAME")], holds: false, taken: false, full: false };
+  const shows = async (more, room = true) => {
+    names = { open: true, room, domains: more ? [{ ...domain, ...more }] : [] };
+    await page(to.site("david", "garden"));
+    return $(".site-domain .head c-badge")?.textContent;
+  };
+  await shows(null);
+  const typed = $(".site-domains c-field");
+  typed.value = "https://WWW.Example.com/shop?a=1";
+  names = { ...names, domains: [domain] };
+  await press(".site-domains button", "Add domain");
+  is(asked.at(-1), "domains add www.example.com", "the name in a typed address is added");
+  is(typed.value, "", "and the field is free again");
+  is([" example.com ", "http://example.com:80/a", "b\u00fccher.example", "a b"].map(nameIn).join(), "example.com,example.com,xn--bcher-kva.example,a b", "names in what is typed");
+  is([...work.querySelectorAll(".site-record")].map((r) => [r.querySelector("b"), ...r.querySelectorAll("code"), r.querySelector("c-badge")].map((x) => x.textContent).join(" ")).join("; "),
+    "TXT _commonty.example.com commonty=ab Not seen yet; ALIAS example.com domains.sites.example Not seen yet; CNAME www.example.com domains.sites.example Not seen yet", "every record to make");
+  is($(".site-domain .head c-badge").textContent, "Waiting for DNS", "a new domain");
+  await press(".site-domain button", "Check now");
+  is(asked.at(-1), "domains add example.com", "looked at now");
+  const [held, came] = [{ ...proof, seen: true }, [at("example.com", "ALIAS", { seen: true }), domain.hosts[1]]];
+  is(await shows({ proof: held, hosts: came }), "Getting a certificate", "the records seen");
+  is(await shows({ proof: held, full: true, hosts: came }), "Waits for a place", "no place for one more");
+  is(await shows({ taken: true, proof: held }), "Another member's", "one that shows another member's");
+  const up = [at("example.com", "ALIAS", { seen: true, works: true }), at("www.example.com", "CNAME", { seen: true, works: true })];
+  is(await shows({ proof: held, hosts: up }, false), "Works", "one that works");
+  is([...work.querySelectorAll(".site-domain c-button")].map((b) => b.label).join(), "DNS records,Remove", "has nothing to check");
+  is($(".site-records").hidden, true, "its records are put away");
+  await press(".site-domain button", "DNS records");
+  is($(".site-records").hidden, false, "and there when asked for");
+  is($(".site-domains form").hidden, true, "no form without room for one more");
+  is(await shows({ proof: { ...proof, missing: 5 }, hosts: up }), "Record gone", "a record that went");
+  is(await shows({ proof: { ...proof, missing: 5 } }), "Off", "and what comes of it");
+  names = failure("the control service did not answer");
+  await press(".site-domain button", "Check now");
+  is($(".site-domains c-notice span:not(.icon)")?.textContent, "the control service did not answer", "no answer is said");
+  is(Boolean($(".site-domain")) && $(".site-domain c-button").disabled, false, "and what was known stays");
+  names = { open: true, room: true, domains: [] };
+  await press(".site-domain button", "Remove");
+  await press(".c-popup-foot button", "Remove");
+  is(`${asked.at(-1)} ${work.querySelectorAll(".site-domain").length}`, "domains remove example.com 0", "a domain is removed");
+  now = { ...base, site: { ...site, mineOnly: true } };
+  await shows(null);
+  is($(".site-domains").hidden, true, "no domain for My hardware only");
 
   now = failure("no box answered");
   await page(to.site("david", "garden"));

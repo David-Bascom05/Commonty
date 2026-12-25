@@ -12,6 +12,7 @@ mod e2e_queue;
 mod e2e_restore;
 pub mod beside;
 pub mod ci;
+pub mod domains;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
 pub mod git;

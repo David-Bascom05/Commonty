@@ -5954,6 +5954,10 @@ rec {
             packageId = "commonty-projects";
           }
           {
+            name = "commonty-site-names";
+            packageId = "commonty-site-names";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -6836,6 +6840,10 @@ rec {
           {
             name = "commonty-git";
             packageId = "commonty-git";
+          }
+          {
+            name = "commonty-site-names";
+            packageId = "commonty-site-names";
           }
           {
             name = "commonty-sites";

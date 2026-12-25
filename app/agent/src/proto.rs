@@ -268,6 +268,16 @@ pub enum Request {
         #[serde(default)]
         change: Option<serde_json::Value>,
     },
+    /// the site's own domains, after one is added or removed: what to put in
+    /// DNS, and what of it is seen
+    #[serde(rename = "git.siteDomains")]
+    GitSiteDomains {
+        repo: String,
+        #[serde(default)]
+        add: Option<String>,
+        #[serde(default)]
+        remove: Option<String>,
+    },
     /// the actions the repository's workflows use, pinned (ci.md, Actions)
     #[serde(rename = "git.actions")]
     GitActions { repo: String },
@@ -452,6 +462,8 @@ pub enum Risk {
     /// what anyone on the internet reads at the repository's site; `to`:
     /// the change's own name
     ChangeSite { repo: String, to: String },
+    /// a domain that shows the repository's site from now on, or no more
+    NameSite { repo: String, domain: String, add: bool },
     /// an action's pin moved to another commit: other code runs in the jobs
     UpdateAction { repo: String, uses: String, to: String },
     /// an action pinned; GitHub's copied into a new public repository first
@@ -471,7 +483,7 @@ impl Risk {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
             | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::Merge { repo, .. } | Self::DeleteRun { repo, .. }
-            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::ChangeSecret { repo, .. } | Self::ChangeSite { repo, .. } | Self::UpdateAction { repo, .. }
+            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::ChangeSecret { repo, .. } | Self::ChangeSite { repo, .. } | Self::NameSite { repo, .. } | Self::UpdateAction { repo, .. }
             | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
@@ -515,6 +527,8 @@ impl Risk {
                 "setSecret" | "dropSecret" => format!("change a secret of the site of {repo}, and build it again"),
                 _ => format!("change what the site of {repo} shows, or who holds it"),
             },
+            Risk::NameSite { repo, domain, add: true } => format!("show the site of {repo} at {domain}"),
+            Risk::NameSite { repo, domain, add: false } => format!("show the site of {repo} at {domain} no more"),
             Risk::UpdateAction { repo, uses, to } => {
                 format!("run {uses} at commit {} in {repo}'s workflows from now on", to.get(..12).unwrap_or(to))
             }
@@ -710,7 +724,7 @@ impl Request {
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitRerun { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
-            | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitSite { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
+            | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitSite { .. } | GitSiteDomains { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
@@ -730,14 +744,14 @@ impl Request {
             GitAt { request, .. } => request.writes(),
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
-            | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitSite { change: None, .. } | GitActions { .. } | GitActionUpdates { .. }
+            | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitSite { change: None, .. } | GitSiteDomains { add: None, remove: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
-            | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitSite { change: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
+            | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitSite { change: Some(_), .. } | GitSiteDomains { .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | ComputersConnect { .. } | ComputersSign { .. } => true,
@@ -780,6 +794,7 @@ impl Request {
             GitSecretSet { .. } => "git.secretSet",
             GitOnFailure { .. } => "git.onFailure",
             GitSite { .. } => "git.site",
+            GitSiteDomains { .. } => "git.siteDomains",
             GitSecretDelete { .. } => "git.secretDelete",
             GitActions { .. } => "git.actions",
             GitActionUpdates { .. } => "git.actionUpdates",
@@ -837,6 +852,10 @@ impl Request {
             }
             Request::GitSite { repo, change: Some(c) } => {
                 Some(Risk::ChangeSite { repo: repo.clone(), to: c["to"].as_str().unwrap_or_default().into() })
+            }
+            Request::GitSiteDomains { repo, add, remove } => {
+                let domain = add.as_ref().or(remove.as_ref())?;
+                Some(Risk::NameSite { repo: repo.clone(), domain: domain.clone(), add: add.is_some() })
             }
             Request::GitActionAdd { repo, uses } => Some(Risk::AddAction { repo: repo.clone(), uses: uses.clone() }),
             Request::GitActionUpdate { repo, uses, to } => {
@@ -961,6 +980,14 @@ impl Request {
                 repo(r)?;
                 if change.as_ref().is_some_and(|c| c.to_string().len() > 16 << 10) {
                     return Err("too long".into());
+                }
+                Ok(())
+            }
+            GitSiteDomains { repo: r, add, remove } => {
+                repo(r)?;
+                let name = |d: &String| !d.is_empty() && d.len() <= 253 && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+                if add.is_some() && remove.is_some() || !add.iter().chain(remove).all(name) {
+                    return Err("one domain to add or to remove, like example.com".into());
                 }
                 Ok(())
             }

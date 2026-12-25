@@ -387,6 +387,9 @@ pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         app.opener().open_url(address, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
+    if let ("site", Some(repo), Some(wish)) = (what.as_str(), asked["repo"].as_str(), asked.get("domains").filter(|d| !d.is_null())) {
+        return commonty_app_git::domains::asked(&device, repo, &serde_json::from_value(wish.clone()).map_err(|e| e.to_string())?);
+    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),

@@ -452,5 +452,16 @@ c-repohead .forked a { color: var(--link); }
 .git .site-form { display: flex; flex-direction: column; gap: 14px; }
 .git .set p.note { margin: 0; }
 .git .set .grow-row.site-switch { flex-direction: column; align-items: flex-start; gap: 4px; }
+.git .site-domains-list, .git .site-domain, .git .site-records:not([hidden]) { display: flex; flex-direction: column; gap: 14px; }
+.git .site-domains-list:empty { display: none; }
+.git .site-domain + .site-domain { border-top: 1px solid var(--line-soft); padding-top: 18px; }
+.git .site-domain > .head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.git .site-domain > .head b { overflow-wrap: anywhere; }
+.git .site-record { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 14px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); font-size: var(--t-sm); }
+.git .site-record .head, .git .site-record .why { grid-column: 1 / -1; }
+.git .site-record .head { display: flex; align-items: center; gap: 10px; }
+.git .site-record c-codebox { padding: 4px 4px 4px 12px; }
+.git .site-record c-codebox code { font-size: var(--t-sm); }
+@media (max-width: 640px) { .git .site-record { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 .git .site-row .by { flex-wrap: wrap; row-gap: 2px; }
 @media (max-width: 640px) { .git .site-row { grid-template-columns: minmax(0, 1fr); gap: 10px; } }

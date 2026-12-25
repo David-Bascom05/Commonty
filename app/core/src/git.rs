@@ -5,6 +5,16 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// One domain added to a site (or looked at again), one removed, or neither
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Domains {
+    #[serde(default)]
+    pub add: Option<String>,
+    #[serde(default)]
+    pub remove: Option<String>,
+}
+
 /// One thing the window asks; the answers are the shapes of git.md's API.
 /// Anything else the window sends is refused here
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -123,6 +133,10 @@ pub enum Git {
         change: Option<serde_json::Value>,
         #[serde(default)]
         open: Option<String>,
+        /// its own domains, which the controller is asked for (app/git's
+        /// domains.rs)
+        #[serde(default)]
+        domains: Option<Domains>,
     },
     OnFailure {
         repo: String,
@@ -520,8 +534,9 @@ impl Git {
                     Ok(())
                 },
             ),
-            Git::Site { repo: r, change, open } => repo(r).and(match (change, open) {
-                (Some(_), Some(_)) => Err("a change or a deployment to open, not both".into()),
+            Git::Site { repo: r, change, open, domains } => repo(r).and(match (change, open) {
+                _ if [change.is_some(), open.is_some(), domains.is_some()].iter().filter(|x| **x).count() > 1 => Err("one thing of a site at a time".into()),
+                _ if domains.iter().flat_map(|d| [&d.add, &d.remove]).flatten().any(|d| d.len() > 260 || !d.is_ascii() || d.chars().any(char::is_control)) => Err("a domain is a name like example.com or www.example.com".into()),
                 (Some(c), _) if c.to_string().len() > 16 << 10 => Err("too long".into()),
                 (_, Some(id)) if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => Err("not a deployment".into()),
                 _ => Ok(()),
@@ -655,6 +670,8 @@ mod tests {
         assert!(!ok(&format!(r#"{{"do":"secretSet","repo":"a","name":"A","value":"{}"}}"#, "v".repeat((48 << 10) + 1))));
         assert!(ok(r#"{"do":"secretDelete","repo":"a","name":"A"}"#));
         assert!(ok(r#"{"do":"site","repo":"a","change":{"to":"remove"}}"#));
+        assert!(ok(r#"{"do":"site","repo":"a","domains":{}}"#) && ok(r#"{"do":"site","repo":"a","domains":{"add":"example.com"}}"#));
+        assert!(!ok(r#"{"do":"site","repo":"a","domains":{},"change":{"to":"remove"}}"#) && !ok(r#"{"do":"site","repo":"a","domains":{"add":"a\nb"}}"#));
         assert!(!ok(&format!(r#"{{"do":"site","repo":"a","change":"{}"}}"#, "x".repeat(17 << 10))));
         let id = "0a".repeat(32);
         assert!(ok(&format!(r#"{{"do":"site","repo":"a","open":"{id}"}}"#)));

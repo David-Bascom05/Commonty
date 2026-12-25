@@ -76,6 +76,7 @@ commonty-movies-convert = { path = "../../core/movies/convert" }
 # Git: the member's repositories mirrored from storage and read for the
 # window (core/git/remote, `commonty_git::app`)
 commonty-git = { path = "../../core/git/remote" }
+commonty-site-names = { path = "../../core/sites/names" }
 # Developer settings: programs on this computer use the app (docs/design/agent.md)
 commonty-agent = { path = "../agent" }
 # the app's own connections to the boxes, straight or through the relay

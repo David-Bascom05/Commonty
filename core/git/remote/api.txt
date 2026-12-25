@@ -917,6 +917,7 @@ crate::siteapp: impl Tip
 crate::siteapp: impl std::fmt::Debug for SecretValue
 crate::siteapp: pub const FILE: &str
 crate::siteapp: pub const REFUSED: &str
+crate::siteapp: pub fn addresses(c: &mut dyn Storage) -> Result<(BTreeSet<String>, BTreeSet<String>), String>
 crate::siteapp: pub fn build_again(c: &mut dyn Storage, local: &Local, repo: &str, at: u64) -> Result<usize, String>
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>

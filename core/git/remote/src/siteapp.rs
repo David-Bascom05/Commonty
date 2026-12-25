@@ -485,6 +485,19 @@ pub fn labels(c: &mut dyn Storage) -> Vec<String> {
     repos.iter().filter_map(|r| sites::now(c, r).ok().flatten()).map(|n| n.site.label).collect()
 }
 
+/// The addresses of the member's sites, and those of sites that were taken
+/// down; an error where one does not read.
+pub fn addresses(c: &mut dyn Storage) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    let (mut up, mut down) = (BTreeSet::new(), BTreeSet::new());
+    for repo in repo::list(c).into_iter().map(|m| m.repo) {
+        match sites::now(c, &repo)? {
+            Some(n) => up.insert(n.site.label),
+            None => sites::gone(c, &repo).is_some_and(|l| down.insert(l)),
+        };
+    }
+    Ok((up, down))
+}
+
 /// Ends the previews of pull requests that are closed or merged.
 pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String> {
     let Some(at) = sites::now(c, repo)? else { return Ok(()) };

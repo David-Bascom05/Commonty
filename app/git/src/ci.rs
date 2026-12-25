@@ -970,6 +970,9 @@ impl Ci<'_> {
             }
             crate::sites::show_all(self, &repos);
             crate::sites::check_all(self, &local, &repos);
+            if let Err(e) = crate::domains::keep_up(self) {
+                eprintln!("sites' domains: {e}");
+            }
             for repo in repos {
                 if let Some(Err(e)) = self.git_behind(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
                     eprintln!("pull requests of {repo}: {e}");

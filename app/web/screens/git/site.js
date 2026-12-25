@@ -10,12 +10,14 @@ import "../../kit/field.js";
 import "../../kit/notice.js";
 import "../../kit/toggle.js";
 import { logOf } from "./ci.js";
+import { domainsCard } from "./domains.js";
 
 export function siteData(call, k, at, me) {
   const key = (r) => at(me(), r, "site");
   return {
     site: (r) => k.read(key(r), () => call({ do: "site", repo: r })),
     openDeployment: (r, id) => call({ do: "site", repo: r, open: id }),
+    siteDomains: (r, wish) => call({ do: "site", repo: r, domains: wish }),
     // answered with the site as it is after it
     changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
   };
@@ -28,6 +30,7 @@ const nothing = (title) => el("c-empty", { title, quiet: true });
 const card = (title, ...rest) => el("section", { className: "card set" }, el("h2", { text: title }), ...rest);
 
 export function sitePage(p, host, main, show) {
+  const domains = domainsCard(p, host, show);
   const draw = (v) => main.replaceChildren(...(v.site ? theSite(v) : [setUp(v)]));
   const change = async (what, said) => {
     try { draw(await host.data.changeSite(p.repo, what)); host.toast(said); }
@@ -158,6 +161,7 @@ export function sitePage(p, host, main, show) {
         : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      domains(site),
       again(site),
       secrets(site.secrets ?? []),
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),

@@ -16,6 +16,8 @@ use commonty_sites::preview;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
+const NO_SITE: &str = "no site";
+
 /// Previews open on this device at once.
 const MOST_OPEN: usize = 20;
 
@@ -40,7 +42,7 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
         if let Some(label) = sites::gone(&mut c, repo).filter(|l| !commonty_git::siteapp::labels(&mut c).contains(l)) {
             take_down(&label, boxes.values());
         }
-        return Ok("no site".into());
+        return Ok(NO_SITE.into());
     };
     if at.live.production.is_none() && at.live.previews.is_empty() {
         return Ok("nothing to show yet".into());
@@ -96,8 +98,11 @@ pub fn open(device: &Device, repo: &str, id: &str) -> Result<String, String> {
 pub fn show_soon(device: &Device, repo: &str) {
     let repo = repo.to_string();
     device.behind("git", move |s| {
-        if let Err(e) = show(s.device(), &repo) {
-            eprintln!("the site of {repo}: {e}");
+        match show(s.device(), &repo) {
+            // its domains go with it
+            Ok(said) if said == NO_SITE => crate::domains::keep_up(s.device()).unwrap_or_else(|e| eprintln!("sites' domains: {e}")),
+            Ok(_) => {}
+            Err(e) => eprintln!("the site of {repo}: {e}"),
         }
     });
 }

@@ -336,6 +336,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 crate::siteapp::run(c, local, &repo, change.clone()).map(Reply::Json)
             })
         }
+        Request::GitSiteDomains { .. } => Err("a site's domains are asked of the controller, by the app".into()),
         Request::GitOnFailure { repo, choice } => run(with, |c| {
             if let Some(choice) = &choice {
                 crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;

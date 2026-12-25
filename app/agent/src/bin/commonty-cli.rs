@@ -45,6 +45,7 @@ commonty site forget <repo> <deployment>
 commonty site secret-set <repo> <NAME> [--for live | previews]   (the value on stdin; for both without --for)
 commonty site secret-delete <repo> <NAME>
 commonty site again <repo> never | hour | day | week   (built again without a push)
+commonty site domain <repo> [<domain> | --remove <domain>]   (a domain of your own, and the DNS records it needs)
 commonty site remove <repo>
   every change to a site is asked in the app first
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
@@ -321,7 +322,42 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>, val
     Ok((repo, change))
 }
 
+// what `site domain` asks
+fn site_domains(args: &[String]) -> Result<Request, String> {
+    let (plain, mut named) = flags(args, &["remove"])?;
+    Ok(Request::GitSiteDomains { repo: repo_arg(&plain)?, add: plain.get(1).cloned(), remove: named.remove("remove") })
+}
+
+fn site_domain(args: &[String]) -> Result<(), String> {
+    let req = site_domains(args)?;
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    if v["open"] != true {
+        return Err("sites have no domains of their own yet".into());
+    }
+    let at = |v: &Value, k: &str| safe(v[k].as_str().unwrap_or(""));
+    let seen = |yes: bool| if yes { "seen" } else { "not seen yet" };
+    for d in v["domains"].as_array().into_iter().flatten() {
+        println!("{}  {}", at(d, "domain"), match () {
+            _ if d["taken"] == true => "another member's TXT record is still in its DNS",
+            _ if d["proof"]["missing"].as_u64().unwrap_or(0) > 0 => "its TXT record is gone",
+            _ if d["hosts"][0]["works"] == true => "works",
+            _ if d["full"] == true => "waits for a place",
+            _ if d["proof"]["seen"] == true && d["hosts"][0]["seen"] == true => "getting a certificate",
+            _ => "waiting for DNS",
+        });
+        println!("  TXT  {}  {}  {}", at(&d["proof"], "name"), at(&d["proof"], "value"), seen(d["proof"]["seen"] == true && d["proof"]["missing"] == 0));
+        for h in d["hosts"].as_array().into_iter().flatten() {
+            println!("  {}  {}  {}  {}", at(h, "record"), at(h, "name"), at(h, "value"), seen(h["seen"] == true));
+        }
+    }
+    Ok(())
+}
+
 fn site(args: &[String]) -> Result<(), String> {
+    if args.first().is_some_and(|a| a == "domain") {
+        return site_domain(&args[1..]);
+    }
     let ask = |repo: &str, change: Option<Value>| {
         let req = Request::GitSite { repo: repo.into(), change };
         req.check()?;
@@ -1312,6 +1348,21 @@ mod tests {
             let (repo, change) = of(changes).unwrap();
             let req = Request::GitSite { repo, change };
             assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");
+        }
+    }
+
+    #[test]
+    fn a_sites_domain_is_looked_at_freely_and_changed_only_when_asked() {
+        let of = |s: &str| site_domains(&words(s)).unwrap();
+        let look = of("me/blog");
+        assert!(look.check().is_ok() && !look.writes() && look.risk().is_none());
+        for (typed, said) in [("blog example.com", "show the site of blog at example.com"), ("blog --remove example.com", "show the site of blog at example.com no more")] {
+            let req = of(typed);
+            assert!(req.check().is_ok() && req.writes(), "{typed}");
+            assert_eq!(req.risk().unwrap().words(), said);
+        }
+        for wrong in ["blog example.com --remove example.org", "blog https://example.com", "blog a\u{202e}b.com"] {
+            assert!(of(wrong).check().is_err(), "{wrong}");
         }
     }
 

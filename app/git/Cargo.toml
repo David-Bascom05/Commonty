@@ -17,6 +17,7 @@ commonty-ci-client = { path = "../../core/ci/client" }
 commonty-ci-workflow = { path = "../../core/ci/workflow" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-git = { path = "../../core/git/remote" }
+commonty-site-names = { path = "../../core/sites/names" }
 commonty-sites = { path = "../../core/sites" }
 commonty-sites-box = { path = "../../core/sites/box" }
 commonty-storage = { path = "../../core/storage/store" }
