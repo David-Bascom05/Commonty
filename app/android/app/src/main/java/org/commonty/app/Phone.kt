@@ -4,6 +4,7 @@
 // The window never reaches these: Rust calls them for its own commands.
 package org.commonty.app
 
+import android.provider.DocumentsContract
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -371,6 +372,114 @@ object Phone {
             failure(e.message)
         }
     }
+
+    // The translator's microphone (TranslateService.kt): opened only with the
+    // app in front, the permission asked the first time; the screen kept on
+    // while it runs
+    @JvmStatic
+    fun translateMic(context: Context, mode: String): String {
+        val service = Intent(context, TranslateService::class.java).putExtra(TranslateService.ECHO, mode == "echo")
+        if (mode == "off") {
+            context.stopService(service)
+            return ok()
+        }
+        if (!front) return failure("Open Commonty to start translating.")
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.RECORD_AUDIO).getOrDefault(false)
+            if (!granted) return failure("Allow the microphone to translate.")
+        }
+        askNotifications(context)
+        return try {
+            ContextCompat.startForegroundService(context, service)
+            MainActivity.activity()?.let { a -> a.runOnUiThread { awake(a, true) } }
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // The translator's files picked by hand: of the folder the person picks,
+    // each listed name is copied into the app's folder as `<name>.picked`, no
+    // further than its listed size (and one byte, so a longer one is seen).
+    // Rust checks each hash before it counts
+    @JvmStatic
+    fun translateFolder(context: Context, wanted: String): String {
+        val ask = JSONObject(wanted)
+        val into = java.io.File(ask.getString("into"))
+        val files = ask.getJSONArray("files")
+        val sizes = (0 until files.length()).associate { i -> files.getJSONObject(i).let { it.getString("name") to it.getLong("size") } }
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null as android.net.Uri?).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("picked", false).toString()
+        return try {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            context.contentResolver.query(children, columns, null, null, null)?.use { found ->
+                while (found.moveToNext()) {
+                    val name = found.getString(1)
+                    val size = sizes[name] ?: continue
+                    val from = DocumentsContract.buildDocumentUriUsingTree(tree, found.getString(0))
+                    context.contentResolver.openInputStream(from)?.use { input ->
+                        java.io.File(into, "$name.picked").outputStream().use { out ->
+                            val part = ByteArray(1 shl 20)
+                            var left = size + 1
+                            while (left > 0) {
+                                val n = input.read(part, 0, minOf(left, part.size.toLong()).toInt())
+                                if (n < 0) break
+                                out.write(part, 0, n)
+                                left -= n
+                            }
+                        }
+                    }
+                }
+            }
+            JSONObject().put("picked", true).toString()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // the translator's voice (TranslateVoice.kt)
+    @JvmStatic
+    fun voiceState(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = TranslateVoice.state(context).toString()
+
+    @JvmStatic
+    fun voiceSay(context: Context, utterance: String): String {
+        val u = JSONObject(utterance)
+        TranslateVoice.say(context, u.getLong("id"), u.getString("text"), u.getString("lang"), u.getString("out"))
+        return ok()
+    }
+
+    @JvmStatic
+    fun voiceHush(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        TranslateVoice.hush()
+        return ok()
+    }
+
+    @JvmStatic
+    fun voiceSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        try {
+            TranslateVoice.settings(context)
+            ok()
+        } catch (e: Exception) {
+            failure("This phone has no voice settings to open.")
+        }
+
+    fun awake(activity: android.app.Activity, on: Boolean) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+    }
+
+    @JvmStatic
+    fun memory(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val info = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
+        return JSONObject().put("total", info.totalMem).toString()
+    }
+
+    // on a network that counts what it carries (mobile data, a hotspot)
+    @JvmStatic
+    fun metered(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        JSONObject().put("metered", context.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered).toString()
 
     // The update Rust checked against the release key, waiting to be put in
     // front of the person: the system's installer asks them to confirm, once

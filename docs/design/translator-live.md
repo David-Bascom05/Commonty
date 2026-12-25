@@ -1,0 +1,446 @@
+# The translator on the phone: delay, conversation, speech
+
+Status: measured on David's Pixel 9 (Tensor G4, Android 16) on 2026-12-22,
+from a shell, without an app. Nothing here ships yet. Part of the live
+translator (translator.md).
+
+## What runs where
+
+```
+ microphone ─► X-ASR, one stream, never cut ─► its words, cut ─► translator ─► screen
+               one A720 core                    into segments     GPU
+```
+
+- **The sound is never cut.** A streaming recogniser is worst at a beginning.
+  Starting it afresh at every pause gave 35.3% errors on half an hour of real
+  conversation; one unbroken stream over the same sound gives 18.7%
+  (`session::Follower`).
+- **It holds for half an hour.** Live on the phone, 30 minutes: 19.0% errors,
+  a word's translation solid 0.95 s after the word was written (90th
+  percentile 1.5 s, at most 3.5 s; the longest wait for new words 5.0 s). By
+  minute the median stays between 0.85 and 1.05 s, and errors do not grow:
+  13.4% in the first five minutes, 15.7% in the last. The skin settled near
+  41 C and reached 41.5 C.
+- **Without a charger it draws 764 mA**, measured over 12 minutes with the
+  screen on: about 17% an hour of this phone's battery (4,393 mAh when full).
+- **Memory is the narrow place** (below). Free memory fell to 269 MB once in
+  that half hour, under the 300 MB we want to leave to the rest of the phone.
+- **Only its words are cut**, at a pause, at a mark once a segment is long, or
+  at 48 words (or characters).
+- **A pause is silence in which no words come either.** By loudness alone a
+  quiet voice across the table counted as silence, and each new word was cut
+  off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
+  118, those under 5 characters 69 became 5, and the translation went from
+  COMET 66.8 to 70.6 (+3.8, 95% range +1.9 to +6.1) and BLEU 19.2 to 23.5, for
+  20 ms more delay. On the phone the same: 201 pieces became 116, COMET 66.5
+  became 70.8 (+4.2, +2.5 to +6.2); a word's translation is solid 1.01 s after
+  it is written instead of 0.95 s, 1.83 s instead of 1.52 s for the slowest
+  tenth. Before this, half the hearing errors had not made the
+  translation any better (COMET 66.0 with the sound cut and uncut). The
+  yardstick is the same translator's work on whole sentences of the true
+  transcript, not a person's.
+- **Solid words are never taken back.** Words still open are not shown: with
+  only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
+
+## What the times leave out
+
+"Solid after 0.95 s" starts where the sound given to the listener stood when
+the text handed to the translator first held the word, and stops when its
+translation is final. The listener's computing is in it; its wait for enough
+sound to know the word is not. Nor are the microphone, the screen's drawing or
+Bluetooth: the sound is a recording fed in at real speed. A translated word is
+matched by its share of the line, not by its meaning.
+
+On an English meeting whose words have known times (AMI ES2004a, 613 moments)
+the same moments give:
+
+| | Median | Slowest tenth |
+| --- | --- | --- |
+| Our clock | 0.99 s | 1.91 s |
+| From the end of the spoken word | 1.68 s | 2.59 s |
+
+The Mandarin talk has no such word times; with the 0.44 s below it is about
+1.4 s, an estimate.
+
+**The whole path as the app has it**, five minutes each way on the Pixel 9: the
+engine in one process, the phone's own voice in another, following the engine's
+events live by the rule under "The spoken output". From the end of the spoken
+word, median and slowest tenth:
+
+| | Mandarin to English | English to Mandarin |
+| --- | --- | --- |
+| Read, every word | 1.8 / 3.0 s | 2.0 / 3.3 s |
+| Read, the newest word each time words became final | 1.4 / 2.4 s | 1.6 / 2.6 s |
+| Heard, every word | 2.9 / 4.9 s | 3.8 / 6.1 s |
+
+0.44 s of each Mandarin figure is estimated. The playing was counted, not
+sounded. No word was left as text only, no sound was lost, and it was never
+said to be behind. It took 1.65 to 1.7 GB when loaded and up to 2.2 GB in use,
+and left at least 1,073 MB free; the skin reached 38.9 C.
+
+## The plan for one second
+
+From a word said to its translation on the screen, live on the phone, ten
+minutes of the talk, with the new cutter and all weights in 4 bits. These are
+medians of each step, so their sum is not exactly the median of the whole:
+
+| Step | Now | At best | What it would take |
+| --- | --- | --- | --- |
+| 1. The listener writes the word | 0.44 s | 0.28 s | Its 160 ms version. It hears a little worse (7.6 to 8.5%, 41.3 to 44.8%, 25.0 to 26.7% on three meetings) and needs 0.9 instead of 0.34 to 0.4 s of a core a second |
+| 2. It computes that | 0.12 s | not known | A second core; not tried |
+| 3. Waiting for the words that confirm it | 0.48 s | 0.02 s | Knowing at once which words will stay |
+| 4. The translator's step | 0.31 s | 0.18 s | One batch and no token after it; 0.18 s is that batch as measured with today's larger weights |
+| Sum | 1.35 s | 0.60 s or less | |
+
+Microphone and screen come on top, 0.1 to 0.2 s estimated; a shell cannot
+measure them.
+
+- **Step 3 is the largest and is caution, not computing.** A word is shown when
+  two translations in a row agree, and the next one is only made when the
+  listener writes again, every 480 ms. The right word already stood there a
+  median 0.46 s earlier (1,616 words); for 24% of them no earlier.
+- **It is also the slowest tenth** (1.8 s and more after the word was written).
+  96% of those words waited for two translations to agree; the piece's end
+  accounts for 4%, and the piece is hardly longer (18 characters against 16).
+  They needed three more blocks of sound, 1.44 s, where the others needed one:
+  70% of them became solid at the fourth translation or later.
+- **No simple rule finds the words that stay.** Showing all but the last word
+  at once is 0.40 s faster, but 18% of those words differ from what stands
+  there in the end. Holding back two gains nothing. The translator's own
+  certainty (`--sure`) was faster and clearly worse.
+- **Shorter steps alone cost quality.** On read sentences today's rule at
+  240 ms instead of 480 is 0.5 to 0.8 s faster and loses 3 to 4 COMET, because
+  two translations so close together agree too easily.
+
+In this order, each measured on the talk by COMET and by the slowest tenth:
+
+1. **A limit on the disagreement** (built): after the third translation the
+   word is shown as it stands. Ten minutes of the talk, live on a laptop, once
+   with and once without: of the moments at which words appear, the slowest
+   tenth came after 1.06 s instead of 1.51 s, the median stayed (0.56 and
+   0.58 s), and the longest wait for new words fell from 3.6 to 1.5 s. Counted
+   by word the slowest tenth hardly moved (1.06 and 1.09 s): the late moments
+   bring few words. It costs a little quality: COMET 70.3 against 71.2 (-0.9,
+   95% range -1.5 to -0.3). Not yet measured on the phone.
+2. **Confirm sooner, but not more easily**: the 160 ms listener, with agreement
+   counted over 480 ms of sound and not over two translations. It gives step
+   1's 0.16 s. With the old rule and cutter the phone did 0.28 + 0.89 = 1.17 s,
+   with the GPU at 85%, so heat over 30 minutes has to be shown.
+3. **A small judge of which words stay**, trained on our own logs: each
+   translation and what became of it. Half of step 3's gain is 0.23 s.
+4. **The translator's step**: one token less after the batch, about 0.06 s.
+
+If 2, 3 and 4 all give this, 1.35 becomes about 0.9 s, before microphone and
+screen. None of it is certain; 3 needs training and is the one that decides.
+
+## A translator trained for unfinished sentences
+
+An adapter on the same model (piece by piece, then rewarded by COMET less a
+penalty for waiting). 60 read sentences each way, perfect recognition,
+computing free; the delay is a word said to its translation solid:
+
+| | ZH to EN: delay, COMET, MetricX | EN to ZH: delay, COMET, MetricX |
+| --- | --- | --- |
+| Today's rule, 240 ms | 0.90 s, 80.4, 3.39 | 1.28 s, 83.5, 3.16 |
+| Trained | 0.93 s, 82.3, 2.58 | 1.02 s, 85.7, 2.39 |
+| Today's rule, 480 ms | 1.65 s, 84.5, 1.84 | 1.74 s, 86.8, 2.22 |
+
+(MetricX: lower is better; the training never saw it.)
+
+- **At one second it beats today's rule**, in both directions and by both
+  judges, sentence by sentence (95% ranges above zero). BLEU disagrees: 13.4
+  against 14.3, and 31.6 against 32.3.
+- **On conversation it is worse, so it is not used.** Ten minutes of the talk,
+  live: COMET 64.3 against 70.6 (-6.3, 95% range -10.3 to -3.0), though a word
+  shows 0.11 s after it is written instead of 0.59 s on a laptop. It learned
+  from single sentences. The yardstick here is today's model's own work, which
+  favours today's rule by an unknown part.
+- A second one, rewarded for longer and without AliMeeting, is no better: into
+  English 81.8 and 3.15 at 1.00 s, on the talk COMET 61.8. While it was
+  rewarded it learned to speak earlier, not better.
+- **AliMeeting is not needed for it.** Trained without it, before the reward
+  stage: 82.2 at 1.17 s against 80.6 at 1.02 s, and 87.5 against 87.2 at
+  1.61 s.
+- Showing the translator the piece before does not help (COMET -0.5, 95% range
+  -1.5 to +0.5).
+
+## Memory
+
+What each takes from the rest of the phone, loaded and waiting: translator
+1,601 MB, listener 226 MB, speaker model 49 MB. Android's own AICore (Gemini
+Nano) may hold about 3 GB beside them, and on David's phone it did.
+
+The translator's part, from the engine's own list of its buffers (read on a
+laptop GPU with the same layout):
+
+| | MB |
+| --- | --- |
+| Weights, 1,076 in the file | 1,290 |
+| KV cache, 1,024 tokens | 64 |
+| Working buffer | 32 |
+| Scores of a batch, copied to the CPU | 32 |
+
+- About 180 MB of the phone's 1,601 are not in that list and not explained
+  yet.
+- **The fast layout costs 214 MB.** It keeps 6-bit weights in 9 bits (364 to
+  499 MB) and 4-bit ones in 5 (711 to 790 MB).
+- **All weights are in 4 bits from now on** (`llama-quantize --pure`, decided
+  2026-12-23). It should save about 222 MB, not only the 120 MB by which its
+  file is smaller; worked out, not measured. On 60 sentences each way it costs little or
+  nothing (whole sentences: COMET 86.7 against 86.5 into English, 90.2 against
+  90.3 into Mandarin; MetricX, lower is better, 1.49 against 1.46 and 1.30
+  against 1.27; live, 1.97 against 1.84 and 2.50 against 2.22). Ten minutes of
+  talk live on the phone: COMET 70.9 against 70.8, a step 308 ms instead of
+  348, solid after 0.95 s instead of 1.01 s.
+- There is no draft model to leave out: the draft is the last translation. A
+  context of 256 tokens saves 48 MB.
+- Weights read from the mapped file instead of a copy: the phone's driver
+  offers it (VK_EXT_external_memory_host) and the engine has the code, switched
+  off. The file would have to be stored in our layout. Whether the driver then
+  lets Android take those pages back is not tested.
+
+## The engine inside the app
+
+`core/translate` is a library that runs in the app's own process: `load`,
+`start`, `feed`, `stop`, `unload`, and one channel of events (`engine.rs`).
+
+- **The translating half is built.** ggml with our patches is one library of
+  ours with three C functions (`core/translate/native`), opened when a talk
+  first needs it, so an app without the models never loads it.
+- **Baseline ARM code only.** An app has one build for every phone, so the CPU
+  part assumes nothing beyond arm64; the work is the GPU's.
+- **The listening half** is one library of ours too (`native/listen.cpp`): the
+  sound's features, the X-ASR model in 480 ms pieces and the words, over ONNX
+  Runtime. How the model is fed follows sherpa-onnx, whose notice stays in the
+  file. Against sherpa-onnx itself on a laptop, the same sound and model:
+
+  | | Ours | sherpa-onnx 2.0.4 |
+  | --- | --- | --- |
+  | Mandarin, 30 minutes, characters wrong | 19.64% | 19.67% |
+  | English meeting (AMI ES2004a), 10 minutes, words wrong | 22.76% | 22.53% |
+  | Seconds of one core, for those 40 minutes | 180 | 181 |
+
+  On the Pixel 9 the finished library heard the same English meeting with
+  22.87% of the words wrong, at 0.14 to 0.15 s of one core for each second of
+  sound. It takes about 235 MB and gives back all but 40 MB when closed; a
+  second opening did not add to that by more than 3 MB.
+
+  Live on the Pixel 9 beside the translator for 30 minutes: 3,773 runs of the
+  model, one for every 480 ms of sound, median 113 ms, two over 240 ms (the
+  slower, 277 ms, closed the recording), none over 480 ms. While sound came it
+  was never more than 286 ms behind, no later at the end than at the start,
+  and no sound was missing. Words were solid after 0.96 s (median), 1.51 s for
+  the slowest tenth; the phone's skin reached 41.2 C.
+
+- **ONNX Runtime is built from source**, 1.32.0, with only the operators this
+  model uses and without the part that reports to Microsoft, which their own
+  Android build has switched on. `native/offline.sh` looks at the finished
+  library: our three functions and nothing else exported, no call that opens a
+  connection or starts a program, no address. The check `translate-listen`
+  fails if a new version brings one back.
+- **Nobody is told apart in version 1.** The interface has no such option; what
+  was measured is under "Who speaks".
+- The screens are built on the stand-in (feature `stand-in`), which keeps the
+  same contract tests.
+- **`unload` gives the memory back.** On the Pixel 9, twice in each of
+  two runs: loaded in 7.8 to 10.0 s, all but 105 to 122 MB given back, and the
+  next talk worked.
+- **The models are a pack** (`pack.json`): five files, 1.18 GB, each with its
+  size, hash and licence. Where it is downloaded from is not decided.
+
+## What the app has to do
+
+- **Hold the phone awake itself.** With the screen off Android froze our
+  programs again and again, so a run from a shell stops being live.
+- **A foreground service of type `microphone`**, with the permissions
+  FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE and RECORD_AUDIO, the last
+  granted by the person, and its notification while it runs.
+- **Started from the front.** The microphone may only be used while the app is
+  in use, so Android 14 and later refuse to create this service from the
+  background; starting it from a notification or a widget is allowed. It cannot
+  start with the phone.
+- For Google Play the type has to be declared in the Play Console.
+- **A voice only if the phone lists it as installed and as offline**, checked
+  before the first word. On 2026-12-23 four Mandarin lines given to a voice
+  listed as not installed were followed by the phone listing it as installed a
+  minute later, so asking for speech can start a download. Without an installed
+  voice for the language the switch says so and leads to the phone's own voice
+  settings.
+- **Wake the voice when a talk starts**, silently: its first Mandarin sound
+  took 0.84 s and later ones 0.12 to 0.13 s (medians).
+
+Source: developer.android.com, "Foreground service types" and "Restrictions on
+starting a foreground service from the background", read on 2026-12-23. Not
+tried: a shell cannot start such a service.
+
+## People talking over each other
+
+Half an hour of a two-person conversation, a microphone on the table
+(AliMeeting, CC BY-SA 4.0). Each character of the transcript is matched with
+what one unbroken stream of the small recogniser heard:
+
+| Said | Share of the characters | Wrong | Share of all errors |
+| --- | --- | --- | --- |
+| alone | 53% | 7.7% | 22% |
+| alone, under 1.5 s | 12% | 12.1% | 8% |
+| talked over in part | 17% | 15.7% | 15% |
+| talked over for more than half | 18% | 59.0% | 56% |
+
+Where people talk over each other, words are mostly missing (54.8 of the
+59.0%), not wrong: the recogniser writes down one of the two. So it needs to
+be told whom to write down, twice.
+
+Three ways, from the least to the most work:
+
+| | What it is | For | Against |
+| --- | --- | --- | --- |
+| A filter in front | A small network that keeps one voice, given its print; the recogniser runs once for each voice that speaks | The recogniser stays as it is. Google's VoiceFilter-Lite does this in 2.2 MB on a phone (arXiv 2009.04323) | It distorts; a recogniser not trained on its output can get worse where nobody overlaps |
+| A recogniser told whom to follow | The voice print, or who speaks when, goes into the recogniser's encoder | One model, no distortion, works in a stream (arXiv 2506.22646) | Our recogniser has to be trained for it |
+| One recogniser that writes two lines | Trained to write both voices at once | One pass for two people | The most training; more than two people do not fit |
+
+- **The voice print is the key to the first two**, so B's model should be the
+  one they are given: CAM++ (Apache-2.0, 28 MB), or whichever print a ready
+  filter was trained with.
+- **It only has to run while two people speak**, about a third of the
+  conversation above, so its cost is paid for that part only. The second pass
+  of the recogniser costs 0.15 s of one core for a second of speech.
+- **Data that may be used.** Mandarin conversation: AliMeeting, AISHELL-4 (both
+  CC BY-SA 4.0). Voices to mix ourselves: AISHELL-3 (Apache-2.0), CN-Celeb
+  (CC BY-SA 4.0), LibriSpeech (CC BY 4.0); noise: MUSAN (CC BY 4.0). Not
+  usable: MagicData-RAMC (non-commercial, no derivatives).
+- **What perfect separation would win.** The same recogniser on one person's
+  own headset misses or mishears about 7% of his words where he is talked over
+  for more than half the time, against 59% from the table. Overall errors would
+  fall from 18.7% to roughly 9 to 10%.
+- **What a ready filter wins.** WeSep's BSRNN (not causal, 115 MB, its weights'
+  licence unconfirmed, so for measuring only) was given ten seconds of each
+  person's voice and ten minutes of the table's sound, then the same
+  recogniser. Against one person's own transcript, all errors fall from 82.0 to
+  58.7% and from 99.2 to 54.8%. That is not enough: where he is talked over for
+  more than half the time, the other person's words still come through (added:
+  166 to 116% and 174 to 78% of his characters). It takes 0.32 to 0.35 s for a
+  second of sound and person on five laptop threads.
+- **More microphones.** The Pixel 9 lists two inputs, the bottom microphones
+  and the back ones. Both offer 48 kHz sound with 3 and with 4 channels side by
+  side (channel index masks 0x7 and 0xf, read from Android's audio policy on
+  the phone). If those are the single microphones, a voice from one side can be
+  kept by its direction, without a model. An app has to record to find out.
+
+## Who speaks
+
+A voice print of the last 1.5 s, every half second, given to the nearest voice
+known so far or, if none is near enough, to a new one (3D-Speaker CAM++,
+Mandarin and English, 7 million weights, Apache-2.0; run through sherpa-onnx,
+outside the repository). Four AliMeeting recordings, first ten minutes each,
+from the table microphone. Wrong: the share of the time in which one person
+spoke alone that went to the wrong voice. The threshold for a new voice was
+chosen on the two meetings not scored:
+
+| Meeting | People | Wrong | Voices found |
+| --- | --- | --- | --- |
+| R8009_M8019 | 2 | 6.2% | 6 |
+| R8009_M8020 | 2 | 2.3% | 3 |
+| R8001_M8004 | 4 | 2.5% | 9 |
+| R8007_M8011 | 4 | 13.6% | 4 |
+
+Two people can be told apart as it is. It finds too many voices: a voice with
+little time has to be joined to the one it is nearest to, which is not built.
+Moments where two speak at once are not scored; one print cannot name both.
+WeSpeaker's ResNet34 for Mandarin was worse on three of the four.
+
+## The spoken output
+
+Goal: from a word being said to its translation being heard, 2.0 s median.
+
+- **Whose voice.** The phone's own text-to-speech, only a voice that needs no
+  network, until ours is fast enough (translator-voice.md: 3.7 times too slow
+  on this phone's GPU so far). Ours needs about 15 GB/s of reading before its
+  sound decoder, half of what the GPU reads at best.
+- **What is said at once.** A short piece: up to a mark, or from 4 words on.
+  Waiting for whole lines is slower (table).
+- **Catching up.** 1.15 times as fast with nothing waiting, 1.3 when behind.
+  The silence at a piece's ends is cut to 0.04 s: it is 18% of all sound at
+  speed 1.0 and 20% at 1.3, about 0.2 s after each piece at any speed (402
+  pieces). Nothing is dropped
+  in silence: if the voice is more than 8 s behind, it says so on the screen
+  and the text goes on alone.
+- **Not hearing itself.** Earbuds first. On the speaker: Android's echo
+  canceller, and English words we have just said are left out of what was
+  heard. Untested.
+- **Bluetooth** is not measured on this phone. Guides give 120 to 250 ms for
+  AAC and SBC and 20 to 40 ms for LE Audio, so LE Audio earbuds are worth more
+  than any 100 ms won in the models. The app reads the true figure from
+  `AudioTrack.getTimestamp`.
+
+Measured on 2026-12-23 with the phone's offline English voice (`iob-local`) on
+ten minutes of Mandarin talk, as data and never played. First sounds and
+lengths are the phone's; the waiting line and the sums are worked out from
+them. From a word said to its translation heard, without Bluetooth:
+
+| | Median | Slowest tenth | Furthest behind |
+| --- | --- | --- | --- |
+| Pieces, speed 1.0 | 25.6 s | 48.9 s | 50.5 s |
+| Pieces, 1.15 | 5.5 s | 10.9 s | 11.9 s |
+| Pieces, 1.3 | 3.4 s | 6.0 s | 6.6 s |
+| Whole lines, 1.3 | 5.9 s | 7.7 s | 4.4 s |
+| The rule above, silence not cut | 3.6 s | 6.4 s | 7.2 s |
+| The rule above | 2.8 s | 4.5 s | 5.4 s |
+
+The other way, ten minutes of an English meeting (AMI ES2004a) heard in Mandarin
+(`cmn-cn-x-ccc-local`, measured alone), pieces up to a mark or from 7
+characters on:
+
+| | Median | Slowest tenth | Furthest behind |
+| --- | --- | --- | --- |
+| The rule above, silence not cut | 6.2 s | 9.7 s | 7.8 s, and 2.2% of the words as text only |
+| The rule above | 3.6 s | 5.3 s | 4.7 s |
+
+The listener's part is taken as 0.69 s here and as 0.44 s for Mandarin speech.
+
+- **The goal of 2 s is not met.** 1.8 s (median) pass before a piece can be
+  spoken; the rest is speaking it and the line before it.
+- **Where that time goes** (means, Mandarin to English / English to Mandarin):
+  listener 0.44 / 0.69 s, until the translation is final 1.13 / 1.13 s,
+  collecting the piece 0.28 / 0.31 s, the voice's first sound 0.08 / 0.08 s,
+  waiting behind the piece before 0.56 / 0.87 s, speaking the words before it
+  in its piece 0.55 / 0.66 s.
+- **Words are not spoken before they are final.** Replayed from the same runs,
+  speaking each word when it is first written gains 0.71 s, and 27 / 31% of the
+  words then differ from the final text; with two newer words behind it the
+  gain is 0.15 / 0.36 s for 5 / 16%. Speaking early only what the translator is
+  sure of gains less:
+
+  | Sure of | Gain (mean) | Words that differ |
+  | --- | --- | --- |
+  | 99% | 0.07 / 0.01 s | 1.9 / 0.2% |
+  | 95% | 0.14 / 0.03 s | 4.1 / 0.4% |
+  | 90% | 0.20 / 0.06 s | 6.0 / 1.1% |
+  | 80% | 0.30 / 0.11 s | 9.2 / 3.5% |
+  | 60% | 0.50 / 0.29 s | 17.8 / 10.5% |
+
+  18 of 50 such words at 80%, judged by hand, changed the meaning. How sure it
+  was comes from a laptop, which wrote exactly what the phone had written in
+  78% of the requests, so part of the difference is the laptop's.
+- Nobody has listened to the speech with its silence cut.
+- The voice itself is quick: first sound after 77 ms (median) beside the
+  translator, 100 ms for the slowest tenth.
+- Beside the voice the translator is hardly slower: words solid after 0.98 s
+  (speed 1.0) and 0.99 s (1.3) against 0.95 s without it, slowest tenth 1.72 s
+  and 1.88 s against 1.80 s, one run each.
+
+## Models and data: what their licences ask
+
+| | Licence | What follows |
+| --- | --- | --- |
+| Hy-MT2-1.8B, the translator we train further | Apache-2.0 | Keep the notice, say it was changed |
+| X-ASR, sherpa-onnx, kaldi-native-fbank, 3D-Speaker CAM++ | Apache-2.0 | Keep the notices (app/web/licences/translator.txt) |
+| ONNX Runtime and what it is built from | MIT, BSD, Apache-2.0, Boost, MPL-2.0 (Eigen) | Keep the notices, say where Eigen's source is |
+| Common Voice's sentences | CC0 | Nothing |
+| Tatoeba's sentences | CC BY 2.0 FR | Credit |
+| AliMeeting's transcripts | CC BY-SA 4.0 | Credit, and share alike |
+| COMET-22 (the reward), MetricX-24 (the judge) | Apache-2.0 | Used in training and measuring only |
+
+Whether "share alike" reaches weights trained on such a text is not settled.
+The careful reading is that an adapter trained on AliMeeting is published
+under CC BY-SA 4.0 with credit, or not at all. So there are two adapters, one
+trained without it, and David chooses before anything ships.

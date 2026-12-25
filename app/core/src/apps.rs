@@ -6,11 +6,34 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Every app the window knows, in Home's order
-pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "sites", "passwords"];
+pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "sites", "passwords", "translate"];
 
 /// Those this build has: the others are listed once they are built
-pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "passwords"];
+pub const BUILT: &[&str] = &[
+    "mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "passwords",
+    // the translator listens on a phone only, so far
+    #[cfg(target_os = "android")]
+    "translate",
+];
 
+
+/// The least memory the translator needs, as a phone reports it: on one sold
+/// as 12 GB the engine's 1.9 GB and the voice beside it only just fit
+pub const TRANSLATE_MEMORY: u64 = 11_000_000_000;
+
+/// Where the translator's model files are downloaded from, each by its name:
+/// ends in a slash. Empty until they are published
+pub const TRANSLATE_FILES: &str = "";
+
+/// Whether a phone with this much memory, if it says, is offered `app`: the
+/// translator only once its files can be had
+pub fn fits(app: &str, memory: Option<u64>) -> bool {
+    offered(app, memory, TRANSLATE_FILES)
+}
+
+fn offered(app: &str, memory: Option<u64>, files: &str) -> bool {
+    app != "translate" || (!files.is_empty() && memory.is_none_or(|m| m >= TRANSLATE_MEMORY))
+}
 
 /// Where the choice is kept in the account's storage (Files hides the folder)
 pub const FILE: &str = ".commonty/apps";
@@ -245,7 +268,7 @@ mod tests {
     fn home_s_order_is_the_later_one_and_every_app_has_a_place() {
         let mine = order_of(&["git".into(), "mail".into(), "git".into(), "../x".into()], 10);
         assert_eq!(mine.keys, vec!["git", "mail"]);
-        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "music", "pages", "projects", "games", "computers", "sites", "passwords"]);
+        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "music", "pages", "projects", "games", "computers", "sites", "passwords", "translate"]);
         let later = order_of(&["photos".into()], 20);
         assert_eq!(merge_order(&mine, &later), later);
         assert_eq!(merge_order(&later, &mine), later, "either way round");
@@ -262,5 +285,15 @@ mod tests {
         assert_eq!(far["git"].at, 1000 + SKEW);
         let later: Choices = [("git".into(), c(true, 1000 + SKEW + 1))].into();
         assert!(on(&merge(&far, &later), "git"));
+    }
+
+    #[test]
+    fn translate_is_offered_only_where_it_fits() {
+        let files = "https://files.invalid/";
+        assert!(offered("translate", Some(TRANSLATE_MEMORY), files) && offered("translate", None, files));
+        assert!(!offered("translate", Some(8_000_000_000), files));
+        // no files to be had: no tile
+        assert!(!offered("translate", Some(TRANSLATE_MEMORY), "") && offered("mail", None, ""));
+        assert!(fits("mail", Some(1)));
     }
 }
