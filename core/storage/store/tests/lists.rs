@@ -234,3 +234,38 @@ fn a_root_from_a_newer_app() {
         assert!(Root::decode(&bytes[..n]).is_err());
     }
 }
+
+#[test]
+fn a_count_or_depth_that_lies_is_refused() {
+    let model: Model = (0..3_000).map(|i| (key(i), Value { kind: 0, bytes: vec![0; 32] })).collect();
+    let k = keys();
+    let (root, held) = built(&model, Some(&k));
+    let bytes = root.encode();
+    // the first line of the root: its key, a kind, a length, a name and the key
+    // that opens it, then how many are under it
+    let at = 16 + 2 + usize::from(u16::from_le_bytes([bytes[16], bytes[17]])) + 3 + 64;
+    let mut more = bytes.clone();
+    more[at] ^= 1;
+    let lying = Root::decode(&more).unwrap();
+    assert!(matches!(lying.each(Some(&k), &held, &mut |_, _| {}), Err(Error::Bad(_))));
+    assert!(matches!(lying.get(Some(&k), &key(0), &held), Err(Error::Bad(_))));
+    let mut deeper = bytes.clone();
+    deeper[3] += 1;
+    assert!(matches!(Root::decode(&deeper).unwrap().get(Some(&k), &key(0), &held), Err(Error::Bad(_))));
+
+    // no bytes read as a root, and then read, do worse than fail
+    let mut rnd = Rnd(11);
+    for _ in 0..20_000 {
+        let mut any = bytes.clone();
+        for _ in 0..=rnd.next(3) {
+            let i = rnd.next(any.len() as u64) as usize;
+            any[i] = rnd.next(256) as u8;
+        }
+        if let Ok(mut root) = Root::decode(&any) {
+            let _ = root.get(Some(&k), &key(rnd.next(4_000)), &held);
+            let _ = root.each(Some(&k), &held, &mut |_, _| {});
+            let _ = root.change(Some(&k), Changes::from([(key(rnd.next(4_000)), None)]), &mut held.clone());
+            let _ = root.flush(Some(&k), &mut held.clone());
+        }
+    }
+}

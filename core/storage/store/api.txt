@@ -32,6 +32,7 @@ crate: pub mod folder
 crate: pub mod health
 crate: pub mod homes
 crate: pub mod inbox
+crate: pub mod keeps
 crate: pub mod kept
 crate: pub mod keys
 crate: pub mod lists
@@ -143,6 +144,7 @@ crate::account: impl Account :: pub fn root(&self) -> Key
 crate::account: impl Account :: pub fn root_at(&self, i: usize) -> Key
 crate::account: impl Account :: pub fn root_removed(&self, before: &Account) -> Vec<Key>
 crate::account: impl Account :: pub fn signers(&self) -> Signers
+crate::account: impl Account :: pub fn signers_ever(&self) -> Signers
 crate::account: impl Account :: pub fn strips_vouched(&self, held: &Account, me: &Key) -> bool
 crate::account: impl Account :: pub fn valid(&self) -> bool
 crate::account: impl Account :: pub fn vouched(&self) -> Vec<Key>
@@ -198,6 +200,8 @@ crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, 
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
 crate::boxes: #[derive(Debug)] pub struct NotAsked(pub String)
 crate::boxes: #[derive(Default)] pub struct Faults
+crate::boxes: #[derive(Default)] pub struct Faults :: pub no_links: AtomicBool
+crate::boxes: #[derive(Default)] pub struct Faults :: pub no_room: AtomicBool
 crate::boxes: #[derive(Default)] pub struct Faults :: pub steps: AtomicU64
 crate::boxes: #[derive(Default)] pub struct MemStore
 crate::boxes: #[derive(Default)] pub struct MemStore :: pub capacity: AtomicU64
@@ -235,9 +239,11 @@ crate::boxes: impl DirStore :: pub fn with_receipt_custodian(mut self, socket: P
 crate::boxes: impl DirStore :: pub fn with_retention_policy(mut self, policy: crate::time_evidence::Policy) -> io::Result<DirStore>
 crate::boxes: impl DirStore :: pub fn with_shared_trust(mut self, trust: crate::shared_recovery::SharedTrust) -> Self
 crate::boxes: impl Faults
+crate::boxes: impl Faults :: pub fn armed(&self) -> bool
 crate::boxes: impl Faults :: pub fn crash_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn crashed(&self) -> bool
 crate::boxes: impl Faults :: pub fn disarm(&self)
+crate::boxes: impl Faults :: pub fn fail_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn full_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn step(&self) -> io::Result<()>
 crate::boxes: impl MemStore
@@ -254,15 +260,22 @@ crate::boxes: impl PieceStore for Scoped
 crate::boxes: impl Scoped
 crate::boxes: impl Scoped :: pub fn new(inner: Arc<dyn PieceStore>, owner: &[u8; 32]) -> Scoped
 crate::boxes: impl std::error::Error for Absent
+crate::boxes: impl std::error::Error for GaveWay
 crate::boxes: impl std::error::Error for NotAsked
 crate::boxes: impl std::fmt::Display for Absent
+crate::boxes: impl std::fmt::Display for GaveWay
 crate::boxes: impl std::fmt::Display for NotAsked
 crate::boxes: pub const FEATURE_CHECKPOINTS: u64
 crate::boxes: pub const FEATURE_RECORDS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
+crate::boxes: pub fn carried() -> Carried
+crate::boxes: pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T
+crate::boxes: pub fn carry_with(f: fn() -> Carried)
 crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
+crate::boxes: pub fn gave_way(e: &io::Error) -> bool
+crate::boxes: pub fn giving_way() -> io::Error
 crate::boxes: pub fn not_asked(e: &io::Error) -> bool
 crate::boxes: pub fn owner_prefix(owner: &[u8; 32]) -> String
 crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<Vec<String>>
@@ -274,6 +287,8 @@ crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
 crate::boxes: pub struct Scoped
+crate::boxes: pub trait Carry: Send + Sync
+crate::boxes: pub trait Carry: Send + Sync :: fn within(&self, f: &mut dyn FnMut())
 crate::boxes: pub trait PieceStore: Send + Sync
 crate::boxes: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again(&self)
@@ -491,11 +506,15 @@ crate::client: #[derive(Clone, Debug, Default)] pub struct RevokeReport :: pub p
 crate::client: #[derive(Clone, Debug, Default)] pub struct RevokeReport :: pub resigned: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct RevokeReport :: pub rewritten: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport
+crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub boxes: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub devices: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub flush: Option<String>
+crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub listed: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub more: bool
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub published: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub resynced: bool
+crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub unread: usize
+crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub whole: bool
 crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack
 crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack :: pub forks: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack :: pub pending: Vec<u64>
@@ -527,6 +546,7 @@ crate::client: impl Client :: pub fn approve_only(&mut self, code: &str, mailbox
 crate::client: impl Client :: pub fn ask_send(&mut self) -> Result<(), Error>
 crate::client: impl Client :: pub fn attach(&mut self, place: u64, region: &str, home: &str, name: &str, store: Arc<dyn PieceStore>)
 crate::client: impl Client :: pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64>
+crate::client: impl Client :: pub fn catalog_written(&self) -> Option<u64>
 crate::client: impl Client :: pub fn clean_strays(&mut self) -> usize
 crate::client: impl Client :: pub fn create(dir: &Path, device_name: &str, keys: Keys) -> Result<Client, Error>
 crate::client: impl Client :: pub fn create_for(dir: &Path, device_name: &str, keys: Keys, owner: Key) -> Result<Client, Error>
@@ -594,6 +614,7 @@ crate::client: impl Client :: pub fn publish(&self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn publish_health(&self) -> usize
 crate::client: impl Client :: pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error>
 crate::client: impl Client :: pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error>
+crate::client: impl Client :: pub fn put_all(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), Error>
 crate::client: impl Client :: pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error>
@@ -659,6 +680,9 @@ crate::client: impl FleetConfig :: pub fn app(worker_key: Option<[u8; 32]>) -> F
 crate::client: impl JoinRequest
 crate::client: impl KeySigner for RevokedKey
 crate::client: impl Ranker for Flat
+crate::client: impl Steps
+crate::client: impl SyncReport
+crate::client: impl SyncReport :: pub fn took_in(&self) -> bool
 crate::client: pub const HAND_OVER_RETRY: u64
 crate::client: pub const HISTORY_ALERT_BYTES: u64
 crate::client: pub const HISTORY_ALERT_PERCENT: u64
@@ -694,6 +718,7 @@ crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
 crate::client: pub struct Client :: pub flush_budget: Option<std::time::Duration>
 crate::client: pub struct Client :: pub keep_prefixes: Vec<String>
+crate::client: pub struct Client :: pub keeps_elsewhere: bool
 crate::client: pub struct Client :: pub limit: Option<u64>
 crate::client: pub struct Client :: pub own_home: Option<String>
 crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
@@ -839,8 +864,8 @@ crate::client::recovery_client: impl Record
 crate::client::upload: impl Client
 crate::client::upload: impl Client :: pub fn finish_upload(&mut self, mut p: Prepared) -> Result<Vec<String>, Error>
 crate::client::upload: impl Client :: pub fn start_upload(&mut self, p: &Prepared) -> Result<bool, Error>
-crate::client::upload: impl Client :: pub fn take_upload(&self) -> Option<Upload>
-crate::client::upload: impl Client :: pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload>
+crate::client::upload: impl Client :: pub fn take_upload(&mut self) -> Option<Upload>
+crate::client::upload: impl Client :: pub fn take_upload_after(&mut self, after: Option<&Hash>) -> Option<Upload>
 crate::client::upload: impl Client :: pub fn waiting_uploads(&self) -> usize
 crate::client::upload: impl Drop for Kept
 crate::client::upload: impl Drop for Sending
@@ -1000,6 +1025,17 @@ crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) 
 crate::inbox: pub fn saved_at(name: &str) -> u64
 crate::inbox: pub fn unread(dir: &Path) -> Option<(usize, u64)>
 crate::inbox: pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error>
+crate::keeps: impl Asks<'_>
+crate::keeps: impl Client
+crate::keeps: impl Client :: pub fn keeps_due(&self) -> Keeps
+crate::keeps: impl Keeps
+crate::keeps: impl Keeps :: pub fn done(&self) -> usize
+crate::keeps: impl Keeps :: pub fn due(&self) -> usize
+crate::keeps: impl Keeps :: pub fn save(&self)
+crate::keeps: impl Keeps :: pub fn signed(&self) -> usize
+crate::keeps: impl Keeps :: pub fn step(&self) -> bool
+crate::keeps: impl Keeps :: pub fn waiting(&self) -> usize
+crate::keeps: pub struct Keeps
 crate::kept: pub fn every_damage(whole: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_
 crate::kept: pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()>
 crate::kept: pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>>

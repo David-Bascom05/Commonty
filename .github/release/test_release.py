@@ -12,10 +12,6 @@ import workers  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REV = "c" * 40
-# the merge's two parents, main before and the pull request's head, and the
-# queue's commit of the same tree built from them
-BASE, HEAD, QUEUE = "a" * 40, "b" * 40, "e" * 40
-TREE = "f" * 40
 
 
 def load_os():
@@ -27,135 +23,60 @@ def load_os():
     return module
 
 
-def run(path, number, status="completed", conclusion="success", **over):
-    r = {"path": path, "head_sha": QUEUE, "event": "workflow_dispatch", "head_branch": "queue/7",
-         "triggering_actor": {"login": "github-actions[bot]"},
-         "display_title": f"{path.rsplit('/', 1)[-1][:-4]} queue/base {BASE}",
-         "head_repository": {"full_name": gate.REPO}, "repository": {"full_name": gate.REPO},
-         "id": number, "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
-         "status": status, "conclusion": conclusion}
-    r.update(over)
-    return r
+def run(name, number, status="completed", conclusion="success", **over):
+    return {"path": f".github/workflows/{name}.yml", "display_title": name, "head_sha": REV, "event": "workflow_dispatch",
+            "head_branch": "main", "head_repository": {"full_name": gate.REPO}, "id": number, "run_number": number,
+            "status": status, "conclusion": conclusion, **over}
 
 
-FULL_NAMES = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required", "vm-required"]
-
-
-def check_run(name, suite, status="completed", conclusion="success", id=None):
-    return {"name": name, "head_sha": QUEUE, "check_suite": {"id": suite}, "status": status, "conclusion": conclusion,
-            "id": id if id is not None else suite * 100 + 1}
-
-
-def job(name, conclusion="success", machine=True, id=None):
-    return {"name": name, "conclusion": conclusion, "id": id, "runner_name": "GitHub Actions 1" if machine else "",
-            "steps": [{"started_at": "2026-12-22T00:00:00Z"}] if machine else []}
-
-
-def facts():
-    names = FULL_NAMES
-    return {
-        "branch": {"protected": True, "protection": {"required_status_checks": {
-            "contexts": names, "checks": [{"context": n, "app_id": 15368} for n in names]}}},
-        "tags": [{"ref": "refs/tags/main-old"}],
-        "compared": {"status": "ahead"},
-        "merge": {"sha": REV, "tree": TREE, "parents": [BASE, HEAD]},
-        "candidates": [{
-            "queue": {"sha": QUEUE, "tree": TREE, "parents": [BASE, HEAD],
-                      "message": f"queue: #7 a change\n\nQueue-PR: 7\nQueue-Head: {HEAD}\nQueue-At: t\nQueue-Base: {BASE}\n"},
-            "runs": [run(p, i + 1) for i, p in enumerate(gate.FLOOR)],
-            "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)] + [check_run("tests", 50, id=50_002),
-                                                                                     check_run("vm (boot)", 60, id=60_002)],
-            # each run's one attempt, as GitHub's job data has it
-            "jobs": {(i + 1, 1): [job(n, id=(i + 1) * 1000 + 1)] for i, n in enumerate(names)},
-        }],
-        "full": None,
-        # main before it: a commit with a full run, where the chain ends
-        "before": fully_tested(BASE, "9" * 40),
-    }
-
-
-def full_runs(sha, first=101):
-    """Every floor workflow dispatched by hand on main at sha, no base: passed"""
-    runs = [run(p, first + i, head_sha=sha, head_branch="main", triggering_actor={"login": "David-Bascom05"},
-                display_title=p.rsplit("/", 1)[-1][:-4]) for i, p in enumerate(gate.FLOOR)]
-    checks = [dict(check_run(n, (first + i) * 10), head_sha=sha) for i, n in enumerate(FULL_NAMES)]
-    checks.append(dict(check_run("tests", (first + 4) * 10, id=(first + 4) * 1000 + 2), head_sha=sha))
-    checks.append(dict(check_run("vm (boot)", (first + 5) * 10, id=(first + 5) * 1000 + 2), head_sha=sha))
-    jobs = {(first + i, 1): [job(n, id=(first + i) * 1000 + 1)] for i, n in enumerate(FULL_NAMES)}
-    return {"runs": runs, "check_runs": checks, "jobs": jobs}
-
-
-def fully_tested(sha, parent):
-    return {"merge": {"sha": sha, "tree": "8" * 40, "parents": [parent]}, "candidates": [], "full": full_runs(sha)}
-
-
-def attempts(f, *said):
-    """app.yml's run (id 1) with an attempt for each of said, the last the
-    newest: 'green', 'no machine', 'failed' (a test that ran), 'cut short'
-    (a job with a machine, cancelled) or 'red' (the newest failed)"""
-    f["candidates"][0]["runs"][0]["run_attempt"] = len(said)
-    f["candidates"][0]["check_runs"] = [c for c in f["candidates"][0]["check_runs"] if c["name"] != "app-required"]
-    for a, how in enumerate(said, 1):
-        gate_id = 10_000 + a
-        ok = how == "green"
-        jobs = {"green": [job("linux")],
-                "no machine": [job("platforms (macos-latest)", "cancelled", machine=False)],
-                "failed": [job("linux", "failure")],
-                "cut short": [job("platforms (macos-latest)", "cancelled")],
-                "red": [job("linux", "failure")]}[how]
-        f["candidates"][0]["jobs"][(1, a)] = jobs + [job("app-required", "success" if ok else "failure", id=gate_id)]
-        f["candidates"][0]["check_runs"].append(check_run("app-required", 10, "completed", "success" if ok else "failure", id=gate_id))
-    if said[-1] != "green":
-        f["candidates"][0]["runs"][0]["conclusion"] = "failure"
-    return f
-
+def facts(*runs):
+    return {"branch": {"protected": True, "protection": {"required_status_checks": {"contexts": ["queue-tested"]}}},
+            "tags": [{"ref": "refs/tags/main-old"}], "compared": {"status": "ahead"},
+            "runs": [run(w, i) for i, w in enumerate(gate.WORKFLOWS, 1)] + list(runs)}
 
 
 class Gate(unittest.TestCase):
-    def test_attempts_given_no_machine_then_green_pass(self):
-        self.assertIsNone(gate.judge(attempts(facts(), "no machine", "no machine", "green"), REV))
+    def test_six_complete_runs_that_passed_are_enough(self):
+        self.assertIsNone(gate.judge(facts(), REV))
 
-    def test_a_real_failure_then_green_refuses(self):
-        why = gate.judge(attempts(facts(), "failed", "green"), REV)
-        self.assertIn("attempt 1 failed, and not for want of a machine", why)
+    def test_a_workflow_missing_pending_or_not_passed_refuses(self):
+        for w in gate.WORKFLOWS:
+            f = facts()
+            f["runs"] = [r for r in f["runs"] if r["display_title"] != w]
+            self.assertIn(f"{w}: no complete run", gate.judge(f, REV))
+        for status, conclusion in (("queued", None), ("in_progress", None), ("completed", "failure"), ("completed", "cancelled"),
+                                   ("completed", "skipped"), ("completed", None)):
+            self.assertIn("vm: ", gate.judge(facts(run("vm", 90, status, conclusion)), REV))
 
-    def test_a_job_with_a_machine_cancelled_then_green_refuses(self):
-        self.assertIn("attempt 1 failed", gate.judge(attempts(facts(), "cut short", "green"), REV))
-        self.assertIn("attempt 2 failed", gate.judge(attempts(facts(), "no machine", "cut short", "green"), REV))
+    def test_the_newest_run_decides(self):
+        bad, good = run("app", 90, conclusion="failure"), run("app", 91)
+        self.assertIn("app: failure", gate.judge(facts(bad), REV))
+        self.assertIsNone(gate.judge(facts(good, bad), REV))
 
-    def test_no_runs_at_all_refuses(self):
-        # main runs no CI (docs/design/ci.md): until the gate reads the
-        # queue's runs, a commit has no push runs, and nothing is released
+    def test_only_a_complete_run_of_this_commit_on_main_counts(self):
+        for over in ({"head_sha": "d" * 40}, {"event": "push"}, {"event": "pull_request"}, {"head_branch": "queue/7"},
+                     {"head_branch": "app-v0.14"}, {"display_title": f"app queue/base {'a' * 40}"},
+                     {"head_repository": {"full_name": "someone/Commonty"}}, {"path": ".github/workflows/other.yml"}):
+            f = facts()
+            f["runs"][0].update(over)
+            self.assertIn("app: no complete run", gate.judge(f, REV), over)
         f = facts()
-        f["candidates"][0]["runs"], f["candidates"][0]["check_runs"], f["candidates"][0]["jobs"] = [], [], {}
-        why = gate.judge(f, REV)
-        for path in gate.FLOOR:
-            self.assertIn(f"{path.rsplit('/', 1)[-1]}: no run", why)
+        f["runs"][-1].update(display_title="vm by hand storage-mixed")
+        self.assertIn("vm: no complete run", gate.judge(f, REV))
 
-    def test_a_missing_attempt_refuses(self):
-        f = attempts(facts(), "no machine", "green")
-        del f["candidates"][0]["jobs"][(1, 1)]
-        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
+    def test_only_a_commit_on_a_protected_main(self):
+        for over in ({"compared": {"status": "diverged"}}, {"compared": {"status": "behind"}}, {"compared": {}},
+                     {"tags": [{"ref": "refs/tags/main"}]}, {"branch": {"protected": False}},
+                     {"branch": {"protected": True, "protection": {"required_status_checks": {"contexts": []}}}}):
+            self.assertIsNotNone(gate.judge({**facts(), **over}, REV), over)
 
-    def test_green_then_red_refuses(self):
-        self.assertIsNotNone(gate.judge(attempts(facts(), "green", "red"), REV))
-
-    def test_an_old_attempts_check_counts_unless_its_jobs_had_no_machine(self):
-        # a failed app-required whose id belongs to no attempt GitHub gave no machine
-        f = attempts(facts(), "no machine", "green")
-        f["candidates"][0]["check_runs"].append(check_run("app-required", 10, "completed", "failure", id=999_999))
-        self.assertIsNotNone(gate.judge(f, REV))
-
-    def test_an_attempt_with_no_jobs_or_one_unfinished_refuses(self):
-        f = attempts(facts(), "no machine", "green")
-        f["candidates"][0]["jobs"][(1, 1)] = []
-        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
-        f = attempts(facts(), "no machine", "green")
-        f["candidates"][0]["jobs"][(1, 1)][0]["conclusion"] = None
-        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
-        f = facts()
-        f["candidates"][0]["jobs"][(1, 1)] = [job("linux")]
-        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
+    def test_start_asks_only_for_what_is_missing(self):
+        self.assertEqual(gate.to_start(facts(), REV, False), [])
+        package = lambda p, n, *a: run("package", n, *a, display_title=f"package {p}")  # noqa: E731
+        f = facts(run("vm", 90, conclusion="failure"), run("os", 91, "in_progress", None), package("linux-x86_64", 92),
+                  package("darwin-aarch64", 93, "completed", "cancelled"))
+        self.assertEqual(gate.to_start(f, REV, True), [["vm.yml"], *(["package.yml", "-f", f"platform={p}"] for p in (
+            "windows-x86_64", "darwin-aarch64", "darwin-x86_64"))])
 
     def test_a_5xx_is_asked_again_and_any_other_answer_decides(self):
         import io
@@ -203,7 +124,7 @@ class Gate(unittest.TestCase):
                 env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
                 env.update(COMMONTY_GITHUB_API=f"http://127.0.0.1:{port}", GH_TOKEN="never-sent", PYTHONPATH="")
                 results = {}
-                for outcome in ("success", "failure", "admin"):
+                for outcome in ("success", "failure", "queue"):
                     with open("/tmp/github-checks", "w") as fh:
                         fh.write(outcome)
                     results[outcome] = subprocess.run([sys.executable, "-I", os.path.join(d, "gate.py"), "check", REV],
@@ -215,229 +136,9 @@ class Gate(unittest.TestCase):
                     fh.write("success")
         self.assertEqual(results["success"].returncode, 0, results["success"].stdout + results["success"].stderr)
         self.assertNotEqual(results["failure"].returncode, 0)
-        self.assertIn("proofs.yml", results["failure"].stdout + results["failure"].stderr)
-        self.assertNotEqual(results["admin"].returncode, 0)
-        self.assertIn("not a merge the queue made", results["admin"].stdout + results["admin"].stderr)
-
-    def test_the_rule_is_the_queues(self):
-        import json
-        classify = gate.classify
-        with open(os.path.join(REPO, "core/cli/src/releases/no_machine_cases.json")) as fh:
-            cases = json.load(fh)
-        for c in cases:
-            self.assertEqual(classify(c["jobs"], c["gate"])[0], c["want"], c["case"])
-
-    def test_every_required_check_passed_on_its_push_to_main(self):
-        self.assertIsNone(gate.judge(facts(), REV))
-
-    def test_pending_failed_cancelled_or_missing_refuse(self):
-        for status, conclusion in [("in_progress", None), ("queued", None), ("completed", "failure"),
-                                   ("completed", "cancelled"), ("completed", "skipped")]:
-            f = facts()
-            f["candidates"][0]["check_runs"][1] = check_run("os-required", 20, status, conclusion)
-            self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
-            f = facts()
-            f["candidates"][0]["runs"][0] = run(gate.FLOOR[0], 1, status, conclusion)
-            self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
-        f = facts()
-        f["candidates"][0]["check_runs"] = [k for k in f["candidates"][0]["check_runs"] if k["name"] != "storage-required"]
-        self.assertIn("storage-required: no run", gate.judge(f, REV))
-
-    def test_only_the_queues_own_dispatch_of_its_commit_counts(self):
-        # each of these fails without its binding in of_queue
-        for over in [{"event": "push"}, {"event": "pull_request"}, {"head_branch": "main"}, {"head_branch": "queue/8"},
-                     {"head_branch": "other"}, {"triggering_actor": {"login": "David-Bascom05"}},
-                     {"display_title": f"app queue/base {'9' * 40}"}, {"display_title": "app"},
-                     {"head_repository": {"full_name": "someone/Commonty"}}, {"repository": {"full_name": "someone/Commonty"}},
-                     {"head_sha": "d" * 40}, {"head_sha": REV}]:
-            f = facts()
-            f["candidates"][0]["runs"] = [run(p, i + 1, **over) for i, p in enumerate(gate.FLOOR)]
-            self.assertIsNotNone(gate.judge(f, REV), over)
-
-    def test_only_a_merge_the_queue_made_is_released(self):
-        # an admin merge, or any commit the queue did not make, is never
-        # released by itself, whatever runs exist for it
-        cases = {
-            "not a merge": lambda f: f["merge"].update(parents=[BASE]),
-            "no queue commit": lambda f: f.update(candidates=[]),
-            "another tree": lambda f: f["candidates"][0]["queue"].update(tree="9" * 40),
-            "other parents": lambda f: f["candidates"][0]["queue"].update(parents=[BASE, "9" * 40]),
-            "parents swapped": lambda f: f["candidates"][0]["queue"].update(parents=[HEAD, BASE]),
-            "another head named": lambda f: f["candidates"][0]["queue"].update(
-                message=f["candidates"][0]["queue"]["message"].replace(f"Queue-Head: {HEAD}", "Queue-Head: " + "9" * 40)),
-            "another base named": lambda f: f["candidates"][0]["queue"].update(
-                message=f["candidates"][0]["queue"]["message"].replace(f"Queue-Base: {BASE}", "Queue-Base: " + "9" * 40)),
-            "no pull request named": lambda f: f["candidates"][0]["queue"].update(
-                message=f["candidates"][0]["queue"]["message"].replace("Queue-PR: 7", "")),
-        }
-        for name, change in cases.items():
-            f = facts()
-            change(f)
-            self.assertIsNotNone(gate.judge(f, REV), name)
-        self.assertIsNone(gate.judge(facts(), REV))
-
-    def test_an_admin_merge_before_a_green_queue_merge_breaks_the_chain(self):
-        f = facts()
-        f["before"] = {"merge": {"sha": BASE, "tree": "8" * 40, "parents": ["9" * 40, "7" * 40]},
-                       "candidates": [], "full": None, "before": fully_tested("9" * 40, "6" * 40)}
-        why = gate.judge(f, REV)
-        self.assertIn(f"breaks at {BASE}", why)
-        self.assertIn("gh workflow run $w.yml --ref main", why)
-        # a full run of the very commit released closes it
-        f["full"] = full_runs(REV)
-        self.assertIsNone(gate.judge(f, REV))
-        # a full run of another commit does not
-        f["full"] = full_runs("9" * 40)
-        self.assertIsNotNone(gate.judge(f, REV))
-        # nor a run on main at it that names a base, or is not on main
-        for over in [{"display_title": f"app queue/base {BASE}"}, {"head_branch": "queue/7"}, {"event": "push"},
-                     {"head_repository": {"full_name": "someone/Commonty"}}]:
-            f["full"] = full_runs(REV)
-            for r in f["full"]["runs"]:
-                r.update(over)
-            self.assertIsNotNone(gate.judge(f, REV), over)
-
-    def test_no_fully_tested_commit_refuses(self):
-        f = facts()
-        f["before"] = None
-        self.assertIn("no fully tested commit", gate.judge(f, REV))
-        # a chain that is not main's first parents
-        f = facts()
-        f["before"] = fully_tested(HEAD, "9" * 40)
-        self.assertIsNotNone(gate.judge(f, REV))
-
-    def test_a_base_that_is_not_a_full_commit_id_is_refused(self):
-        for base in ("main", BASE[:12], BASE.upper()):
-            f = facts()
-            q = f["candidates"][0]["queue"]
-            q["message"] = q["message"].replace(f"Queue-Base: {BASE}", f"Queue-Base: {base}")
-            for r in f["candidates"][0]["runs"]:
-                r["display_title"] = r["display_title"].replace(BASE, base)
-            self.assertIsNotNone(gate.judge(f, REV), base)
-        # the title exactly: nothing before or after it
-        for title in (f"app queue/base {BASE} ", f"xapp queue/base {BASE}", f"app  queue/base {BASE}"):
-            f = facts()
-            f["candidates"][0]["runs"][0]["display_title"] = title
-            self.assertIsNotNone(gate.judge(f, REV), title)
-
-    def test_a_skipped_floor_job_counts_only_in_a_chain_beside_changes(self):
-        def skipped(f, changes=True):
-            c = f["candidates"][0]
-            for k in c["check_runs"]:
-                if k["name"] == "tests":
-                    k["conclusion"] = "skipped"
-            if changes:
-                c["check_runs"].append(check_run("changes", 50, id=50_003))
-            return f
-        self.assertIsNone(gate.judge(skipped(facts()), REV))
-        self.assertIsNotNone(gate.judge(skipped(facts(), changes=False), REV), "no changes job")
-        f = skipped(facts())
-        f["before"] = {"merge": {"sha": BASE, "tree": "8" * 40, "parents": ["9" * 40]}, "candidates": [], "full": None}
-        self.assertIsNotNone(gate.judge(f, REV), "no chain")
-        # a full run leaves out nothing
-        f = facts()
-        f["before"]["full"]["check_runs"] = [dict(k, conclusion="skipped") if k["name"] == "tests" else k
-                                             for k in f["before"]["full"]["check_runs"]]
-        f["before"]["full"]["check_runs"].append(dict(check_run("changes", 1050, id=1050_003), head_sha=BASE))
-        self.assertIsNotNone(gate.judge(f, REV), "a full run that skipped a floor job")
-
-    def test_vm_is_required_like_the_rest_of_the_floor(self):
-        # no vm run of the queue commit, or its gate failed
-        f = facts()
-        f["candidates"][0]["runs"] = [r for r in f["candidates"][0]["runs"] if not r["path"].endswith("vm.yml")]
-        self.assertIn("vm.yml: no run", gate.judge(f, REV))
-        f = facts()
-        f["candidates"][0]["check_runs"] = [dict(k, conclusion="failure") if k["name"] == "vm-required" else k
-                                            for k in f["candidates"][0]["check_runs"]]
-        self.assertIsNotNone(gate.judge(f, REV))
-        # a full run with a red VM test, its gate notwithstanding
-        f = facts()
-        f["before"]["full"]["check_runs"] = [dict(k, conclusion="failure") if k["name"] == "vm (boot)" else k
-                                             for k in f["before"]["full"]["check_runs"]]
-        self.assertIsNotNone(gate.judge(f, REV))
-        # the advisory Windows tests failing changes nothing
-        f = facts()
-        f["before"]["full"]["jobs"][(106, 1)].append(job("vm-windows (windows-install)", "failure", id=7))
-        f["before"]["full"]["check_runs"].append(dict(check_run("vm-windows (windows-install)", 1060, conclusion="failure",
-                                                                id=7), head_sha=BASE))
-        self.assertIsNone(gate.judge(f, REV))
-        # but a failed job of any other name is a failed attempt
-        f["before"]["full"]["jobs"][(106, 1)].append(job("vm (windows-install)", "failure", id=8))
-        self.assertIsNotNone(gate.judge(f, REV))
-
-    def test_no_vm_test_needed_is_right_only_in_a_chain(self):
-        def unneeded(c):
-            c["check_runs"] = [k for k in c["check_runs"] if not k["name"].startswith("vm (")]
-            c["check_runs"].append(dict(check_run("changes", 60, id=60_003), head_sha=c["check_runs"][0]["head_sha"]))
-        f = facts()
-        unneeded(f["candidates"][0])
-        self.assertIsNone(gate.judge(f, REV))
-        f = facts()
-        f["candidates"][0]["check_runs"] = [k for k in f["candidates"][0]["check_runs"] if not k["name"].startswith("vm (")]
-        self.assertIsNotNone(gate.judge(f, REV), "without a changes job that passed")
-        # a full run that ran no VM test closes nothing
-        f = facts()
-        full = f["before"]["full"]
-        full["check_runs"] = [k for k in full["check_runs"] if not k["name"].startswith("vm (")]
-        full["check_runs"].append(dict(check_run("changes", 1060, id=1060_003), head_sha=BASE))
-        self.assertIn("vm.yml vm (*): no run", gate.judge(f, REV))
-
-    def test_one_bound_queue_commit_that_passed_is_enough(self):
-        f = facts()
-        failing = facts()["candidates"][0]
-        failing["runs"][0]["conclusion"] = "failure"
-        f["candidates"] = [failing, facts()["candidates"][0]]
-        self.assertIsNone(gate.judge(f, REV))
-        f["candidates"] = [failing]
-        self.assertIsNotNone(gate.judge(f, REV))
-
-    def test_a_pull_requests_or_a_forks_run_does_not_count(self):
-        for over in [{"event": "pull_request"}, {"head_branch": "other"},
-                     {"head_repository": {"full_name": "someone/Commonty"}}, {"head_sha": "d" * 40}]:
-            f = facts()
-            f["candidates"][0]["runs"] = [run(p, i + 1, **over) for i, p in enumerate(gate.FLOOR)]
-            self.assertIsNotNone(gate.judge(f, REV), over)
-        # a required check that passed in another suite (a pull request's)
-        f = facts()
-        f["candidates"][0]["check_runs"][0] = check_run("app-required", 999)
-        self.assertIsNotNone(gate.judge(f, REV))
-
-    def test_the_newest_run_of_a_workflow_decides(self):
-        f = facts()
-        f["candidates"][0]["runs"].append(run(gate.FLOOR[0], 50, "completed", "failure"))
-        self.assertIsNotNone(gate.judge(f, REV))
-        f = facts()
-        f["candidates"][0]["runs"].insert(0, run(gate.FLOOR[0], 0, "completed", "failure"))
-        self.assertIsNone(gate.judge(f, REV))
-
-    def test_only_a_commit_on_main_with_protection(self):
-        f = facts()
-        f["compared"] = {"status": "diverged"}
-        self.assertIn("not on main", gate.judge(f, REV))
-        f = facts()
-        f["tags"].append({"ref": "refs/tags/main"})
-        self.assertIsNotNone(gate.judge(f, REV))
-        f = facts()
-        f["branch"] = {"protected": False}
-        with self.assertRaises(gate.Refused):
-            gate.judge(f, REV)
-
-    def test_with_only_the_queues_check_required_the_floors_gate_jobs_decide(self):
-        # main's protection since 2026-12-21 names queue-tested alone, which
-        # is set on pull requests' heads and never on main's commits
-        f = facts()
-        f["branch"]["protection"]["required_status_checks"] = {
-            "contexts": ["queue-tested"], "checks": [{"context": "queue-tested", "app_id": 15368}]}
-        self.assertIsNone(gate.judge(f, REV))
-        for gone in ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]:
-            f = facts()
-            f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
-            f["candidates"][0]["check_runs"] = [c for c in f["candidates"][0]["check_runs"] if c["name"] != gone]
-            self.assertIn(f"{gone}: no run", gate.judge(f, REV))
-        f = facts()
-        f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
-        f["candidates"][0]["check_runs"][0] = check_run("app-required", 10, "completed", "failure")
-        self.assertIsNotNone(gate.judge(f, REV))
+        self.assertIn("proofs: failure", results["failure"].stdout + results["failure"].stderr)
+        self.assertNotEqual(results["queue"].returncode, 0)
+        self.assertIn("no complete run", results["queue"].stdout + results["queue"].stderr)
 
     def test_a_commit_id_is_whole(self):
         with self.assertRaises(gate.Refused):
