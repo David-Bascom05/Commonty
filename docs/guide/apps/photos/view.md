@@ -1,30 +1,41 @@
 ---
 title: Look through photos and videos
-description: Open a picture, read its details, mark favourites and add a caption.
+description: Open a picture, move to the next, zoom in, read its details and play a video.
 ---
 
-![One photo, large, with its details beside it](photo.png)
+![One photo, large, with its buttons above it](photo.png)
 
 ## See one
 
-1. Click a picture. The arrow keys move to the one before or after.
-2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
-3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
-4. Type in **Caption** to describe it. It is saved when you leave the box.
-5. Click **Back** to return to where you were.
+1. Open **Photos** and click a picture. The top of the window has its buttons; point at one to see its name.
+2. Move the mouse and click **Next** or **Previous** at the side, or press the arrow keys. On a touch screen, swipe.
+3. Click **Back** to return to where you were.
 
-A video plays when you open it.
+You move within the month of the photo you opened. For another month, go back and scroll.
 
-## Mark a favourite
+## Zoom
 
-1. Open the photo.
-2. Click **Favourite** at the top. Point at a button to see its name.
-3. All your favourites are under **Favourites**.
+1. Double-click the picture to see it at full size, and again to fit it to the window.
+2. Or move the mouse and use **Zoom in** and **Zoom out** at the bottom. Holding Ctrl and turning the wheel, or pinching, zooms too.
+3. Drag to move around. Click the percentage to fit it to the window.
+
+**Loading the original** shows while the sharp picture is fetched.
+
+## Read its details
+
+Click **Details**, or scroll down. You see when it was taken, the file's name and size in pixels and, where they are known, the camera, the place and how it came in.
+
+## Play a video
+
+A video shows its length on its tile, and plays when you open it.
 
 ## If something goes wrong
 
-- A video says it cannot play here yet: click **Download** to save the original, and play it with another program.
+- **This video can't play here yet.**: on a computer, click **Download** to save the original, and play it with another program.
+- **This photo has no picture on this device yet**: the app cannot draw that kind of file, or could not fetch it. If you are offline, go online and open it again.
 
 ## Related
 
+- [Favourites and captions](favourites-and-captions.md)
 - [Edit a photo](edit-a-photo.md)
+- [Keys](shortcuts.md)
