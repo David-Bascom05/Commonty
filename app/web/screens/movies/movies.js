@@ -887,7 +887,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     prepared = null;
     if (!p) return;
     clearTimeout(p.timer);
-    p.r.then((r) => ask({ do: "convertStop", session: r.session }).catch(() => {}), () => {});
+    p.r.then((r) => ask({ do: "convertStop", session: r.session }).catch(() => {}), () => {}); // a session never begun or already ended has nothing to stop
   };
   // A box converts for others too: at most one is asked for ahead, none while
   // another conversion of this player has not answered (this stream's own, or
@@ -906,7 +906,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     p.r = ask({ do: "convert", video: v.id, from: t, copy: copying(v), burn: burnIn });
     p.r.then(() => { p.answered = true; }, () => { p.answered = true; });
     // its first piece too, as soon as it answers
-    p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null);
+    p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null); // none ahead: the jump asks for it itself
     p.r.catch(() => { if (prepared === p) prepared = null; });
   };
   // the prepared one, when it is for where the jump lands
@@ -981,7 +981,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     while (!stopped && g === gen) {
       // the first piece may be here already (asked for ahead)
       const early = k === 0 && ahead ? await ahead.piece : null;
-      const res = early ? { ok: true, status: 200, arrayBuffer: async () => early } : await fetch(`${base}mc/${sess}/${k}`).catch(() => null);
+      const res = early ? { ok: true, status: 200, arrayBuffer: async () => early } : await fetch(`${base}mc/${sess}/${k}`).catch(() => null); // no answer is said below, as a stopped conversion
       // a stream begun again elsewhere (a seek) or stopped: this one's end,
       // a refusal of its ended session, is not the film's end
       if (stopped || g !== gen) return;
@@ -1026,7 +1026,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // the film's own times: the picture is at `from` (a resume), not at 0
   const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
-  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
+  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); }; // an ended session has nothing to stop
   stop.prepare = prepare;
   stop.unprepare = dropPrepared;
   return stop;
