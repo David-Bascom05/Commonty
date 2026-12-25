@@ -631,6 +631,7 @@ crate::saves: impl Folder :: pub fn bytes(&self, c: &Client, app: &str, name: &s
 crate::saves: impl Folder :: pub fn give(&self, c: &mut Client, all: bool) -> usize
 crate::saves: impl Folder :: pub fn read(&self, c: &Client, app: &str, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Folder :: pub fn remove(&self, app: &str, name: &str, upto: Stamp) -> Result<(), NotSaved>
+crate::saves: impl Folder :: pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved>
 crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>, now: bool) -> Result<Stamp, NotSaved>
 crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>

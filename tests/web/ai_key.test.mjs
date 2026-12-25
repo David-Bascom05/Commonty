@@ -1,0 +1,35 @@
+// The form for a provider key (app/web/screens/ai/settings.js), cut from it
+// and run on stand-ins: the page keeps no key, whatever comes of it.
+//   node --test tests/web/ai_key.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const text = readFileSync(new URL("../../app/web/screens/ai/settings.js", import.meta.url), "utf8");
+const from = text.indexOf("export function addKey() {");
+const code = text.slice(from, text.indexOf("\n}\n", from) + 3).replace("export ", "");
+
+function form(ask) {
+  const made = [];
+  const el = (tag, props = {}) => { const e = { tag, value: "", focus() {}, ...props }; made.push(e); return e; };
+  let onclose;
+  const popup = (p) => { onclose = p.onclose; return { close: () => onclose?.() }; };
+  new Function("ai", "el", "ask", "popup", "cancel", "toast", "reload", "fail", `${code}; addKey();`)(
+    { state: { providers: [{ id: "openai", name: "OpenAI" }] } }, el, ask, popup, (close) => el("cancel", { onclick: close }), () => {}, async () => {}, () => {});
+  const secret = made.find((e) => e.label === "Key");
+  secret.value = "sk-typed";
+  return { secret, add: made.find((e) => e.label === "Add key"), cancel: made.find((e) => e.tag === "cancel") };
+}
+
+test("a key is out of its field as it is read, though the provider refuses it", async () => {
+  let sent, during;
+  const f = form(async (a) => { sent = a.secret; during = f.secret.value; throw new Error("refused"); });
+  await f.add.onclick();
+  assert.deepEqual([sent, during, f.secret.value, f.add.disabled], ["sk-typed", "", "", false]);
+});
+
+test("a key typed and cancelled is not left in the page", () => {
+  const f = form(async () => {});
+  f.cancel.onclick();
+  assert.equal(f.secret.value, "");
+});

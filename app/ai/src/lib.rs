@@ -178,11 +178,20 @@ pub fn register() {
 /// home network, and only for a base the member typed
 pub struct Https;
 
+/// The most a provider may take to list its models
+const LISTED: Duration = Duration::from_secs(20);
+
 impl Http for Https {
     fn send(&self, r: &Request) -> Result<(u16, Box<dyn BufRead + Send>), String> {
         let (_, plain_ok) = provider::base_ok(&r.url)?;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder();
+        // a proxy would read the key: over plain HTTP it goes to the server itself or nowhere
+        let config = if plain_ok { config.proxy(None) } else { config };
+        let agent: ureq::Agent = config
             .https_only(!plain_ok)
+            // a list of models, whole; an answer may begin late and take long
+            .timeout_global((r.method == "GET").then_some(LISTED))
+            .timeout_recv_response(Some(Duration::from_secs(300)))
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(15)))
@@ -313,18 +322,14 @@ fn clear_one(d: &Device, id: &str) -> Result<(), String> {
     let all: Vec<String> = names(d, &folder)?.into_iter().chain([draft]).collect();
     purge(d, &all)?;
     // the mark last, when nothing of the chat is left
-    let_go(d, &format!("{}{id}", chat::GONE))
+    purge(d, &[format!("{}{id}", chat::GONE)])
 }
 
-/// Files taken from storage with every version of them, and from what waits here for the boxes
+/// Files taken from storage with every version of them, and from what waits here for the boxes.
+/// Storage is held from the first to the last, so no upload comes between and brings one back.
+/// What waits goes last: cut short before that, its name is still found and it is all done again
 fn purge(d: &Device, all: &[String]) -> Result<(), String> {
-    // what is still on its way to the boxes, by its stamp: once storage has let it go there is none to ask for
-    let mut kept = vec![];
-    for n in d.saves(APP).waiting().into_iter().filter_map(|w| w.name).filter(|n| all.contains(n)) {
-        if let Some(t) = d.saves(APP).read(&n)? {
-            kept.push((n, t.stamp));
-        }
-    }
+    let folder = commonty_app_device::saves::folder(&d.storage_dir());
     d.by(APP).with_client_mut_bg(|c| {
         for n in all {
             match c.purge(n, n) {
@@ -332,12 +337,13 @@ fn purge(d: &Device, all: &[String]) -> Result<(), String> {
                 Err(e) => return Err(e.to_string()),
             }
         }
-        c.save().map_err(|e| e.to_string())
-    })?;
-    for (n, stamp) in kept {
-        d.saves(APP).remove(&n, stamp).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+        c.save().map_err(|e| e.to_string())?;
+        // whichever text of it waits, the newest or one older than another device's
+        for n in folder.waiting(Some(c.ring())).into_iter().filter(|w| w.app == APP).filter_map(|w| w.name).filter(|n| all.contains(n)) {
+            folder.remove_waiting(APP, &n).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
 }
 
 fn let_go(d: &Device, name: &str) -> Result<(), String> {
@@ -543,6 +549,7 @@ impl AiDevice for Device {
                 let name = action["name"].as_str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.to_string());
                 let key = Key { id: chat::new_id(), provider: pid.into(), name, secret, base, removed: None, added: now() };
                 // checked once with the provider's model list
+                let began = self.this_sitting().ok_or("locked")?;
                 let req = provider::models_request(&key)?;
                 let (status, mut body) = Https.send(&req)?;
                 let mut text = Vec::new();
@@ -556,6 +563,10 @@ impl AiDevice for Device {
                 let models = provider::parse_models(&text);
                 // read again just before writing: unreadable stops here, nothing is written over it
                 let mut keys = self.ai_load_keys().for_write(Vec::new())?;
+                // the provider may have taken long: a sitting that is over saves nothing in the next
+                if !began.now() {
+                    return Err("locked".into());
+                }
                 keys.push(keys::seal(self, &key)?);
                 self.ai_write(KEYS, &serde_json::to_vec(&keys).map_err(|e| e.to_string())?)?;
                 Ok(json!({ "key": key.view(), "models": models }))
@@ -614,8 +625,8 @@ impl AiDevice for Device {
                 self.ai_write(&chat::meta_path(id).ok_or("not a chat")?, &serde_json::to_vec(&m).map_err(|e| e.to_string())?)?;
                 Ok(json!({ "meta": m }))
             }
-            // marked at once, and gone from the lists; its files go behind the window, with no
-            // history, so it is gone from the boxes too
+            // marked at once, and gone from the lists; its files go behind the window, with
+            // every version of them
             Some("delete") => {
                 let id = action["chat"].as_str().filter(|i| chat::id_ok(i)).ok_or("which chat")?;
                 stop_answers(|w| w.chat == id);

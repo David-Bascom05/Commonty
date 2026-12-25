@@ -539,6 +539,12 @@ impl Folder {
         self.write(&file, &k)
     }
 
+    /// Whatever text of `name` waits here let go, the newest of the name or
+    /// not: for one whose versions storage forgets too (`Client::purge`)
+    pub fn remove_waiting(&self, app: &str, name: &str) -> Result<(), NotSaved> {
+        self.remove(app, name, Stamp { at: u64::MAX, base: None })
+    }
+
     /// What the boxes do not have, oldest first; the names with a ring only
     pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting> {
         self.all()

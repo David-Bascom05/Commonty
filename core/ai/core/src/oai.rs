@@ -111,7 +111,8 @@ impl Stream {
         let v: Value = serde_json::from_str(data).map_err(|e| format!("a streamed answer that is not JSON: {e}"))?;
         if let Some(err) = v.get("error") {
             let msg = err.get("message").and_then(Value::as_str).unwrap_or("the model's server failed");
-            return Err(msg.chars().take(500).collect());
+            // whole: whoever asked takes the key out before it is cut
+            return Err(msg.into());
         }
         if self.id.is_none() {
             self.id = v.get("id").and_then(Value::as_str).map(|s| s.chars().take(128).collect());

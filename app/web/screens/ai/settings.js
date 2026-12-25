@@ -91,15 +91,17 @@ export function addKey() {
   sel.onchange = () => { base.hidden = !providers.find((p) => p.id === sel.value)?.custom; };
   const save = el("c-button", { label: "Add key", size: "small", onclick: async () => {
     save.disabled = true;
+    // the page holds the key no longer than this, added or not
+    const typed = secret.value;
+    secret.value = "";
     try {
-      await ask({ do: "addKey", provider: sel.value, secret: secret.value, base: base.hidden ? null : base.value });
-      secret.value = "";
+      await ask({ do: "addKey", provider: sel.value, secret: typed, base: base.hidden ? null : base.value });
       p.close();
       toast("Key added");
       await reload();
     } catch (e) { fail(e); save.disabled = false; }
   } });
-  const p = popup({ title: "Add a provider key", body: el("div", { className: "ai-form" }, sel, base, secret), foot: [cancel(() => p.close()), save] });
+  const p = popup({ title: "Add a provider key", body: el("div", { className: "ai-form" }, sel, base, secret), foot: [cancel(() => p.close()), save], onclose: () => { secret.value = ""; } });
   secret.focus();
 }
 

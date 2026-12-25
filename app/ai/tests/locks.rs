@@ -361,6 +361,139 @@ fn a_provider_key_is_sealed_where_it_is_kept_and_once_removed_no_older_file_open
     d.lock(Why::Asked);
 }
 
+#[test]
+fn a_chat_renamed_on_two_devices_is_deleted_with_the_older_name_still_waiting() {
+    let (_one, tmp) = turn();
+    let dir = tmp.path();
+    let d = unlocked(dir);
+    with_model(dir);
+    let sent = ok(&d, json!({ "do": "send", "text": "hello" }));
+    some(&d, &sent, 1);
+    stopped(&d, &sent);
+    let id = sent["chat"].as_str().unwrap();
+    let name = format!("ai/chats/{id}/meta");
+    to_storage(&d);
+    ok(&d, json!({ "do": "rename", "chat": id, "title": "Mine" }));
+    // the order of two texts is known by the second
+    std::thread::sleep(Duration::from_millis(1100));
+    commonty_app_device::testing::typed_elsewhere(&d, &name, json!({ "title": "Theirs", "at": 1 }).to_string().as_bytes());
+    let t = d.saves("ai").read(&name).unwrap().unwrap();
+    assert!(!t.stamp.waits() && t.others.iter().any(|o| o.stamp.waits()), "the older one waits");
+    ok(&d, json!({ "do": "delete", "chat": id }));
+    until("it is cleared", || (!kept(&d, &format!("ai/gone/{id}"))).then_some(()));
+    to_storage(&d);
+    assert!(!kept(&d, &name), "back with the next upload");
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn an_upload_as_a_chat_is_cleared_brings_none_of_it_back() {
+    let (_one, tmp) = turn();
+    let d = unlocked(tmp.path());
+    let id = ok(&d, json!({ "do": "drafted" }))["chat"].as_str().unwrap().to_string();
+    let name = |i: usize| format!("ai/chats/{id}/{i:026}");
+    let put = |i: usize| d.saves("ai").save_now(&name(i), b"{}", None).map(drop).unwrap();
+    put(0);
+    to_storage(&d);
+    (1..240).for_each(put);
+    std::thread::scope(|s| {
+        // the upload begins the moment storage has let the chat go
+        let upload = s.spawn(|| {
+            let began = Instant::now();
+            while d.with_client(|c| Ok(c.history(&name(0)).is_ok_and(|h| !h.is_empty()))) != Ok(false) {
+                assert!(began.elapsed() < Duration::from_secs(60), "storage never cleared");
+            }
+            let folder = format!("ai/chats/{id}/");
+            let left = d.saves("ai").waiting().iter().filter(|w| w.name.as_deref().is_some_and(|n| n.starts_with(&folder))).count();
+            to_storage(&d);
+            left
+        });
+        ok(&d, json!({ "do": "delete", "chat": id }));
+        assert_eq!(upload.join().unwrap(), 0, "still waiting for an upload");
+    });
+    until("it is cleared", || (!kept(&d, &format!("ai/gone/{id}"))).then_some(()));
+    to_storage(&d);
+    assert_eq!((0..240).filter(|i| kept(&d, &name(*i))).count(), 0);
+    d.lock(Why::Asked);
+}
+
+/// Lists its models only after `wait`; never, without one
+fn slow_to_list(wait: Option<Duration>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || for mut s in l.incoming().flatten() {
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap_or(0) > 2 { line.clear(); }
+            std::thread::sleep(wait.unwrap_or(Duration::from_secs(600)));
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{{\"data\":[]}}");
+        });
+    });
+    port
+}
+
+fn add_slow(d: &Device, port: u16) -> std::sync::mpsc::Receiver<Result<Value, String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d = d.clone();
+    std::thread::spawn(move || tx.send(handle(&d, &json!({ "do": "addKey", "provider": "custom", "base": format!("http://127.0.0.1:{port}/v1"), "secret": "sk-late-1234" }))));
+    rx
+}
+
+#[test]
+fn a_key_checked_as_the_app_locks_is_not_saved_in_the_next_sitting() {
+    let (_one, tmp) = turn();
+    let d = unlocked(tmp.path());
+    let asked = add_slow(&d, slow_to_list(Some(Duration::from_secs(4))));
+    std::thread::sleep(Duration::from_millis(500));
+    relock(&d);
+    assert!(asked.recv_timeout(Duration::from_secs(60)).unwrap().is_err());
+    assert_eq!(ok(&d, json!({ "do": "state" }))["keys"], json!([]));
+    assert!(!kept(&d, "ai/keys") && !d.saves("ai").waiting().iter().any(|w| w.name.as_deref().is_some_and(|n| n.starts_with("ai/salts/"))));
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_provider_that_never_lists_its_models_is_given_up() {
+    let (_one, tmp) = turn();
+    let d = unlocked(tmp.path());
+    assert!(add_slow(&d, slow_to_list(None)).recv_timeout(Duration::from_secs(60)).expect("still waiting").is_err());
+    d.lock(Why::Asked);
+}
+
+#[test]
+fn a_providers_answer_to_a_program_ends_with_the_lock() {
+    let (_one, tmp) = turn();
+    let d = unlocked(tmp.path());
+    let k = ok(&d, json!({ "do": "addKey", "provider": "custom", "base": format!("http://127.0.0.1:{}/v1", provider()), "secret": "s" }));
+    let key = ok(&d, json!({ "do": "addApp", "name": "Editor", "limit": { "provider": k["key"]["id"] } }))["key"].as_str().unwrap().to_string();
+    let port = ok(&d, json!({ "do": "endpoint", "on": true }))["port"].as_u64().unwrap();
+    let body = json!({ "model": "slow", "stream": true, "messages": [{ "role": "user", "content": "go" }] }).to_string();
+    let mut s = TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+    write!(s, "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut some = [0; 4096];
+    let mut said = String::new();
+    while !said.contains("word") {
+        let n = s.read(&mut some).unwrap();
+        assert!(n > 0, "{said}");
+        said += &String::from_utf8_lossy(&some[..n]);
+    }
+    d.lock(Why::Asked);
+    // what was on its way, and then the end
+    let locked = Instant::now();
+    while s.read(&mut some).unwrap_or(0) > 0 {
+        assert!(locked.elapsed() < Duration::from_secs(10), "it goes on behind the lock");
+    }
+    ok_off(&d);
+}
+
+fn ok_off(d: &Device) {
+    d.unlock(Some(PIN)).unwrap();
+    ok(d, json!({ "do": "endpoint", "on": false }));
+    d.lock(Why::Asked);
+}
+
 /// A provider that says a word every 50 ms, without end
 fn provider() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();

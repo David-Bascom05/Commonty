@@ -339,7 +339,7 @@ impl AnthropicStream {
                 });
             }
             "message_stop" => self.done = true,
-            "error" => return Err(v["error"]["message"].as_str().unwrap_or("the provider failed").chars().take(500).collect()),
+            "error" => return Err(v["error"]["message"].as_str().unwrap_or("the provider failed").into()),
             _ => {}
         }
         Ok(out)
@@ -364,13 +364,11 @@ pub fn chat_request(key: &Key, model: &str, job: &Job) -> Result<Request, String
     Ok(Request { method: "POST", url, headers: headers(p, key), body: Some(serde_json::to_vec(&body).map_err(|e| e.to_string())?) })
 }
 
-/// Text from the provider, with the key taken out wherever it shows
+/// Text from the provider, with the key taken out wherever it shows, and only
+/// then cut: a key across the cut would leave its beginning
 pub fn scrub(text: &str, key: &Key) -> String {
-    let mut t: String = text.chars().take(MOST_ERROR).collect();
-    if key.secret.len() >= 4 {
-        t = t.replace(&key.secret, "[key]");
-    }
-    t
+    let cut = |t: &str| t.chars().take(MOST_ERROR).collect();
+    if key.secret.len() >= 4 { cut(&text.replace(&key.secret, "[key]")) } else { cut(text) }
 }
 
 fn refusal(status: u16, body: &str, key: &Key) -> String {
@@ -549,6 +547,21 @@ pub(crate) mod tests {
         assert!(e.contains("redirect"));
         assert!(!format!("{k:?}").contains(&k.secret));
         assert!(!k.view().to_string().contains(&k.secret));
+    }
+
+    #[test]
+    fn a_key_across_the_cut_of_an_error_leaves_nothing_of_it() {
+        for shape in ["anthropic", "openai"] {
+            let k = key(shape);
+            for before in (0..2100).step_by(5) {
+                let said = json!({ "error": { "message": format!("{}{}", "x".repeat(before), k.secret) } });
+                for (status, body) in [(200, format!("data: {}\n\n", json!({ "type": "error", "error": said["error"] }))), (400, said.to_string())] {
+                    let f = Fake { status, body, sent: Mutex::new(vec![]) };
+                    let e = run(&f, &k, "m", &job(), &mut |_| Flow::Go).unwrap_err();
+                    assert!(!e.contains(&k.secret[..4]) && e.chars().count() <= MOST_ERROR + 40, "{shape} {status} {before}: {}", &e[e.len().saturating_sub(40)..]);
+                }
+            }
+        }
     }
 
     #[test]

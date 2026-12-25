@@ -8,6 +8,7 @@
 //! the `Commonty-Ran-On` header. Linux first, as the loopback services are.
 use crate::{Begun, ai, candidates, held, AiDevice, AppRunner, Https, APP};
 use commonty_app_device::device::{now, Device};
+use commonty_app_device::sitting::Sitting;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, Uri};
@@ -222,6 +223,16 @@ fn models_for(d: &Device, limit: &Limit) -> Vec<String> {
     commonty_ai::provider::parse_models(&text)
 }
 
+/// The next piece of an answer; none once the sitting has ended, though the provider be silent
+async fn next(rx: &mut tokio::sync::mpsc::Receiver<Result<String, String>>, sitting: &Sitting) -> Option<Result<String, String>> {
+    while sitting.now() {
+        if let Ok(piece) = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await {
+            return piece.filter(|_| sitting.now());
+        }
+    }
+    None
+}
+
 async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     let req = match openai::parse_chat(body) {
         Ok(r) => r,
@@ -238,6 +249,7 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
     let stream = req.stream;
     let ran_on = if provider { "provider" } else { "device" };
     let (id2, model2) = (id.clone(), model.clone());
+    let Some(sitting) = app.this_sitting() else { return err(401, "Commonty is locked") };
     let started = app.behind(APP, move |s| {
         let d = s.device();
         let keys = d.ai_keys();
@@ -253,6 +265,10 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         let mut text = String::new();
         let mut calls: Vec<ToolCall> = vec![];
         let r = engine::answer(ask, &runner, &mut |e| {
+            // the person's key pays for it: over with the sitting
+            if !s.now() {
+                return Flow::Stop;
+            }
             let piece = match &e {
                 Event::Text { text: t } => {
                     text.push_str(t);
@@ -271,6 +287,9 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
                 _ => Flow::Go,
             }
         });
+        if !s.now() {
+            return;
+        }
         let out = match r {
             Ok(a) => {
                 let prov = serde_json::to_value(&a.provenance).unwrap_or_default();
@@ -293,19 +312,19 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         return err(401, "Commonty is locked");
     }
     if !stream {
-        return match rx.recv().await {
+        return match next(&mut rx, &sitting).await {
             Some(Ok(body)) => Response::builder().status(200).header("content-type", "application/json").header("commonty-ran-on", ran_on).body(Body::from(body)).unwrap_or_default(),
             Some(Err(e)) => err(502, &e),
             None => err(502, "the answer stopped"),
         };
     }
-    let s = futures_util::stream::unfold(rx, |mut rx| async move {
-        let item = rx.recv().await?;
+    let s = futures_util::stream::unfold((rx, sitting), |(mut rx, sitting)| async move {
+        let item = next(&mut rx, &sitting).await?;
         let chunk = match item {
             Ok(s) => s,
             Err(e) => format!("data: {}\n\n", json!({ "error": { "message": e } })),
         };
-        Some((Ok::<_, std::io::Error>(chunk), rx))
+        Some((Ok::<_, std::io::Error>(chunk), (rx, sitting)))
     });
     Response::builder()
         .status(200)
