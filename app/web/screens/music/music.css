@@ -201,6 +201,8 @@
 .mu-modal-card { width: min(680px, calc(100% - 32px)); max-height: calc(100% - 48px); display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: 12px; background: var(--mu-pop); box-shadow: 0 12px 40px rgba(0, 0, 0, .6); overflow: hidden; }
 .mu-modal-head { display: flex; align-items: center; justify-content: space-between; }
 .mu-modal-head h2 { font-size: var(--t-lg); }
+/* what scrolls cuts off what stands outside it: room for the frame round what has the focus */
+.mu-modal-body, .mu-lines { margin: -5px; padding: 5px; }
 .mu-modal-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
 .mu-modal-row { display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
 .mu-modal-note { margin: 0; color: var(--mu-muted); }
