@@ -1958,7 +1958,8 @@ fn desktop() -> Vec<Step> {
         s("MontyAnswer", "", "=document.querySelector('#monty .m-monty')?.textContent.endsWith('when the water boils.') && document.querySelectorAll('#monty .m-monty').length === 1 && document.querySelector('#monty .m-send').textContent === 'Send'"),
         s("MontyStop", "__ask('tell me a long story'); setTimeout(() => document.querySelector('#monty .m-send').click(), 1200)", "=(() => { const l = [...document.querySelectorAll('#monty .m-monty')]; return l.length === 2 && /^word1 .*word\\d+$/.test(l[1].textContent) && document.querySelector('#monty .m-send').textContent === 'Send'; })()"),
         s("MontyGo", "__ask('what did I send?')", "=document.querySelector('.mail .folders [aria-current], .mail c-sidenav [aria-current], .mail .list-head h1')?.textContent.startsWith('Sent')"),
-        s("MontyTwo", "__ask('my shows')", "=[...document.querySelectorAll('#monty .m-opt')].map((b) => b.textContent).join() === 'Shows,Movies & TV'"),
+        // Mail keeps the folder it was left on: the phone's steps start in the inbox
+        s("MontyTwo", "__w.click('.folder', 'Inbox'); __ask('my shows')", "=[...document.querySelectorAll('#monty .m-opt')].map((b) => b.textContent).join() === 'Shows,Movies & TV'"),
         s("MontyTwoGo", "document.querySelector('#monty .m-opt').click()", "=document.querySelector('.mv-main button[aria-pressed=true]')?.textContent === 'Shows'"),
         s("MontyClosed", "document.querySelector('#monty .m-head button[aria-label=Close]').click(); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'AI'), 300)", "=document.querySelector('#monty .m-panel').hidden && document.querySelector('.ai-side')"),
         s("AiOff", "__w.click('.ai-side c-sidenav button', 'Settings'); setTimeout(() => document.querySelector('c-toggle button[aria-label=\"Use AI\"]').click(), 300)", "=document.querySelector('c-toggle button[aria-label=\"Use AI\"]')?.ariaChecked === 'false'"),

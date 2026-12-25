@@ -1494,10 +1494,7 @@ name = "commonty-ai-box"
 version = "0.1.0"
 dependencies = [
  "commonty-ai-device",
- "commonty-ai-engine",
  "commonty-ai-runtime",
- "commonty-monty",
- "commonty-monty-all",
  "rustix",
  "serde",
  "serde_json",
@@ -2320,7 +2317,13 @@ dependencies = [
 name = "commonty-decision-bench"
 version = "0.1.0"
 dependencies = [
+ "commonty-ai-box",
+ "commonty-ai-device",
+ "commonty-ai-engine",
+ "commonty-ai-runtime",
  "commonty-decision-eval",
+ "commonty-monty",
+ "commonty-monty-all",
  "serde_json",
 ]
 

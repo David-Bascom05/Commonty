@@ -1,6 +1,6 @@
 //! How quickly and how well a box's model answers as Monty on this computer,
 //! asked as the app asks a box, with the places, tours and actions the app has:
-//!   cargo run --release -p commonty-ai-box --example monty -- <file.gguf> [every nth case of tests/monty/eval]
+//!   cargo run --release -p commonty-decision-bench --example on_a_box -- <file.gguf> [every nth case of tests/monty/eval]
 use commonty_ai_device::models;
 use commonty_ai_engine::Ggml;
 use commonty_ai_runtime::backend::{Backend, Event, Flow, LoadSpec};
@@ -108,7 +108,7 @@ fn main() {
     }
     // the cases about places and tours this app has, with nothing else to know
     let mut cases = vec![];
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tests/monty/eval");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../eval");
     let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
     files.sort();
     for f in files {

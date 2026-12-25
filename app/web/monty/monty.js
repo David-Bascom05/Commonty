@@ -70,7 +70,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     }
     if (st.noModel) {
       log.append(el("p", { className: "m-line m-step", text: "Monty answers from a box of yours with a model on it. None can answer now." }),
-        el("button", { className: "m-opt", type: "button", text: "Models on your boxes", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
+        el("c-button", { label: "Models on your boxes", variant: "secondary", size: "small", onclick: () => document.dispatchEvent(new CustomEvent("monty-models")) }));
     }
     const w = where();
     chipEl.textContent = chip(w.app, w.title, w.selected);

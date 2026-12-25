@@ -506,7 +506,7 @@ what he needs.
   message, closing the panel and a lock each end the answer on the box too.
 
 Measured with gpt-oss-20b on four cores at 2.1 GHz without a graphics card
-(`core/ai/box/examples/monty.rs`):
+(`tests/monty/bench/examples/on_a_box.rs`):
 
 | | |
 |---|---|

@@ -5872,18 +5872,6 @@ rec {
             features = [ "testing" ];
           }
           {
-            name = "commonty-ai-engine";
-            packageId = "commonty-ai-engine";
-          }
-          {
-            name = "commonty-monty";
-            packageId = "commonty-monty";
-          }
-          {
-            name = "commonty-monty-all";
-            packageId = "commonty-monty-all";
-          }
-          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
@@ -9161,6 +9149,32 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-ai-box";
+            packageId = "commonty-ai-box";
+          }
+          {
+            name = "commonty-ai-device";
+            packageId = "commonty-ai-device";
+          }
+          {
+            name = "commonty-ai-engine";
+            packageId = "commonty-ai-engine";
+          }
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
+            name = "commonty-monty-all";
+            packageId = "commonty-monty-all";
           }
         ];
 

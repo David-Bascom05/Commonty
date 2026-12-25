@@ -26,6 +26,7 @@ test("buttons, ask and go", () => {
 
 test("the chip says what Monty sees", () => {
   assert.equal(chip("Files", "Taxes 2026", 3), "Monty can see: Files, Taxes 2026, 3 selected");
+  assert.equal(chip("ai", "AI", 0), "Monty can see: AI");
 });
 
 test("unknown records change nothing", () => {

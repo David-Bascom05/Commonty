@@ -46,7 +46,8 @@ export function applyAll(state, recs) {
 
 // what the "Monty can see" chip says; tapping it shows the exact state sent
 export function chip(app, title, selected) {
-  const parts = [app, title].filter(Boolean);
+  // an app's own page is called as the app is: said once
+  const parts = [app.toLowerCase() === title.toLowerCase() ? "" : app, title].filter(Boolean);
   if (selected) parts.push(`${selected} selected`);
   return `Monty can see: ${parts.join(", ")}`;
 }
