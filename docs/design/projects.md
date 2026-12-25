@@ -352,6 +352,9 @@ links         Git links, page links, attachments (Integrations)
   members and a description. Each member is a field of their own, so two
   people added at once both stay. Being a member gives no access: that is the
   team's.
+- Issues are picked with X or the box beside each. A bar then holds what can
+  be done to all of them; a right click offers the same, for the picked ones
+  or for the one pressed.
 
 ## People, roles and guests
 
