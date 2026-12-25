@@ -350,6 +350,40 @@ The Import screen (M4):
 - A file already in the library (the same bytes) is added as a second
   entry for its title without storing it again.
 
+## Jumps
+
+Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
+300 ms elsewhere; the bar moves at once (the window's own `currentTime` is the
+new place the moment it is set). The walk's PlayerJumpTimes measures them (the
+frame drawn after the jump has landed; three of each, the median judged;
+`WALK_RTT_MS` makes the link to wherever the film is converted a home network's
+(5 ms) or a relay's (120 ms) answer time; the numbers are in the pull request
+that made them).
+
+- Inside what is loaded, by a key ten seconds on or back: the window's own seek.
+- Far on, where nothing is loaded: the conversion is asked for and answers
+  (one round trip), its first piece is fetched (another), appended, and the
+  window seeks and draws: two round trips and a start of ffmpeg more than a
+  jump inside what is loaded.
+- The pointer resting on the bar for 0.4 s begins the conversion for where it is
+  and fetches its first piece; a click within two seconds of that place takes
+  it, and pays no round trip. A box converts for others too, so: one such
+  stream at a time per player; none while another conversion of this player has
+  not answered; a new one only 1.5 s after the last was asked for (the pointer
+  moving along the bar starts none after another); it is let go if the pointer
+  leaves for 1.5 s, if nothing takes it in 15 s, and at once on an error, on
+  casting, on closing the player, on the next video and on a lock (a lock ends
+  the player). If it failed by the time a click takes it, the jump asks again the
+  ordinary way, and only that failing is said.
+- A touch has no hover: a tap on the bar is a far jump with nothing asked ahead.
+  A finger dragged along the bar and held still for 0.4 s before it lifts goes
+  through the same handler (pointer events of a touch drag), untried on a phone.
+- Tried and not kept: keeping the ranges of what was played when a jump begins
+  another stream (a jump back is then inside what is loaded). A jump into the
+  end of an earlier stream's range stalled, and the ranges fragmented over a
+  slow link (a jump that never landed in 6 s). The conversion for a jump back
+  is begun as for any other jump.
+
 ## Subtitles
 
 M7:
