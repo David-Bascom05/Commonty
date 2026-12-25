@@ -1738,7 +1738,7 @@ impl Local {
             .build()
             .into();
         crate::may_reach(&url)?;
-        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        let mut r = agent.get(&url).call().map_err(|e| commonty_accounts::away::asking("the site did not answer", &e))?;
         let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;
         if r.status().as_u16() != 200 {

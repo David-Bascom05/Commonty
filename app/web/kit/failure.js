@@ -5,6 +5,10 @@
 // private: the app says what is its own (tells), and where it cannot, what is
 // copied says that the message is left out. String(f) is its text, so what
 // was written for an error in words takes one too
+// Nobody answered: `kind` is "connection" then, `text` one plain line, and
+// `raw` what the app said, for the copy alone. The app says so itself, by a
+// mark at the end of its words (core/accounts/client/src/away.rs), which are
+// not read for it
 "use strict";
 
 import { el, icon } from "./dom.js";
@@ -16,6 +20,9 @@ adopt("failure", `
 .c-copy:active { background: rgba(143, 50, 21, .2); }
 .c-copy .icon { width: 16px; height: 16px; color: inherit; }
 .c-copy { vertical-align: middle; margin: -6px 0; }
+.c-again { flex: none; min-height: 30px; margin: -6px 0 -6px var(--s2); padding: 0 var(--s2); border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: 700 var(--t-sm) var(--sans); text-decoration: underline; cursor: pointer; }
+.c-again:hover { background: rgba(143, 50, 21, .1); }
+@media (pointer: coarse) { .c-again { min-height: 44px; } }
 .c-copy.done .icon { color: var(--green); }
 .c-dark .c-copy:hover { background: var(--panel); }
 @media (pointer: coarse) { .c-copy { width: 44px; height: 44px; } }
@@ -30,8 +37,12 @@ const KEEP = 20;
 let kept = [], made = [];
 // where the page is and what it is, { version, commit, system, screen }; and
 // `explain(text)`, which answers { plain, where, causes } for the app's words
-let about = () => ({}), explain = null;
-export function tells(f, words = null) { about = f; explain = words; }
+// `again(f, inPage)`: what tries again what failed, or null
+let about = () => ({}), explain = null, again = () => null;
+export function tells(f, words = null, retry = () => null) { about = f; explain = words; again = retry; }
+
+const AWAY = "\u2063\u2060\u2063";
+const NONE = "No connection";
 
 class Failure {
   constructor(o) { Object.assign(this, o); }
@@ -52,12 +63,15 @@ export function places(stack) {
 export function failure(e, more = null) {
   if (e instanceof Failure) return e;
   const told = e !== null && typeof e === "object" && typeof e.text === "string";
-  const text = told ? e.text : e instanceof Error ? e.message : String(e);
+  let text = told ? e.text : e instanceof Error ? e.message : String(e);
   const known = typeof e === "string" && !more ? made.find((m) => text === m.text) ?? made.find((m) => m.text && text.endsWith(m.text)) : null;
   if (known?.text === text) return known;
-  const { id, action, code, stack = e instanceof Error ? places(e.stack) : places(new Error().stack).slice(1) } = known ?? {};
-  const f = new Failure({ id, at: new Date(), screen: about().screen, action, stack, code: e instanceof Error && e.name !== "Error" ? e.name : code,
-    ...(told ? e : {}), ...more, text });
+  const away = text.endsWith(AWAY), of = known?.kind === "connection" ? known : null;
+  const raw = away ? text.slice(0, -AWAY.length) : of ? text.slice(0, -of.text.length) + of.raw : undefined;
+  if (raw !== undefined) text = NONE;
+  const { id, action, code, tried, stack = e instanceof Error ? places(e.stack) : places(new Error().stack).slice(1) } = known ?? {};
+  const f = new Failure({ id, at: new Date(), screen: about().screen, action, tried, stack, code: e instanceof Error && e.name !== "Error" ? e.name : code,
+    ...(told ? e : {}), ...more, text, raw, kind: raw === undefined ? undefined : "connection" });
   f.id ??= Math.random().toString(36).slice(2, 8).padEnd(6, "0");
   made = [f, ...made].slice(0, KEEP);
   return f;
@@ -65,15 +79,16 @@ export function failure(e, more = null) {
 // what the app knows of its words, asked for when it is copied and only once:
 // the app reads all its texts for an answer, and few errors are ever copied
 function learn(f) {
-  if (f.plain === undefined && explain) f.asked ??= explain(f.text).then((x) => { Object.assign(f, x); }, () => { /* it is copied without */ });
+  if (f.plain === undefined && explain) f.asked ??= explain(f.raw ?? f.text).then((x) => { Object.assign(f, x); }, () => { /* it is copied without */ });
   return f.asked;
 }
 // the last ones, newest first; the same one again counts up instead, and one
 // said in more words ("Not saved: <e>") takes the place of what it is from
 export function keep(f) {
   if (kept.includes(f)) return f;
-  f.times = (kept.find((k) => k.text === f.text)?.times ?? 0) + 1;
-  kept = [f, ...kept.filter((k) => k.text !== f.text && k.id !== f.id)].slice(0, KEEP);
+  const same = (k) => (k.raw ?? k.text) === (f.raw ?? f.text);
+  f.times = (kept.find(same)?.times ?? 0) + 1;
+  kept = [f, ...kept.filter((k) => !same(k) && k.id !== f.id)].slice(0, KEEP);
   return f;
 }
 export function recent() { return [...kept]; }
@@ -136,10 +151,17 @@ export function copyDetails(f) {
   return b;
 }
 
-// what went wrong as the words of a node of the page, the button after them
+// what stands after an error's words: Try again where nobody answered and it
+// can be, and Copy details. `inPage`: not in a toast; `did`: once pressed
+export function beside(f, { inPage = true, did = null } = {}) {
+  const retry = f.kind === "connection" ? again(f, inPage) : null;
+  return [retry ? el("button", { type: "button", className: "c-again", text: "Try again", onclick: (e) => { e.stopPropagation(); did?.(); retry(); } }) : null, copyDetails(f)].filter(Boolean);
+}
+
+// what went wrong as the words of a node of the page, the buttons after them
 export function says(node, e) {
   const f = failure(e);
-  node.replaceChildren(f.text, copyDetails(keep(f)));
+  node.replaceChildren(f.text, ...beside(keep(f)));
   return node;
 }
 

@@ -9,6 +9,7 @@
 //! the words come from is a `Source`: the device's own (`Live`), or the
 //! walk's stand-in (walk_games.rs).
 #[allow(unused_imports)]
+use commonty_app_device::away;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
@@ -1518,13 +1519,13 @@ impl Source for Live {
 
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
         let d = self.on()?;
-        let (addr, t, rt) = d.with_client(|cl| d.net.box_dial_key(cl, carrier).ok_or_else(|| "not connected to the fleet".to_string()))?;
+        let (addr, t, rt) = d.with_client(|cl| d.net.box_dial_key(cl, carrier).ok_or_else(|| away::no_answer("not connected to the fleet")))?;
         let line = ask.to_string();
         let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(wait, async {
-                let conn = t.dial(&addr, commonty_storage_net::game::ALPN).await.map_err(|e| e.to_string())?;
-                let mut s = conn.open().await.map_err(|e| e.to_string())?;
+                let conn = t.dial(&addr, commonty_storage_net::game::ALPN).await.map_err(away::no_answer)?;
+                let mut s = conn.open().await.map_err(away::no_answer)?;
                 s.send.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
                 s.send.shutdown().await.map_err(|e| e.to_string())?;
                 let mut out = Vec::new();
@@ -1532,7 +1533,7 @@ impl Source for Live {
                 Ok::<_, String>(out)
             })
             .await
-            .map_err(|_| "its box did not answer".to_string())?
+            .map_err(|_| away::no_answer("its box did not answer"))?
         }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         match v.get("ok") {
@@ -1608,7 +1609,10 @@ impl Source for Live {
 
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
         self.on()?;
-        commonty_games_mods::fetch(url).map_err(|e| e.to_string())
+        commonty_games_mods::fetch(url).map_err(|e| match e {
+            commonty_games_mods::Error::Network(_) => away::no_answer(e),
+            e => e.to_string(),
+        })
     }
 
     fn kept(&self) -> Result<Option<Vec<u8>>, String> {
