@@ -1180,7 +1180,11 @@ const HELPERS: &str = "window.__w = {\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
   filter(text) { document.querySelector('.pj-chips-clear button')?.click(); const f = document.querySelector('.pj-filter'); f.value = text; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); document.activeElement?.blur(); },\
   chain(...acts) { document.querySelector('.c-veil .c-popup-x')?.click(); acts.forEach((a, i) => setTimeout(() => (typeof a === 'string' ? document.dispatchEvent(new KeyboardEvent('keydown', { key: a, bubbles: true })) : typeof a === 'function' ? a() : this.click(...a)), 100 + i * 400)); },\
-  popped(title) { return document.querySelector('.c-veil .c-popup h2')?.textContent === title; },\
+  popped(title) { return document.querySelector('.c-veil .c-popup h2')?.textContent === title && this.fits(); },\
+  fits() { const v = document.querySelector('.c-veil'), p = v.querySelector('.c-popup'), r = p.getBoundingClientRect(), pad = 2 * parseFloat(getComputedStyle(v).paddingLeft);\
+    const full = r.height >= v.clientHeight - pad - 1, wide = r.width >= Math.min(960, v.clientWidth - pad) - 1;\
+    const cut = [...p.querySelectorAll('*')].filter((e) => !e.matches('textarea, input, select') && /auto|scroll/.test(getComputedStyle(e).overflowY)).some((e) => (!full && e.scrollHeight > e.clientHeight + 1) || (!wide && e.scrollWidth > e.clientWidth + 1));\
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && !cut; },\
   homeWithout(...off) { return window.__home.filter((n) => !off.includes(n)).join(); },\
   homeGitAt(i) { const l = window.__home.filter((n) => n !== 'Git'); l.splice(i, 0, 'Git'); return l.join(); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\

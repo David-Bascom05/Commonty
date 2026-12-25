@@ -298,6 +298,10 @@ colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
 
+A popup is as large as what is in it needs, up to the window: it is scrolled
+only when the window has no more room. What opens beside a button is put right
+again when something in it comes later.
+
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.

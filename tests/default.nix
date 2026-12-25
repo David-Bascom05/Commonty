@@ -1040,6 +1040,18 @@ in
         cat log
         mv log $out
       '';
+  # popups and what floats beside a button fit what is in them, at five sizes
+  # of a real Chromium's window (tests/window/popups.mjs)
+  popups-window =
+    pkgs.runCommand "popups-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/popups.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share

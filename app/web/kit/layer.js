@@ -17,9 +17,9 @@ const EDGE = 8;
 const stack = [];
 
 // `panel` beside `anchor` (an element, or a point { x, y }): below it or
-// above, whichever holds it. Two reads, then writes
+// above, whichever holds it, and scrolled to where it was. Reads, then writes
 export function place(panel, anchor, { side = "bottom", align = "start", gap = 6 } = {}) {
-  const s = panel.style;
+  const s = panel.style, at = panel.scrollTop;
   s.left = s.top = "0";
   s.maxHeight = "";
   const a = anchor.getBoundingClientRect?.() ?? { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y, width: 0 };
@@ -29,11 +29,14 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   const below = end - a.bottom - gap, above = a.top - gap - top;
   const under = side === "bottom" ? p.height <= below || below >= above : p.height > above && below > above;
   const h = Math.min(p.height, Math.max(under ? below : above, 80));
-  const x = align === "end" ? a.right - p.width : align === "center" ? a.left + (a.width - p.width) / 2 : a.left;
-  const y = under ? a.bottom + gap : a.top - gap - h;
-  s.left = `${Math.max(EDGE, Math.min(x, innerWidth - EDGE - p.width)) - p.left}px`;
-  s.top = `${Math.max(top, Math.min(y, end - h)) - p.top}px`;
+  // cut short, it has a scroll bar, and may be wider for it
   if (h < p.height) s.maxHeight = `${h}px`;
+  const w = h < p.height ? panel.getBoundingClientRect().width : p.width;
+  const x = align === "end" ? a.right - w : align === "center" ? a.left + (a.width - w) / 2 : a.left;
+  const y = under ? a.bottom + gap : a.top - gap - h;
+  s.left = `${Math.max(EDGE, Math.min(x, innerWidth - EDGE - w)) - p.left}px`;
+  s.top = `${Math.max(top, Math.min(y, end - h)) - p.top}px`;
+  if (at) panel.scrollTop = at;
 }
 
 // where a floating panel goes: inside the popup or dialog its anchor is in,
@@ -93,7 +96,10 @@ export function open(panel, { anchor = null, at = null, tabCloses = false, onclo
   panel.classList.add("c-layer");
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
   host(anchor).append(panel);
+  // put right when what is in it comes later, or grows
+  const grown = new ResizeObserver(() => { if (at || anchor?.isConnected) place(panel, at ?? anchor, opts); });
   place(panel, at ?? anchor, opts);
+  grown.observe(panel);
   if (!stack.length) listen(true);
   const l = { panel, anchor: at ? null : anchor, opts, tabCloses, close(giveBack = true) {
     const i = stack.indexOf(l);
@@ -102,6 +108,7 @@ export function open(panel, { anchor = null, at = null, tabCloses = false, onclo
     for (const over of stack.slice(i + 1).reverse()) over.close(false);
     stack.splice(i, 1);
     if (!stack.length) listen(false);
+    grown.disconnect();
     panel.remove();
     if (giveBack && back?.isConnected) back.focus({ preventScroll: true });
     onclose?.();

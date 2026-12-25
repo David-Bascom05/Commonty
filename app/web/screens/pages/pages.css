@@ -233,7 +233,7 @@
 .pages-screen .tlnone { padding: 8px 12px; font-size: 13px; color: var(--ink-4); }
 .pages-screen .hwrap,
 .pages-pop .hwrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; }
-.c-popup.pages-history { width: min(700px, 100%); }
+.c-popup.pages-history { --wide: 700px; }
 @media (max-width: 720px) {
   .pages-screen .hwrap,
   .pages-pop .hwrap { grid-template-columns: minmax(0, 1fr); }

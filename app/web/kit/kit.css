@@ -439,18 +439,22 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 
 /* popup (popup.js): the page below the header dimmed and blurred */
 .i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); }
-.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; place-items: center; padding: var(--s6);
+.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: var(--s6);
   background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
-.c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;
+/* as wide as --wide, wider for what would not fit, up to 960px: ::before holds
+   that width open, and the box is no wider than what is in it needs */
+.c-popup { --wide: 600px; width: min-content; max-width: min(960px, 100%); max-height: 100%; box-sizing: border-box; display: flex; flex-direction: column;
   background: var(--paper); color: var(--ink); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); }
-.c-popup.small { width: min(440px, 100%); }
+.c-popup::before { content: ""; flex: none; width: var(--wide); max-width: 100%; }
+.c-popup.small { --wide: 440px; }
+.c-popup-head, .c-popup-foot { flex: none; }
 .c-popup-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: 20px 24px 0; }
-.c-popup-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
-.c-popup-x { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-3); cursor: pointer; }
+.c-popup-head h2 { min-width: 0; overflow-wrap: anywhere; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.c-popup-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-3); cursor: pointer; }
 .c-popup-x:hover { background: var(--line-soft); color: var(--ink); }
-.c-popup-body { padding: 18px 24px; overflow: auto; }
-.c-popup-text { margin: 0; color: var(--ink-3); }
-.c-popup-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
+.c-popup-body { padding: 18px 24px; overflow: auto; overflow-wrap: break-word; }
+.c-popup-text { margin: 0; overflow-wrap: anywhere; color: var(--ink-3); }
+.c-popup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
 .c-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border: 0; border-radius: var(--r-sm);
   font: 600 14px var(--sans); cursor: pointer; background: var(--navy); color: #fff; }
 .c-btn.primary { background: var(--green); }
