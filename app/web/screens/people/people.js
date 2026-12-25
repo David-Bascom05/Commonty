@@ -95,21 +95,17 @@ function showLink(made) {
 
 function linkRow(k, props) {
   const r = el("c-row", props);
-  r.onaction = () => act({ do: "unlink", address: k.address }, "The link no longer works").catch(() => {});
+  r.onaction = () => act({ do: "unlink", address: k.address }, "The link no longer works").catch(() => {}); // act said it
   return r;
 }
 
 // shut until asked for: a list nobody needs to look at each time
 function blockedPart(blocked) {
-  const rows = el("div", { className: "card rows blocked-rows", hidden: !parts.blockedOpen },
-    ...blocked.map((p) => row(p, null, button("Unblock", () => act({ do: "unblock", person: p.id })))));
-  const more = el("button", { type: "button", className: "blocked-more", ariaExpanded: String(!rows.hidden), text: `Blocked (${blocked.length})`,
-    onclick: () => {
-      parts.blockedOpen = rows.hidden;
-      rows.hidden = !parts.blockedOpen;
-      more.ariaExpanded = String(!rows.hidden);
-    } });
-  return el("section", { className: "sect", dataset: { part: "blocked" } }, more, rows);
+  const all = el("details", { className: "sect", open: Boolean(parts.blockedOpen), dataset: { part: "blocked" } },
+    el("summary", { className: "blocked-more", text: `Blocked (${blocked.length})` }),
+    el("div", { className: "card rows" }, ...blocked.map((p) => row(p, null, button("Unblock", () => act({ do: "unblock", person: p.id }))))));
+  all.addEventListener("toggle", () => { parts.blockedOpen = all.open; });
+  return all;
 }
 
 const parts = {};
