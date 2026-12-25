@@ -64,6 +64,11 @@ pub enum Git {
         #[serde(rename = "ref", default)]
         at: Option<String>,
     },
+    About {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+    },
     Search {
         q: String,
         #[serde(default)]
@@ -273,6 +278,10 @@ pub enum Git {
         #[serde(default)]
         checks: Vec<String>,
     },
+    /// the branch and tag rules
+    Rulesets { repo: String },
+    RulesetSave { repo: String, set: serde_json::Value },
+    RulesetDelete { repo: String, name: String },
     /// what the member hears of (git.md, Notifications)
     Notifications {
         #[serde(default)]
@@ -454,7 +463,7 @@ impl Git {
             Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
-            Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } => repo(r).and(at(a)),
+            Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } | Git::About { repo: r, at: a } => repo(r).and(at(a)),
             Git::Commits { repo: r, at: a, path: p, after, .. } => repo(r).and(at(a)).and(path(p)).and(match after.as_deref() {
                 Some(x) if !id_ok(x) => Err("not a commit id".into()),
                 _ => Ok(()),
@@ -557,6 +566,9 @@ impl Git {
             Git::QueueSetting { repo: r, depth, checks } => repo(r)
                 .and(if depth.is_none_or(|d| (1..=16).contains(&d)) { Ok(()) } else { Err("the queue tests 1 to 16 at once".into()) })
                 .and(if checks.len() <= 50 && checks.iter().all(|c| !c.is_empty() && c.len() <= 200 && !c.chars().any(char::is_control)) { Ok(()) } else { Err("not check names".into()) }),
+            Git::Rulesets { repo: r } => repo(r),
+            Git::RulesetSave { repo: r, set } => repo(r).and(if set.to_string().len() <= 64 * 1024 { Ok(()) } else { Err("too long".into()) }),
+            Git::RulesetDelete { repo: r, name } => repo(r).and(if !name.is_empty() && name.len() <= 100 && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a rule set's name".into()) }),
             Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
             Git::NotificationsRead { .. } => Ok(()),
             Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {

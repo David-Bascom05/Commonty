@@ -1,8 +1,10 @@
 //! The commands' side: the app's agent reached, waiting while it is locked
-//! or asking the person, then requests and their answers. Never a key on
-//! disk: no app, no service
+//! or asking the person, then requests and their answers. Nothing of ours is
+//! kept on disk: no app, no service. With a limited key in the environment,
+//! `commonty git` asks by it instead (keyed.rs)
 use crate::frame;
 use crate::ipc::{self, Stream};
+use crate::keyed;
 use crate::proto::{Answer, Hello, Request, Service, VERSION};
 use serde_json::Value;
 use std::io::{IsTerminal, Read, Write};
@@ -11,15 +13,41 @@ pub const NOT_RUNNING: &str =
     "Commonty is not running, or programs on this computer may not use it (Settings, Developer settings in the app)";
 
 pub struct Client {
-    s: Stream,
+    s: Way,
     said: Option<String>,
+}
+
+// the app's own socket, or a limited key's requests one at a time
+enum Way {
+    App(Stream),
+    Key { address: String, key: String, answer: Box<dyn Read + Send> },
+}
+
+impl Read for Way {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Way::App(s) => s.read(b),
+            Way::Key { answer, .. } => answer.read(b),
+        }
+    }
 }
 
 impl Client {
     /// Connected for `service`, once the app is unlocked and the person
     /// allowed it; what it waits for is said on standard error
     pub fn connect(service: Service) -> Result<Client, String> {
+        if service == Service::Git {
+            if let Ok(key) = std::env::var(keyed::KEY) {
+                let address = std::env::var(keyed::ADDRESS).map_err(|_| format!("set {} too, as Git, Keys shows it", keyed::ADDRESS))?;
+                return Ok(Client::keyed(address, key));
+            }
+        }
         Self::connect_with(service).map(|(c, _)| c)
+    }
+
+    /// Asking by a limited key, `<id>:<secret>`, at the app's loopback address
+    pub fn keyed(address: String, key: String) -> Client {
+        Client { s: Way::Key { address, key, answer: Box::new(std::io::empty()) }, said: None }
     }
 
     /// The same, with the app's first answer: the program as it is known,
@@ -31,13 +59,13 @@ impl Client {
 
     /// The agent at `address`
     pub fn connect_at(address: &std::path::Path, service: Service, interactive: bool) -> Result<(Client, Value), String> {
-        let s = ipc::connect(address).map_err(|e| match e.kind() {
+        let mut s = ipc::connect(address).map_err(|e| match e.kind() {
             std::io::ErrorKind::PermissionDenied => format!("not connected: {e}"),
             _ => NOT_RUNNING.to_string(),
         })?;
-        let mut c = Client { s, said: None };
         let hello = Hello { version: VERSION, service, interactive };
-        frame::write_json(&mut c.s, &hello).map_err(|_| NOT_RUNNING.to_string())?;
+        frame::write_json(&mut s, &hello).map_err(|_| NOT_RUNNING.to_string())?;
+        let mut c = Client { s: Way::App(s), said: None };
         let v = c.answer()?;
         Ok((c, v))
     }
@@ -63,25 +91,42 @@ impl Client {
     }
 
     pub fn call(&mut self, req: &Request) -> Result<Value, String> {
-        frame::write_json(&mut self.s, req).map_err(|e| e.to_string())?;
+        self.send(|w| frame::write_json(w, req).map_err(|e| e.to_string()))?;
         self.answer()
     }
 
     /// A request whose bytes follow it: exactly the size it names
     pub fn call_with(&mut self, req: &Request, input: &mut dyn Read) -> Result<Value, String> {
-        frame::write_json(&mut self.s, req).map_err(|e| e.to_string())?;
-        let size = req.input().unwrap_or(0);
-        let sent = frame::send_data(&mut self.s, &mut input.take(size)).map_err(|e| e.to_string())?;
-        if sent != size {
-            return Err("the input ended early".into());
-        }
+        self.send(|w| {
+            frame::write_json(w, req).map_err(|e| e.to_string())?;
+            let size = req.input().unwrap_or(0);
+            let sent = frame::send_data(w, &mut input.take(size)).map_err(|e| e.to_string())?;
+            if sent != size {
+                return Err("the input ended early".into());
+            }
+            Ok(())
+        })?;
         self.answer()
+    }
+
+    // one request, on the socket or as an exchange of its own
+    fn send(&mut self, frames: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<(), String> {
+        match &mut self.s {
+            Way::App(s) => frames(s),
+            Way::Key { address, key, answer } => {
+                *answer = keyed::send(address, key, frames)?;
+                Ok(())
+            }
+        }
     }
 
     /// The connection itself, after an answer that hands it on
     /// (`computers.connect`): a reader and a writer for threads of their own
     pub fn into_halves(self) -> Result<crate::ipc::Halves, String> {
-        self.s.halves().map_err(|e| e.to_string())
+        match self.s {
+            Way::App(s) => s.halves().map_err(|e| e.to_string()),
+            Way::Key { .. } => Err("a key cannot do this".into()),
+        }
     }
 
     /// The bytes that follow an answer, into `to`, at most `most`

@@ -172,6 +172,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("buckets", json!({ "action": { "do": "answer", "id": 1, "yes": true } })),
         ("buckets", json!({ "action": { "do": "publish", "name": "my-backups", "host": "files.example", "listing": false } })),
         ("buckets", json!({ "action": { "do": "unpublish", "name": "my-backups" } })),
+        ("git_keys", json!({ "action": { "do": "list" } })),
+        ("git_keys", json!({ "action": { "do": "key", "name": "x", "repos": ["x"], "write": false, "force": false, "delete": false } })),
+        ("git_keys", json!({ "action": { "do": "replace", "id": id } })),
+        ("git_keys", json!({ "action": { "do": "stop", "id": id } })),
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
@@ -388,6 +392,10 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("merge", r#","number":1,"method":"merge""#),
         repo("revise", r#","number":1"#),
         repo("watch", ""),
+        repo("rulesets", ""),
+        repo("about", ""),
+        repo("rulesetSave", r#","set":{"name":"main","tags":false,"enforcement":"active","include":[],"exclude":[],"rules":[],"bypass":[]}"#),
+        repo("rulesetDelete", r#","name":"main""#),
         repo("fork", r#","owner":"bo""#),
     ]);
     git.extend([
