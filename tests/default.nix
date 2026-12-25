@@ -930,7 +930,8 @@ in
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
           ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
-          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local \
+          ${pkgs.callPackage ../core/storage/package.nix { }}/bin/commonty-storage-box > $out
       '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
