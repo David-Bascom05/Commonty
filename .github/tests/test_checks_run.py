@@ -112,6 +112,7 @@ FILES = {
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
+    "tests/kit/picker.sh": ("tests/default.nix", "${./kit/picker.sh}"),
     "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
     "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
     # helpers and scripts a person runs, not tests of their own

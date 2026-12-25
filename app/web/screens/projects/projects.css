@@ -93,6 +93,13 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-cell.due { font-size: 12px; color: var(--ink-4); text-align: right; }
 .pj-cell.labels { display: flex; gap: 4px; justify-content: flex-end; }
 .pj-cell.acts { display: flex; gap: 4px; }
+/* pressed, these open their list: as high as the row */
+.pj-row > .prio, .pj-row > .labels, .pj-row > .who { align-self: stretch; display: flex; align-items: center; border-radius: var(--r-sm); }
+.pj-row > .prio, .pj-row > .who { justify-content: center; }
+.pj-row > .pj-dot { position: relative; }
+.pj-row > .pj-dot::after { content: ""; position: absolute; inset: -12px -8px; border-radius: var(--r-sm); }
+.pj-row > .prio:hover, .pj-row > .labels:hover, .pj-row > .who:hover { background: var(--picked); }
+.pj-row > .pj-dot:hover { box-shadow: 0 0 0 4px var(--picked); }
 .pj-sub { color: var(--ink-off); }
 .pj-subcount { font: 500 11px var(--mono); color: var(--ink-5); background: var(--grey-bg); border-radius: 6px; padding: 0 5px; }
 .pj-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ink-off); display: inline-block; flex-shrink: 0; }
