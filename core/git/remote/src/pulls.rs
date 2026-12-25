@@ -174,7 +174,8 @@ pub fn queue(
         (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
         _ => vec![],
     };
-    let recs = crate::talk::load(crate::repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, None);
+    // without the names key every opening is left out (talk::load)
+    let recs = crate::talk::load(crate::repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, local.names_key.as_ref());
     let acc = crate::talk::access(&owner, public);
     let fold = commonty_git_core::collab::fold(&acc, &recs);
     let mut seen = Seen::load(local, repo);

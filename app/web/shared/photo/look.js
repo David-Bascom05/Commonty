@@ -164,6 +164,9 @@ export function pieces(view, box, pic, original, dpr) {
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push({ level, c, r, x: c * side, y: r * side });
   return out;
 }
+// Pieces out of sight stay a moment, until those in sight are drawn; never
+// more than this many are held, or than are in sight
+export const HELD = 36;
 // `url(level, c, r)` names a piece; `layer` is laid over the fitted picture
 export function deep(layer, url) {
   const here = new Map(); // "level/c-r" -> img
@@ -178,6 +181,11 @@ export function deep(layer, url) {
       if (over) return;
       const list = pieces(view, box, pic, original, devicePixelRatio);
       want = new Set(list.map((p) => `${p.level}/${p.c}-${p.r}`));
+      // the ones longest out of sight first; what is under them shows
+      for (const [k, img] of here) {
+        if (here.size + list.filter((p) => !here.has(`${p.level}/${p.c}-${p.r}`)).length <= Math.max(HELD, want.size)) break;
+        if (!want.has(k)) { img.remove(); here.delete(k); }
+      }
       for (const p of list) {
         const k = `${p.level}/${p.c}-${p.r}`;
         if (here.has(k)) continue;

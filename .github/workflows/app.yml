@@ -79,7 +79,7 @@ jobs:
           [ "$MACS" != true ] || printf 'linux=\nandroid=false\n' >> "$GITHUB_OUTPUT"
 
   app-required:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, linux, walk, platforms, platforms-lint, android]
     runs-on: ubuntu-24.04
     steps:
@@ -93,7 +93,7 @@ jobs:
 
   # main's caches after a build of them: the newest of each kept (GitHub keeps 10 GB)
   caches:
-    if: always() && needs.changes.outputs.mode == 'cache'
+    if: ${{ !cancelled() && needs.changes.outputs.mode == 'cache' }}
     needs: [changes, linux, platforms, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -202,7 +202,8 @@ jobs:
             esac
           done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
             exit
           fi
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
@@ -383,7 +384,8 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
           else
             cargo test --no-run "${p[@]}"
           fi
