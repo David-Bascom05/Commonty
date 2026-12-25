@@ -22,10 +22,12 @@
 .pdfv .pdfv-marks { position: absolute; inset: 0; pointer-events: none; }
 .pdfv .pdfv-marks i { position: absolute; display: block; mix-blend-mode: multiply; }
 .pdfv .pdfv-marks .pdfv-sign { z-index: 1; display: grid; place-items: center; border: 1px solid var(--ink-3); mix-blend-mode: normal; color: var(--ink); }
+.pdfv .pdfv-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .pdfv .pdfv-sign .icon { width: 70%; height: 70%; }
 .pdfv .pdfv-says i { z-index: 1; pointer-events: auto; cursor: pointer; }
 .pdfv .pdfv-draws .pdfv-text { pointer-events: none; }
 .pdfv .pdfv-draws .pdfv-marks { pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-inks .pdfv-marks { cursor: crosshair; touch-action: none; }
 .pdfv .pdfv-draws .pdfv-mark { cursor: pointer; }
 .pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i { outline: 2px solid var(--navy); outline-offset: 1px; }
 .pdfv .pdfv-marking .pdfv-said { flex: 1 1 240px; }

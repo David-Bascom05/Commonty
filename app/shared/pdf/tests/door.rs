@@ -163,6 +163,16 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     assert_eq!((&noted[0]["kind"], &noted[0]["text"], &noted[0]["spot"]), (&json!("note"), &json!("Ask\nAnna"), &json!([10.0, 20.0])));
     let noted = put(json!({ "gone": [], "new": [note] })).unwrap();
     assert!(noted.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&noted) != bare);
+    let drawn = json!({ "page": 0, "kind": "draw", "color": "#1d4ed8", "text": "", "width": 2.0, "lines": [[[10.0, 20.0], [30.0, 40.0]], [[5.0, 5.0]]] });
+    let got = put(json!({ "gone": [], "new": [drawn] })).unwrap().marks(0).unwrap();
+    assert_eq!((&got[0]["kind"], &got[0]["lines"], &got[0]["width"]), (&drawn["kind"], &drawn["lines"], &drawn["width"]));
+    for (k, bad) in [("lines", json!([[1, 2]])), ("lines", json!([[[1, "2"]]])), ("lines", json!([])), ("width", json!(-1)), ("width", json!("2"))] {
+        let mut m = drawn.clone();
+        m[k] = bad;
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
+    let drew = put(json!({ "gone": [], "new": [drawn] })).unwrap();
+    assert!(drew.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&drew) != bare);
     let mut nowhere = note.clone();
     nowhere["spot"] = json!([10]);
     assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());
