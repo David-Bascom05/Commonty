@@ -544,6 +544,11 @@ the document model in JavaScript).
   without links or colours shows the words and keeps the marks.
 - The bar over chosen words (`bar.js`) has the marks, a link, a colour and
   what the line is. It does not take the text's focus.
+- A callout is a line with an icon and a colour behind it (properties `icon`
+  and `tone`, looked at where they are written and where they are read). The
+  contents (`toc`) are drawn from the page's headings each time and hold
+  nothing. A version without them shows a callout as a plain line and the
+  contents as an empty one, and keeps both.
 - A plain table (`/table`; `pages_table.rs`, `table.js`) is a block that
   holds `col` and `row` blocks, a row its `cell` blocks, each naming its
   column. So a cell is typed in, marked, undone and joined like a line, and

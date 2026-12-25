@@ -11,12 +11,17 @@ export const KINDS = [
   { type: "bullet", label: "Bulleted list", hint: "- ", words: "bullets points unordered ul" },
   { type: "number", label: "Numbered list", hint: "1. ", words: "ordered steps ol 1" },
   { type: "quote", label: "Quote", hint: "> ", words: "citation blockquote" },
+  { type: "callout", label: "Callout", hint: "", words: "note tip info warning box aside" },
   { type: "code", label: "Code", hint: "```", words: "snippet monospace program" },
   { type: "page", label: "Page", hint: "", words: "subpage sub-page new inside" },
   { type: "divider", label: "Divider", hint: "---", words: "line rule separator hr horizontal" },
   { type: "table", label: "Table", hint: "", words: "grid rows columns cells simple" },
+  { type: "toc", label: "Contents", hint: "", words: "table of contents outline toc index" },
+  // (one that `writes` is no kind: it puts words in the line)
+  { type: "today", label: "Today's date", hint: "", words: "date day now time", writes: () => new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) },
   { type: "database", label: "Database", hint: "", words: "table spreadsheet board calendar" },
   { type: "attach", label: "File", hint: "", words: "attachment attach document upload pdf" },
+  { type: "link", label: "Link to a page", hint: "@", words: "page mention at", writes: () => "@" },
   { type: "file", label: "File from Files", hint: "", words: "insert embed" },
   { type: "photo", label: "Photo from Photos", hint: "", words: "image picture pic img" },
 ];
@@ -24,7 +29,7 @@ export const KINDS = [
 const letters = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 // what a line with words can become, and stay a line
-export const LINES = KINDS.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "quote", "code"].includes(k.type));
+export const LINES = KINDS.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "quote", "callout", "code"].includes(k.type));
 
 // the kinds for what is typed behind "/": those named so first, then those
 // known by another word
@@ -39,7 +44,7 @@ export function found(query) {
 // "## title" typed at the start of a block: its kind and what is left
 export function shortcut(text) {
   for (const k of KINDS) {
-    if (!k.hint || k.type === "divider") continue;
+    if (!k.hint || k.type === "divider" || k.writes) continue;
     if (text.startsWith(k.hint) && (k.type !== "code" || text === k.hint)) return { type: k.type, rest: text.slice(k.hint.length) };
   }
   if (/^\[ \] /.test(text)) return { type: "todo", rest: text.slice(4) };

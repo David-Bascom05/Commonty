@@ -156,7 +156,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, CARDS.includes(b.type) && Boolean(b.text),
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
@@ -170,12 +170,12 @@ function drawTaken({ mirror, title, icon: field }, data) {
     const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined, table: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined, icon: undefined, tone: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
   });
-  if (same) return;
+  if (same) { drawContents(mirror); return; }
   closeSlash();
   redrawBlocks(mirror, place && on, place);
 }
@@ -812,7 +812,7 @@ function importPopup(section) {
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-const CARDS = ["divider", "photo", "file", "page", "table"];
+const CARDS = ["divider", "photo", "file", "page", "table", "toc"];
 function blockEl(b, mirror, index, focusAt) {
   const row = rowEl(b, mirror, index, focusAt);
   if (!CARDS.includes(b.type) || !b.text) return row;
@@ -949,6 +949,14 @@ function rowEl(b, mirror, index, focusAt) {
       line: (c) => textEl(c, mirror, focusAt), act: (edit, to) => shaped({ ...edit, block: b.id }, to), remove,
       turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redrawBlocks(mirror, null, 0); } }));
   }
+  if (b.type === "toc") {
+    return el("div", { className: "blk ptoccard", dataset: { id: b.id } }, contents(mirror),
+      el("c-iconbutton", { icon: "x", size: "small", label: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }));
+  }
   if (b.type === "page") {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
       el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => { // the whole line opens it
@@ -964,7 +972,30 @@ function rowEl(b, mirror, index, focusAt) {
     : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
       : b.type === "todo" ? tickEl(b, focusAt)
         : null;
+  if (b.type === "callout") {
+    const set = (key, value) => { b[key] = value; send({ do: "set_prop", block: b.id, key, value }); };
+    const row = el("div", { dataset: { id: b.id } });
+    const look = () => { row.className = `blk callout bg-${b.tone || "grey"}`; };
+    look();
+    const tone = el("c-iconbutton", { icon: "tone", size: "small", label: "Colour", popup: "dialog", onclick: async () => {
+      const { popover } = await import("../../kit/popover.js");
+      const p = popover(tone, { label: "Colour", body: el("c-tones", { label: "Behind", kind: "behind", value: b.tone || "", onchange: (e) => { p.close(); set("tone", e.detail || null); look(); } }) });
+    } });
+    row.append(iconButton({ what: "Callout icon", current: b.icon ?? "", used: () => recent, choose: (v) => set("icon", v || null) }), textEl(b, mirror, focusAt), tone);
+    return row;
+  }
   return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror, focusAt));
+}
+
+// the page's headings, each a way to it
+function contents(mirror) {
+  const heads = mirror.blocks.filter((x) => /^h[123]$/.test(x.type) && x.text?.trim());
+  const top = Math.min(...heads.map((x) => Number(x.type[1])));
+  return el("nav", { className: "ptoc", ariaLabel: "Contents" }, ...(heads.length ? heads.map((x) => el("button", { type: "button", className: `d${Number(x.type[1]) - top}`, text: x.text,
+    onclick: () => { const t = rowOf(x.id); t?.scrollIntoView({ block: "center" }); view.focusAt(x.id, "end"); } })) : [el("p", { className: "empty", text: "The page's headings will stand here" })]));
+}
+function drawContents(mirror) {
+  for (const n of document.querySelectorAll(".pages-screen .ptoc")) n.replaceWith(contents(mirror));
 }
 
 // The box is part of its line: a click on it leaves the cursor in the line, and
@@ -1151,9 +1182,10 @@ function onInput(b, text, mirror) {
   // (a word an input method is still making keeps it: the word is typed anew with each key)
   if (!composing) next = null;
   sendText(b, value, spans);
+  if (/^h[123]$/.test(b.type)) drawContents(mirror);
   if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
-  else if (at) offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + (value.startsWith("[[", at.from) ? 2 : 1) })));
+  else if (at) offerPages(text, b, mirror, at, value.startsWith("[[", at.from) ? 2 : 1);
   else closeSlash();
 }
 
@@ -1327,6 +1359,9 @@ let menuAt = 0;
 let menuState = null;
 function closeSlash() { menu?.remove(); menu = null; menuState = null; }
 function slash(text, b, mirror, query) { offer(text, b, mirror, found(query)); }
+function offerPages(text, b, mirror, at, sign = 1) {
+  offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + sign })));
+}
 function offer(text, b, mirror, hits) {
   if (!hits.length) { closeSlash(); return; }
   menuAt = Math.min(menuAt, hits.length - 1);
@@ -1357,9 +1392,17 @@ function pick(k) {
     shaped({ do: "add_table", block: b.id, rows: 3, cols: 3 }, (t) => t.rows[0]?.cells[0]);
     return;
   }
-  if (k.type === "divider") {
-    b.type = "divider";
-    send({ do: "set_type", block: b.id, type: "divider" });
+  if (k.writes) {
+    const words = k.writes();
+    sendText(b, words);
+    redrawBlocks(mirror, b.id, words.length);
+    // (an "@" asks which page)
+    if (k.type === "link") offerPages(rowOf(b.id), b, mirror, { from: 0, query: "" });
+    return;
+  }
+  if (k.type === "divider" || k.type === "toc") {
+    b.type = k.type;
+    send({ do: "set_type", block: b.id, type: k.type });
     const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
     mirror.blocks.splice(mirror.blocks.indexOf(b) + 1, 0, nb);
     send({ do: "add_block", after: b.id, new: nb.id, type: "text" });
@@ -1368,6 +1411,7 @@ function pick(k) {
   }
   b.type = k.type;
   send({ do: "set_type", block: b.id, type: k.type });
+  if (k.type === "callout") { b.icon = "💡"; send({ do: "set_prop", block: b.id, key: "icon", value: b.icon }); }
   if (k.type === "file") pickFile(b, mirror);
   if (k.type === "photo") pickPhoto(b, mirror);
   redrawBlocks(mirror, b.id, 0);

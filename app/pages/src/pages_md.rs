@@ -80,6 +80,8 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "bullet" => format!("- {text}"),
             "number" => format!("{number}. {text}"),
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
+            "toc" => headings(blocks).iter().map(|(d, t)| format!("{}- {}", "  ".repeat(*d), one_line(t))).chain((!text.is_empty()).then(|| format!("\n{text}"))).collect::<Vec<_>>().join("\n"),
+            "callout" => format!("{} {text}", s(b, "icon")).trim_start().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
             // words another device wrote in the line it was made of
@@ -101,6 +103,16 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
 
 fn one_line(t: &str) -> String {
     t.replace(['\n', '\r'], " ")
+}
+
+/// The headings, each with how far in it stands
+pub fn headings(blocks: &[Value]) -> Vec<(usize, String)> {
+    let all: Vec<(usize, String)> = blocks.iter().filter_map(|b| {
+        let d = ["h1", "h2", "h3"].iter().position(|h| b["type"] == *h)?;
+        (!s(b, "text").trim().is_empty()).then(|| (d, s(b, "text").to_string()))
+    }).collect();
+    let top = all.iter().map(|h| h.0).min().unwrap_or(0);
+    all.into_iter().map(|(d, t)| (d - top, t)).collect()
 }
 
 /// A table's cells, row by row, each written by `write`
@@ -172,6 +184,14 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "bullet" | "number" => format!("<li>{text}</li>\n"),
             "todo" => format!("<li>{} {text}</li>\n", if b["checked"].as_bool().unwrap_or(false) { "&#9745;" } else { "&#9744;" }),
             "quote" => format!("<blockquote>{text}</blockquote>\n"),
+            "callout" => {
+                let behind = tone(s(b, "tone")).or_else(|| tone("grey")).map_or("", |t| t.1);
+                format!("<p style=\"background:{behind};padding:10px 12px\">{} {text}</p>\n", escape(s(b, "icon")))
+            }
+            "toc" => {
+                let list: String = headings(blocks).iter().map(|(d, t)| format!("<li style=\"margin-left:{}px\">{}</li>\n", d * 20, escape(t))).collect();
+                format!("<ul>\n{list}</ul>\n{}", if text.is_empty() { String::new() } else { format!("<p>{text}</p>\n") })
+            }
             "code" => format!("<pre>{text}</pre>\n"),
             "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),

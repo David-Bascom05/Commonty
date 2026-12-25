@@ -11,7 +11,7 @@ test("a kind is found by the words people use for it", () => {
     bullet: ["bullet", "bulleted list", "points"], number: ["numbered", "ordered", "steps"],
     h1: ["h1", "heading", "title", "head", "header"], h2: ["h2", "heading 2", "subtitle"], h3: ["h3", "heading3"],
     divider: ["divider", "line", "rule", "separator"], photo: ["photo", "image", "picture", "img"],
-    attach: ["file", "attachment", "document"], file: ["insert"], quote: ["quote"], code: ["code", "snippet"], text: ["text", "paragraph"], page: ["page", "subpage", "sub-page"], table: ["table", "grid"], database: ["database", "spreadsheet", "board"],
+    attach: ["file", "attachment", "document"], file: ["insert"], callout: ["callout", "note", "tip"], toc: ["contents", "toc", "outline"], today: ["today", "date"], link: ["link", "mention"], quote: ["quote"], code: ["code", "snippet"], text: ["text", "paragraph"], page: ["page", "subpage", "sub-page"], table: ["table", "grid"], database: ["database", "spreadsheet", "board"],
   };
   for (const [type, words] of Object.entries(by)) for (const w of words) assert.equal(first(w), type, w);
 });
@@ -24,6 +24,7 @@ test("a word for several kinds offers them all", () => {
 });
 
 test("Markdown at the start of a line", () => {
+  assert.equal(shortcut("@ann"), null);
   assert.deepEqual(shortcut("[] milk"), { type: "todo", rest: "milk" });
   assert.deepEqual(shortcut("[ ] milk"), { type: "todo", rest: "milk" });
   assert.deepEqual(shortcut("## a"), { type: "h2", rest: "a" });

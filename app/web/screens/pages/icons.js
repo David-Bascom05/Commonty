@@ -5,13 +5,13 @@ import { el, icon } from "../../kit/dom.js";
 import { search } from "./iconsearch.js";
 
 // current: the page's icon; used(): the icons the person's pages have;
-// choose(emoji): "" takes the icon away
-export function iconButton({ current, used, choose }) {
+// choose(emoji): "" takes the icon away; what: its name, where it is not the page's
+export function iconButton({ current, used, choose, what = "Page icon" }) {
   const button = el("button", { type: "button", className: "picon", ariaHasPopup: "dialog", ariaExpanded: "false" });
   const show = (v) => {
     button.replaceChildren(v || "☺");
     button.classList.toggle("none", !v);
-    button.ariaLabel = v ? `Page icon ${v}` : "Add an icon";
+    button.ariaLabel = v ? `${what} ${v}` : "Add an icon";
     button.title = v ? "Change the icon" : "Add an icon";
   };
   show(current);
@@ -28,7 +28,7 @@ export function iconButton({ current, used, choose }) {
     if (panel) { shut(); return; }
     const { GROUPS } = await import("./emoji.js");
     if (panel || !button.isConnected) return;
-    panel = picker(GROUPS, used(), pick, !button.classList.contains("none"));
+    panel = picker(what, GROUPS, used(), pick, !button.classList.contains("none"));
     wrap.append(panel);
     button.ariaExpanded = "true";
     document.addEventListener("mousedown", away, true);
@@ -44,7 +44,7 @@ export function iconButton({ current, used, choose }) {
 const FIRST = ["📄", "📝", "📌", "✅", "📅", "📚", "🏠", "💡", "🎯", "✈️", "🍽️", "💰", "🎁", "🌱", "❤️", "⭐", "🎵", "🔧"];
 const ROW = 9;
 
-function picker(groups, used, pick, has) {
+function picker(what, groups, used, pick, has) {
   const one = ([emoji, words]) => el("button", { type: "button", className: "ico", tabIndex: -1, text: emoji, title: words.split(",")[0], ariaLabel: words.split(",")[0] });
   const part = (name, list) => {
     const s = el("section", { ariaLabel: name || "Found" }, name ? el("h3", { text: name }) : null, el("div", { className: "icogrid" }, ...list.map(one)));
@@ -74,7 +74,7 @@ function picker(groups, used, pick, has) {
     const on = parts.findLastIndex((s) => s.isConnected && s.getBoundingClientRect().top <= top);
     [...tabs.children].forEach((b, i) => { b.ariaSelected = String(i === on); });
   };
-  return el("div", { className: "icopick", role: "dialog", ariaLabel: "Page icon", tabIndex: -1, onkeydown: (e) => {
+  return el("div", { className: "icopick", role: "dialog", ariaLabel: what, tabIndex: -1, onkeydown: (e) => {
     const all = [...list.querySelectorAll(".ico")], at = all.indexOf(document.activeElement);
     if (at < 0) {
       if (e.target !== find) return;

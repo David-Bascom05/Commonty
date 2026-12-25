@@ -126,6 +126,11 @@ pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8> {
             "todo" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("[{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " })),
             "quote" => add(&mut lines, 11.0, false, 18.0, 4.0, text.into()),
             "code" => add(&mut lines, 10.0, false, 14.0, 4.0, text.into()),
+            "callout" => add(&mut lines, 11.0, false, 14.0, 4.0, text.into()),
+            "toc" => {
+                for (d, t) in crate::pages_md::headings(blocks) { add(&mut lines, 11.0, false, 14.0 * d as f32, 2.0, t); }
+                if !text.is_empty() { add(&mut lines, 11.0, false, 0.0, 5.0, text.into()); }
+            }
             "divider" => add(&mut lines, 11.0, false, 0.0, 4.0, "-----".into()),
             "file" => add(&mut lines, 11.0, false, 0.0, 4.0, format!("File: {}", b["name"].as_str().unwrap_or_default())),
             _ => add(&mut lines, 11.0, false, 0.0, 5.0, text.into()),

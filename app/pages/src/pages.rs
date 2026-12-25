@@ -881,7 +881,7 @@ impl Pages {
             Some("set_icon") => {
                 // one emoji or a few characters, never markup-sized
                 let i = s("icon")?;
-                if i.chars().count() > 8 || i.chars().any(|c| c.is_control() || c == '<' || c == '>') { return Err("not an icon".into()); }
+                if !an_icon(i) { return Err("not an icon".into()); }
                 let (section, node) = self.find(page).ok_or("no such page")?;
                 let sb = self.sidebar(&section)?;
                 sb.set_page(&node.id, "icon", i).map_err(err)?;
@@ -929,7 +929,9 @@ impl Pages {
                 let b = text_of(self, s("block")?)?;
                 let key = s("key")?;
                 if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
-                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side", "icon", "tone"].contains(&key) { return Err("unknown property".into()); }
+                let of = |ok: fn(&str) -> bool| e["value"].is_null() || e["value"].as_str().is_some_and(ok);
+                if (key == "icon" && !of(an_icon)) || (key == "tone" && !of(|t| TONES.contains(&t))) { return Err("not an icon or a colour".into()); }
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
@@ -1059,7 +1061,7 @@ pub(crate) use sync_::{JOURNAL, STATE};
 use sync_::Syncing;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "divider", "toc", "file", "photo"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
@@ -1089,6 +1091,10 @@ pub fn exported(out: &Value) -> Result<(String, Vec<u8>), String> {
 pub fn web_address(v: &str) -> bool {
     let l = v.to_ascii_lowercase();
     (l.starts_with("https://") || l.starts_with("http://")) && v.len() <= 2048 && !v.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn an_icon(i: &str) -> bool {
+    i.chars().count() <= 8 && !i.chars().any(|c| c.is_control() || c == '<' || c == '>')
 }
 
 fn fits(key: &str, v: &str) -> bool {
@@ -1121,6 +1127,12 @@ fn block_json(b: &Block) -> Value {
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
     for k in ["name", "namespace", "photo", "size"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
+    }
+    // (another device wrote them: looked at here too)
+    if kind == "callout" {
+        for (k, ok) in [("icon", an_icon as fn(&str) -> bool), ("tone", |t| TONES.contains(&t))] {
+            if let Some(x) = b.props.get(k).and_then(|x| x.as_str()).filter(|x| ok(x)) { v[k] = json!(x); }
+        }
     }
     v
 }
@@ -3633,6 +3645,36 @@ pub(crate) mod tests {
         assert!(export(&mut p, true, "pdf")["base64"].as_str().unwrap().len() > export(&mut p, false, "pdf")["base64"].as_str().unwrap().len());
         // the last page looked at stays the one the person exported from, not a table inside it
         assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["last"], json!(page));
+    }
+
+    #[test]
+    fn a_callout_and_the_contents_are_kept_copied_and_exported() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let add = |after: &str, new: &str, kind: &str, text: &str| vec![json!({ "do": "add_block", "after": after, "new": new, "type": kind }), json!({ "do": "set_text", "block": new, "text": text })];
+        let mut e = vec![json!({ "do": "set_type", "block": b, "type": "toc" })];
+        e.extend([add(&b, "h", "h2", "Plan"), add("h", "i", "h3", "Costs"), add("i", "c", "callout", "Mind <the> step")].concat());
+        e.extend([json!({ "do": "set_prop", "block": "c", "key": "icon", "value": "💡" }), json!({ "do": "set_prop", "block": "c", "key": "tone", "value": "blue" })]);
+        edit(&mut p, &page, json!(e));
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        for id in [&page, &copy] {
+            let r = p.handle(&json!({ "do": "read", "page": id })).unwrap()["blocks"].clone();
+            assert_eq!((&r[0]["type"], &r[3]["type"], &r[3]["icon"], &r[3]["tone"]), (&json!("toc"), &json!("callout"), &json!("💡"), &json!("blue")));
+        }
+        for (k, v) in [("tone", "url(x)"), ("tone", ""), ("icon", "<b>"), ("icon", "far too long for one")] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_prop", "block": "c", "key": k, "value": v }] })).is_err(), "{k} {v}");
+        }
+        let mut export = |f: &str| p.handle(&json!({ "do": "export", "page": page, "format": f })).unwrap()["text"].as_str().unwrap().to_string();
+        let (md, html) = (export("markdown"), export("html"));
+        assert!(md.contains("- Plan\n  - Costs\n") && md.contains("> 💡 Mind <the> step"), "{md}");
+        assert!(html.contains("💡 Mind &lt;the&gt; step</p>") && html.contains(">Costs</li>"), "{html}");
+        // what another device wrote is looked at too
+        let id = unhex(&page).unwrap();
+        let real = p.pages[&id].blocks()[3].id.clone();
+        for (k, v) in [("tone", "red;x"), ("icon", "<img src=x>")] { p.pages.get_mut(&id).unwrap().set_block_prop(&real, k, &json!(v)).unwrap(); }
+        p.views.clear();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][3].clone();
+        assert!(r.get("tone").is_none() && r.get("icon").is_none(), "{r}");
     }
 
     #[test]
