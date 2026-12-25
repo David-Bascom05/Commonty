@@ -32,6 +32,25 @@ export function sections(order, above = []) {
   });
 }
 
+// order.json's groups as folders in folders, for the sidebar's tree: a
+// folder's path is the titles down to it, a page's its id
+export function folders(order, pages, above = "") {
+  return order.map((g) => {
+    const path = `${above}${g.title}`;
+    return { path, name: g.title, dir: true, kids: [...folders(g.groups ?? [], pages, `${path}/`), ...(g.pages ?? []).map((id) => ({ path: id, name: pages.get(id).title }))] };
+  });
+}
+
+// the folders entry `path` is in, the outermost first; null where it is not
+export function around(entries, path) {
+  for (const e of entries) {
+    if (e.path === path) return [];
+    const inner = e.kids && around(e.kids, path);
+    if (inner) return [e.path, ...inner];
+  }
+  return null;
+}
+
 // where a link on page `from` leads: a page and its heading, or null for an
 // address outside the guides
 export function resolve(from, link) {
