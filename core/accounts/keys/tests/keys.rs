@@ -2079,3 +2079,47 @@ fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_co
     let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
     assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");
 }
+
+// What a shared folder's one list costs as it fills. Not a check; run with
+// cargo test --release --test keys measure_shared_folder_cost -- --ignored --nocapture
+#[test]
+#[ignore = "a measurement, prints its figures"]
+fn measure_shared_folder_cost() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    let w = world();
+    let way = key(2);
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    for (n, size) in [(100u32, 100usize), (1000, 100), (4000, 100), (1000, 3 << 20)] {
+        let boxes: Vec<_> = (0..3).map(|i| BoxStore { home: Some(i as u64 + 1), region: Some(1), disk: [i + 1; 32], store: retaining_store(&w, 1 << 30) }).collect();
+        let ns = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode(blake3::hash(format!("{n}-{size}").as_bytes()).as_bytes()) };
+        let body = |i: u32| { let mut b = vec![0u8; size]; b[..4].copy_from_slice(&i.to_be_bytes()); b };
+        let name = |i: u32| format!("Holiday 2025/IMG_20250714_{i:06}.jpg");
+        let count = if size > 1000 { 100 } else { n };
+        let manifest = |c: &Content| {
+            let p = format!("s/{}/{}/{}/manifests/", ns.record, ns.service, ns.thing);
+            c.boxes()[0].store.list(&p).unwrap().iter().map(|m| c.boxes()[0].store.get(m).unwrap().len()).max().unwrap()
+        };
+        {
+            let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, ns.clone(), &boxes).unwrap();
+            for i in 0..count { c.put(&name(i), &body(i), 1).unwrap(); }
+            c.commit().unwrap();
+        }
+        let mut saves = Vec::new();
+        let mut opens = Vec::new();
+        let mut bytes = 0;
+        for k in 0..3 {
+            let t = std::time::Instant::now();
+            let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, ns.clone(), &boxes).unwrap();
+            opens.push(t.elapsed());
+            c.put(&name(count + k), &body(count + k), 2).unwrap();
+            let t = std::time::Instant::now();
+            c.commit().unwrap();
+            saves.push(t.elapsed());
+            bytes = manifest(&c);
+        }
+        opens.sort(); saves.sort();
+        eprintln!("files {count} of {size} B: list {bytes} B ({} B a file), open {:?}, save one {:?}", bytes / count as usize, opens[1], saves[1]);
+    }
+}
