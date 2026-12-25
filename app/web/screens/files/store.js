@@ -49,7 +49,14 @@ const ask = (action) => invoke("files", { action });
 // `l` as it is once `a` is done
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
-  if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
+  // what a read has already is not added again
+  const more = (add) => { const there = new Set(l.things.map((t) => t.name)); return [...l.things, ...add.filter((t) => !there.has(t.name))]; };
+  if (a.do === "putBack") return { ...l, things: more(a.was.things), folders: [...l.folders, ...a.was.folders] };
+  if (a.do === "restore") return { ...l, things: l.things.map((t) => (t.name === a.name ? { ...t, size: a.size, time: Math.floor(Date.now() / 1000) } : t)) };
+  if (a.do === "copy") {
+    const made = (n) => a.pairs.filter(([from]) => within(n, from)).map(([from, to]) => to + n.slice(from.length));
+    return { ...l, things: more(l.things.flatMap((t) => made(t.name).map((name) => ({ ...t, name })))), folders: [...new Set([...l.folders, ...l.folders.flatMap(made)])] };
+  }
   const hit = (n) => a.pairs.find(([from]) => within(n, from));
   const to = (n) => { const p = hit(n); return p ? (a.do === "delete" ? null : p[1] + n.slice(p[0].length)) : n; };
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
@@ -110,6 +117,26 @@ export function move(list, to) {
   undone = null;
   change({ do: "move", pairs: list.map((t) => [t.name, join(to, base(t.name))]) }, { do: "move", names: list.map(wired), to });
 }
+// beside what is there, as the device names it: "a (2).txt"
+export function copy(list, to) {
+  undone = null;
+  const l = seen.get("");
+  const there = new Set([...(l?.things ?? []).map((t) => t.name), ...(l?.folders ?? [])]);
+  const taken = (n) => there.has(n) || [...there].some((x) => x.startsWith(`${n}/`));
+  const pairs = list.map((t) => {
+    const last = base(t.name), dot = t.folder ? -1 : last.lastIndexOf(".");
+    const [stem, end] = dot > 0 ? [last.slice(0, dot), last.slice(dot)] : [last, ""];
+    let name = join(to, last);
+    for (let n = 2; taken(name); n++) name = join(to, `${stem} (${n})${end}`);
+    there.add(name);
+    return [t.name, name];
+  });
+  change({ do: "copy", pairs }, { do: "copy", names: list.map(wired), to });
+  return pairs.map((p) => p[1]);
+}
+// a file's versions, the newest first
+export const versions = (t) => ask({ do: "versions", name: t.name });
+export const restore = (t, v) => change({ do: "restore", name: t.name, size: v.size }, { do: "restore", name: t.name, version: v.version });
 export function remove(list) {
   const l = seen.get("");
   const of = (n) => list.some((t) => within(n, t.name));

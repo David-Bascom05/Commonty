@@ -29,6 +29,12 @@ pub enum Action {
     /// into the folder `to` ("" the top)
     Move { names: Vec<String>, to: String },
     Delete { names: Vec<String> },
+    /// into the folder `to`, beside what is there
+    Copy { names: Vec<String>, to: String },
+    /// a file's versions, the newest first
+    Versions { name: String },
+    /// an earlier one made the file's newest
+    Restore { name: String, version: String },
     PutBack { items: Vec<Gone>, #[serde(default)] folders: Vec<String> },
     /// what is on its way in (uploads.rs)
     Uploads {},
@@ -196,6 +202,49 @@ fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<V
     Ok(json!({ "names": got }))
 }
 
+fn copy(c: &mut Client, names: &[String], to: &str) -> Result<Value, String> {
+    let all = entries(c);
+    let mut taken = taken(&all);
+    let folder = if to.is_empty() { String::new() } else { format!("{}/", to.trim_end_matches('/')) };
+    let (mut copies, mut folders, mut got) = (Vec::new(), Vec::new(), Vec::new());
+    for name in names {
+        if of(&all, name).next().is_none() {
+            return Err(none(name));
+        }
+        if is_folder(name) && folder.starts_with(name.as_str()) {
+            return Err("A folder cannot go into itself".into());
+        }
+        let to = free(&format!("{folder}{}", last(name)), &taken);
+        for e in of(&all, name) {
+            let new = if is_folder(name) { format!("{to}{}", &e.shown[name.len()..]) } else { to.clone() };
+            if is_folder(&e.shown) { folders.push(new) } else { copies.push((e.stored.clone(), names::place(&new))) }
+        }
+        taken.insert(to.clone());
+        got.push(to);
+    }
+    c.copy_all(&copies).map_err(|e| e.to_string())?;
+    for f in &folders { make(c, f)?; }
+    Ok(json!({ "names": got }))
+}
+
+// what a person sees of a file's past: its versions, and those from before it
+// was renamed; never a deletion, nor what an app kept under its own name
+fn versions(c: &Client, name: &str) -> Result<Vec<commonty_storage::client::HistoryEntry>, String> {
+    let at = crate::device::persons_file(c, name)?;
+    let of = c.history(&at).map_err(|e| e.to_string())?;
+    Ok(of.into_iter().filter(|h| !h.deleted && names::keeper(&h.path).is_none()).collect())
+}
+
+fn restore(c: &mut Client, name: &str, version: &str) -> Result<Value, String> {
+    let id = version_of(version).ok_or("which version?")?;
+    if !versions(c, name)?.iter().any(|h| h.version == id) {
+        return Err(none(name));
+    }
+    let at = crate::device::persons_file(c, name)?;
+    c.restore_all(&[(at, id)]).map_err(|e| e.to_string())?;
+    Ok(json!({ "names": [name] }))
+}
+
 fn delete(c: &mut Client, names: &[String]) -> Result<Value, String> {
     let all = entries(c);
     let mut going: BTreeSet<&str> = BTreeSet::new();
@@ -295,6 +344,13 @@ impl Device {
                 let c = self.read_copy()?;
                 Ok(json!(gone(&c).into_iter().map(|(name, l)| json!({ "name": name, "version": version_said(l.version), "size": l.size, "time": l.time })).collect::<Vec<_>>()))
             }
+            Action::Versions { name } => {
+                let c = self.read_copy()?;
+                let of = versions(&c, name)?;
+                Ok(json!(of.iter().map(|h| json!({ "version": version_said(h.version), "size": h.size, "time": h.time, "device": h.device })).collect::<Vec<_>>()))
+            }
+            Action::Copy { names, to } => change(&|c| copy(c, names, to)),
+            Action::Restore { name, version } => change(&|c| restore(c, name, version)),
             Action::NewFolder { name } => change(&|c| new_folder(c, name)),
             Action::Rename { name, to } => change(&|c| {
                 let to = if is_folder(name) { format!("{}/", to.trim_end_matches('/')) } else { to.clone() };
@@ -397,6 +453,52 @@ mod tests {
         for (name, body) in [("x.txt", "x.txt"), ("x (2).txt", "a/x.txt"), ("x (3).txt", "b/x.txt"), ("g (2)/y", "f.d/y")] {
             assert_eq!(d.view(name).unwrap().text.as_deref(), Some(body), "{name}");
         }
+    }
+
+    // beside what is there, a folder with its empty ones, never into itself
+    #[test]
+    fn a_copy_is_a_file_of_its_own_beside_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["a.txt", "f/x", "photos/state"]);
+        ask(&d, json!({ "do": "newFolder", "name": "f/empty" })).unwrap();
+        assert_eq!(ask(&d, json!({ "do": "copy", "names": ["a.txt", "f/"], "to": "" })).unwrap()["names"], json!(["a (2).txt", "f (2)/"]));
+        ask(&d, json!({ "do": "copy", "names": ["f/"], "to": "f (2)" })).unwrap();
+        assert_eq!(all(&d), ["a (2).txt", "a.txt", "f (2)/empty/", "f (2)/f/empty/", "f (2)/f/x", "f (2)/x", "f/empty/", "f/x"]);
+        ask(&d, json!({ "do": "delete", "names": ["a.txt"] })).unwrap();
+        assert_eq!(d.view("a (2).txt").unwrap().text.as_deref(), Some("a.txt"));
+        for bad in [json!({ "do": "copy", "names": ["f/"], "to": "f/empty" }), json!({ "do": "copy", "names": ["photos/state"], "to": "" }), json!({ "do": "copy", "names": ["f/x", "none"], "to": "" })] {
+            let before = all(&d);
+            assert!(ask(&d, bad.clone()).is_err(), "{bad}");
+            assert_eq!(all(&d), before);
+        }
+    }
+
+    // every version, also from before a rename; one put back is the newest,
+    // and those between stay
+    #[test]
+    fn an_earlier_version_comes_back_and_none_is_lost() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let save = |n: &str, b: &str| d.with_client_mut(|c| c.put(n, b.as_bytes()).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        save("a.txt", "one");
+        save("a.txt", "three");
+        ask(&d, json!({ "do": "rename", "name": "a.txt", "to": "b.txt" })).unwrap();
+        save("b.txt", "fourth");
+        save("other.txt", "x");
+        save("photos/state", "app");
+        let of = |n: &str| ask(&d, json!({ "do": "versions", "name": n }));
+        let sizes = |v: &Value| v.as_array().unwrap().iter().map(|v| v["size"].as_u64().unwrap()).collect::<Vec<_>>();
+        let v = of("b.txt").unwrap();
+        assert_eq!((sizes(&v).first(), sizes(&v).last()), (Some(&6), Some(&3)), "{v}");
+        let first = v.as_array().unwrap().last().unwrap()["version"].clone();
+        ask(&d, json!({ "do": "restore", "name": "b.txt", "version": first })).unwrap();
+        assert_eq!(d.view("b.txt").unwrap().text.as_deref(), Some("one"));
+        assert_eq!(of("b.txt").unwrap().as_array().unwrap().len(), v.as_array().unwrap().len() + 1);
+        // another file's version, or an app's file: refused
+        let others = of("other.txt").unwrap()[0]["version"].clone();
+        assert!(ask(&d, json!({ "do": "restore", "name": "b.txt", "version": others })).is_err());
+        assert!(of("photos/state").is_err());
     }
 
     #[test]
