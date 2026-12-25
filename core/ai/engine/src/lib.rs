@@ -245,7 +245,7 @@ impl Vad {
         if n < 0 {
             return Err(Error::Engine);
         }
-        Ok(out.chunks_exact(2).take(n as usize).map(|p| Speech { start: p[0], end: p[1] }).collect())
+        Ok(out.as_chunks::<2>().0.iter().take(n as usize).map(|p| Speech { start: p[0], end: p[1] }).collect())
     }
 }
 
