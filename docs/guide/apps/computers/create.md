@@ -1,20 +1,35 @@
 ---
 title: Make a computer
-description: Choose its system and size.
+description: Choose its system, its size and whose box it runs on.
 ---
 
 ![The New computer window](new.png)
 
-1. Open **Computers** and click **New computer**.
-2. Type a **Name**: small letters, digits and dashes.
-3. Pick an **Image**, the system it starts with.
-4. Set **Cores**, **Memory** and **Disk**. The line under them shows the most a box can give.
-5. Under **Runs on**, choose **Any box** or **My hardware only**.
-6. Click **Create**.
+Make it on the device you will connect from. A computer lets in only the device that made it.
 
-On a box that is not yours, the person who owns it could see into the computer: the form warns you.
+## Steps
+
+1. Open **Computers** from Home and click **New computer**.
+2. Type a **Name**: small letters, digits and dashes.
+3. Under **Image**, choose the system it starts with.
+4. Set **Cores** and **Memory**. The line under them shows the most a box can give now.
+5. Set **Disk**, from 16 GB. Part of it holds the system, and the rest is `/home`, for your files.
+6. Under **Runs on**, choose:
+   - **Any box**: it may run on another member's box. Whoever owns that box could see into it.
+   - **My hardware only**: it runs only on a box of yours.
+7. Click **Create**.
+
+Its page opens and says **Starting**, then **Running**. Now [connect to it](connect.md).
+
+You cannot change the size later in the app.
 
 ## If something goes wrong
 
-- **No box has room now**: make it smaller, or try later.
-- **None of your boxes has room now**: make it smaller, stop another computer, or choose **Any box**.
+- **No box has room now**: stop a computer you do not need, or try later.
+- **None of your boxes has room now**: stop another computer, or choose **Any box**.
+- **Lowercase letters, digits and dashes, a letter or digit at each end**: change the name.
+- The app says "you have a computer by that name already": choose another name. One in **Trash** keeps its name until you purge it.
+
+## Related
+
+- [Connect to a computer](connect.md)

@@ -1,22 +1,39 @@
 ---
-title: Watch
-description: Play, resume, choose episodes and keep a list.
+title: Watch a film or a show
+description: Play, resume, choose an episode and keep a list of what to watch.
 ---
 
-![A title, with Play and Add to my list](title.png)
+![A show, with resume, download, its seasons and episodes](title.png)
+
+## Play
 
 1. Click a poster.
-2. Click **Play** or **Resume**. **Start over** begins again.
-3. For a show, pick the season, then an episode.
+2. Click the white button. It says **Play**, or where you will resume.
+3. To begin again instead, click **Start over**.
 
-**Add to my list** keeps it under **My list**. **Continue watching** shows what you stopped part way.
+For a show, the button names the episode you are up to. To play another, pick the season, then click the episode.
 
-In the player you can jump back or on 10 seconds, change the volume, choose **Subtitles** and their size, and go to the whole screen.
+## In the player
+
+Move the mouse to show the controls. Click the picture to pause or play, and double-click it for the whole screen. **−10** and **+10** jump ten seconds. Drag the bar to go anywhere. **Close** at the top leaves the player.
+
+When an episode ends, the player stops. Click **Close**, and the show's button names the next episode.
+
+## Pick up where you stopped
+
+What you stopped part way shows under **Continue watching**, on every device you use. It leaves the list when you are nearly at the end. A film you watched for under half a minute starts from the beginning.
+
+## Keep a list
+
+Click **Add to my list** on a title. It shows under **My list**. The button then says **On my list**: click it again to take the title off.
 
 ## If something goes wrong
 
-- A film does not start: check you are online, or [download it](download.md) first.
+- The picture does not start: check you are online, or [download it](download.md) before you go.
+- The player shows a message instead of the film: see [Fix a film that does not play](formats.md).
 
 ## Related
 
-- [Player keys](shortcuts.md)
+- [Turn on subtitles](subtitles.md)
+- [Use the player's keys](shortcuts.md)
+- [Play on a TV](tv.md)

@@ -1,22 +1,34 @@
 ---
-title: Run your server
-description: Start, stop, change settings and see who is on.
+title: Stop, start and restart
+description: Run a server, let it sleep, and what to do when the game does not save.
 ---
 
-Open your server.
+The server's owner and managers can do this.
 
-- **Stop**, **Start** and **Restart** are at the top.
-- Stopping, restarting and deleting wait for the game to save the world. If it does not confirm, choose **Keep it running**, or go on anyway.
-- **Players** shows who is on now. You can say something in the game from there.
-- In **Settings**, set **Stop when nobody has played for** some minutes, how often to back the world up, and click **Save** (or **Save and restart**).
-- **Delete**, then **Delete it**, moves the server to the trash. From there **Restore** it, or **Delete forever**.
+## Steps
 
-Only the owner and managers change settings. Beside a member, **Make manager** gives them that, and **Make member** takes it back.
+1. Open **Games** and click the server.
+2. Click **Stop**, **Start** or **Restart**.
 
-## Console
+Before it stops, Commonty asks the game to save and says **Saving the world…**. This can take a minute.
 
-**Console** shows what the server prints and takes commands for the game. Not everyone on a server can use it.
+## Asleep or stopped
 
-## Chip in
+- Asleep: nobody had played for a while, so the server stopped by itself. It wakes when someone joins. It keeps its place on the box.
+- Stopped: someone clicked **Stop**. It stays off until the owner or a manager clicks **Start**.
 
-**Chip in** shows who has given memory and cores to the server, and lets members give some.
+Only some games sleep by themselves. [Its settings](settings.md#sleep) say which, and how long they wait.
+
+## If something goes wrong
+
+- **The game has not confirmed that it saved.** Click **Keep it running** to leave it on. The owner can also choose to go on anyway, but then what was played since the last save may be lost.
+- **Saving the world…** takes too long: click **Don't wait**. You then get the same choice.
+- The server stopped by itself and says stopped, not asleep: someone may have taken back what they chipped in. See [Give a server memory and cores](chip-in.md).
+- It says failed, and what went wrong: the game did not start after several tries. Look in [the console](console.md) and [the settings](settings.md), then click **Start**.
+- Its box has not answered: the box may be off or offline. Commonty asks again by itself.
+
+## Related
+
+- [Change the settings and the size](settings.md)
+- [Back up a world and go back to it](worlds.md)
+- [Delete a server](delete.md)

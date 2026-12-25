@@ -1,29 +1,46 @@
 ---
-title: Organise pages
-description: Put pages inside pages, move them, give them icons, search and delete.
+title: Organise and find pages
+description: Put pages inside pages, move and copy them, and search them all.
 ---
 
-## Arrange
+The list on the left holds all your pages. The arrow beside a page shows the pages inside it.
 
-- The **+** beside a page adds a page inside it.
-- Drag a page onto another to put it inside, or onto a section's title to move it to the top.
-- The icon beside a title is picked from a list: search it or browse the groups.
+## Put a new page inside another
 
-## Find
+- Point at a page in the list and click the plus beside it.
+- Or, in the open page, type `/page` on an empty line and pick **Page**. The new page opens, and has a line where you typed.
 
-Type in **Search pages** at the top and press Enter. Click a result to open it.
+The names above a page say which pages it is in. Click one to go up.
 
-## Copy or delete
+## Move a page
+
+On a computer with Linux:
+
+1. Drag the page, in the list, onto the page it belongs in. The pages inside it go along.
+2. To take it out again, drag it onto **Private**, the title above the list.
+
+## Copy a page
 
 1. Open the page.
-2. Open its menu (the button in the corner).
-3. Choose **Duplicate**, or **Delete** and confirm. Pages inside it are deleted too.
+2. Click **Page menu**, the button in the top right corner.
+3. Choose **Duplicate**.
 
-## Get a deleted page back
+The copy opens, with "(copy)" behind its title. The pages inside are copied too. Comments and history are not.
 
-1. Under the section's pages, click **Deleted**.
-2. Click **Put back** beside the page. It returns with the pages inside it.
+## Find a page
+
+1. Type a word or more in **Search pages**, at the top, and press Enter.
+2. Click a page to open it.
+
+It finds pages with every one of your words in the title or the text. Of a table, it searches the title only.
 
 ## If something goes wrong
 
-- A note says changes from another device could not be taken: open it to read which.
+- **No page matches**: try fewer words, or part of one. [Look among deleted pages](delete.md) too.
+- "a page cannot go inside itself": you dropped it on a page that is inside it.
+- A line under the list says changes from another device could not be taken: click it to read which.
+
+## Related
+
+- [Link pages](links.md)
+- [Give a page an icon](icons.md)

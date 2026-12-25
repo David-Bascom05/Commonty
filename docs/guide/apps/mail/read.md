@@ -1,25 +1,42 @@
 ---
-title: Read and find mail
-description: Open messages, save attachments, follow links and search.
+title: Read a message
+description: Open mail, check who sent it, save attached files and open links safely.
 ---
 
 ![A message](message.png)
 
-- Pick **Inbox**, **Sent** or **Spam**.
-- Click a message to open it.
-- The list's filter shows **All**, **Unread** or **From members**.
-- Type in the search box at the top to search.
-- **Mark unread** or **Mark read** changes its mark.
+1. Open **Mail** and pick **Inbox**, **Sent** or **Spam**.
+2. Click a message. Opening it marks it as read.
 
-## Attachments
+To see it as new again, click **Mark unread** at the top. This button is on a computer, not on a phone.
 
-Click **Save** beside a file.
+## Check who sent it
 
-## Links and pictures
+- **Member**: another Commonty member, checked by the app.
+- **Outside**: an address elsewhere.
+- **Unverified**: the checks did not show that it comes from the address it names. Be careful with it.
 
-A link asks before it opens: check the address, then click **Open**. Pictures from other servers are not loaded, and the message says how many.
+A yellow line that names the real address means the sender's name was made to look like another address. Do not trust that message.
+
+## Save an attached file
+
+Click **Save** beside the file and choose where. The kind of file is shown in front of its name, so a name cannot hide it.
+
+## Open a link
+
+1. Click the link. Commonty shows the site it really goes to and waits.
+2. Check the name, then click **Open**, or **Cancel**.
+
+## Pictures
+
+Pictures kept on the sender's site are not loaded, so the sender does not learn that you opened the message. The end of the message says how many were left out.
 
 ## If something goes wrong
 
-- A warning says it is really from another address: the sender's name does not match. Be careful.
-- A badge says **Unverified**: the sender could not be checked.
+- **Reply** is grey: the mail came from outside. You can reply to members.
+- "Showing your mail as this device last had it.": the newest list is not here yet. Your mail stays, and the list catches up by itself.
+
+## Related
+
+- [Find a message](find.md)
+- [Keep spam out](spam.md)
