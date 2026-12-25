@@ -644,14 +644,18 @@ impl Music {
         Ok(Fetched { from, tracks, lyrics, details, got, settings, mine: own })
     }
 
-    /// What `fetch` read, taken in. False, and nothing taken, when this
-    /// device changed the library since: the caller reads again. A shared
+    /// What `fetch` read, taken in. True when nothing of this library
+    /// changed here since the read began; false when something did, and what
+    /// was read is taken in all the same: an entry is merged field by field
+    /// with what this device holds (the later change of each field stands),
+    /// and nothing is removed, so the change is kept and what another device
+    /// added is there at once, not at the next refresh. A shared
     /// library's versions are folded only with a fresh view of the access
     /// record (`RECORD_LAG`); else the last good state stays (`stale`). An
     /// object merely missing from storage keeps its last good version: only
     /// a signed tombstone removes.
     pub fn apply(&mut self, f: Fetched, standing: &dyn Fn(&str, u64) -> Standing, now: i64) -> Result<bool, String> {
-        if f.from.changes != self.changes.load(Ordering::SeqCst) { return Ok(false); }
+        let current = f.from.changes == self.changes.load(Ordering::SeqCst);
         self.stale = matches!(self.lib, access::Library::Shared(_)) && now.saturating_sub(self.record_seen) > RECORD_LAG;
         if !self.stale {
             // each entry's copies together: the path's and any conflict copies
@@ -711,7 +715,7 @@ impl Music {
             self.local.mine_stamps.insert(n, stamp);
         }
         self.save()?;
-        Ok(true)
+        Ok(current)
     }
 
     fn refuse(&mut self, track: &str, writer: String, position: u64, action: Action) {
