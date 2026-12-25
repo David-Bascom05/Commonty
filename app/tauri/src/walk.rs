@@ -1602,7 +1602,7 @@ fn desktop() -> Vec<Step> {
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page .pick"),
         s("FilesSettings", "__w.click('.files-top c-button button', 'Files settings')", "=document.querySelector('.files-page c-toggle') && document.querySelector('.files-page c-row').textContent.includes('fuse3')"),
-        s("FilesSettingsBack", "document.querySelector('.files-page .back-link').click()", ".files-page .pick"),
+        s("FilesSettingsBack", "__w.click('.files-page c-button button', 'Files')", ".files-page .pick"),
         s("FilesFolder", "__w.click('.files-page .pick', 'Photos')", ".files-page .pick"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", ".viewer .page"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),

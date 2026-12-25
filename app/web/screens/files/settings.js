@@ -2,7 +2,7 @@
 // folder in this computer's file manager
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import { invoke, go, fail, refresh, settingsWrite, status } from "../../app.js";
 
 const WHY = {
@@ -29,7 +29,7 @@ export const filesSettings = {
     };
     draw();
     return el("div", { className: "files-page" },
-      el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("files") }, icon("back"), "Files")),
+      el("div", {}, el("c-button", { label: "Files", icon: "back", variant: "quiet", size: "small", onclick: () => go("files") })),
       el("h1", { text: "Files settings" }),
       el("section", { className: "sect" }, el("h2", { text: "On this computer" }), el("div", { className: "card rows" }, row)));
   },
