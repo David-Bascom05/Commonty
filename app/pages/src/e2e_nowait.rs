@@ -18,7 +18,7 @@ fn what_each_pages_action_does_while_a_sync_is_held() {
     let ask = |a: Value| laptop.pages(&a).unwrap_or_else(|e| panic!("{a}: {e}"));
     ask(json!({ "do": "open" }));
     let new = || ask(json!({ "do": "add_page", "section": "private" }))["id"].as_str().unwrap().to_string();
-    let (page, under, gone) = (new(), new(), new());
+    let (page, under, gone, other) = (new(), new(), new(), new());
     let block = ask(json!({ "do": "read", "page": page }))["blocks"][0]["id"].as_str().unwrap().to_string();
     ask(json!({ "do": "delete_page", "page": gone }));
     ask(json!({ "do": "edit", "page": page, "edits": [{ "do": "add_block", "after": block, "new": "d", "type": "text" }, { "do": "set_text", "block": "d", "text": "see the kitchen" }] }));
@@ -45,10 +45,10 @@ fn what_each_pages_action_does_while_a_sync_is_held() {
         ] {
             step(does, laptop, a);
         }
-        step(does, laptop, json!({ "do": "links_to", "page": under }));
+        step(does, laptop, json!({ "do": "links_to", "page": other }));
         // two changes within a page, each with a row of its own
         for (name, change) in [
-            ("link", json!({ "do": "link", "block": second, "start": 0, "end": 3, "page": under })),
+            ("link", json!({ "do": "link", "block": second, "start": 0, "end": 3, "page": other })),
             ("move_block", json!({ "do": "move_block", "block": second, "after": null })),
         ] {
             let a = json!({ "do": "edit", "page": page, "edits": [change] });
