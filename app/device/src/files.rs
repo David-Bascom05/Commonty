@@ -463,7 +463,7 @@ mod tests {
     fn the_apps_files_are_listed_on_the_switch_alone_and_never_changed() {
         let tmp = tempfile::tempdir().unwrap();
         let d = opened(tmp.path());
-        put(&d, &["photos/state", "~photos/cat.jpg"]);
+        put(&d, &["photos/state", "photos/cat.jpg"]);
         let apps = |d: &Device| ask(d, json!({ "do": "list" })).unwrap()["apps"].clone();
         assert_eq!(apps(&d), json!([]));
         assert!(d.set_setting("filesApps", &json!("yes")).is_err());
