@@ -91,6 +91,7 @@ crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way
 crate::android: pub fn background_test()
+crate::android: pub fn backup_data() -> Result<Value, String>
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
 crate::android: pub fn fcm_token(config: &str) -> Option<String>

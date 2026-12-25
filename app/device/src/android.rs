@@ -92,6 +92,12 @@ pub fn lock_settings() -> Result<(), String> {
     call("lockSettings", "").map(|_| ())
 }
 
+/// What the phone's collectors read for a backup (Collect.kt), as JSON for `PhoneInput::from_json`:
+/// the person is asked for each permission not yet given, once; a part not allowed is named in "left_out"
+pub fn backup_data() -> Result<Value, String> {
+    call("backupData", "")
+}
+
 /// What the phone calls itself ("Pixel 9")
 pub fn model() -> Result<String, String> {
     call("model", "")?["text"].as_str().map(str::to_string).ok_or_else(|| "no model name".into())

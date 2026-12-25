@@ -13,7 +13,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- phone backups (device-backups.md): what the person sees as theirs, read only when they back up -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- a tablet without a telephone still backs up its apps -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:icon="@mipmap/ic_launcher"

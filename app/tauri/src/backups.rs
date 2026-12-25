@@ -138,6 +138,7 @@ pub trait BackupsExt {
     fn folder_plan(&self) -> Result<Plan, String>;
     fn backups_estimate(&self) -> Result<Value, String>;
     fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>;
+    fn backups_start_phone(&self, app: &tauri::AppHandle, scheduled: bool) -> Result<Value, String>;
     fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
     fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
     fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>;
@@ -378,6 +379,9 @@ impl BackupsExt for Device {
             Start::Ask(_) => {}
             Start::Wait(why) => return Err(format!("Not now: {why}")),
         }
+        if system() == "android" {
+            return self.backups_start_phone(app, scheduled);
+        }
         let plan = self.folder_plan()?;
         let me = self.backup_me()?;
         let progress = Arc::new(Progress::default());
@@ -400,6 +404,40 @@ impl BackupsExt for Device {
                 eprintln!("backups: {e}");
             }
             // it ended by itself, finished or failed: nothing to begin again
+            if s.now() && !matches!(&ended, Err(e) if e.contains("locked")) {
+                s.device().backup_running(false);
+            }
+            s.memory(|h: &mut Held| {
+                if let Some(j) = h.job.as_mut() {
+                    j.ended = Some(ended);
+                }
+            });
+            after_change(&h);
+        });
+        if !began {
+            jobbed(self, |j| *j = None);
+            return Err("locked".into());
+        }
+        let h = app.clone();
+        self.behind("backups", move |s| ticker(&h, s));
+        Ok(self.backups_view())
+    }
+
+    // a phone's backup: what its collectors read (Collect.kt), kept as roots by phone.rs. The person is
+    // asked for each permission once, on the phone, so this waits on them behind the window
+    fn backups_start_phone(&self, app: &tauri::AppHandle, scheduled: bool) -> Result<Value, String> {
+        let me = self.backup_me()?;
+        let progress = Arc::new(Progress::default());
+        let halt = Arc::new(AtomicBool::new(false));
+        jobbed(self, |j| *j = Some(Job { kind: "phone", progress: progress.clone(), halt: halt.clone(), ended: None, resumed: false }));
+        self.backup_running(true);
+        let h = app.clone();
+        let on_demand = !scheduled;
+        let began = self.behind("backups", move |s| {
+            let ended = phone_data().and_then(|data| run_phone(&h, &me, on_demand, &progress, halt, &data));
+            if let Err(e) = &ended {
+                eprintln!("backups: {e}");
+            }
             if s.now() && !matches!(&ended, Err(e) if e.contains("locked")) {
                 s.device().backup_running(false);
             }
@@ -647,6 +685,60 @@ fn ticker(app: &tauri::AppHandle, sitting: &Sitting) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn phone_data() -> Result<Value, String> {
+    commonty_app_device::android::backup_data()
+}
+
+#[cfg(not(target_os = "android"))]
+fn phone_data() -> Result<Value, String> {
+    Err("only a phone has phone data to back up".into())
+}
+
+// the phone's data kept as a backup and read back; a part the person did not allow is said as left out
+fn run_phone(app: &tauri::AppHandle, me: &str, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>, data: &Value) -> Result<Done, String> {
+    progress.set_phase(0);
+    let input = commonty_app_backup::phone::PhoneInput::from_json(data)?;
+    let mut store = ClientStore::new(lend(app));
+    store.stop = halt;
+    let time = commonty_app_device::device::now();
+    let snapshot = commonty_app_backup::phone::backup(&mut store, me, time, &input, on_demand).map_err(err)?;
+    let id = format!("{me}/{time}");
+    progress.set_phase(3);
+    let checked = read_back_checked(&mut store, &id, snapshot, None);
+    let left: Vec<(String, String)> = data["left_out"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(|n| (n.to_string(), "the phone did not allow it".to_string())).collect();
+    Ok((id, left, checked))
+}
+
+// the new backup's chunks read back from the boxes and the result recorded; what the page may say
+// about it is only what happened
+fn read_back_checked(store: &mut ClientStore, id: &str, mut s: Snapshot, parent: Option<&Snapshot>) -> Value {
+    let plan_rb = commonty_app_backup::engine::check::plan_for(&s, false);
+    // what the page may say about the read-back: only what happened
+    let mut checked = json!({ "state": "wait", "why": "the read-back did not run" });
+    match commonty_app_backup::engine::check::chunks_to_read(&*store, &s, plan_rb, parent) {
+        Ok(ids) => match commonty_app_backup::engine::check::read_back(&*store, &ids) {
+            Ok(rb) => {
+                let kind = match plan_rb {
+                    commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
+                    commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
+                };
+                match commonty_app_backup::engine::check::record_check(&mut *store, &mut s, kind, &rb, commonty_app_device::device::now()) {
+                    Ok(()) if rb.bad.is_empty() => checked = json!({ "state": "ok", "chunks": rb.checked }),
+                    Ok(()) => checked = json!({ "state": "bad", "bad": rb.bad.len() }),
+                    Err(e) => {
+                        eprintln!("backups: the check of {id} was not recorded: {e}");
+                        checked = json!({ "state": "wait", "why": "the result was not recorded" });
+                    }
+                }
+            }
+            Err(e) => eprintln!("backups: the read-back of {id}: {e}"),
+        },
+        Err(e) => eprintln!("backups: what to read back of {id}: {e}"),
+    }
+    checked
+}
+
 fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<Done, String> {
     progress.set_phase(0);
     let scanned = folders::scan(plan, progress);
@@ -668,30 +760,7 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
     let id = format!("{me}/{time}");
     // the chunks it added, read back from the boxes
     progress.set_phase(3);
-    let mut s = out.snapshot;
-    let plan_rb = commonty_app_backup::engine::check::plan_for(&s, false);
-    // what the page may say about the read-back: only what happened
-    let mut checked = json!({ "state": "wait", "why": "the read-back did not run" });
-    match commonty_app_backup::engine::check::chunks_to_read(&store, &s, plan_rb, parent.as_ref()) {
-        Ok(ids) => match commonty_app_backup::engine::check::read_back(&store, &ids) {
-            Ok(rb) => {
-                let kind = match plan_rb {
-                    commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
-                    commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
-                };
-                match commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, commonty_app_device::device::now()) {
-                    Ok(()) if rb.bad.is_empty() => checked = json!({ "state": "ok", "chunks": rb.checked }),
-                    Ok(()) => checked = json!({ "state": "bad", "bad": rb.bad.len() }),
-                    Err(e) => {
-                        eprintln!("backups: the check of {id} was not recorded: {e}");
-                        checked = json!({ "state": "wait", "why": "the result was not recorded" });
-                    }
-                }
-            }
-            Err(e) => eprintln!("backups: the read-back of {id}: {e}"),
-        },
-        Err(e) => eprintln!("backups: what to read back of {id}: {e}"),
-    }
+    let checked = read_back_checked(&mut store, &id, out.snapshot, parent.as_ref());
     Ok((id, out.skipped, checked))
 }
 

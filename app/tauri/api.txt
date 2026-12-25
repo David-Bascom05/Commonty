@@ -76,6 +76,7 @@ crate::backups: pub trait BackupsExt :: fn backups_estimate(&self) -> Result<Val
 crate::backups: pub trait BackupsExt :: fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_start_phone(&self, app: &tauri::AppHandle, scheduled: bool) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_tick(&self, app: &tauri::AppHandle)
 crate::backups: pub trait BackupsExt :: fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
 crate::backups: pub trait BackupsExt :: fn backups_view(&self) -> Value
