@@ -589,7 +589,7 @@ async function historyPopup(page) {
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
-  const p = popup({ title: "Page history", className: "pages-pop", body: el("div", { className: "hwrap" }, list, preview),
+  const p = popup({ title: "Page history", className: "pages-pop pages-history", body: el("div", { className: "hwrap" }, list, preview),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Close", onclick: () => p.close() }), restore] });
 }
 
