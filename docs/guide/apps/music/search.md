@@ -3,6 +3,8 @@ title: Find something to play
 description: Search your music and the free records, or look by album, artist or genre.
 ---
 
+![Suggestions under the search field](search.png)
+
 ## Search
 
 1. Open **Music** and click the search field at the top. On a phone, tap **Search** at the foot.

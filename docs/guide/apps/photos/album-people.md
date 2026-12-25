@@ -3,6 +3,8 @@ title: Choose who sees an album
 description: See who can open a shared album, add someone, and take someone out.
 ---
 
+![The people who see a shared album](people.png)
+
 ## See who can open it
 
 1. Open **Photos**, then **Albums**, then the album under **Shared**.

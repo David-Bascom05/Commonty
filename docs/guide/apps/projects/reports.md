@@ -5,6 +5,8 @@ description: See whether a cycle or a project will be done in time.
 
 Press **Reports** under the team. There are up to three reports.
 
+![The reports of a team](reports.png)
+
 ## The cycle
 
 This shows what is left in the cycle each day, beside a dashed line for an even pace. Bars above the line mean you are behind. Choose an older cycle beside **Cycle**.

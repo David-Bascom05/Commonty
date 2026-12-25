@@ -5,6 +5,8 @@ description: Read what a server prints and send commands to the game.
 
 The console shows what the game's server prints. The owner and managers have it, to run the game or to find out what is wrong.
 
+![A server's console](console.png)
+
 ## Read it
 
 Open the server and click **Console**. New lines come by themselves. Scroll up to stop following them, and back to the end to follow again.

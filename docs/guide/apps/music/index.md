@@ -5,6 +5,8 @@ description: Your own songs on every device, with playlists, podcasts, free reco
 
 Music plays the songs you add from a computer, on every device you have added. It also plays free records, podcasts and music from other servers.
 
+![Music: Your library on the left, records on Home](home.png)
+
 ## Your first songs
 
 1. On a computer, open **Music** from Home.

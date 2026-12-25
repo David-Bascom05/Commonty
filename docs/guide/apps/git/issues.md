@@ -5,6 +5,8 @@ description: Write down bugs and ideas, discuss them and close them.
 
 An issue is one bug, idea or question with its discussion. You can write them in your own repositories and in other members' public ones.
 
+![An issue with its discussion and a label](issue.png)
+
 ## Write one
 
 1. Open the repository, then **Issues**, and click **New issue**.

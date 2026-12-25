@@ -5,6 +5,8 @@ description: Read a repository's commits, and the changes in each one.
 
 A commit is one saved change, with who made it, when and why.
 
+![A commit: the lines it added and removed](commit.png)
+
 ## Steps
 
 1. Open a repository, then **Commits**. The newest is at the top.

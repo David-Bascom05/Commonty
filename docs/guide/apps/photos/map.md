@@ -3,6 +3,8 @@ title: See photos on the map
 description: Find photos by where they were taken.
 ---
 
+![Photos on the map](map.png)
+
 1. Open **Photos**, then **Map**. It opens on all your photos that have a place.
 2. Click a circle with a number to look closer. The number is how many photos are there.
 3. Click a dot without a number to open that photo.

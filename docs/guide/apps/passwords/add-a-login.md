@@ -3,6 +3,8 @@ title: Add a login
 description: Save a website's username and password, with a strong password made for you.
 ---
 
+![A login being written: name, username, password and website](edit.png)
+
 1. Open **Passwords** from Home, and unlock it if it asks.
 2. Click **New item**.
 3. Type a name in **Name**, at the top. It is the only field you must fill in.

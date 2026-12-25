@@ -5,6 +5,8 @@ description: Keep track of what has to be done, from one list of jobs to a plan 
 
 Projects keeps the things you have to do as issues: a title, a status, and whatever else you want to note. Issues belong to a team, such as a house move or a piece of software. You can see them as a list, a board or a calendar, and gather them into projects with dates.
 
+![A team's issues, grouped by status](list.png)
+
 Your teams are on every device of your account.
 
 ## Start

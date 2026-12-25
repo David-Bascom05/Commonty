@@ -3,6 +3,8 @@ title: Put playlists in folders
 description: Group your playlists in folders in Your library.
 ---
 
+![A new playlist inside a folder](playlists.png)
+
 ## Make a folder
 
 1. Open **Music**. On a phone, tap **Library**.

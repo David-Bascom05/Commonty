@@ -5,6 +5,8 @@ description: Search for mods, put them on a server and switch them off again.
 
 The owner and managers add mods, on servers whose game takes them:
 
+![Mods found, each with Add](mods.png)
+
 - from Modrinth: Minecraft Fabric, Forge, NeoForge, Paper and the Modrinth modpack
 - from Thunderstore: Valheim (BepInEx), Valheim Plus and V Rising (BepInEx)
 

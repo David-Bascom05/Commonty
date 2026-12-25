@@ -5,6 +5,8 @@ description: Start a line of work of its own, and tidy it away after.
 
 A branch lets you work on something without changing the main code until you merge it. You can also make one with `git` and push it.
 
+![The branches of a repository](branches.png)
+
 ## Make a branch
 
 1. Open your repository, then **Branches**.

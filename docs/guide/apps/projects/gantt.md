@@ -3,6 +3,8 @@ title: Plan with a Gantt chart
 description: Put a project's issues on a time line where one follows another.
 ---
 
+![A Gantt chart: issues that follow one another](gantt.png)
+
 ## Turn it on
 
 1. Press **Gantt** under the team and choose the **Project**.

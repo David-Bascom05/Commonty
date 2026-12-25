@@ -5,6 +5,8 @@ description: Find a repository, or a word in your code.
 
 The search box at the top of **Git** looks through your own repositories and the public ones of other members.
 
+![Code search: the files found, with the words marked](search.png)
+
 ## Steps
 
 1. Type words in **Search code and repositories** and press Enter.

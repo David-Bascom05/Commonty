@@ -5,6 +5,8 @@ description: Mark the photos you like best, and write a few words on one.
 
 Favourites and captions follow you to every device you have added.
 
+![A photo's details, with the caption](details.png)
+
 ## Mark a favourite
 
 1. Open **Photos** and click a picture.

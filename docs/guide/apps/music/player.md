@@ -5,6 +5,8 @@ description: Play, skip, shuffle and repeat, and see the queue and the lyrics.
 
 The player is the bar at the foot of Music. On a phone, tap the bar to open it over the whole screen.
 
+![An album playing, with the queue open](queue.png)
+
 ## Play
 
 1. Open **Music**, then an album, a playlist or an artist.

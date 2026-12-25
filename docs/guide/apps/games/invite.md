@@ -5,6 +5,8 @@ description: Let other Commonty members join your server, and choose who helps r
 
 Only people on the server's list can reach it. The server's owner invites members.
 
+![Who can join a server](invite.png)
+
 ## Invite a member
 
 1. Open **Games** and click your server.

@@ -5,6 +5,8 @@ description: What is backed up, how to put an older world back and how to downlo
 
 A server backs its world up by itself, every 15 minutes unless you change it in [its settings](settings.md). The owner and managers find the backups under **Worlds**.
 
+![A server's kept worlds](worlds.png)
+
 - **On the server**: the last few, on the box.
 - **Kept**: the ones in the owner's own storage, which stay when the server is deleted. They are saved there while the owner's app is open and unlocked.
 

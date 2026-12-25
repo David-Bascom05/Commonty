@@ -5,6 +5,8 @@ description: What you write is saved by itself. Find it, finish it or throw it a
 
 Mail saves what you write while you type. There is no save button.
 
+![The list of drafts](drafts.png)
+
 ## Leave it for later
 
 Click **Close**. If you go to another screen or lock Commonty instead, Mail opens that draft again when you come back.

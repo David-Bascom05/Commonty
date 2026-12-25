@@ -3,6 +3,8 @@ title: See every project on the roadmap
 description: One time line of all your projects, and initiatives to group them.
 ---
 
+![The roadmap: each project as a bar](roadmap.png)
+
 ## Read and move projects
 
 1. Press **Roadmap** in the side column. Each project with dates is a bar, grouped by team.
