@@ -252,15 +252,19 @@ window.__layoutCheck = () => {
   return [...out];
 };
 
-// The page's short timers still to run: a screen that redraws after a resize
-// does it from one (Photos' grid, 80 ms after)
+// The page's timers still to run, and when it last changed: a screen that
+// redraws after a resize does it from one (Photos' grid, 80 ms after)
 {
-  const due = new Set();
+  const due = new Map();
+  let stirred = 0;
+  const stir = () => { stirred = performance.now(); };
+  new MutationObserver(stir).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  document.addEventListener("scroll", stir, true);
   const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
   window.setTimeout = (f, ms, ...args) => {
-    if (typeof f !== "function" || !(ms <= 150)) return set(f, ms, ...args);
-    const id = set((...a) => { due.delete(id); f(...a); }, ms, ...args);
-    due.add(id);
+    if (typeof f !== "function" || (ms > 1400)) return set(f, ms, ...args);
+    const id = set((...a) => { due.delete(id); stir(); f(...a); }, ms, ...args);
+    due.set(id, ms || 0);
     return id;
   };
   window.clearTimeout = (id) => { due.delete(id); clear(id); };
@@ -272,10 +276,26 @@ window.__layoutCheck = () => {
   window.__laidOut = (resized) => new Promise((done) => {
     set(done, 150);
     if (resized) (async () => {
-      do { await frame(); await frame(); } while (due.size || moving());
+      do { await frame(); await frame(); } while ([...due.values()].some((ms) => ms <= 150) || moving());
       done();
     })();
   });
+  // whether what a step did is through: no timer due, nothing moving or
+  // loading, no call of the page's unanswered (walk.rs, CALLS), and nothing
+  // changed for a while and two frames more
+  const still = () => performance.now() - stirred > 80 && !due.size && !moving() && [...document.images].every((i) => i.complete);
+  window.__settled = async () => {
+    if (!still() || !(await window.__TAURI__.core.invoke("set_setting", { name: "walk-calls", value: null }))) return false;
+    await frame(); await frame();
+    return still();
+  };
+  // for WALK_SETTLE_CHECK: what a step's screen still did up to 1.4 s
+  window.__unsettled = async (from, holds) => {
+    const before = boxes().concat(document.body.innerText.split("\n")), at = Date.now() - from;
+    await new Promise((done) => set(done, Math.max(0, 1400 - at)));
+    const after = boxes().concat(document.body.innerText.split("\n")), i = after.findIndex((b, n) => b !== before[n]);
+    if (!holds() || i >= 0 || after.length !== before.length) window.__note = `unsettled at ${at} ms: ${holds() ? "holds" : "HOLDS NO MORE"}, ${before.length}->${after.length}, ${before[i]} => ${after[i]}${window.__note ? "; " + window.__note : ""}`;
+  };
 }
 
 // where everything is, for WALK_SETTLE_CHECK

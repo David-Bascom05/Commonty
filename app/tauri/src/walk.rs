@@ -351,6 +351,25 @@ fn things() -> Value {
 
 // The window's commands, answered from the made-up account: the same names
 // and arguments as commands.rs, past the same capability check
+// the page's calls not answered yet, and when the last one was
+static CALLS: Mutex<(usize, Option<std::time::Instant>)> = Mutex::new((0, None));
+
+struct Call;
+
+impl Call {
+    fn begins() -> Self {
+        CALLS.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+        Self
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        let mut calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
+        *calls = (calls.0 - 1, Some(std::time::Instant::now()));
+    }
+}
+
 pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
     let args = match invoke.message.payload() {
         tauri::ipc::InvokeBody::Json(v) => v.clone(),
@@ -358,10 +377,14 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
     };
     let command = invoke.message.command().to_string();
     let resolver = invoke.resolver;
+    // the walk's own are no call of the page's
+    let own = command == "set_setting" && args["name"].as_str().is_some_and(|n| n.starts_with("walk"));
+    let call = (!own).then(Call::begins);
     let status_slow = world().status_slow_ms;
     if command == "status" && status_slow > 0 {
         let read = answer(&command, &args);
         std::thread::spawn(move || {
+            let _call = call;
             std::thread::sleep(Duration::from_millis(status_slow));
             match read {
                 Ok(v) => resolver.resolve(v),
@@ -375,9 +398,12 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
     // come in another order than asked. On the window's thread, Git's fresh
     // look mirroring a repository held every read of a cold one behind it
     // (GitRepoColdNew, 163 ms), and a status read could never be overtaken
-    std::thread::spawn(move || match answer(&command, &args) {
-        Ok(v) => resolver.resolve(v),
-        Err(e) => resolver.reject(e),
+    std::thread::spawn(move || {
+        let _call = call;
+        match answer(&command, &args) {
+            Ok(v) => resolver.resolve(v),
+            Err(e) => resolver.reject(e),
+        }
     });
     true
 }
@@ -946,6 +972,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-note" {
         eprintln!("walk:   {}", value.as_str().unwrap_or_default());
         return Ok(json!({}));
+    }
+    if name == "walk-calls" {
+        let calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
+        return Ok(json!(calls.0 == 0 && calls.1.is_none_or(|at| at.elapsed() > Duration::from_millis(80))));
     }
     if name == "walk-step" {
         // a step's: its name and whether it held; a layout's: a string
@@ -2252,7 +2282,7 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
             let _ = win.eval(format!("window.__errors.push('walk: {step}: the window never became {size} ({said})')"));
             return;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(5));
     }
     if look {
         ask(true);
@@ -2351,15 +2381,21 @@ pub fn run(app: tauri::AppHandle) {
                     Some(js) => js.to_string(),
                     None => format!("document.querySelector({:?})", st.expect),
                 };
-                // Looked at from 1.4 s on, again every 0.1 s until it holds or
-                // STEP_MOST has gone by, by the page's own clock; the page says
-                // when, so a slow machine waits longer instead of failing
+                // Looked at until it holds and all the step did is through
+                // (walk_layout.js, __settled); a page that never comes to rest
+                // is taken as it is from 1.4 s on. STEP_MOST by the page's own
+                // clock; the page says when, so a slow machine waits longer
+                // instead of failing
                 let _ = w.eval(format!(
-                    "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
+                    "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; let why = '';\
+                       const holds = () => {{ try {{ return Boolean({check}); }} catch (e) {{ why = String(e); return false; }} }};\
+                       const look = async () => {{ let ok = holds(); const early = Date.now() - t0 < 1400;\
+                       if (ok && early) {{ ok = await window.__settled().catch(() => false) && holds(); if (ok && {settle_check}) await window.__unsettled(t0, holds); }}\
                        if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
-                       else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
+                       else setTimeout(look, early ? 20 : 100); }}; setTimeout(look, 50); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
+                    settle_check = std::env::var_os("WALK_SETTLE_CHECK").is_some(),
                 ));
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);

@@ -56,6 +56,9 @@ done
 
 run_case() {
   local mode=$1 limit=$2 size=$3
+  # the display to try first: cases started together never race for one
+  local -A first=([smoke]=90 [door-test]=110 [agent-test]=130 [frame-test]=150 [walk]=170)
+  local display=${first[$mode]}
   local case_dir="$ui_root/$mode"
   mkdir -p "$case_dir"/{data,config,cache,state,run,tmp,etc/gtk-3.0}
   printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' > "$case_dir/etc/gtk-3.0/settings.ini"
@@ -176,12 +179,13 @@ run_case() {
       u0=$u n0=$n s0=$s i0=$i w0=$w t0=$t io0=$io iof0=$iof cpu0=$cpu
     done > "$ui_logs/$mode-load.log" 2>&1 ) &
   local load=$!
-  "${services[@]}" sh -c 'ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
+  "${services[@]}" sh -c 'ulimit -c unlimited 2> /dev/null || ulimit -c "$(ulimit -Hc)"; exec "$@"' sh timeout "$limit" xvfb-run -a -n "$display" -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1 || status=$?
   kill "$watch" "$webwatch" "$load" 2>/dev/null || true
-  # a web process that died: how, in the log (its signal in the core's name)
+  # a web process that died: how, in the log (its signal in the core's name),
+  # once the watch above had time to read it
   local core
-  sleep 10
+  ! compgen -G "$core_dir/core.*" > /dev/null || sleep 10
   for core in "$ui_logs/$mode"-core-*.log; do
     [[ -s $core ]] || continue
     echo "--$mode: the web process died; its core, read ($(basename "$core"); the signal is in the core's own name: core.<thread>.<pid>.<signal>, in the kernel's line below):" >&2
@@ -196,8 +200,8 @@ run_case() {
   done
   [[ -s "$ui_logs/$mode-webprocess.log" ]] && grep -q 'GONE' "$ui_logs/$mode-webprocess.log" && { echo "--$mode: a web process went away:" >&2; grep -A6 GONE "$ui_logs/$mode-webprocess.log" >&2; }
   # each step over its budget, with the machine in the seconds around it
-  awk -v load="$ui_logs/$mode-load.log" '
-    BEGIN { while ((getline l < load) > 0) { split(l, f, " "); at[f[1]] = l } }
+  awk -v machine="$ui_logs/$mode-load.log" '
+    BEGIN { while ((getline l < machine) > 0) { split(l, f, " "); at[f[1]] = l } }
     /did not hold/ { held = $0; next }
     /^walk: [A-Za-z]+ \([0-9]+ s\)$/ {
       n = $0; sub(/.*\(/, "", n); sub(/ s\)$/, "", n)
@@ -225,31 +229,42 @@ run_case() {
   fi
 }
 
-# the page's process killed once the page has loaded: the window must come
-# back by itself (tauri/src/webprocess.rs), not stay a blank one
-SMOKE_WEB_PROCESS_ENDS=1 run_case smoke 180 1280x800
-grep -qF 'smoke: the page came back after its web process ended' "$ui_logs/smoke.log"
-grep -qF 'web process terminated: Crashed' "$ui_logs/smoke.log"
-# what a locked app answers, every call: seconds, so before the walk
-run_case door-test 120 1280x800
-grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
-# phones' kinds of video for Photos' walk, index first as Photos keeps them
+# UI_AGENT=0: a walk split over machines runs the other cases on one of them
+if [[ ${UI_AGENT:-1} != 0 ]]; then
+  # the page's process killed once the page has loaded: the window must come
+  # back by itself (tauri/src/webprocess.rs), not stay a blank one
+  SMOKE_WEB_PROCESS_ENDS=1 run_case smoke 180 1280x800
+  grep -qF 'smoke: the page came back after its web process ended' "$ui_logs/smoke.log"
+  grep -qF 'web process terminated: Crashed' "$ui_logs/smoke.log"
+  # these three mostly wait: side by side, each on a display of its own.
+  # What a locked app answers, every call; Developer settings; and hostile
+  # mail in the real window, clicked by xdotool, whose clicks GTK reads as
+  # core X events (app/package.nix, app-mail-frame)
+  cases=()
+  run_case door-test 120 1280x800 & cases+=($!)
+  run_case agent-test 950 1280x800 & cases+=($!)
+  GDK_CORE_DEVICE_EVENTS=1 run_case frame-test 300 1280x800 & cases+=($!)
+  failed=0
+  for c in "${cases[@]}"; do wait "$c" || failed=1; done
+  [[ $failed = 0 ]]
+  grep -qF 'calls, a locked app gave nothing away' "$ui_logs/door-test.log"
+  grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
+fi
+sections=${WALK_SECTIONS:-photos,movies}
 samples=$ui_root/samples
-bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
-ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
-ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
-export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
-# a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
-bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
-export WALK_MOVIE=$samples/walk-film.mkv
+mkdir -p "$samples"
+if [[ $sections == *photos* ]]; then
+  # phones' kinds of video for Photos' walk, index first as Photos keeps them
+  bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
+  ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
+  ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
+  export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
+fi
+if [[ $sections == *movies* ]]; then
+  # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
+  bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
+  export WALK_MOVIE=$samples/walk-film.mkv
+fi
 run_case walk 1300 1400x900
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
-# UI_AGENT=0: a walk split over machines runs it on one of them
-if [[ ${UI_AGENT:-1} != 0 ]]; then
-  run_case agent-test 950 1280x800
-  grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
-  # hostile mail in the real window, clicked by xdotool; GTK reads its clicks
-  # as core X events (app/package.nix, app-mail-frame)
-  GDK_CORE_DEVICE_EVENTS=1 run_case frame-test 300 1280x800
-fi
