@@ -116,10 +116,10 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
 
 ## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
 
-A new file beside the original ("lease (redacted).pdf", never over an existing one); the original stays as it is, and
-unless the person says to replace it. Then the redacted PDF is
-its next version, and the screen says that the version before is still kept, with everything in it. The new file is made from nothing with what the pages draw, so notes, form values, titles,
-bookmarks, tags, scripts, attached files and earlier versions do not come along.
+A new file beside the original ("lease (redacted).pdf", never over an existing one). The original stays as it is,
+unless the person says to replace it: the redacted PDF is then its next version, and the screen says that the version
+before is still kept, with everything in it. The new file is made from nothing with what the pages draw, so notes, form
+values, titles, bookmarks, tags, scripts, attached files and earlier versions do not come along.
 
 - Every page's content is run and written again. A letter whose middle is under a box goes; if one of a text object
   goes, the whole object is written with each run at its own place, so that no step tells how wide the letter was.
