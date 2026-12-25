@@ -155,8 +155,9 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .about-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .git .about-line .note { margin-left: auto; white-space: nowrap; }
 /* a year of commits: a repository's Activity, and one's own profile */
-.git .year-card, .git .rows-of { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px 20px; margin-bottom: 20px; font-size: var(--t-sm); }
+.git .year-card, .git .rows-of { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px 20px; font-size: var(--t-sm); }
 .git .year-card[hidden] { display: none; }
+.git-profile .year-card { margin-bottom: 36px; }
 .git .year-card h2 { display: flex; gap: 8px; margin: 0; font-size: var(--t); }
 .git .year-card p { margin: 0; }
 .git .year-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: var(--t); }
