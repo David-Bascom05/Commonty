@@ -135,8 +135,9 @@ function field(label, value, ...actions) {
 }
 
 // ---- the frame: the sidebar, the list, the view (one place to reshape; a phone shows one of the list and the view) ----
-function frame(side, list, view, showing) {
-  return el("div", { className: `pw-page${showing ? " showing" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
+// with nothing in it there is no list: the first screen has its place, and on a phone comes before the sections
+function frame(side, list, view, showing, first) {
+  return el("div", { className: `pw-page${showing ? " showing" : ""}${first ? " first" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
 }
 
 // every item the member can see: their own, and those of folders shared with them
@@ -439,11 +440,13 @@ function firstView(page) {
     el("ul", { className: "pw-can" }, ...f.abilities.map((t) => el("li", { text: t }))));
 }
 
+const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
+
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
   // an entry kept while another app was shown is drawn when the vault is read again
   if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
-  if (data && !live().length && !query && kind === "all") return firstView(page);
+  if (starts()) return firstView(page);
   const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
@@ -456,7 +459,7 @@ function redraw(page) {
   // nothing picked and nothing being typed (a discard, a return from another app): the first entry is shown
   if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
-  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing));
+  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing, starts()));
 }
 
 async function load(page) {
