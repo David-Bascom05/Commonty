@@ -16,6 +16,7 @@ import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
+import { arrows } from "../../shared/photo/parts.js";
 import { photoEdit } from "./editor.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
@@ -880,10 +881,10 @@ export const photoShared = {
         else if (x) decoded(sharedUrl(album, "s", x.id));
       }
       const step = (d) => { if (entries[at + d]) { at += d; drawPhoto(); } };
-      body.replaceChildren(el("div", { className: "ph-shared-view" },
-        el("button", { type: "button", className: "ph-act", ariaLabel: "Previous", onclick: () => step(-1) }, icon("back", 20)),
-        el("div", { className: "ph-shared-mid" }, stage),
-        el("button", { type: "button", className: "ph-act ph-next", ariaLabel: "Next", onclick: () => step(1) }, icon("back", 20))));
+      const [before, after] = arrows(step);
+      before.hidden = !entries[at - 1];
+      after.hidden = !entries[at + 1];
+      body.replaceChildren(el("div", { className: "ph-shared-view" }, el("div", { className: "ph-shared-mid" }, stage), before, after));
       if (e.media === 1) stopVideo = playIn(stage, sharedUrl(album, "m", e.id), e.id, asked, { album, id: e.id });
       photoShared.key = (k) => { if (k === "ArrowLeft") step(-1); else if (k === "ArrowRight") step(1); else if (k === "Escape") { mode = "grid"; draw(); } };
     }

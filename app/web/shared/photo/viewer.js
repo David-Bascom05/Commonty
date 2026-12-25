@@ -5,7 +5,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { iconButton } from "./parts.js";
+import { iconButton, arrows } from "./parts.js";
 import { look, deep, fitted } from "./look.js";
 
 // how long the arrows and the zoom buttons stay once the pointer rests
@@ -19,8 +19,7 @@ export function viewer({ actions, step, again, original, letGo }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
-  const back = iconButton("Previous", "back", () => side(-1), { className: "ph-step" });
-  const on = iconButton("Next", "back", () => side(1), { className: "ph-step ph-next" });
+  const [back, on] = arrows(side);
   const much = el("button", { type: "button", className: "ph-much", title: "Fit to the window (0)", onclick: () => eye.fit() });
   const waits = el("span", { className: "ph-waits", role: "status" });
   const zoom = el("div", { className: "ph-zoom", hidden: true }, waits, iconButton("Zoom out", "minus", () => eye.by(1 / 1.5), { key: "-" }), much, iconButton("Zoom in", "plus", () => eye.by(1.5), { key: "+" }));
