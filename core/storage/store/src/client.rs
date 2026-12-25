@@ -154,6 +154,21 @@ pub struct FlushReport {
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
 const UNSENT: &str = "unsent";
+// When each place was last told of this device's catalog, a line a place:
+// "place generation mark time". A client opened again tells no sooner than one
+// that stayed open would (Client::told_earlier). Lost or unreadable, the
+// catalog is only sent again
+const TOLD: &str = "told";
+type Told = HashMap<u64, (u64, String, u64)>;
+
+fn read_told(path: &Path) -> Told {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let line = |l: &str| {
+        let mut f = l.split(' ');
+        Some((f.next()?.parse().ok()?, (f.next()?.parse().ok()?, f.next()?.to_string(), f.next()?.parse().ok()?)))
+    };
+    text.lines().filter_map(line).collect()
+}
 // Where uploads on their way write (`Catalog::strays`), beside the catalog: an
 // upload begins with these few bytes on the disk, not the whole catalog. Sealed
 // as the catalog is, and of the catalog last written whole, which has the notes
@@ -467,6 +482,8 @@ pub struct Client {
     // key, when), and which of the other devices' catalogs it took in (their
     // marks): a sync with nothing new writes and reads no catalog
     told: HashMap<u64, (String, u64)>,
+    // what TOLD held when this client first told; none before that
+    told_before: Option<Told>,
     taken: HashMap<u64, String>,
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
@@ -1068,6 +1085,7 @@ impl Client {
             limit: None,
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
+            told_before: None,
             taken: HashMap::new(),
             left_seen: HashMap::new(),
             health_told: Mutex::new(None),
@@ -2029,7 +2047,7 @@ impl Client {
             self.delete_catalog(d, place);
         }
         // sealed again under the new generation at the next sync, everywhere
-        self.told.clear();
+        self.forget_told();
         // the open bundle is closed: what is written next starts a new one
         self.cat.close_open();
         let resigned = self.resign_records();
@@ -2683,6 +2701,7 @@ impl Client {
             limit: self.limit,
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
+            told_before: None,
             taken: self.taken.clone(),
             left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
@@ -6027,7 +6046,7 @@ impl Client {
             self.cat.close_open();
             report.resynced = true;
             self.resync = false;
-            self.told.clear();
+            self.forget_told();
             self.taken.clear();
             self.save()?;
             self.dir.remove(self.dir.join("resync"))?;
@@ -6326,6 +6345,13 @@ impl Client {
         let mut sealed = None;
         let mut have = 0;
         let mut told = Vec::new();
+        for (place, names) in listed {
+            if !self.told.contains_key(place) {
+                if let Some(at) = self.told_earlier(*place, key, now, &name, &mark, names) {
+                    self.told.insert(*place, (key.to_string(), at));
+                }
+            }
+        }
         for (place, s) in &self.stores {
             // a place that did not answer the list is not written to
             if !listed.contains_key(place) {
@@ -6367,10 +6393,51 @@ impl Client {
             told.push(*place);
             have += 1;
         }
+        let sent = !told.is_empty();
         for place in told {
             self.told.insert(place, (key.to_string(), now));
         }
+        if sent {
+            self.note_told();
+        }
         Ok(have)
+    }
+
+    // When a client before this one told `place` of the catalog as it is now:
+    // under this generation of the keys, and the place still lists it with
+    // exactly that mark. None: it is to be told
+    fn told_earlier(&mut self, place: u64, key: &str, now: u64, name: &str, mark: &str, listed: &[String]) -> Option<u64> {
+        let path = self.dir.join(TOLD);
+        let (generation, k, at) = self.told_before.get_or_insert_with(|| read_told(&path)).get(&place)?;
+        if *generation != self.ring.current().0 || k != key || *at > now {
+            return None;
+        }
+        let marks = format!("{MARKS}{:016x}.", self.cat.device);
+        let there = listed.iter().any(|n| n == name) && listed.iter().filter(|n| n.starts_with(&marks)).eq([mark]);
+        there.then_some(*at)
+    }
+
+    fn note_told(&mut self) {
+        let path = self.dir.join(TOLD);
+        let generation = self.ring.current().0;
+        // a place not reached since keeps its line
+        let all = self.told_before.get_or_insert_with(|| read_told(&path));
+        all.extend(self.told.iter().map(|(place, (k, at))| (*place, (generation, k.clone(), *at))));
+        let lines: String = all.iter().map(|(p, (g, k, at))| format!("{p} {g} {k} {at}\n")).collect();
+        if let Err(e) = atomic_write(&self.dir, TOLD, lines.as_bytes(), None) {
+            eprintln!("storage: what the boxes were told is not noted: {e}");
+        }
+    }
+
+    // every place is told anew, by this client and by the next
+    fn forget_told(&mut self) {
+        self.told.clear();
+        self.told_before = Some(Told::new());
+        if let Err(e) = self.dir.remove(self.dir.join(TOLD)) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("storage: what the boxes were told stays noted: {e}");
+            }
+        }
     }
 
     // What the boxes' alerts need from this owner (health.rs): history's
