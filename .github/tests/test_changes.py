@@ -181,6 +181,12 @@ class Passed(Case):
         self.assertEqual(bases["git-vm"], "")
 
 
+    def test_a_run_by_hand_passes_nothing(self):
+        kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": "success"}}}
+        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", **kw)["vm"])}
+        self.assertEqual(bases.get("git-vm"), "")
+
+
 class Desktops(unittest.TestCase):
     def test_code_for_one_system_is_seen(self):
         for line in ('#[cfg(windows)]', '#[cfg(not(unix))]', 'if cfg!(target_os = "macos") {', '#[cfg(all(test, target_os = "linux"))]',

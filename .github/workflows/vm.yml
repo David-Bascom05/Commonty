@@ -2,14 +2,18 @@
 # with KVM (docs/design/ci.md)
 name: vm
 # the merge queue checks the base in a run's name (.github/queue.py); a run
-# without one is a complete run, which a release needs
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+# without one is a complete run, which a release needs. A run of one test
+# by hand has a name of its own, and passes nothing
+run-name: ${{ inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   workflow_dispatch:
     inputs:
       base:
         description: the commit the change is measured against (the merge queue's runs)
+        default: ""
+      check:
+        description: this test alone, by hand
         default: ""
 
 permissions:
@@ -40,11 +44,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
+          ONLY: ${{ inputs.check }}
         run: python3 -B .github/changes.py vm
 
   vm-required:
     if: always()
-    needs: [changes, vm]
+    needs: [changes, build, vm]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -52,23 +57,17 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, vm: $RESULTS"
+          echo "changes, build, vm: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
-  # one job a test, the longest first. A test that passed before is evaluated
-  # at that commit too: the same drv ends green without a build
-  vm:
-    name: vm (${{ matrix.check }})
+  # everything the tests need that nixpkgs' cache has not, built once
+  build:
     needs: changes
     if: needs.changes.outputs.vm != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      # of the account's twenty: four stay for the other workflows
-      max-parallel: 16
-      matrix:
-        include: ${{ fromJSON(needs.changes.outputs.vm) }}
+    outputs:
+      vm: ${{ steps.build.outputs.vm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +75,45 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
+      - id: build
+        env:
+          CHECKS: ${{ needs.changes.outputs.vm }}
+        run: |
+          FROM=$(bash tests/prebuilt.sh take tests/prebuilt.json "$RUNNER_TEMP/prebuilt")
+          export FROM
+          time python3 -P .github/vm-plan.py build "$RUNNER_TEMP/vm"
+          du -sh "$RUNNER_TEMP/vm" || true; df -h /
+      - if: steps.build.outputs.vm != '[]'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          check: ${{ matrix.check }}
-          base: ${{ matrix.base }}
+          name: vm
+          path: ${{ runner.temp }}/vm
+          compression-level: 0
+          retention-days: 1
+
+  # one job a test, the longest first: it runs what `build` made
+  vm:
+    needs: build
+    if: needs.build.outputs.vm != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # of the account's twenty: four stay for the other workflows
+      max-parallel: 16
+      matrix:
+        check: ${{ fromJSON(needs.build.outputs.vm) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: ./.github/actions/vm-test
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vm
+          path: ${{ runner.temp }}/vm
+      - env:
+          CHECK: ${{ matrix.check }}
+        run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK"

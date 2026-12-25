@@ -156,6 +156,8 @@ class Run:
     def __init__(self, r):
         self.id, self.sha = r["id"], r["head_sha"]
         self.base = r["display_title"].partition(" queue/base ")[2]
+        # started by hand for one test: it passes nothing
+        self.by_hand = " by hand " in r["display_title"]
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -182,7 +184,7 @@ class History:
         got = gh(f"actions/workflows/{self.workflow}.yml/runs?event=workflow_dispatch&created=%3E%3D{since}&per_page={RUNS}", "workflow_runs")
         # never a pull request's or a fork's
         mine = [Run(r) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
-        return sorted((r for r in mine if not r.cache and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
+        return sorted((r for r in mine if not r.cache and not r.by_hand and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
 
     def last(self, job, reads, tested=lambda run: True):
         """The newest run that says how this job ends on what it reads now, and what it said"""
@@ -294,6 +296,8 @@ def areas(files):
 
 
 def vm(base, head):
+    if os.environ.get("ONLY"):
+        return {"vm": json.dumps([{"check": os.environ["ONLY"], "base": ""}])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows")]
     if files is not None:
@@ -306,7 +310,7 @@ def vm(base, head):
         run, said = past.last(f"vm ({n})", VM_JOB)
         if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
             continue
-        # its own job compares the test's derivation with that commit's (actions/vm-test)
+        # the build job compares the test's machines with that commit's (vm-plan.py)
         out.append({"check": n, "base": run.sha if said else ""})
     return {"vm": json.dumps(out)}
 
