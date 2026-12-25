@@ -21,7 +21,7 @@
 .git .said:empty { display: none; }
 .git .label { font-size: 14px; font-weight: 600; }
 .git form label, .git .confirm label { display: flex; flex-direction: column; gap: 8px; }
-.git input:not([type]), .git form input:not([type="radio"]):not([type="search"]), .git .set input {
+.git input:not([type]), .git form input:not([type="radio"], [type="checkbox"], [type="search"]), .git .set input:not([type="radio"], [type="checkbox"]) {
   height: 46px; padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); font: 15px var(--sans); color: var(--ink); outline-color: var(--amber);
 }
 .git .buttons { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -355,7 +355,7 @@ c-repohead .forked a { color: var(--link); }
 .git .set.inline { flex-direction: row; align-items: center; gap: 16px; }
 .git .set h2 { font-size: 17px; font-weight: 700; }
 .git .set .row { display: flex; gap: 12px; flex-wrap: wrap; }
-.git .set input { width: 360px; max-width: 100%; }
+.git .set input:not([type="radio"], [type="checkbox"]) { width: 360px; max-width: 100%; }
 .git .set .grow-row { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .git .danger-zone { border-color: #E2B8B0; gap: 14px; }
 .git .danger-zone .grow-row h2 { flex: 1; }
@@ -513,6 +513,7 @@ c-repohead .forked a { color: var(--link); }
 /* CI (ci.js) */
 .git .ci-secrets form, .git .ci-run form { display: flex; flex-direction: column; gap: 10px; }
 .git .ci-secrets label, .git .ci-run label { display: flex; flex-direction: column; gap: 4px; }
+.git .ci-secrets c-check label, .git .ci-run c-check label { flex-direction: row; gap: 10px; }
 .git .ci-run form > div:not(.buttons) { display: contents; }
 .git .ci-run input, .git .ci-run select { width: min(360px, 100%); }
 .git .ci-secrets textarea.secret { width: min(560px, 100%); }

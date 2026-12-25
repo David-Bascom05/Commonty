@@ -217,6 +217,11 @@ const TESTS = {
     await press("Cancel");
     must(!document.querySelector(".c-popup") && !box.querySelector(".rule-edit"), "asked though nothing changed");
   },
+  async "a box to tick is drawn as one, not as a field"() {
+    await page("actions", { secrets: () => [], environments: () => [], onFailure: () => ({ onFailure: "default" }) });
+    const r = labelled("Each run waits for your approval").querySelector("input").getBoundingClientRect();
+    must(r.width < 24 && r.height < 24, `${r.width} by ${r.height}`);
+  },
 };
 
 const lines = [];
