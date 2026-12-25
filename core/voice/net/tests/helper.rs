@@ -197,3 +197,38 @@ fn what_was_heard_is_zeroed_whether_or_not_the_job_ran() {
         _ => unreachable!(),
     }
 }
+
+/// A helper that takes the connection and the audio and never says a word.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_helper_that_never_answers_is_given_up_within_the_time_the_audio_allows() {
+    let (r, _) = rig(vec![]).await;
+    let hub_silent = commonty_transport::mem::Hub::new();
+    let roster = Roster::new();
+    roster.set(key(1), peer("computer", "me"));
+    roster.set(key(2), peer("phone", "me"));
+    let silent: Arc<dyn Transport> = hub_silent.node(key(1), roster.clone(), vec![ALPN.as_bytes().to_vec()]);
+    let asker: Arc<dyn Transport> = hub_silent.node(key(2), roster, vec![ALPN.as_bytes().to_vec()]);
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let h = held.clone();
+    let s2 = silent.clone();
+    tokio::spawn(async move {
+        while let Some(conn) = s2.accept().await {
+            // kept open, read from, never answered
+            let h = h.clone();
+            tokio::spawn(async move {
+                while let Ok(mut s) = conn.accept().await {
+                    let mut sink = Vec::new();
+                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut s.recv, &mut sink).await;
+                    h.lock().unwrap().push(s);
+                }
+            });
+        }
+    });
+    commonty_voice_net::set_answer(std::time::Duration::from_millis(700));
+    let t = std::time::Instant::now();
+    let e = ask(asker.as_ref(), &silent.addr(), req(&[0.1; 1600])).await.expect_err("no answer");
+    assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+    assert!(e.to_string().contains("timed out"), "{e}");
+    commonty_voice_net::set_answer(std::time::Duration::from_secs(20));
+    drop(r);
+}

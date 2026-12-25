@@ -1,5 +1,6 @@
 # commonty-app-dictation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl DictationExt for Device
+crate: impl Fetch for Source
 crate: impl Files for Own<'_>
 crate: impl OfSitting for Live
 crate: impl hooks::Service for Dictation

@@ -115,9 +115,15 @@ pub fn set_dump_hook(h: impl Fn() -> String + Send + Sync + 'static) {
 /// A wait of at most `step()`, written down while it lasts; when it does not end, the state is
 /// printed to stderr and the wait fails with the label.
 async fn bound<T>(label: &'static str, f: impl std::future::Future<Output = T>) -> Result<T, Error> {
+    bound_for(label, step(), f).await
+}
+
+/// The same with a limit of its own: the asking side waits for a helper as long as the audio could be
+/// recognised in, not as long as an idle connection may sit.
+async fn bound_for<T>(label: &'static str, limit: Duration, f: impl std::future::Future<Output = T>) -> Result<T, Error> {
     jitter().await;
     let _w = trace::begin(label);
-    let waited = tokio::time::timeout(step(), f).await;
+    let waited = tokio::time::timeout(limit.min(step()), f).await;
     jitter().await;
     match waited {
         Ok(v) => Ok(v),
@@ -126,6 +132,16 @@ async fn bound<T>(label: &'static str, f: impl std::future::Future<Output = T>) 
             Err(Error::Net(format!("timed out at {label}")))
         }
     }
+}
+/// How long an asker waits for a helper to be reached.
+const CONNECT: Duration = Duration::from_secs(8);
+/// How long a helper has to answer after the last of the audio: a fixed part, and some per second of audio.
+static ANSWER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(20_000);
+const ANSWER_PER_SECOND: f32 = 4.0;
+
+/// Shortens the fixed part of the time a helper has to answer; for tests.
+pub fn set_answer(d: Duration) {
+    ANSWER_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
 }
 /// Raw audio bytes in one frame (base64 makes it a third larger, inside `MOST_FRAME`).
 const CHUNK_BYTES: usize = 32 * 1024;
@@ -169,8 +185,13 @@ async fn write_frame(s: &mut Stream, f: &Frame) -> Result<(), Error> {
 
 /// One frame, or None at the end of the stream. The length is checked before a byte is read.
 async fn read_frame(s: &mut Stream) -> Result<Option<Frame>, Error> {
+    read_frame_within(s, step()).await
+}
+
+/// The same, waiting for the first byte of it no longer than `first`.
+async fn read_frame_within(s: &mut Stream, first: Duration) -> Result<Option<Frame>, Error> {
     let mut len = [0u8; 4];
-    match bound("read length", s.recv.read_exact(&mut len)).await? {
+    match bound_for("read length", first, s.recv.read_exact(&mut len)).await? {
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(Error::Net(e.to_string())),
         Ok(_) => {}
@@ -329,7 +350,8 @@ pub struct Request<'a> {
 
 /// Asks a helper to recognise `pcm`: the recognised text and its language.
 pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error> {
-    let conn = bound("dial", t.dial(helper_addr, helper::ALPN.as_bytes())).await??;
+    // a helper that cannot be reached is known in seconds, so that the asker finishes on itself without a long wait
+    let conn = bound_for("dial", CONNECT, t.dial(helper_addr, helper::ALPN.as_bytes())).await??;
     let out = ask_over(&conn, r).await;
     conn.close("done");
     out
@@ -337,6 +359,8 @@ pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> R
 
 /// The same over a connection already made (a few dictations in a row use one).
 pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error> {
+    // the answer is waited for as long as recognition on a slow computer takes, and no longer
+    let answer_within = Duration::from_millis(ANSWER_MS.load(std::sync::atomic::Ordering::Relaxed)) + Duration::from_secs_f32(r.pcm.len() as f32 / 16_000.0 * ANSWER_PER_SECOND);
     async {
         let mut s = bound("open", conn.open()).await??;
         let mut bytes = helper::encode_pcm(r.pcm);
@@ -354,7 +378,7 @@ pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<Str
             use zeroize::Zeroize;
             bytes.zeroize();
         }
-        let answer = read_frame(&mut s).await;
+        let answer = read_frame_within(&mut s, answer_within).await;
         if let (Err(e), Err(_) | Ok(None)) = (sent, &answer) {
             return Err(e);
         }

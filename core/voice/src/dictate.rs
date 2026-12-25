@@ -163,6 +163,15 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_the_recogniser_wrote_cleanly_is_typed_without_waiting_for_the_model() {
+        let ears = Scripted::answering(vec![heard(&[(0.0, 2.0, "Please remember to buy milk, eggs, and bread.")])]);
+        let brain = Scripted::text(&["never asked"]);
+        let d = run(&ears, Some(&brain), Some("Firefox"), &Account::default()).unwrap();
+        assert_eq!(d.outcome.text, "Please remember to buy milk, eggs, and bread.");
+        assert!(brain.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn chinese_is_typed_as_heard_without_asking_the_model_unless_the_account_says_so() {
         let said = |lang: &str| vec![Event::Segment { start: 0.0, end: 2.0, text: "我们明天开会 嗯 下午四点".into(), lang: Some(lang.into()) }];
         let ears = Scripted::answering(vec![said("zh"), said("zh"), said("zh")]);

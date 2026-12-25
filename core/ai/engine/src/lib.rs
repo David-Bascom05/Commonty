@@ -16,7 +16,7 @@ struct Raw {
 unsafe extern "C" {
     fn ce_whisper_open(path: *const c_char, use_gpu: c_int) -> *mut Raw;
     fn ce_whisper_close(w: *mut Raw);
-    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int) -> c_int;
+    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int, narrow: c_int) -> c_int;
     fn ce_whisper_segments(w: *mut Raw) -> c_int;
     fn ce_whisper_t0(w: *mut Raw, i: c_int) -> c_longlong;
     fn ce_whisper_t1(w: *mut Raw, i: c_int) -> c_longlong;
@@ -108,8 +108,18 @@ impl Whisper {
             None => None,
         };
         let lp = lang.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        // the short way first (a window as long as the speech), and the whole window if what it said looks wrong
+        let seconds = pcm.len() as f32 / 16_000.0;
+        let mut recognised = self.pass(pcm, lp, threads, true)?;
+        if seconds < 25.0 && looks_wrong(&recognised, seconds) {
+            recognised = self.pass(pcm, lp, threads, false)?;
+        }
+        Ok(recognised)
+    }
+
+    fn pass(&mut self, pcm: &[f32], lp: *const c_char, threads: usize, narrow: bool) -> Result<Recognised, Error> {
         // SAFETY: pcm is valid for its length; raw is live while self is.
-        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int) };
+        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int, narrow as c_int) };
         if rc != 0 {
             return Err(Error::Engine);
         }
@@ -132,6 +142,36 @@ impl Whisper {
             Ok(Recognised { language, segments })
         }
     }
+}
+
+/// Whether this computer's processor can run the engine: it is built for the instruction sets of every x86-64 computer
+/// since 2013 (AVX2, FMA, F16C), and without them it would stop with an illegal instruction. Other kinds of processor are built for themselves.
+pub fn cpu_supported() -> Result<(), String> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if !(std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("f16c")) {
+            return Err("This computer's processor is too old for Dictation: it needs AVX2, which processors have had since 2013.".into());
+        }
+    }
+    Ok(())
+}
+
+/// Whether what was recognised in a short window cannot be right: more words than anyone says in that time, or a
+/// sentence said twice over. (The window a model is given shorter than its own makes it do both now and then.)
+pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool {
+    let text: String = r.segments.iter().map(|s| s.text.trim()).collect::<Vec<_>>().join(" ");
+    // speech is three or four words a second at the quickest; a Han character is a word
+    let words = text.split_whitespace().count() + text.chars().filter(|c| matches!(*c as u32, 0x4E00..=0x9FFF)).count();
+    if words as f32 > seconds * 6.0 + 8.0 {
+        return true;
+    }
+    // a stretch of the text, a dozen letters or more, that comes twice
+    let sentences: Vec<String> = text
+        .split(['.', '?', '!', '。', '？', '！', ','])
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| s.chars().count() >= 12)
+        .collect();
+    sentences.iter().enumerate().any(|(i, s)| sentences[i + 1..].contains(s))
 }
 
 /// Silero voice activity detection: where the speech is in a recording.
@@ -273,5 +313,27 @@ mod tests {
     #[test]
     fn a_path_with_a_nul_is_refused() {
         assert_eq!(Whisper::open(Path::new("a\0b"), false).err(), Some(Error::Model));
+    }
+}
+
+#[cfg(test)]
+mod wrong_tests {
+    use super::*;
+
+    fn said(text: &str) -> Recognised {
+        Recognised { language: "en".into(), segments: vec![Segment { start_ms: 0, end_ms: 1000, text: text.into(), no_speech: 0.0 }] }
+    }
+
+    #[test]
+    fn a_sentence_said_twice_or_far_too_many_words_are_wrong_and_ordinary_speech_is_not() {
+        assert!(!looks_wrong(&said("And so, my fellow Americans, ask not what your country can do for you."), 8.0));
+        assert!(!looks_wrong(&said("Yes, yes, no, no, yes."), 3.0), "short repeats are how people talk");
+        assert!(!looks_wrong(&said("And so my fellow Americans,"), 3.0));
+        assert!(looks_wrong(&said("And so, my fellow Americans, ask not.And so, my fellow Americans, ask not."), 5.0));
+        assert!(looks_wrong(&said("And so my fellow Americans. And so my fellow Americans."), 3.0));
+        let run_on = "word ".repeat(80);
+        assert!(looks_wrong(&said(&run_on), 3.0));
+        assert!(!looks_wrong(&said(&run_on), 30.0));
+        assert!(!looks_wrong(&said(""), 3.0));
     }
 }

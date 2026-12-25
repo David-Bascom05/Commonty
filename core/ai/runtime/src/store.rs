@@ -43,6 +43,43 @@ pub struct Store {
     dir: PathBuf,
 }
 
+/// What a file looked like when it was hashed: its size, its modification time, and where it is on the disk
+/// (inode and device). A file that still looks so was not written to since, and is not hashed again.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    mtime_ns: u128,
+    ino: u64,
+    dev: u64,
+}
+
+impl Stamp {
+    fn of(meta: &fs::Metadata) -> Option<Stamp> {
+        let mtime_ns = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        #[cfg(unix)]
+        let (ino, dev) = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ino(), meta.dev())
+        };
+        #[cfg(not(unix))]
+        let (ino, dev) = (0, 0);
+        Some(Stamp { size: meta.len(), mtime_ns, ino, dev })
+    }
+
+    fn text(&self) -> String {
+        format!("{} {} {} {}\n", self.size, self.mtime_ns, self.ino, self.dev)
+    }
+
+    fn parse(s: &str) -> Option<Stamp> {
+        let mut it = s.split_whitespace();
+        Some(Stamp { size: it.next()?.parse().ok()?, mtime_ns: it.next()?.parse().ok()?, ino: it.next()?.parse().ok()?, dev: it.next()?.parse().ok()? })
+    }
+}
+
+/// How far back a hashed file's modification time is put. A write after that is a write after the stamp, however
+/// fast the two came (the clock the file system stamps with ticks in milliseconds).
+const BACKDATE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// One file held, by hash and size
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
@@ -65,6 +102,28 @@ impl Store {
 
     fn partial(&self, sha: &str) -> Result<PathBuf, Error> {
         Ok(self.dir.join(format!(".partial-{}", self.named(sha)?.file_name().and_then(|n| n.to_str()).unwrap_or(""))))
+    }
+
+    fn stamp_file(&self, sha: &str) -> Result<PathBuf, Error> {
+        Ok(self.dir.join(format!(".stamp-{}", self.named(sha)?.file_name().and_then(|n| n.to_str()).unwrap_or(""))))
+    }
+
+    /// Writes down that the file at `p` was hashed and is right: its modification time is put an hour back first, so
+    /// that any later write shows, and then what it looks like is kept beside it.
+    fn stamp(&self, file: &ModelFile, p: &Path) {
+        let _ = (|| -> Option<()> {
+            let f = fs::OpenOptions::new().write(true).open(p).ok()?;
+            f.set_modified(std::time::SystemTime::now().checked_sub(BACKDATE)?).ok()?;
+            drop(f);
+            let stamp = Stamp::of(&fs::metadata(p).ok()?)?;
+            fs::write(self.stamp_file(&file.sha256).ok()?, stamp.text()).ok()
+        })();
+    }
+
+    /// Whether the file still looks as it did when it was hashed (a stamp that matches what is on the disk now).
+    fn stamped(&self, file: &ModelFile, p: &Path) -> bool {
+        let Some(want) = self.stamp_file(&file.sha256).ok().and_then(|s| fs::read_to_string(s).ok()).and_then(|t| Stamp::parse(&t)) else { return false };
+        fs::metadata(p).ok().and_then(|m| Stamp::of(&m)).is_some_and(|now| now == want && now.size == file.size)
     }
 
     /// The checked file, if this store holds it at its full size
@@ -138,14 +197,28 @@ impl Store {
             return Err(Error::Mismatch { want: file.sha256.clone(), got });
         }
         fs::rename(&part, &done)?;
+        // hashed as it arrived: the one time it is hashed
+        self.stamp(file, &done);
         Ok(done)
     }
 
-    /// The whole file read back and hashed again: for a box's start, and
+    /// The whole file read back and hashed again, whatever it looks like: for a box's start, and
     /// a device that suspects its disk
     pub fn verify(&self, file: &ModelFile) -> Result<bool, Error> {
         let Some(p) = self.path(file) else { return Ok(false) };
-        let mut f = fs::File::open(&p)?;
+        let ok = self.hash_matches(file, &p)?;
+        if ok {
+            self.stamp(file, &p);
+        } else {
+            let _ = fs::remove_file(&p);
+            let _ = self.stamp_file(&file.sha256).map(fs::remove_file);
+        }
+        Ok(ok)
+    }
+
+    /// The file read and hashed, whatever a stamp says.
+    fn hash_matches(&self, file: &ModelFile, p: &Path) -> Result<bool, Error> {
+        let mut f = fs::File::open(p)?;
         let mut hash = Sha256::new();
         let mut buf = vec![0u8; 1 << 20];
         loop {
@@ -155,11 +228,7 @@ impl Store {
             }
             hash.update(&buf[..n]);
         }
-        let ok = hex::encode(hash.finalize()) == file.sha256;
-        if !ok {
-            let _ = fs::remove_file(&p);
-        }
-        Ok(ok)
+        Ok(hex::encode(hash.finalize()) == file.sha256)
     }
 
     /// The path to hand to a backend: the file hashed again now, so a file
@@ -169,6 +238,11 @@ impl Store {
         let Some(p) = self.path(file) else {
             return Err(Error::Mismatch { want: file.sha256.clone(), got: "missing".into() });
         };
+        // hashed once, when it arrived (or the first time here): after that, a file that looks as it did then is not
+        // read through again. Anything that writes to it, or puts another file in its place, shows in its time or its inode
+        if self.stamped(file, &p) {
+            return Ok(p);
+        }
         if !self.verify(file)? {
             return Err(Error::Mismatch { want: file.sha256.clone(), got: "changed on disk".into() });
         }
@@ -205,6 +279,9 @@ impl Store {
 
     pub fn remove(&self, sha256: &str) -> Result<(), Error> {
         let p = self.named(sha256)?;
+        if let Ok(s) = self.stamp_file(sha256) {
+            let _ = fs::remove_file(s);
+        }
         match fs::remove_file(p) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
@@ -324,5 +401,60 @@ mod tests {
         fs::write(&p, vec![4u8; 4096]).unwrap();
         assert!(!s.verify(&f).unwrap());
         assert_eq!(s.path(&f), None);
+    }
+
+    #[test]
+    fn a_file_hashed_once_is_not_read_through_again_while_it_looks_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::new(d.path()).unwrap();
+        let bytes = vec![7u8; 100_000];
+        let f = file_for(&bytes);
+        let p = s.receive(&f, &mut &bytes[..], &mut |_| {}).unwrap();
+        assert!(s.stamped(&f, &p), "stamped as it arrived");
+        // a byte changed behind the stamp's back, the time and the place put back: this is what the stamp trusts
+        let at = fs::metadata(&p).unwrap().modified().unwrap();
+        let mut w = fs::OpenOptions::new().write(true).open(&p).unwrap();
+        w.write_all(&[8u8]).unwrap();
+        w.set_modified(at).unwrap();
+        drop(w);
+        assert!(s.checked(&f).is_ok(), "no second reading: the stamp still matches");
+    }
+
+    #[test]
+    fn a_write_after_the_stamp_or_another_file_in_its_place_is_hashed_and_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::new(d.path()).unwrap();
+        let bytes = vec![7u8; 100_000];
+        let f = file_for(&bytes);
+        let p = s.receive(&f, &mut &bytes[..], &mut |_| {}).unwrap();
+        // written to, however quickly after: its time is now, an hour after the stamp's
+        let mut w = fs::OpenOptions::new().write(true).open(&p).unwrap();
+        w.write_all(&[8u8]).unwrap();
+        drop(w);
+        assert!(!s.stamped(&f, &p));
+        assert!(s.checked(&f).is_err());
+        assert!(s.path(&f).is_none(), "the bad file is gone, and its stamp");
+        // another file of the same size renamed over it, with the same modification time: another inode
+        let p = s.receive(&f, &mut &bytes[..], &mut |_| {}).unwrap();
+        let at = fs::metadata(&p).unwrap().modified().unwrap();
+        let other = d.path().join("other");
+        fs::write(&other, vec![9u8; 100_000]).unwrap();
+        fs::OpenOptions::new().write(true).open(&other).unwrap().set_modified(at).unwrap();
+        fs::rename(&other, &p).unwrap();
+        assert!(!s.stamped(&f, &p), "a new inode");
+        assert!(s.checked(&f).is_err());
+    }
+
+    #[test]
+    fn a_file_that_came_without_a_stamp_is_hashed_once_and_then_stamped() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::new(d.path()).unwrap();
+        let bytes = vec![5u8; 50_000];
+        let f = file_for(&bytes);
+        // a file as an older version put it: at its name, no stamp
+        fs::write(d.path().join(&f.sha256), &bytes).unwrap();
+        assert!(!s.stamped(&f, &d.path().join(&f.sha256)));
+        assert!(s.checked(&f).is_ok());
+        assert!(s.stamped(&f, &d.path().join(&f.sha256)), "hashed that once");
     }
 }

@@ -3,6 +3,7 @@
 // whisper struct and a library update cannot silently change a layout.
 #include "whisper.h"
 #include <cstring>
+#include <cstdlib>
 #include <new>
 
 extern "C" {
@@ -30,7 +31,7 @@ void ce_whisper_close(ce_whisper * w) {
 
 // Recognises 16 kHz mono f32 samples. `lang` is a code or "auto" (null is
 // auto); never translates. Returns 0 on success.
-int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, int threads) {
+int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, int threads, int narrow) {
     if (!w || !pcm || n <= 0) return -1;
     whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     p.print_progress = false;
@@ -40,15 +41,20 @@ int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, 
     p.translate = false;
     p.no_context = true;
     p.n_threads = threads > 0 ? threads : 4;
-    // whisper looks at a 30 second window whatever it is given; for a dictation of a few seconds most of
-    // that is silence it computes anyway. Looking at the length of the speech and a little more is several
-    // times faster on a CPU and was measured to give the same words (tests/first_use).
-    {
+    // whisper looks at a 30 second window whatever it is given; for a dictation of a few seconds most of that is
+    // silence it computes anyway. `narrow` looks at the length of the speech and a little more: about three times
+    // faster on a CPU, and on most speech the same words. Not on all: the model sometimes says a sentence twice or
+    // runs on, which the caller notices and asks again with the whole window (narrow = 0).
+    const double seconds = (double) n / 16000.0;
+    if (narrow) {
         const int ctx_max = whisper_n_audio_ctx(w->ctx);
-        int want = (int) ((double) n / 16000.0 * 50.0) + 100;
+        int want = (int) (seconds * 50.0) + 100;
         if (want < 500) want = 500;
         p.audio_ctx = want < ctx_max ? want : 0;
     }
+    // what a person can say in this time, in tokens, with room: a model that runs on is stopped there, not in
+    // half a minute
+    p.max_tokens = (int) (seconds * 10.0) + 32;
     p.language = (lang && std::strcmp(lang, "auto") != 0) ? lang : "auto";
     p.detect_language = !(lang && std::strcmp(lang, "auto") != 0);
     return whisper_full(w->ctx, p, pcm, n);

@@ -8,7 +8,7 @@
 //! threads (the microphone, the hotkey, a download, automatic transcription)
 //! are begun with the device's `behind` and end when the sitting does. The
 //! rules and every check on what the window sends are `commonty_voice::api`.
-use commonty_ai_runtime::fetch::Https;
+use commonty_ai_runtime::fetch::{Fetch, Https, Stoppable};
 use commonty_ai_runtime::store::Store;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::hooks;
@@ -52,6 +52,8 @@ struct Live {
     recorder: Option<Arc<Recorder>>,
     /// the model being downloaded, and how far: (role, bytes so far, bytes in all)
     download: Option<(Role, u64, u64)>,
+    /// the person asked to pause the download: it stops at the next bytes, and what came is kept
+    pause: Arc<std::sync::atomic::AtomicBool>,
     hotkey: bool,
     /// seconds of audio this computer recognised per second of work, as last measured serving a helper request
     speed: Option<f32>,
@@ -216,7 +218,7 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
             .get_or_insert_with(|| {
                 let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
                 // the models run in a process of their own, which is ended and started again if it stops answering
-                r.supervise(worker_command());
+                r.supervise(&models_dir(&d), worker_command());
                 // another of the member's devices recognises a dictation this one cannot (no speech model here)
                 r.use_helper(Arc::new(helper::Remote { device: d }));
                 Arc::new(r)
@@ -229,25 +231,50 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
 fn model_state(device: &Device) -> Result<Value, String> {
     let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
     let busy = sitting(device)?.memory(|l: &mut Live| l.download).flatten();
-    Ok(json!({ "models": models::built_in().iter().map(|w| json!({
-        "role": role_name(w.role), "name": w.name, "licence": w.licence, "size": w.file.size,
-        "ready": store.path(&w.file).is_some(),
-        // the speech model is the one thing dictation cannot do without; the others make it better
-        "required": w.role == Role::Ears,
-        "from": w.file.url.split('/').nth(2).unwrap_or(""),
-        "got": busy.filter(|b| b.0 == w.role).map(|b| b.1),
-    })).collect::<Vec<_>>() }))
+    Ok(json!({ "models": models::built_in().iter().map(|w| {
+        let ready = store.path(&w.file).is_some();
+        let active = busy.filter(|b| b.0 == w.role).map(|b| b.1);
+        // what is on the disk of one not finished (a download paused, or stopped by the network or by closing the app)
+        let kept = if ready { w.file.size } else { store.partial_len(&w.file) };
+        json!({
+            "role": role_name(w.role), "name": w.name, "licence": w.licence, "size": w.file.size,
+            "ready": ready,
+            // the speech model is the one thing dictation cannot do without; the others make it better
+            "required": w.role == Role::Ears,
+            "from": w.file.url.split('/').nth(2).unwrap_or(""),
+            "got": active,
+            "kept": kept,
+            "paused": active.is_none() && !ready && kept > 0,
+        })
+    }).collect::<Vec<_>>() }))
 }
 
-/// Starts a model's download behind the window; the store hashes every byte
+struct Source {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Fetch for Source {
+    fn open(&self, url: &str, from: u64) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+        Ok(Box::new(Stoppable { inner: Https::default().open(url, from)?, stop: self.stop.clone() }))
+    }
+}
+
+/// Starts (or carries on) a model's download behind the window; the store hashes every byte as it comes, and
+/// what came is kept when it stops, so it is fetched only once however many times it is paused.
 fn model_download(device: &Device, role: Role) -> Result<Value, String> {
     let s = sitting(device)?;
     let size = models::wanted(role).file.size;
-    let taken = s.memory(|l: &mut Live| if l.download.is_some() { false } else { l.download = Some((role, 0, size)); true });
-    if taken != Some(true) {
-        return Err("A model is already downloading".into());
-    }
     let dir = models_dir(device);
+    let have = Store::new(&dir).map(|st| st.partial_len(&models::wanted(role).file)).unwrap_or(0);
+    let taken = s.memory(|l: &mut Live| {
+        if l.download.is_some() {
+            return None;
+        }
+        l.pause.store(false, Ordering::Relaxed);
+        l.download = Some((role, have, size));
+        Some(l.pause.clone())
+    });
+    let Some(Some(stop)) = taken else { return Err("A model is already downloading".into()) };
     device.behind(APP, move |sitting| {
         let progress = |n: u64| {
             let _ = sitting.memory(|l: &mut Live| {
@@ -255,14 +282,34 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
                     b.1 = n;
                 }
             });
+            // a lock ends it too
+            if !sitting.now() {
+                stop.store(true, Ordering::Relaxed);
+            }
         };
-        let result = Store::new(&dir).map_err(|e| e.to_string()).and_then(|store| models::get(&store, role, &Https::default(), &mut |n| progress(n)).map(|_| ()).map_err(|e| e.to_string()));
+        let paused = stop.clone();
+        let result = Store::new(&dir).map_err(|e| e.to_string()).and_then(|store| {
+            models::get(&store, role, &Source { stop: stop.clone() }, &mut |n| progress(n)).map(|_| ()).map_err(|e| e.to_string())
+        });
         if let Err(e) = result {
-            notice(sitting.device(), format!("The model could not be downloaded: {e}. It resumes where it stopped when you try again."));
+            // a pause is not a failure
+            if !paused.load(Ordering::Relaxed) {
+                notice(sitting.device(), format!("The model could not be downloaded: {e}. What came is kept: press Download to carry on from there."));
+            }
         }
         let _ = sitting.memory(|l: &mut Live| l.download = None);
     });
     Ok(json!({ "started": true }))
+}
+
+/// Pauses the download: it stops at the next bytes, and what came is kept on this computer
+fn model_pause(device: &Device) -> Result<Value, String> {
+    let _ = sitting(device)?.memory(|l: &mut Live| {
+        if l.download.is_some() {
+            l.pause.store(true, Ordering::Relaxed);
+        }
+    });
+    Ok(json!({ "paused": true }))
 }
 
 /// The notes typed so far in this meeting: (seconds in, text)
@@ -425,6 +472,7 @@ impl DictationExt for Device {
         let api = Api { files: &own, now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") };
         match action["do"].as_str() {
             Some("models") => model_state(self),
+            Some("pause") => model_pause(self),
             Some("download") => model_download(self, action["role"].as_str().and_then(role_of).ok_or("which model")?),
             Some("start") => {
                 let kind = if action["mode"] == "meeting" { Kind::Meeting } else { Kind::Dictation };

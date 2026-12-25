@@ -156,7 +156,7 @@ fn what_the_clean_up_model_makes_of_messy_speech() {
 fn the_real_models_in_their_own_process_survive_being_killed() {
     let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
     let r = Recorder::new(Arc::new(Heard(jfk())));
-    r.supervise(Arc::new(|| std::process::Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker"))));
+    r.supervise(&dir, Arc::new(|| std::process::Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker"))));
     let (account, device, vocab) = (Account::default(), Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
     let said = |r: &Recorder| {
         r.start(Kind::Dictation, None).unwrap();
@@ -172,4 +172,72 @@ fn the_real_models_in_their_own_process_survive_being_killed() {
     let pid = String::from_utf8_lossy(&kids.stdout).split_whitespace().next().expect("the worker runs").to_string();
     assert!(std::process::Command::new("kill").args(["-9", &pid]).status().unwrap().success());
     assert!(said(&r).contains("ask not what your country can do for you"), "started again, the same words");
+}
+
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
+fn recognition_time_by_length() {
+    use commonty_ai_runtime::backend::{Event, Flow, Job};
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    let engines = commonty_voice_run::Engines::from_store(&dir, false).expect("engines");
+    let all = jfk();
+    for seconds in [1.5f32, 3.0, 5.0, 8.0, 11.0] {
+        let pcm = &all[..((seconds * 16_000.0) as usize).min(all.len())];
+        let t = Instant::now();
+        let mut text = String::new();
+        engines.ears.run(&Job::Transcribe { pcm: pcm.to_vec(), languages: vec!["en".into()], context: vec![] }, &mut |e| {
+            if let Event::Segment { text: s, .. } = e {
+                text.push_str(&s);
+            }
+            Flow::Go
+        })
+        .unwrap();
+        println!("{seconds:>4} s of speech: {:.2?} -> {text:?}", t.elapsed());
+    }
+}
+
+/// From the end of what is said to the text: with the models in their own process, cold (nothing of them in the
+/// computer's memory, as after a start) and warm, for a phrase and for a sentence.
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR; drops the file cache when it can"]
+fn the_time_from_the_end_of_speech_to_the_text() {
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    let all = jfk();
+    let (account, device, vocab) = (Account::default(), Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
+    for (what, seconds) in [("a phrase", 3.0f32), ("a sentence", 11.0)] {
+        let pcm = all[..((seconds * 16_000.0) as usize).min(all.len())].to_vec();
+        let r = Recorder::new(Arc::new(Heard(pcm)));
+        r.supervise(&dir, Arc::new(|| std::process::Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker"))));
+        let _ = std::process::Command::new("sh").args(["-c", "sync; echo 3 > /proc/sys/vm/drop_caches"]).status();
+        for round in ["cold", "warm"] {
+            let began = Instant::now();
+            r.start(Kind::Dictation, None).unwrap();
+            // the person speaks for as long as the speech lasts; the models load meanwhile
+            std::thread::sleep(std::time::Duration::from_secs_f32(seconds));
+            let released = Instant::now();
+            let Finished::Dictation(done) = r.stop(&dir, &ctx(&account, &device, &vocab)).unwrap() else { panic!("not a dictation") };
+            println!("{what} ({seconds} s), {round}: text {:.1?} after the end of speech ({:.1?} after the start): {:?}", released.elapsed(), began.elapsed(), done.outcome.text);
+        }
+    }
+}
+
+/// The first start after nothing of the models is in memory: how long the engine's process takes to be ready.
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR; drops the file cache when it can"]
+fn the_time_the_models_take_to_load_cold_and_warm() {
+    use commonty_voice_run::worker::{Init, Worker};
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    for round in ["cold", "warm"] {
+        if round == "cold" {
+            let _ = std::process::Command::new("sh").args(["-c", "sync; echo 3 > /proc/sys/vm/drop_caches"]).status();
+        }
+        let w = Arc::new(Worker::new(Arc::new(|| std::process::Command::new(env!("CARGO_BIN_EXE_commonty-voice-worker"))), Init { dir: dir.to_string_lossy().into_owned(), brain: true }));
+        let t = Instant::now();
+        w.warm();
+        while w.pid().is_none() && t.elapsed() < std::time::Duration::from_secs(300) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("{round}: the speech model is in and the engine answers after {:.1?}", t.elapsed());
+        drop(w);
+    }
 }

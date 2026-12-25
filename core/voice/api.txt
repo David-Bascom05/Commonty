@@ -84,6 +84,7 @@ crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: TooLong
 crate::cleanup: pub fn escape(s: &str) -> String
 crate::cleanup: pub fn guard(dictated: &str, answer: &str, command: Option<Command>, vocabulary: &[String]) -> Result<String, Rejected>
 crate::cleanup: pub fn messages(text: &str, command: Option<Command>, vocabulary: &[String]) -> Vec<Message>
+crate::cleanup: pub fn worth_cleaning(text: &str) -> bool
 crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command
 crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: Email
 crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: Grammar

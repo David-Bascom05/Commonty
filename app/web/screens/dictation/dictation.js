@@ -161,6 +161,13 @@ function floatingBar() {
 if (typeof document !== "undefined") setTimeout(floatingBar, 0);
 
 // the models this device needs, downloaded once (each file hash-checked as it arrives)
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`);
+function bar(got, all) {
+  const fill = el("span", { className: "dic-fill" });
+  fill.style.width = `${Math.min(100, Math.round((got / all) * 100))}%`;
+  return el("span", { className: "dic-progress", role: "progressbar", ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(Math.round((got / all) * 100)) }, fill);
+}
+
 function modelsCard(redraw) {
   const card = el("div", { className: "dic-models" });
   let timer = null;
@@ -169,14 +176,26 @@ function modelsCard(redraw) {
       const { models } = await ask({ do: "models" });
       const need = models.filter((m) => !m.ready);
       if (!need.length) { clearInterval(timer); card.replaceChildren(); redraw?.(); return; }
-      const busy = models.some((m) => m.got !== null && m.got !== undefined);
-      const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`);
-      card.replaceChildren(el("p", { className: "dic-hint", text: "Dictation needs a speech model on this device before it can hear you. Models are downloaded once, checked as they arrive, and used only on this device." }),
-        ...need.sort((a, b) => Number(b.required) - Number(a.required)).map((m) => el("div", { className: "dic-model" },
-          el("span", { className: "dic-name", text: `${m.name} · ${size(m.size)} · from ${m.from}${m.required ? "" : " · optional"}` }),
-          m.got !== null && m.got !== undefined
-            ? el("span", { className: "dic-meta", text: `${Math.round((m.got / m.size) * 100)}%` })
-            : el("button", { type: "button", className: "dic-new", text: "Download", disabled: busy, onclick: async () => { try { await ask({ do: "download", role: m.role }); clearInterval(timer); timer = setInterval(paint, 1000); paint(); } catch (e) { fail(e); } } }))));
+      const going = need.some((m) => m.got !== null && m.got !== undefined);
+      // bytes in so far, of all that is still to come: what is on the disk of a download that was stopped counts
+      const have = (m) => (m.got !== null && m.got !== undefined ? m.got : m.kept);
+      const total = need.reduce((a, m) => a + m.size, 0);
+      const in_ = need.reduce((a, m) => a + have(m), 0);
+      const start = async (m) => { try { await ask({ do: "download", role: m.role }); clearInterval(timer); timer = setInterval(paint, 1000); paint(); } catch (e) { fail(e); } };
+      const pause = async () => { try { await ask({ do: "pause" }); setTimeout(paint, 400); } catch (e) { fail(e); } };
+      card.replaceChildren(
+        el("p", { className: "dic-hint", text: "Dictation needs a speech model on this device before it can hear you. It is downloaded once: it is kept on this computer, checked as it arrives, and never fetched or checked again. You can pause, and carry on later, even after closing Commonty." }),
+        ...need.sort((a, b) => Number(b.required) - Number(a.required)).map((m) => {
+          const active = m.got !== null && m.got !== undefined;
+          return el("div", { className: "dic-model" },
+            el("span", { className: "dic-name", text: `${m.name} · ${size(m.size)} · from ${m.from}${m.required ? "" : " · optional"}` }),
+            have(m) > 0 ? bar(have(m), m.size) : null,
+            have(m) > 0 ? el("span", { className: "dic-meta", text: `${size(have(m))} of ${size(m.size)}${m.paused ? " · paused" : ""}` }) : null,
+            active
+              ? el("button", { type: "button", className: "dic-new", text: "Pause", onclick: pause })
+              : el("button", { type: "button", className: "dic-new", text: m.paused ? "Resume" : "Download", disabled: going, onclick: () => start(m) }));
+        }),
+        going || in_ > 0 ? el("p", { className: "dic-hint", text: `${size(in_)} of ${size(total)} so far${going ? "" : " (paused)"}` }) : null);
     } catch (e) { fail(e); }
   };
   paint();

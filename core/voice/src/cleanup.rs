@@ -46,6 +46,27 @@ pub fn messages(text: &str, command: Option<Command>, vocabulary: &[String]) -> 
     ]
 }
 
+/// Whether the clean-up model has anything to do with this text. The speech recogniser already writes
+/// punctuation and capitals and leaves out most of what is said without meaning it, so a sentence that has
+/// both and none of what the model is for (a filler, a "no wait", a "sorry, I mean") is typed as it is: the
+/// wait for a model that would change nothing is what it costs the person to say it.
+pub fn worth_cleaning(text: &str) -> bool {
+    let t = text.trim();
+    let Some(first) = t.chars().find(|c| c.is_alphabetic()) else { return false };
+    // a Latin sentence that starts in lower case, or ends with no stop at all, is not yet a sentence
+    if first.is_lowercase() && first.is_ascii() {
+        return true;
+    }
+    if !t.ends_with(['.', '?', '!', '…', '。', '？', '！', '"', '”', ')']) {
+        return true;
+    }
+    let padded = format!(" {} ", t.to_lowercase().replace([',', '.', '?', '!', ';', ':'], " "));
+    const CUES: &[&str] = &[
+        " um ", " uh ", " umm ", " uhh ", " erm ", " er ", " ah ", " hmm ", " you know ", " i mean ", " no wait ", " wait no ", " actually no ", " sorry ", " or rather ", " 嗯 ", " 呃 ", " 那个 ", " 就是 ", " 不对 ",
+    ];
+    CUES.iter().any(|c| padded.contains(c))
+}
+
 const FILLERS: &[&str] = &["um", "uh", "erm", "er", "ah", "like", "so", "you", "know", "嗯", "呃", "啊"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -223,5 +244,24 @@ mod tests {
             assert_eq!(body.matches("</dictation>").count(), 1);
         }
         assert!(m[0].joined().contains("Commonty"));
+    }
+
+    #[test]
+    fn a_clean_sentence_is_not_sent_to_the_model_and_one_with_something_to_fix_is() {
+        assert!(!worth_cleaning("And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country."));
+        assert!(!worth_cleaning("Please remember to buy milk, eggs, and bread on the way home."));
+        assert!(!worth_cleaning("Can you send me the report?"));
+        // not yet a sentence: no capital, no stop
+        assert!(worth_cleaning("please remember to buy milk"));
+        assert!(worth_cleaning("Please remember to buy milk"));
+        // what the model is for
+        assert!(worth_cleaning("So um I think we should ship on Friday."));
+        assert!(worth_cleaning("Meet on Tuesday, no wait, Wednesday."));
+        assert!(worth_cleaning("Send it to John, I mean Jane."));
+        assert!(worth_cleaning("We should, you know, ship it."));
+        // a word that only contains a cue is not the cue
+        assert!(!worth_cleaning("The drummer was rather good."), "'rather' alone is a word; only 'or rather' is a correction");
+        assert!(!worth_cleaning("Summer is here."));
+        assert!(!worth_cleaning(""));
     }
 }

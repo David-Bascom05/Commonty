@@ -4,6 +4,18 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+# The instruction sets of an ordinary computer, named here and not left to ggml's defaults, which turn them all off in a
+# reproducible build (the Nix build) and on in any other: the speech model is about three times slower without them. They
+# are the sets of about every x86-64 computer since 2013 (Haswell); the engine says so, and does not start, on one without
+# (`commonty_ai_engine::cpu_supported`). Nothing is built for the machine that builds it (GGML_NATIVE stays off).
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+  set(GGML_SSE42 ON CACHE BOOL "" FORCE)
+  set(GGML_AVX ON CACHE BOOL "" FORCE)
+  set(GGML_AVX2 ON CACHE BOOL "" FORCE)
+  set(GGML_BMI2 ON CACHE BOOL "" FORCE)
+  set(GGML_FMA ON CACHE BOOL "" FORCE)
+  set(GGML_F16C ON CACHE BOOL "" FORCE)
+endif()
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)

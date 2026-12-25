@@ -98,9 +98,13 @@ crate::backend: pub trait Backend: Send + Sync :: fn run(&self, job: &Job, out: 
 crate::backend: pub trait Backend: Send + Sync :: fn unload(&self)
 crate::fetch: impl Default for Https
 crate::fetch: impl Fetch for Https
+crate::fetch: impl Read for Stoppable
 crate::fetch: impl<F> Fetch for FromFn<F> where F: Fn(&str) -> std::io::Result<Vec<u8>> + Send + Sync,
 crate::fetch: pub struct FromFn<F>(pub F)
 crate::fetch: pub struct Https
+crate::fetch: pub struct Stoppable
+crate::fetch: pub struct Stoppable :: pub inner: Box<dyn Read + Send>
+crate::fetch: pub struct Stoppable :: pub stop: std::sync::Arc<std::sync::atomic::AtomicBool>
 crate::fetch: pub trait Fetch: Send + Sync
 crate::fetch: pub trait Fetch: Send + Sync :: fn open(&self, url: &str, from: u64) -> std::io::Result<Box<dyn Read + Send>>
 crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task
@@ -242,6 +246,7 @@ crate::store: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Held
 crate::store: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Held :: pub sha256: String
 crate::store: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Held :: pub size: u64
 crate::store: impl From<io::Error> for Error
+crate::store: impl Stamp
 crate::store: impl Store
 crate::store: impl Store :: pub fn checked(&self, file: &ModelFile) -> Result<PathBuf, Error>
 crate::store: impl Store :: pub fn fetch(&self, file: &ModelFile, source: &dyn crate::fetch::Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>

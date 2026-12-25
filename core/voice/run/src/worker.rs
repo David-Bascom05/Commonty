@@ -172,6 +172,21 @@ impl Worker {
         self
     }
 
+    /// Starts the process now, behind the caller, if it is not running: the models load while the person is
+    /// still speaking. A request that comes meanwhile waits for it. Nothing is waited for here.
+    pub fn warm(self: &Arc<Worker>) {
+        let w = self.clone();
+        // ends when the process is up (or did not start: the first request tries again)
+        std::thread::spawn(move || {
+            let mut slot = w.live.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                if let Ok(l) = w.spawn() {
+                    *slot = Some(l);
+                }
+            }
+        });
+    }
+
     /// The process ids ended because they did not answer, oldest first.
     pub fn ended(&self) -> Vec<u32> {
         self.ended.lock().unwrap_or_else(|e| e.into_inner()).clone()

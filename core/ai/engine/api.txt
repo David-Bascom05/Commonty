@@ -38,6 +38,8 @@ crate: impl std::fmt::Display for Error
 crate: pub const MAX_SAMPLES: usize
 crate: pub const MAX_SPEECH: usize
 crate: pub const SAMPLE_RATE: usize
+crate: pub fn cpu_supported() -> Result<(), String>
+crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
 crate: pub mod backend
 crate: pub struct Llama
 crate: pub struct Vad

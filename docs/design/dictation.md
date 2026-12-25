@@ -859,6 +859,33 @@ looped in the same test, the guard refused its answers, and the text was typed a
 Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: built, not
 run), the Android input method.
 
+## Speed, first use and what it costs (measured)
+
+Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a computer with a GPU (Vulkan: built, not run
+here) or more cores is faster, and nothing below needs the models to be anything but what they are.
+
+- **Verified once.** A model is hashed as it arrives (the one time), and the file's size, modification time and inode are kept beside
+  it; a model that still looks so is not read through again. A file written to since, or replaced by another, shows in its time or its
+  inode and is hashed and refused. (The first start after an update from before this hashes once.) This cost 4 s and a second
+  reading of 1.9 GB on every start before.
+- **The speech model first.** The engine's process starts when a recording starts and loads the speech model; the clean-up model
+  loads behind it, and only a request for clean-up waits for it. Loading is done by the time most people have finished a sentence
+  (0.6 s for the speech model here, in the engine's process).
+- **The recogniser's window** is as long as the speech and a little more instead of thirty seconds (about three times faster); when what it
+  says looks wrong (a sentence twice, more words than anyone says) it is asked again with the whole window. About one dictation in
+  five here is asked twice: those take 30 s, not 6.
+- **Clean-up only where it has something to do.** A sentence the recogniser wrote with its capital and its full stop, and no filler or
+  "no wait" in it, is typed as it is: the model would change nothing, and takes 5 to 6 s. Chinese is typed as heard (above).
+- **The engine is built for an ordinary computer's instruction sets** (AVX2, FMA, F16C: every x86-64 computer since 2013), named in
+  the build and not left to ggml's defaults, which switch them off in a reproducible (Nix) build. A computer without them is told so
+  and Dictation does not start.
+- **What this gives:** text 6 to 8 s after the end of speech for a phrase or a sentence that needs no clean-up, 10 to 15 s when it does
+  (and 30 s when the full window is asked for). **Not reached: first text under 10 s every time, and 1 s warm.** One pass of the
+  speech model is 6 s at its shortest on this computer, whatever the length, and showing words as they are said needs a pass
+  every second or two. That needs a GPU, or a smaller speech model for partial results (David's approval).
+- **The download** shows how much of the 1.9 GB is in, can be paused and carries on from where it stopped (also after Commonty was
+  closed), says it happens once, and a connection that goes quiet for half a minute stops it with what came kept.
+
 ## First use on Wayland, GNOME
 
 What the person does and sees, in order. The messages are Dictation's, word for word; the dialogs are the desktop's, and

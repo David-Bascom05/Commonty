@@ -56,6 +56,10 @@ pub fn process(raw: &str, mode: Mode, vocab: &Vocabulary, cleaner: Option<Cleane
             if command == Some(Command::Translate) {
                 return Outcome { text: spoken, raw, command, note: Some(Note::NoTranslation) };
             }
+            // nothing for the model to do: the recogniser's own sentence is typed, with no wait (a command always asks)
+            if command.is_none() && !cleanup::worth_cleaning(&spoken) {
+                return Outcome { text: vocab.apply(&spoken), raw, command, note: None };
+            }
             let Some(clean) = cleaner else {
                 let note = command.map(|_| Note::NoModel);
                 return Outcome { text: spoken, raw, command, note };
