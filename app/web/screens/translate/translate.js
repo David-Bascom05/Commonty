@@ -152,7 +152,7 @@ function talk() {
     c.listenOnly ? null : pane("theirs", theirs),
     bar,
     seen.error ? el("c-notice", { tone: "warn", text: seen.error }) : null,
-    seen.voice.textOnly ? el("c-notice", { tone: "warn", text: "Falling behind: text only for now." })
+    seen.voice.behind ? el("c-notice", { tone: "warn", text: "The voice is behind the text." })
       : seen.behind ? el("c-notice", { tone: "warn", text: "The phone is falling behind." }) : null,
     seen.lost ? el("c-notice", { tone: "warn", text: "Some speech was not heard." }) : null,
     pane("yours", c.yours),

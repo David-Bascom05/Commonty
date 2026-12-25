@@ -83,7 +83,7 @@ impl Voice for Phone {
             Out::Earbuds => "earbuds",
             Out::Speaker => "speaker",
         };
-        let said = android::voice_say(&serde_json::json!({ "id": u.id, "text": u.text, "lang": code(u.lang), "out": out }));
+        let said = android::voice_say(&serde_json::json!({ "id": u.id, "text": u.text, "lang": code(u.lang), "out": out, "speed": u.speed }));
         if let Err(e) = said {
             eprintln!("translate: the voice: {e}");
         }

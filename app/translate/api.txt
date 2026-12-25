@@ -110,17 +110,19 @@ crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub
 crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub id: u64
 crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub lang: Lang
 crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub out: Out
+crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub speed: u32
 crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub text: String
 crate::voice: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Utterance :: pub waited_ms: u64
 crate::voice: #[derive(Default)] pub struct Queue
-crate::voice: #[derive(Default)] pub struct Queue :: pub late: Option<Instant>
 crate::voice: impl Queue
 crate::voice: impl Queue :: pub fn add(&mut self, out: Out, text: String, lang: Lang, now: Instant, after_ms: u64)
 crate::voice: impl Queue :: pub fn clear(&mut self)
 crate::voice: impl Queue :: pub fn done(&mut self, id: u64)
 crate::voice: impl Queue :: pub fn hush(&mut self, out: Out)
+crate::voice: impl Queue :: pub fn late(&self, now: Instant) -> bool
 crate::voice: impl Queue :: pub fn piece(&mut self, line: u64, solid: &str) -> Option<String>
 crate::voice: impl Queue :: pub fn ready(&mut self, now: Instant) -> Vec<Utterance>
+crate::voice: pub const FASTEST: u32
 crate::voice: pub const LATE: Duration
 crate::voice: pub trait Voice: Send + Sync
 crate::voice: pub trait Voice: Send + Sync :: fn can(&self) -> bool
