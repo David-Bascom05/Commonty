@@ -311,7 +311,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
-            Service::Passwords => passwords(&self.app, &device, req),
+            Service::Passwords => passwords(&self.app, &device, req, confirm),
         }
     }
 
@@ -522,7 +522,7 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
 
 // the browser extension (docs/design/extension.md): which logins fit the
 // browser's site, and one's values after a press, only while Passwords is open
-fn passwords(app: &AppHandle, device: &Device, req: Request) -> Result<Reply, String> {
+fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     use commonty_app_passwords::passwords::PasswordsExt;
     let action = match req {
         Request::PasswordsOpen => {
@@ -542,7 +542,7 @@ fn passwords(app: &AppHandle, device: &Device, req: Request) -> Result<Reply, St
     if device.passwords(&json!({ "do": "status" }))?["open"] != true {
         return Err(commonty_agent::proto::PASSWORDS_CLOSED.into());
     }
-    device.passwords(&action).map(Reply::Json)
+    commonty_agent::browser::asking(&action, &mut |a| device.passwords(a), confirm).map(Reply::Json)
 }
 
 // this user's browsers told of the app's command, or told no more, as the
@@ -577,7 +577,7 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             let names: Vec<Value> = v["attachments"].as_array().into_iter().flatten().map(|a| json!({ "name": a["name"] })).collect();
             Ok(Reply::Json(json!({ "entry": v["entry"], "text": v["text"], "attachments": names })))
         }
-        // never the files the window has attached to its own draft
+        // never the window's drafts or their files
         Request::MailSend { to, subject, body, confirm } => device.send_plain(&to, &subject, &body, confirm.as_deref()).map(Reply::Json),
         _ => Err("not a mail request".into()),
     }
@@ -664,7 +664,8 @@ impl Agent {
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos,
+                    "pin": matches!(q, Question::Risk { risk, .. } if risk.proof()), "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing
                     "level": matches!(q, Question::Use { program, service } if program.process.is_none()
@@ -709,7 +710,17 @@ impl Agent {
         guard(&self.history).clone()
     }
 
-    pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
+    /// Whether an Allow of question `id` is the person's PIN
+    pub fn proof(&self, id: u64) -> bool {
+        guard(&self.asking).queue.iter().any(|(i, q)| *i == id && matches!(q, Question::Risk { risk, .. } if risk.proof()))
+    }
+
+    /// `proved`: the PIN was right just now. Without it, a question that
+    /// takes the PIN is not allowed, and goes on waiting
+    pub fn answer(&self, id: u64, allow: bool, proved: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
+        if allow && !proved && self.proof(id) {
+            return;
+        }
         let mut a = guard(&self.asking);
         if a.queue.iter().any(|(i, _)| *i == id) {
             a.answers.insert(id, allow);
@@ -835,7 +846,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     }
     let device = app.state::<Device>();
     let me = device.with_client(|c| Ok(c.device_key().public()))?;
-    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me)?;
+    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me, "let programs on this computer use it")?;
     let agent = app.state::<Agent>();
     agent.put_commands()?;
     commonty_git::lfs::install();

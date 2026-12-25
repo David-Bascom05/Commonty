@@ -744,9 +744,9 @@ impl Server {
             // at the next step, as a withdrawal does
             let watch = s.watcher();
             let r = {
-                // at All, a risky step goes on unasked
+                // at All, a risky step goes on unasked, but those of `always`
                 let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
-                    if !run.level.asks_step(true) { return Ok(true); }
+                    if !risk.always() && !run.level.asks_step(true) { return Ok(true); }
                     self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
                 });
                 // Photos only within what the person chose; none means nothing
@@ -1294,6 +1294,40 @@ mod tests {
             server.stopped.store(true, Ordering::SeqCst);
             Ok(true)
         }).is_err());
+    }
+
+    // extension.md: at "Allow everything" a risky step goes on unasked, but
+    // a browser in a rush and a login's PIN are asked about there too
+    #[cfg(unix)]
+    #[test]
+    fn a_browsers_questions_are_asked_at_every_level() {
+        #[derive(Default)]
+        struct Asking(Mutex<Vec<String>>);
+        impl Backend for Asking {
+            fn session(&self) -> Option<u64> { Some(1) }
+            fn show_unlock(&self) {}
+            fn ask(&self, q: &Question) -> bool {
+                guard(&self.0).push(q.words().split(" wants to ").last().unwrap_or_default().to_string());
+                true
+            }
+            fn level(&self, _: &Program, _: Service) -> proto::Level { proto::Level::All }
+            fn serve(&self, _: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                for r in [Risk::DeleteFile { name: "a".into() }, Risk::ManySites { most: 30 }, Risk::ManyLogins { most: 30 },
+                    Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }] {
+                    assert!(confirm(r)?);
+                }
+                Ok(Reply::Json(json!([])))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let backend = Arc::new(Asking::default());
+        let server = Server::start_as(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"), by_file);
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+        c.call(&Request::ComputersList).unwrap();
+        assert_eq!(*guard(&backend.0), ["use Computers", "see your logins for more than 30 sites in a minute",
+            "fill more than 30 different logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example"].map(String::from));
+        server.stop();
     }
 
     #[test]

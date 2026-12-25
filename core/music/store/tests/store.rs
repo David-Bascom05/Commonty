@@ -978,6 +978,62 @@ fn servers_added_on_one_device_reach_the_other_and_a_removal_cannot_be_undone_by
     assert!(a.servers().items.len() <= 20);
 }
 
+fn record(id: &str, title: &str, at: i64, removed: bool) -> commonty_music_store::mine::Record {
+    commonty_music_store::mine::Record { source: "archive".into(), id: id.into(), title: title.into(), by: "Kite Assembly".into(), cover: true, at, removed }
+}
+
+#[test]
+fn records_saved_on_two_devices_are_all_there_and_the_later_word_on_one_stands() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    a.save_record(&mine, record("r1", "Relay", 100, false)).unwrap();
+    b.save_record(&mine, record("r2", "Fence Line", 200, false)).unwrap();
+    t.look(&mut a, 300);
+    t.look(&mut b, 300);
+    let ids = |m: &Music| m.saved().active().iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!((ids(&a), ids(&b)), (vec!["r2".into(), "r1".into()], vec!["r2".to_string(), "r1".into()]));
+    // taken away and saved again within a second: the word said last
+    a.save_record(&mine, record("r1", "Relay", 400, true)).unwrap();
+    assert_eq!(ids(&a), ["r2"]);
+    a.save_record(&mine, record("r1", "Relay", 400, false)).unwrap();
+    assert_eq!(ids(&a), ["r1", "r2"]);
+    // what is not a record of a catalogue is refused
+    for bad in [record("", "x", 1, false), record("x\u{7}", "x", 1, false), record("x", &"t".repeat(1001), 1, false), commonty_music_store::mine::Record { source: "../x".into(), ..record("x", "x", 1, false) }] {
+        assert!(a.save_record(&mine, bad).is_err());
+    }
+}
+
+#[test]
+fn folders_of_playlists_reach_the_other_device_and_removing_one_leaves_its_playlists() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let p = Music::new_playlist("Sunday", 100).unwrap();
+    let id = p.id.clone();
+    a.save_playlist(&mine, p).unwrap();
+    let (quiet, loud) = (a.add_folder(&mine, "Quiet", 100).unwrap(), a.add_folder(&mine, "Loud", 101).unwrap());
+    a.place_playlist(&mine, &id, Some(&quiet), 102).unwrap();
+    t.look(&mut b, 200);
+    assert_eq!((b.folders().active().count(), b.folders().of(&id)), (2, Some(quiet.as_str())));
+    // each device moves or names a different thing without having looked: both words stand
+    b.place_playlist(&mine, &id, Some(&loud), 300).unwrap();
+    a.name_folder(&mine, &quiet, "Very quiet", false, 301).unwrap();
+    t.look(&mut a, 400);
+    t.look(&mut b, 400);
+    assert_eq!(a.folders(), b.folders());
+    assert_eq!((a.folders().of(&id), a.folders().items[&quiet].name.as_str()), (Some(loud.as_str()), "Very quiet"));
+    // a folder removed: its playlist is there, in none, and nothing goes into the folder again
+    a.name_folder(&mine, &loud, "Loud", true, 500).unwrap();
+    assert_eq!((a.folders().of(&id), a.playlists().count()), (None, 1));
+    assert!(a.place_playlist(&mine, &id, Some(&loud), 501).is_err());
+    // two words in the same second: the second one said stands
+    a.place_playlist(&mine, &id, Some(&quiet), 600).unwrap();
+    a.place_playlist(&mine, &id, None, 600).unwrap();
+    assert_eq!(a.folders().of(&id), None);
+    assert!(a.add_folder(&mine, "  ", 1).is_err() && a.add_folder(&mine, "x\u{7}", 1).is_err());
+}
+
 // ---- the person's own records under music/p/: copies left by two devices, and a record that cannot be read
 
 // storage as the person's own answers it: a record two devices wrote at once is kept as a
@@ -1067,6 +1123,8 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
         ("music/p/podcasts", Box::new(|m, mi| m.subscribe(mi, "https://f.example/a.xml", "A", 10)), Box::new(|m, mi| m.subscribe(mi, "https://f.example/b.xml", "B", 20))),
         ("music/p/servers", Box::new(|m, mi| m.add_server(mi, "s1", commonty_music_store::mine::Source { name: "H".into(), base: "https://x.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 10, removed: false })),
             Box::new(|m, mi| m.add_server(mi, "s2", commonty_music_store::mine::Source { name: "G".into(), base: "https://y.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 20, removed: false }))),
+        ("music/p/saved", Box::new(|m, mi| m.save_record(mi, record("r1", "A", 10, false))), Box::new(|m, mi| m.save_record(mi, record("r2", "B", 20, false)))),
+        ("music/p/folders", Box::new(|m, mi| m.name_folder(mi, "f1", "A", false, 10)), Box::new(|m, mi| m.name_folder(mi, "f2", "B", false, 20))),
         ("music/p/pl/p1", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
             Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),
         ("music/p/marks/me", Box::new(|m, mi| m.mark(mi, &Item::Track("t1".into()), true, None, 10)), Box::new(|m, mi| m.mark(mi, &Item::Track("t2".into()), true, Some(4), 20))),
@@ -1207,4 +1265,44 @@ fn a_change_in_the_middle_of_a_refresh_keeps_both_the_change_and_the_other_devic
     // and the next full read agrees
     me.refresh(&lib, &Mine(&mine), &none, 4_000).unwrap();
     assert_eq!((me.tracks().count(), me.trash().len()), (2, 1));
+}
+
+// A read of storage that a change here overtook (#906) is taken in all the same: the folders another
+// device made are there at once, and what was said here meanwhile stands
+#[test]
+fn folders_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    let quiet = a.add_folder(&mine, "Quiet", 100).unwrap();
+    t.look(&mut b, 150);
+    b.add_folder(&mine, "Loud", 200).unwrap();
+    let read = Music::fetch(a.snapshot(), &t.lib, &mine).unwrap();
+    a.name_folder(&mine, &quiet, "Very quiet", false, 300).unwrap();
+    a.apply(read, &none, 400).unwrap();
+    let names = |m: &Music| { let mut n: Vec<_> = m.folders().active().map(|(_, f)| f.name.clone()).collect(); n.sort(); n };
+    assert_eq!(names(&a), ["Loud", "Very quiet"]);
+    t.look(&mut a, 500);
+    t.look(&mut b, 500);
+    assert_eq!((names(&a), a.folders()), (names(&b), b.folders()));
+    assert_eq!(names(&a), ["Loud", "Very quiet"], "and the next read agrees");
+}
+
+// The same of records saved: one saved elsewhere shows, one taken away here meanwhile stays away
+#[test]
+fn records_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    a.save_record(&mine, record("r1", "Relay", 100, false)).unwrap();
+    t.look(&mut b, 150);
+    b.save_record(&mine, record("r2", "Fence Line", 200, false)).unwrap();
+    let read = Music::fetch(a.snapshot(), &t.lib, &mine).unwrap();
+    a.save_record(&mine, record("r1", "Relay", 300, true)).unwrap();
+    a.apply(read, &none, 400).unwrap();
+    let ids = |m: &Music| m.saved().active().iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&a), ["r2"]);
+    t.look(&mut a, 500);
+    t.look(&mut b, 500);
+    assert_eq!((ids(&a), ids(&b)), (vec!["r2".to_string()], vec!["r2".to_string()]), "and the next read agrees");
 }

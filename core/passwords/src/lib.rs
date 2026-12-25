@@ -11,6 +11,7 @@ pub mod crypto;
 pub mod emergency;
 pub mod codes;
 pub mod fit;
+pub mod rush;
 pub mod hub;
 pub mod icons;
 pub mod import;
