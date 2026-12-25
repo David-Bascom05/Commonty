@@ -185,6 +185,8 @@ let
         export CC_${under}=$tc/${target}28-clang CXX_${under}=$tc/${target}28-clang++ AR_${under}=$tc/llvm-ar
         export CARGO_TARGET_${env}_LINKER=$tc/${target}28-clang
         export CMAKE_TOOLCHAIN_FILE_${under}=${ndk}/build/cmake/android.toolchain.cmake ANDROID_ABI=${abi} ANDROID_PLATFORM=android-28
+        # libopus asks for a CMake older than 3.5, which CMake 4 refuses without this
+        export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
         export WRY_ANDROID_PACKAGE=${package} TAURI_ANDROID_PACKAGE_UNESCAPED=${package} WRY_ANDROID_LIBRARY=commonty_app
         mkdir -p $TMPDIR/project/app $TMPDIR/kotlin
