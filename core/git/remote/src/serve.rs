@@ -199,6 +199,18 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             }
             Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all)?))
         }),
+        Request::GitWorkflows { repo, at } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::manual::workflows(c, local, &repo, at.as_deref())?))
+        }),
+        Request::GitRunWorkflow { repo, workflow, at, inputs } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::manual::start(c, local, &repo, &workflow, at.as_deref(), &inputs)?))
+        }),
         Request::GitRuns { repo } => run(with, |c| {
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");
@@ -404,7 +416,9 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
     marks.extend(l.marks());
     repo::write_marks(&seen_file, &marks)?;
     let refs: Vec<[String; 2]> = l.listing().into_iter().map(|(r, o)| [o, r]).collect();
-    Ok(json!({ "refs": refs, "head": l.default_branch() }))
+    // a push makes the repository it names, so only the command knows whether
+    // none of that name is a mistake (helper.rs)
+    Ok(json!({ "refs": refs, "head": l.default_branch(), "exists": l.meta.is_some() || !refs.is_empty() }))
 }
 
 // The jobs a push's refs raise, into the device's CI queue

@@ -7,6 +7,7 @@
 // kit/markdown.js, which never reads markup
 "use strict";
 
+import { confirmPopup } from "../../kit/popup.js";
 import { el, icon, link } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { failure, says } from "../../kit/failure.js";
@@ -15,7 +16,12 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
-import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
+import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
+import { frameRow } from "./frame.js";
+import { deployKeys, keysPage } from "./keys.js";
+import { mayLeave, rulesPage } from "./rules.js";
 
 // ---- addresses
 
@@ -32,14 +38,19 @@ export const to = {
   search: (q, type = "repos", more = {}) => `/search${qs({ q, type: type === "repos" ? "" : type, ...more })}`,
   newRepo: () => "/new",
   notifications: () => "/notifications",
+  // `settings` is nobody's username
+  keys: () => "/settings/keys",
   profile: (o) => `/${enc(o)}`,
   repo: (o, r) => `/${enc(o)}/${enc(r)}`,
   tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
   blob: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/blob/${encPath(path)}${qs({ ref })}`,
   commits: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/commits${qs({ ref, path })}`,
   commit: (o, r, id) => `/${enc(o)}/${enc(r)}/commit/${enc(id)}`,
+  blame: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/blame/${encPath(path)}${qs({ ref })}`,
   branches: (o, r) => `/${enc(o)}/${enc(r)}/branches`,
-  settings: (o, r) => `/${enc(o)}/${enc(r)}/settings`,
+  tags: (o, r) => `/${enc(o)}/${enc(r)}/tags`,
+  contributors: (o, r) => `/${enc(o)}/${enc(r)}/contributors`,
+  settings: (o, r, section) => `/${enc(o)}/${enc(r)}/settings${section && section !== "general" ? `/${section}` : ""}`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
@@ -68,6 +79,7 @@ export function parse(href) {
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
+  if (segs[0] === "settings") return segs.length === 2 && segs[1] === "keys" ? { view: "keys" } : { view: "missing" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -78,10 +90,15 @@ export function parse(href) {
     case undefined: return { view: "code", ...base, path: "" };
     case "tree": return { view: "code", ...base, path: rest };
     case "blob": return rest ? { view: "file", ...base, path: rest } : { view: "missing" };
+    case "blame": return rest ? { view: "blame", ...base, path: rest } : { view: "missing" };
+    case "tags": case "contributors": return segs.length === 3 ? { view: segs[2], ...base } : { view: "missing" };
     case "commits": return { view: "commits", ...base, path: q.get("path") ?? "" };
     case "commit": return segs.length === 4 ? { view: "commit", ...base, id: segs[3] } : { view: "missing" };
     case "branches": return segs.length === 3 ? { view: "branches", ...base } : { view: "missing" };
-    case "settings": return segs.length === 3 ? { view: "settings", ...base } : { view: "missing" };
+    case "settings": {
+      const section = segs[3] ?? "general";
+      return segs.length <= 4 && SECTIONS.some(([key]) => key === section) ? { view: "settings", ...base, section } : { view: "missing" };
+    }
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
@@ -103,7 +120,7 @@ export function up(href) {
   const p = parse(href);
   switch (p.view) {
     case "home": case "missing": return null;
-    case "search": case "new": case "profile": case "notifications": return to.home();
+    case "search": case "new": case "profile": case "notifications": case "keys": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
       const cut = p.path.lastIndexOf("/");
@@ -113,6 +130,7 @@ export function up(href) {
       const cut = p.path.lastIndexOf("/");
       return to.tree(p.owner, p.repo, p.ref, cut > 0 ? p.path.slice(0, cut) : "");
     }
+    case "blame": return to.blob(p.owner, p.repo, p.ref, p.path);
     case "commit": return to.commits(p.owner, p.repo);
     case "thread": case "newIssue": case "newPull": return p.kind === "pull" || p.view === "newPull" ? to.pulls(p.owner, p.repo) : to.issues(p.owner, p.repo);
     default: return to.repo(p.owner, p.repo);
@@ -126,6 +144,7 @@ export function title(href) {
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
     case "notifications": return "Notifications";
+    case "keys": return "Keys";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -133,6 +152,7 @@ export function title(href) {
     case "threads": return `${p.kind === "pull" ? "Pull requests" : "Issues"} in ${p.owner}/${p.repo}`;
     case "newIssue": return "New issue";
     case "newPull": return "New pull request";
+    case "blame": return `Blame of ${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
     default: return `${p.owner}/${p.repo}`;
   }
 }
@@ -250,15 +270,20 @@ function problem(e, root) {
 
 // ---- the screens
 
-export function render(href, host) {
+export function render(href, outer) {
   const p = parse(href);
   const root = el("div", { className: "git" });
+  // no link and no Back leaves a half-changed rule without asking
+  const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
+  const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: outer.back && (() => asked(() => outer.back())) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications };
-  const view = views[p.view];
-  // issues and pull requests are the app's: the site has no reader of their records
-  const appOnly = ["threads", "thread", "newIssue", "newPull", "notifications"].includes(p.view);
-  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "newPull")) || (host.web && appOnly)) {
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
+  // the site brings screens of its own (site/public.js)
+  const view = host.screens?.[p.view] ?? views[p.view];
+  // the site's front page leads on by itself
+  if (!(host.web && p.view === "home")) root.append(frameRow(p, host, to, up(href)));
+  const appOnly = ["newIssue", "newPull", "notifications"].includes(p.view) && !host.screens?.[p.view];
+  if (!view || ((host.web || host.readOnly) && (["new", "settings", "keys"].includes(p.view) || (p.view === "newPull" && !host.web))) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -285,21 +310,15 @@ function home(p, host, root) {
   let list = [];
   const [find, input] = findField("Find a repository", () => redraw(), 240);
   const section = el("section", { className: "main-col" },
-    el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
-      host.web ? null : bell(host),
-      host.web || host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
+    el("div", { className: "head" }, el("h1", { text: "Your repositories" }), find,
+      host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
   // the list redraws in place
   const redraw = () => {
     const q = input.value.trim().toLowerCase();
     const shown = list.filter((r) => !q || `${r.owner}/${r.name} ${r.description ?? ""}`.toLowerCase().includes(q));
-    section.lastChild.replaceWith(repoList(shown, host.web, q ? "No repository matches" : host.web ? "No public repositories yet" : "No repositories yet"));
+    section.lastChild.replaceWith(repoList(shown, false, q ? "No repository matches" : "No repositories yet"));
   };
-  if (host.web) {
-    root.append(el("main", { className: "git-page git-home web" }, section));
-    host.data.recent().then((hits) => { list = hits.hits ?? []; redraw(); }).catch((e) => problem(e, root));
-    return;
-  }
   const members = el("div", { className: "card members" }, loading());
   root.append(el("main", { className: "git-page git-home" }, section,
     el("aside", { className: "side-col" }, el("h2", { text: "From members" }), members)));
@@ -326,7 +345,7 @@ function search(p, host, root) {
     icon(iconName, 16), el("span", { className: "label", text: label }), counts[key]);
   const owners = el("div", { className: "facet" });
   const langs = el("div", { className: "facet" });
-  const heading = el("h1", { text: q ? `Searching for “${q}”…` : "Search" });
+  const heading = el("h1", { text: q ? `Searching for “${q}”…` : host.web && type === "repos" ? "Public repositories" : "Search" });
   const results = el("div", { className: "results-col" }, loading());
   const more = el("div");
   root.append(el("main", { className: "git-page git-search" },
@@ -334,7 +353,8 @@ function search(p, host, root) {
       el("nav", { className: "kinds", ariaLabel: "Result type" }, tab("repos", "Repositories", "repo"), tab("code", "Code", "code")),
       owners, langs),
     el("section", { className: "main-col" }, heading, results, more)));
-  if (!q) {
+  // the site's search with no words is its whole list
+  if (!q && !(host.web && type === "repos")) {
     results.replaceChildren(el("div", { className: "card" }, nothing(host.web ? "Search public repositories and their code" : "Search repositories and code")));
     return;
   }
@@ -352,7 +372,7 @@ function search(p, host, root) {
     box.replaceChildren(...(entries.length ? [el("h2", { text: heading }), ...entries.map(([k, n]) => check(group, k, n))] : []));
   };
   const plain = host.data.searchRepos(q, 1);
-  const plainCode = host.data.searchCode(q, 1);
+  const plainCode = q ? host.data.searchCode(q, 1) : Promise.reject(new Error("no words"));
   plain.then((r) => { counts.repos.textContent = String(r.total ?? 0); }).catch(() => {});
   plainCode.then((r) => { counts.code.textContent = String(r.total ?? 0); }).catch(() => {});
   (type === "code" ? plainCode : plain).then((r) => {
@@ -363,7 +383,8 @@ function search(p, host, root) {
   let page = 1;
   const draw = (r) => {
     const total = r.total ?? 0;
-    heading.textContent = type === "code" ? `${plural(total, "code result")} for “${q}”` : `${plural(total, "repository", "repositories")} for “${q}”`;
+    const forWhat = q ? ` for “${q}”` : "";
+    heading.textContent = type === "code" ? `${plural(total, "code result")}${forWhat}` : `${plural(total, q ? "repository" : "public repository", q ? "repositories" : "public repositories")}${forWhat}`;
     shown.push(...(r.hits ?? []));
     if (type === "code") {
       results.replaceChildren(...(shown.length ? shown.map((h) => codeHit(h)) : [el("div", { className: "card" }, nothing("No code matches"))]));
@@ -498,17 +519,28 @@ function repoPage(p, host, root, active, fill) {
     links: { owner: to.profile(p.owner), repo: to.repo(p.owner, p.repo) },
     tabs: [
       { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
-      ...(host.web ? [] : [{ key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) }, { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) }]),
+      { key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) },
+      { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) },
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
+      ...(host.web ? [{ key: "tags", label: "Tags", href: to.tags(p.owner, p.repo) }] : []),
       { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
       { key: "packages", label: "Packages", href: to.packages(p.owner, p.repo) },
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
+      ...(host.web ? [{ key: "contributors", label: "Contributors", href: to.contributors(p.owner, p.repo) }] : []),
       ...(host.web || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
+  // how many are open, on their tabs, on every page of the repository
+  if (!host.web) {
+    for (const [kind, key] of [["issue", "issues"], ["pull", "pulls"]]) {
+      host.data.issues(p.owner, p.repo, kind, "open").then((found) => {
+        head.update({ tabs: head.tabs.map((t) => (t.key === key ? { ...t, count: found.open } : t)) });
+      }).catch(() => {});
+    }
+  }
   host.data.repo(p.owner, p.repo).then((r) => {
     // asked in another case: the address its owner gave it, as GitHub does
     if (r.name && r.name !== p.repo && r.name.toLowerCase() === p.repo.toLowerCase()) {
@@ -524,6 +556,7 @@ function repoPage(p, host, root, active, fill) {
     main.replaceChildren();
     if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
     fill(main, r, ref);
+    host.beside?.(p, main, r, ref);
     if (!r.saving) host.data.prefetch?.(p.owner, p.repo, ref);
   }).catch((e) => problem(e, root));
 }
@@ -567,7 +600,8 @@ function cloneBox(p, host, repo) {
   if (repo.public) ways.push(["HTTPS", https]);
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
-      el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)))));
+      el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)),
+      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? []));
   return popup(button, panel);
 }
 
@@ -582,16 +616,6 @@ function watchBox(p, host) {
 }
 
 // the bell: what the person has not read yet
-function bell(host) {
-  const count = el("span", { className: "count", hidden: true });
-  const look = () => host.data.notifications().then((n) => { count.textContent = n.unread > 99 ? "99+" : String(n.unread); count.hidden = !n.unread; }).catch(() => {});
-  look();
-  // the app's live change feed rings it again (app.js, commonty-bell)
-  const again = () => (count.isConnected ? look() : window.removeEventListener("commonty-bell", again));
-  window.addEventListener("commonty-bell", again);
-  return link(to.notifications(), { className: "gbtn bell", ariaLabel: "Notifications", title: "Notifications" }, icon("bell", 16), count);
-}
-
 // What the person hears of, newest first: their repositories, the threads
 // they took part in, mentions of them, and repositories they watch
 function notifications(p, host, root) {
@@ -673,7 +697,13 @@ function code(p, host, root) {
     tools.append(...[el("span", { className: "grow" }), goToFile(p, host, ref), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo)].filter(Boolean));
     const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
-    main.append(tools, files, readme);
+    // the front page of a repository says what it is beside its files
+    if (path) main.append(tools, files, readme);
+    else {
+      main.classList.add("front");
+      tools.querySelector(".count-link").after(tagCount(p, host));
+      main.append(el("div", { className: "front-main" }, tools, files, readme), aboutSide(p, host, repo, ref));
+    }
     if (!repo.commits && !repo.branches) { files.replaceWith(emptyRepo(p, host, repo)); return; }
     shown.then(([tree, log]) => {
       const head = log.commits?.[0];
@@ -691,8 +721,10 @@ function code(p, host, root) {
         const cut = path.lastIndexOf("/");
         rows.unshift(el("div", { className: "frow" }, link(to.tree(p.owner, p.repo, p.ref, cut > 0 ? path.slice(0, cut) : ""), { className: "fname up", ariaLabel: "Up one folder" }, icon("folder", 16), el("span", { text: ".." })), el("span"), el("span")));
       }
-      files.replaceChildren(lastBar(p, head, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
-        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") }))), ...rows);
+      const state = el("span", { className: "head-check" });
+      if (!path && head) checkState(p, host, head.id, state);
+      files.replaceChildren(lastBar(p, head, el("span", { className: "bar-end" }, state, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
+        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") })))), ...rows);
       host.data.last(p.owner, p.repo, ref, path).then((last) => {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];
@@ -706,6 +738,105 @@ function code(p, host, root) {
       getting.then((b) => { if (b && b.text !== null && b.text !== undefined) readme.replaceWith(readmeCard(p, host, ref, b)); }).catch(() => {});
     }).catch((e) => files.replaceChildren(wrong(e)));
   });
+}
+
+// What stands of a commit's runs: those going, the newest attempt of each job,
+// and the attempts behind them. A workflow going again puts all it ran before
+// behind it
+function standing(all, commit) {
+  const runs = (all ?? []).filter((r) => r.commit === commit);
+  const going = runs.filter((r) => r.live);
+  const again = new Set(going.map((r) => r.workflow));
+  const latest = new Map(), older = [];
+  for (const r of runs.filter((r) => !r.live).sort((x, y) => y.started - x.started)) {
+    const job = `${r.workflow}\n${r.job}`;
+    if (again.has(r.workflow) || latest.has(job)) older.push(r); else latest.set(job, r);
+  }
+  return { going, latest: [...latest.values()], older };
+}
+
+// a commit's runs as one word: failed if any stands failed, else running or
+// waiting if any still is, else passed; nothing when it has none
+function checkState(p, host, commit, into) {
+  host.data.runs(p.owner, p.repo).then((all) => {
+    const { going, latest } = standing(all, commit);
+    if (!going.length && !latest.length) return;
+    const is = (...words) => latest.some((r) => words.includes(r.conclusion));
+    const [word, tone] = is("failure", "failed", "timed_out") || going.some((r) => r.conclusion.startsWith("failed")) ? ["Failed", "red"]
+      : going.length ? ["Running", "blue"] : is("waiting", "queued", "pending") ? ["Waiting", "amber"]
+      : latest.every((r) => ["success", "skipped", "neutral"].includes(r.conclusion)) ? ["Passed", "green"] : ["Cancelled", "grey"];
+    into.replaceChildren(link(to.actions(p.owner, p.repo), { ariaLabel: `Checks: ${word}` }, el("c-badge", { text: word, tone })));
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
+}
+
+function tagCount(p, host) {
+  const at = el("span", { className: "count-link tag-count" });
+  host.data.tags(p.owner, p.repo).then((t) => at.replaceChildren(icon("label", 15), el("span", { text: plural(t.length, "tag") }))).catch(() => {}); // an extra beside the files: left out if it cannot be read
+  return at;
+}
+
+const LANGUAGE_NAMES = { rust: "Rust", python: "Python", javascript: "JavaScript", typescript: "TypeScript", c: "C", cpp: "C++", go: "Go", java: "Java",
+  kotlin: "Kotlin", swift: "Swift", ruby: "Ruby", php: "PHP", csharp: "C#", shell: "Shell", nix: "Nix", lean: "Lean", html: "HTML", css: "CSS", scss: "SCSS",
+  sql: "SQL", haskell: "Haskell", ocaml: "OCaml", lua: "Lua", zig: "Zig", elixir: "Elixir", erlang: "Erlang", scala: "Scala", dart: "Dart", vue: "Vue",
+  svelte: "Svelte", tex: "TeX", r: "R", julia: "Julia", perl: "Perl", kicad: "KiCad", make: "Makefile", dockerfile: "Dockerfile" };
+
+// beside a repository's files: what it is, its releases, what it is written
+// in and who wrote it. A part with nothing to say is left out
+function aboutSide(p, host, repo, ref) {
+  const licence = el("div");
+  const releases = el("section");
+  const languages = el("section");
+  const contributors = el("section");
+  releases.hidden = languages.hidden = contributors.hidden = true;
+  host.data.tree(p.owner, p.repo, ref, "").then((t) => {
+    const named = t.entries.find((e) => e.kind === "file" && /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(e.name));
+    if (named) licence.append(link(to.blob(p.owner, p.repo, ref === repo.defaultBranch ? "" : ref, named.path), { className: "about-line" }, icon("file", 15), el("span", { text: "Licence" })));
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
+  host.data.releases(p.owner, p.repo).then((list) => {
+    if (!list?.length) return;
+    releases.hidden = false;
+    releases.append(el("h2", {}, link(to.releases(p.owner, p.repo), { text: "Releases" }), el("span", { className: "count", text: String(list.length) })),
+      link(to.releases(p.owner, p.repo), { className: "about-line" }, icon("label", 15), el("span", { text: list[0].name || list[0].tag })));
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
+  // a count still going shows what is kept and is asked for again, while the
+  // page is open and for two minutes at most
+  let asks = 120;
+  const show = (a) => {
+    if (a?.counting && asks-- > 0) {
+      setTimeout(() => { if (contributors.isConnected) host.data.aboutNow(p.owner, p.repo, ref).then(show).catch(() => {}); }, 1000); // what is shown stays
+    }
+    languages.replaceChildren();
+    contributors.replaceChildren();
+    const all = (a?.languages ?? []).reduce((n, l) => n + l.bytes, 0);
+    if (all) {
+      // the five largest by name, the rest as one
+      const top = a.languages.slice(0, 5).map((l) => [LANGUAGE_NAMES[l.name] ?? l.name, l.bytes]);
+      const rest = all - top.reduce((n, [, b]) => n + b, 0);
+      if (rest > 0) top.push(["Other", rest]);
+      const part = (b) => `${(100 * b / all).toFixed(1)}%`;
+      const bar = el("div", { className: "lang-bar", ariaHidden: "true" }, top.map(([, b], i) => {
+        const s = el("span", { className: `lang-${i}` });
+        s.style.width = part(b);
+        return s;
+      }));
+      languages.hidden = false;
+      languages.append(el("h2", { text: "Languages" }), bar,
+        el("ul", { className: "lang-list" }, top.map(([name, b], i) => el("li", {}, el("span", { className: `dot lang-${i}` }), el("b", { text: name }), el("span", { text: part(b) })))));
+    }
+    if (a?.contributors?.length) {
+      contributors.hidden = false;
+      contributors.append(el("h2", {}, el("span", { text: "Contributors" }), el("span", { className: "count", text: String(a.contributors.length) })),
+        ...a.contributors.slice(0, 10).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))),
+        ...(a.cut ? [el("p", { className: "note", text: `Counted in the last ${a.commits.toLocaleString("en")} commits.` })] : []));
+    }
+  };
+  host.data.about(p.owner, p.repo, ref).then(show).catch(() => {}); // an extra beside the files: left out if it cannot be read
+  return el("aside", { className: "about-side", ariaLabel: "About" },
+    el("section", {}, el("h2", { text: "About" }),
+      el("p", { text: repo.description || "No description." }),
+      repo.topics?.length ? el("div", { className: "topics" }, repo.topics.map((t) => link(to.search(t), { className: "glabel", text: t }))) : null,
+      licence),
+    releases, languages, contributors);
 }
 
 function emptyRepo(p, host, repo) {
@@ -737,10 +868,34 @@ function readmeLinks(p, host, ref, base) {
   };
 }
 
+// a README's pictures: the repository's own, where the host can show them;
+// any other stays its words, so no page asks another site for anything
+function readmeImages(p, host, ref, base) {
+  if (!host.imageHref) return undefined;
+  return (src, alt) => {
+    const u = src.trim();
+    if (!u || /^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith("//")) return null;
+    const parts = u.startsWith("/") ? [] : base.split("/").filter(Boolean);
+    for (const s of u.split(/[?#]/)[0].split("/")) {
+      if (!s || s === ".") continue;
+      if (s === "..") parts.pop(); else parts.push(s);
+    }
+    let path;
+    try { path = parts.map(decodeURIComponent).join("/"); } catch { return null; }
+    return picture(host.imageHref(p.owner, p.repo, ref, path), alt);
+  };
+}
+
+// a picture, or its words when it does not load
+function picture(src, alt) {
+  const img = el("img", { className: "pic", alt, loading: "lazy", onerror: () => img.replaceWith(alt), src });
+  return img;
+}
+
 function readmeCard(p, host, ref, b) {
   const dir = b.path.includes("/") ? b.path.slice(0, b.path.lastIndexOf("/")) : "";
   const isMd = /\.(md|markdown)$/i.test(b.path) || !/\./.test(b.path.slice(b.path.lastIndexOf("/") + 1));
-  const body = isMd ? el("div", { className: "md" }, markdown(b.text, { link: readmeLinks(p, host, ref, dir) })) : el("pre", { className: "plain", text: b.text });
+  const body = isMd ? el("div", { className: "md" }, markdown(b.text, { link: readmeLinks(p, host, ref, dir), image: readmeImages(p, host, ref, dir) })) : el("pre", { className: "plain", text: b.text });
   return el("div", { className: "card readme" },
     el("div", { className: "readme-head" }, icon("file", 16), el("span", { text: b.path.slice(b.path.lastIndexOf("/") + 1) })),
     el("div", { className: "readme-body" }, body));
@@ -803,6 +958,7 @@ function file(p, host, root) {
     const tools = el("div", { className: "tools" },
       branchPicker(p, host, repo, ref, (b) => to.blob(p.owner, p.repo, b, path)),
       crumbs(p, ref, path, true),
+      host.screens?.blame ? linkBtn(to.blame(p.owner, p.repo, p.ref, path), "Blame", "person") : null,
       linkBtn(to.commits(p.owner, p.repo, p.ref, path), "History", "clock"));
     const bar = el("div", { className: "card last-card" }, el("div", { className: "last-bar" }, el("span", { className: "cmsg", text: "Loading…" })));
     const body = el("div", { className: "card" }, loading());
@@ -811,7 +967,8 @@ function file(p, host, root) {
     host.data.commits(p.owner, p.repo, ref, path, 1).then((l) => bar.replaceChildren(lastBar(p, l.commits?.[0]))).catch(() => bar.remove());
     host.data.blob(p.owner, p.repo, ref, path).then((b) => {
       if (b.text === null || b.text === undefined || b.binary) {
-        body.replaceWith(el("div", { className: "card opaque" }, icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
+        const shown = host.imageHref && /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
+        body.replaceWith(el("div", { className: "card opaque" }, shown ? picture(host.imageHref(p.owner, p.repo, ref, path), path.split("/").pop()) : icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
           host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null));
         return;
       }
@@ -876,6 +1033,7 @@ function commits(p, host, root) {
 function commit(p, host, root) {
   repoPage(p, host, root, "commits", (main) => {
     main.append(el("div", { className: "card" }, loading()));
+    const checks = commitRuns(p, host);
     host.data.commit(p.owner, p.repo, p.id).then((d) => {
       const c = d.commit;
       const body = (c.message ?? "").split("\n").slice(1).join("\n").trim();
@@ -892,10 +1050,36 @@ function commit(p, host, root) {
             linkBtn(to.tree(p.owner, p.repo, c.id, ""), "Browse files", "code"))),
         el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
           el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
+        checks,
         ...d.files.map((f) => el("c-diff", { file: f })),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
     }).catch((e) => problem(e, root));
   });
+}
+
+// a run's workflow: its file as it was at the run's commit
+function workflowName(p, run) {
+  const props = { className: "wf mono", text: run.workflow, title: run.workflow };
+  return run.commit && /\.ya?ml$/.test(run.workflow ?? "") ? link(to.blob(p.owner, p.repo, run.commit, run.workflow), props) : el("span", props);
+}
+
+// the runs of the commit being read, each with its workflow and the way to
+// its outputs; nothing when it has none
+function commitRuns(p, host) {
+  const card = el("div", { className: "card rrows commit-runs", hidden: true });
+  host.data.runs(p.owner, p.repo).then((all) => {
+    const { going, latest, older } = standing(all, p.id);
+    if (!going.length && !latest.length) return;
+    card.hidden = false;
+    const row = (run) => {
+      const [word, tone] = run.live ? ["Running", "blue"] : CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
+      return el("div", { className: "rrow" }, el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run),
+        el("span", { className: "grow" }), link(to.actions(p.owner, p.repo), { text: "All runs" })));
+    };
+    card.replaceChildren(...[...going, ...latest].map(row), ...(older.length
+      ? [el("details", { className: "older-runs" }, el("summary", { text: plural(older.length, "earlier attempt") }), ...older.map(row))] : []));
+  }).catch(() => {}); // the runs are beside the commit: it reads whole without them
+  return card;
 }
 
 function branches(p, host, root) {
@@ -988,6 +1172,7 @@ function actions(p, host, root) {
     const mine = !host.web && !host.readOnly && p.owner === host.me();
     const list = el("div", { className: "card rrows" }, loading());
     main.append(el("div", { className: "tools" }, el("h1", { text: "Runs" })), list);
+    main.insertBefore(approvals(p, host), list);
     let runs = [];
     const save = async (run, o) => {
       try { const r = await host.data.saveRun(p.repo, run.run, o.name); host.toast(`Saved to ${r.path}`); }
@@ -1004,7 +1189,7 @@ function actions(p, host, root) {
           : el("span", { className: "out", text: `${o.name} · ${size(o.size)}` })));
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
-          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
+          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run)),
           el("span", { className: "by" }, commitLink,
             el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
           outs.length ? el("div", { className: "outs" }, ...outs) : null,
@@ -1014,8 +1199,10 @@ function actions(p, host, root) {
           catch (e) { host.fail(e); }
         }) : null);
     }) : [nothing("No runs yet")]));
-    host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
+    const refresh = () => host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
+    refresh();
     if (!mine) return;
+    main.append(runCard(p, host, refresh));
     const caches = el("div", { className: "card rrows" }, loading());
     const head = el("div", { className: "tools" }, el("h1", { text: "Caches" }), el("span", { className: "grow" }));
     main.append(head, caches);
@@ -1296,55 +1483,155 @@ function images(p, host, root) {
   });
 }
 
+function keys(p, host, root) {
+  keysPage(host, root);
+}
+
+// a repository's settings: a section each, listed beside it. A change is
+// saved where it is made, and says so there
+const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
+
+// one setting: what it is, what saves it, and "Saved" beside it for a while
+// A setting on its own row, saved where it is changed. Saves go one after
+// another and only the newest waiting one is sent, so the last change wins.
+// After a failure `refused` puts back what the repository still has; without
+// it the typed text stays, marked as not saved
+function setting(title, control, refused) {
+  const saved = el("span", { className: "saved", role: "status" });
+  const said = el("span", { className: "said", role: "alert" });
+  const row = el("div", { className: "setting" }, el("h3", { text: title }), saved, control, said);
+  let timer = 0, newest = 0, last = Promise.resolve();
+  const mark = (text) => { clearTimeout(timer); saved.textContent = text; saved.classList.toggle("unsaved", text === "Not saved"); };
+  const save = (change) => {
+    const mine = ++newest;
+    said.textContent = "";
+    mark("");
+    last = last.then(async () => {
+      if (mine !== newest) return;
+      try {
+        await change();
+        if (mine !== newest) return;
+        mark("Saved");
+        timer = setTimeout(() => mark(""), 3000);
+      } catch (e) {
+        if (mine !== newest) return;
+        if (refused) refused(); else mark("Not saved");
+        says(said, e);
+      }
+    });
+    return last;
+  };
+  return { row, save };
+}
+
+const TOPIC = /^[a-z0-9-]+$/;
+
+function general(p, host, repo, root) {
+  const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
+  const rename = el("c-button", { variant: "secondary", label: "Rename" });
+  const named = setting("Name", el("span", { className: "with" }, name, rename));
+  rename.onclick = () => {
+    const n = name.value.trim();
+    if (n === repo.name || rename.disabled) return;
+    rename.disabled = true;
+    named.save(async () => {
+      const bad = nameProblem(n);
+      if (bad) throw bad;
+      await host.data.rename(p.repo, n);
+      host.toast(`Renamed to ${n}`);
+      host.go(to.settings(p.owner, n));
+    }).finally(() => { rename.disabled = false; });
+  };
+  const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
+  const described = setting("Description", about);
+  about.onchange = () => {
+    const text = about.value.trim();
+    described.save(async () => {
+      await host.data.describe(p.repo, { description: text });
+      root.querySelector("c-repohead")?.update({ about: text });
+    });
+  };
+  const topics = el("c-field", { label: "Topics", bare: true, value: (repo.topics ?? []).join(", "), placeholder: "garden, sensors" });
+  const tagged = setting("Topics", topics);
+  topics.onchange = () => tagged.save(async () => {
+    const list = [...new Set(topics.value.toLowerCase().split(/[,\s]+/).filter(Boolean))];
+    if (list.length > 20 || !list.every((t) => TOPIC.test(t))) throw "At most 20 topics, of letters, digits and -";
+    await host.data.describe(p.repo, { topics: list });
+    topics.value = list.join(", ");
+  });
+  const branch = el("c-select", { label: "Default branch", bare: true, size: "small", value: repo.defaultBranch,
+    options: [{ value: repo.defaultBranch, label: repo.defaultBranch }] });
+  let kept = repo.defaultBranch;
+  const based = setting("Default branch", branch, () => { branch.value = kept; });
+  branch.addEventListener("change", () => {
+    const name = branch.value;
+    based.save(async () => {
+      await host.data.describe(p.repo, { defaultBranch: name });
+      kept = name;
+    });
+  });
+  host.data.branches(p.owner, p.repo, true).then((all) => {
+    if (all.length) branch.update({ options: all.map((b) => ({ value: b.name, label: b.name })), value: branch.value });
+  }).catch(() => {}); // the list then holds the one branch it has
+  return [el("div", { className: "card" }, named.row, described.row, tagged.row, based.row)];
+}
+
+function access(p, host, repo) {
+  const full = `${p.owner}/${p.repo}`;
+  const change = async (open) => {
+    flip.disabled = true;
+    try {
+      const r = await host.data.setPublic(p.repo, open);
+      host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
+      host.go(to.settings(p.owner, p.repo, "access"));
+    } catch (e) { host.fail(e); flip.disabled = false; }
+  };
+  const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
+    onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
+      text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private. Issues and pull requests written so far are not carried over: they are hidden while it is public.` })) });
+  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
+}
+
+function danger(p, host, repo) {
+  const full = `${p.owner}/${p.repo}`;
+  const typed = el("c-field", { label: "Type the repository name", bare: true });
+  const gone = el("c-button", { variant: "danger", label: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
+    if (typed.value.trim() !== full) return;
+    gone.disabled = true;
+    try {
+      const r = await host.data.remove(p.repo);
+      const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
+        r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
+      host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
+      host.go(to.home());
+    }
+    catch (e) { host.fail(e); gone.disabled = false; }
+  } });
+  typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
+  const confirm = el("div", { className: "confirm", hidden: true },
+    el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
+    repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
+    el("div", { className: "buttons" }, gone, el("c-button", { variant: "secondary", label: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
+  const ask = el("c-button", { variant: "danger", icon: "trash", label: "Delete", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } });
+  return [el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm)];
+}
+
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "settings", (main, repo) => {
     main.classList.add("settings-main");
-    const name = el("input", { ariaLabel: "Repository name", value: repo.name, autocomplete: "off", spellcheck: false });
-    const nameSaid = el("span", { className: "said", role: "alert" });
-    const rename = el("button", { type: "button", className: "gbtn big", text: "Rename", onclick: async () => {
-      const n = name.value.trim();
-      if (n === repo.name) return;
-      const bad = nameProblem(n);
-      nameSaid.textContent = bad;
-      if (bad) return;
-      rename.disabled = true;
-      try { await host.data.rename(p.repo, n); host.toast(`Renamed to ${n}`); host.go(to.settings(p.owner, n)); }
-      catch (e) { says(nameSaid, e); rename.disabled = false; }
-    } });
-    const flip = el("button", { type: "button", className: "gbtn big", onclick: async () => {
-      flip.disabled = true;
-      try {
-        const r = await host.data.setPublic(p.repo, !repo.public);
-        host.toast(r.public ? "Now public" : "Now private");
-        host.go(to.settings(p.owner, p.repo));
-      } catch (e) { host.fail(e); flip.disabled = false; }
-    } }, icon(repo.public ? "lock" : "globe", 16), el("span", { text: repo.public ? "Make private" : "Make public" }));
-    const full = `${p.owner}/${p.repo}`;
-    const typed = el("input", { ariaLabel: "Type the repository name", autocomplete: "off", spellcheck: false });
-    const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
-      if (typed.value.trim() !== full) return;
-      gone.disabled = true;
-      try {
-        const r = await host.data.remove(p.repo);
-        const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
-          r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
-        host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
-        host.go(to.home());
-      }
-      catch (e) { host.fail(e); gone.disabled = false; }
-    } });
-    typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
-    const confirm = el("div", { className: "confirm", hidden: true },
-      el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
-      repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
-      el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
-    const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
+    const bodies = {
+      general: () => general(p, host, repo, root),
+      access: () => access(p, host, repo),
+      rules: () => [rulesPage(host, p.repo)],
+      actions: () => ciSettings(p, host),
+      keys: () => [deployKeys(host, p.repo, to.keys())],
+      danger: () => danger(p, host, repo),
+    };
     main.append(
-      el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
-      el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
-      ...ciSettings(p, host),
-      el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
+      el("nav", { className: "settings-side", ariaLabel: "Settings" }, SECTIONS.map(([key, label]) =>
+        link(to.settings(p.owner, p.repo, key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: p.section === key ? "page" : null }))),
+      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
   });
 }
 
@@ -1371,13 +1658,14 @@ function threads(p, host, root) {
   const pull = p.kind === "pull";
   repoPage(p, host, root, pull ? "pulls" : "issues", (main) => {
     const [find, input] = findField(pull ? "Find a pull request" : "Find an issue", () => draw(), 260);
-    const canNew = pull ? !host.readOnly && p.owner === host.me() : true;
+    const canNew = pull ? !host.readOnly && (host.web || p.owner === host.me()) : true;
     const states = el("nav", { className: "states" });
     const newOne = canNew ? linkBtn(pull ? to.newPull(p.owner, p.repo) : to.newIssue(p.owner, p.repo), pull ? "New pull request" : "New issue", "plus", "primary") : null;
     const tools = el("div", { className: "tools" }, states, el("span", { className: "grow" }), find, newOne);
     main.append(tools);
     const list = el("div", { className: "card trows" }, loading());
-    main.append(list);
+    const more = el("div", { className: "more-row" });
+    main.append(list, more);
     let got = { open: 0, closed: 0, items: [] };
     const draw = () => {
       const at = (state) => (pull ? to.pulls : to.issues)(p.owner, p.repo, state);
@@ -1402,6 +1690,13 @@ function threads(p, host, root) {
       got = r;
       if (r.verified === false) { newOne?.remove(); tools.append(unverified()); }
       draw();
+      // the site answers a page at a time
+      const next = (page) => more.replaceChildren(page <= (r.pages ?? 1) ? btn("Older", "", () => host.data.issues(p.owner, p.repo, p.kind, p.state, page).then((m) => {
+        got = { ...got, items: [...got.items, ...m.items] };
+        draw();
+        next(page + 1);
+      }).catch(host.fail), "more") : "");
+      next(2);
     }).catch((e) => list.replaceChildren(wrong(e)));
   });
 }
@@ -1539,7 +1834,7 @@ function thread(p, host, root) {
       for (const r of t.revisions ?? []) {
         events.push({ time: r.time, card: el("div", { className: "tevent" }, icon("commit", 16),
           el("span", {}, el("b", { text: r.by }), r.n === 1 ? " opened revision 1 at " : ` pushed revision ${r.n}: `,
-            link(to.commit(p.owner, p.repo, r.head), { className: "mono id", text: short(r.head) })), el("span", { className: "when", text: ago(r.time) })) });
+            link(to.commit(...(t.headRepo?.split("/") ?? [p.owner, p.repo]), r.head), { className: "mono id", text: short(r.head) })), el("span", { className: "when", text: ago(r.time) })) });
       }
       if (t.merged) {
         events.push({ time: t.merged.time, card: el("div", { className: "tevent merged" }, icon("merge", 16),
@@ -1550,7 +1845,7 @@ function thread(p, host, root) {
 
       function comment(c, first) {
         const card = el("div", { className: `tcomment${first ? " first" : ""}` });
-        const mine = first ? t.mine : c.author === me;
+        const mine = first ? t.mine : Boolean(me) && c.author === me;
         const top = el("div", { className: "chead" }, avatar(c.author, 22), el("b", { text: c.author }),
           el("span", { className: "when", text: `${first ? "opened" : "commented"} ${ago(c.time)}` }),
           c.edited ? el("span", { className: "when", text: "· edited" }) : null,
@@ -1618,7 +1913,8 @@ function thread(p, host, root) {
 
       // what can be said and done next
       const ends = [];
-      if (t.state !== "merged" && t.verified !== false) {
+      if (host.threadEnd) ends.push(...host.threadEnd(p, t));
+      else if (t.state !== "merged" && t.verified !== false) {
         const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
@@ -1637,7 +1933,7 @@ function thread(p, host, root) {
           act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
         } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
       }
-      if (pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
+      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
         const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
         let verdict = "comment";
         const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>
@@ -1649,10 +1945,11 @@ function thread(p, host, root) {
           el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Send review" }))));
       }
 
+      if (host.threadSide) side.push(...host.threadSide(p, t));
       main.replaceChildren(head, status, labels,
         el("div", { className: `tbody${side.length ? " with-side" : ""}` },
           el("div", { className: "timeline" }, ...events.map((e) => e.card), ...ends),
-          side.length ? el("div", { className: "tsides" }, ...side) : null));
+          side.length ? el("div", { className: "tsides" }, ...side) : null), ...(host.threadBelow?.(p, t) ?? []));
     };
     load();
   });
@@ -1763,10 +2060,19 @@ function publicData(get) {
     commit: (o, r, id) => get(`${R(o, r)}/commit/${enc(id)}`),
     last: (o, r, ref, path) => get(`${R(o, r)}/last`, { ref, path }),
     paths: (o, r, ref) => get(`${R(o, r)}/paths`, { ref }),
+    // the site's API counts no languages or contributors
+    about: async () => null,
+    aboutNow: async () => null,
     tags: (o, r) => get(`${R(o, r)}/tags`),
     runs: (o, r) => get(`${R(o, r)}/runs`).then((x) => x.runs ?? []),
     releases: (o, r) => get(`${R(o, r)}/releases`).then((x) => x.releases ?? []),
     packages: (o, r) => get(`${R(o, r)}/packages`).then((x) => x.packages ?? []),
+    home: () => get("home"),
+    issues: (o, r, kind, state, page) => get(`${R(o, r)}/issues`, { kind, state, page }),
+    issue: (o, r, number) => get(`${R(o, r)}/issues/${number}`),
+    pullDiff: (o, r, number) => get(`${R(o, r)}/issues/${number}/diff`),
+    blame: (o, r, ref, path) => get(`${R(o, r)}/blame`, { ref, path }),
+    contributors: (o, r) => get(`${R(o, r)}/contributors`),
     userRepos: (o) => get(`users/${enc(o)}/repos`),
     recent: () => get("search/repos", { q: "" }).then(withFacets),
     searchRepos: (q, page) => get("search/repos", { q, page }).then(withFacets),
@@ -1887,6 +2193,9 @@ export function appData(call, me, onChange) {
       () => pub.commits(o, r, ref, path, limit, after))),
     commit: (o, r, id) => k.read(at(o, r, "commit", id), () => pick(o, () => call({ do: "commit", repo: r, id }), () => pub.commit(o, r, id)), Infinity),
     last: (o, r, ref, path) => k.read(at(o, r, "last", ref, path), () => pick(o, () => call({ do: "last", repo: r, ref: ref || null, path: path || null }), () => pub.last(o, r, ref, path))),
+    about: (o, r, ref) => pick(o, () => k.read(at(o, r, "about", ref), () => call({ do: "about", repo: r, ref: ref || null })), () => Promise.resolve(null)),
+    // past what is kept here: for a count still going
+    aboutNow: (o, r, ref) => pick(o, () => call({ do: "about", repo: r, ref: ref || null }).then((v) => { k.put(at(o, r, "about", ref), v); return v; }), () => Promise.resolve(null)),
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
@@ -1910,6 +2219,11 @@ export function appData(call, me, onChange) {
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
     setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
+    rulesets: (r) => call({ do: "rulesets", repo: r }),
+    rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),
+    rulesetDelete: (r, name) => wrote(call({ do: "rulesetDelete", repo: r, name })),
+    // the description, the topics and the default branch: what is named
+    describe: (r, what) => wrote(call({ do: "describe", repo: r, ...what })),
     newBranch: (r, name, from) => wrote(call({ do: "newBranch", repo: r, name, from })),
     deleteBranch: (r, name) => wrote(call({ do: "deleteBranch", repo: r, name })),
     tags: (o, r) => k.read(at(o, r, "tags"), () => pick(o, () => call({ do: "tags", repo: r }), () => pub.tags(o, r))),
@@ -1956,3 +2270,6 @@ export function appData(call, me, onChange) {
     merge: (r, number, method) => wrote(call({ do: "merge", repo: r, number, method })),
   };
 }
+
+// what the site's own screens (site/public.js) are made of
+export { avatar, btn, copyButton, httpsOf, lang, linkBtn, loading, nothing, plural, problem, repoPage, short, wrong };

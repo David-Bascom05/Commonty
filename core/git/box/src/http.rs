@@ -4,6 +4,7 @@
 // (docs/design/git.md, API). Pushing is never here: it needs the owner's
 // key, through storage.
 
+use crate::{pages, public};
 use crate::scan::{Entry, Shared};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -52,11 +53,23 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/tips", get(tips))
         .route("/api/v1/repos/{owner}/{repo}/talk/{id}", get(talk_batch))
         .route("/api/v1/repos/{owner}/{repo}/account/{key}", get(talk_account))
-        .route("/_/{*file}", get(site_file))
+        .route("/api/v1/home", get(public::home))
+        .route("/api/v1/repos/{owner}/{repo}/issues", get(public::issues))
+        .route("/api/v1/repos/{owner}/{repo}/issues/{number}", get(public::issue))
+        .route("/api/v1/repos/{owner}/{repo}/issues/{number}/diff", get(public::pull_diff))
+        .route("/api/v1/repos/{owner}/{repo}/blame", get(public::blame))
+        .route("/api/v1/repos/{owner}/{repo}/contributors", get(public::contributors))
+        .route("/api/v1/repos/{owner}/{repo}/image", get(public::image))
+        .route("/{owner}/{repo}/archive/{*file}", get(public::archive))
+        .route("/{owner}/{repo}/commits.atom", get(pages::commits_feed))
+        .route("/{owner}/{repo}/releases.atom", get(pages::releases_feed))
+        .route("/robots.txt", get(pages::robots))
+        .route("/sitemap.xml", get(pages::sitemap))
+        .route("/_/{*file}", get(pages::site_file))
         .route("/api/v1/users/{owner}/repos", get(user_repos))
         .route("/api/v1/search/repos", get(search_repos))
         .route("/api/v1/search/code", get(search_code))
-        .fallback(page)
+        .fallback(pages::page)
         .layer(DefaultBodyLimit::max(MOST_BODY))
         .with_state(app)
 }
@@ -69,12 +82,12 @@ async fn readiness(State(app): State<App>) -> Response {
     }
 }
 
-fn err(code: StatusCode, why: &str) -> Response {
+pub(crate) fn err(code: StatusCode, why: &str) -> Response {
     json_out(code, json!({ "error": why }))
 }
 
 // JSON for anyone: no cookies are ever set or read, so any page may ask
-fn json_out(code: StatusCode, v: Value) -> Response {
+pub(crate) fn json_out(code: StatusCode, v: Value) -> Response {
     let mut r = (code, Json(v)).into_response();
     let h = r.headers_mut();
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
@@ -83,7 +96,7 @@ fn json_out(code: StatusCode, v: Value) -> Response {
     r
 }
 
-fn from_view(e: Error) -> Response {
+pub(crate) fn from_view(e: Error) -> Response {
     match e {
         Error::NotFound(s) => err(StatusCode::NOT_FOUND, &s),
         Error::Bad(s) => err(StatusCode::BAD_REQUEST, &s),
@@ -94,20 +107,20 @@ fn from_view(e: Error) -> Response {
     }
 }
 
-fn repo_name(r: &str) -> &str {
+pub(crate) fn repo_name(r: &str) -> &str {
     match r.len().checked_sub(4) {
         Some(n) if r.is_char_boundary(n) && r[n..].eq_ignore_ascii_case(".git") => &r[..n],
         _ => r,
     }
 }
 
-fn served(app: &App, owner: &str, repo: &str) -> Result<Entry, Response> {
+pub(crate) fn served(app: &App, owner: &str, repo: &str) -> Result<Entry, Response> {
     app.entry(owner, repo_name(repo))
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "no such public repository"))
 }
 
 // a read of one repository, off the async threads
-async fn read<T: serde::Serialize + Send + 'static>(
+pub(crate) async fn read<T: serde::Serialize + Send + 'static>(
     e: Entry,
     f: impl FnOnce(&Repo, &Entry) -> Result<T, Error> + Send + 'static,
 ) -> Response {
@@ -211,7 +224,7 @@ async fn talk_account(State(app): State<App>, Path((o, r, k)): Path<(String, Str
 
 async fn repo_card(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
     match served(&app, &o, &r) {
-        Ok(e) => json_out(StatusCode::OK, serde_json::to_value(&e.card).unwrap_or(Value::Null)),
+        Ok(e) => json_out(StatusCode::OK, public::card(&e)),
         Err(x) => x,
     }
 }
@@ -384,61 +397,6 @@ async fn paths(State(app): State<App>, Path((o, r)): Path<(String, String)>, Que
     }
 }
 
-// the page's own policy: nothing from anywhere else, no frames, no forms
-const PAGE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-fn file_response(bytes: Vec<u8>, kind: &'static str) -> Response {
-    let mut resp = Response::new(Body::from(bytes));
-    let h = resp.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
-    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_CSP));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    resp
-}
-
-// every other GET answers the page, which draws what its address names
-async fn page(State(app): State<App>, method: Method, uri: axum::http::Uri) -> Response {
-    let p = uri.path();
-    if method != Method::GET || p.starts_with("/api/") || p.contains(".git/") || p.ends_with(".git") {
-        return err(StatusCode::NOT_FOUND, "nothing here");
-    }
-    match app.site.as_ref().and_then(|s| std::fs::read(s.join("site/git.html")).ok()) {
-        Some(b) => file_response(b, "text/html; charset=utf-8"),
-        None => err(StatusCode::NOT_FOUND, "nothing here"),
-    }
-}
-
-// the page's files: plain names under the site, never outside it
-async fn site_file(State(app): State<App>, Path(file): Path<String>) -> Response {
-    let Some(site) = app.site.clone() else {
-        return err(StatusCode::NOT_FOUND, "nothing here");
-    };
-    let ok = file.len() < 512
-        && file.split('/').all(|p| {
-            !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-        });
-    if !ok {
-        return err(StatusCode::NOT_FOUND, "nothing here");
-    }
-    let kind = match file.rsplit('.').next().unwrap_or("") {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "woff2" => "font/woff2",
-        "woff" => "font/woff",
-        "json" => "application/json",
-        _ => "application/octet-stream",
-    };
-    match std::fs::read(site.join(&file)) {
-        Ok(b) => file_response(b, kind),
-        Err(_) => err(StatusCode::NOT_FOUND, "nothing here"),
-    }
-}
-
 async fn commit(State(app): State<App>, Path((o, r, id)): Path<(String, String, String)>) -> Response {
     match served(&app, &o, &r) {
         Ok(e) => read(e, move |repo, _| repo.commit_diff(&id)).await,
@@ -491,7 +449,7 @@ async fn user_repos(State(app): State<App>, Path(o): Path<String>) -> Response {
     json_out(StatusCode::OK, serde_json::to_value(cards).unwrap_or(Value::Null))
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -580,10 +538,10 @@ pub fn client_key(ip: &str) -> String {
 static SENDS: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
 
 // a send counted under each of its keys until dropped; None past a limit
-struct Sending(Vec<String>);
+pub(crate) struct Sending(Vec<String>);
 
 impl Sending {
-    fn take(keys: Vec<(String, usize)>) -> Option<Sending> {
+    pub(crate) fn take(keys: Vec<(String, usize)>) -> Option<Sending> {
         let mut g = SENDS.lock().unwrap_or_else(|e| e.into_inner());
         let m = g.get_or_insert_with(HashMap::new);
         if keys.iter().any(|(k, most)| m.get(k).copied().unwrap_or(0) >= *most) {
@@ -786,12 +744,27 @@ async fn lfs_object(
     resp
 }
 
-async fn receive_pack() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        "Pushing needs the owner's key: the owner pushes to commonty://<owner>/<repo>.\n",
-    )
-        .into_response()
+// Pushing is never here: said to whoever tries, with where it is done, in
+// the words git prints ("remote: ..."). The same whether or not there is
+// such a repository, so it tells nothing of a private one.
+fn no_push(app: &App, owner: &str, repo: &str) -> Response {
+    let plain = |s: &str| !s.is_empty() && s.len() <= 100 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    let name = match (plain(owner), plain(repo_name(repo))) {
+        (true, true) => format!("{owner}/{}", repo_name(repo)),
+        _ => "<owner>/<repository>".into(),
+    };
+    let text = format!(
+        "This address is for cloning and fetching only.\n\
+         Your own repository: on a computer with the Commonty app, push to\n    commonty://{name}\n\
+         Someone else's: fork it in the Commonty app, push to your fork, and open\n\
+         a pull request from it. The app: {}\n",
+        app.public_url
+    );
+    (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response()
+}
+
+async fn receive_pack(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    no_push(&app, &o, &r)
 }
 
 async fn info_refs(
@@ -800,6 +773,9 @@ async fn info_refs(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
+    if q.get("service").map(String::as_str) == Some("git-receive-pack") {
+        return no_push(&app, &o, &r);
+    }
     if q.get("service").map(String::as_str) != Some("git-upload-pack") {
         return (StatusCode::FORBIDDEN, "Only cloning and fetching are served here.\n").into_response();
     }
@@ -822,12 +798,25 @@ async fn upload_pack(
 }
 
 // a header's value as git may see it: printable ASCII only
-fn plain(h: &HeaderMap, name: header::HeaderName) -> Option<String> {
+pub(crate) fn plain(h: &HeaderMap, name: header::HeaderName) -> Option<String> {
     h.get(name)
         .and_then(|v| v.to_str().ok())
         .filter(|v| v.len() <= 256 && v.bytes().all(|b| (32..127).contains(&b)))
         .map(str::to_string)
 }
+
+// How git answers a clone. The repository is one pack whose differences are
+// already worked out (scan.rs), so none are looked for again: the same bytes
+// for less than half the work. A clone may leave files' older contents until
+// they are asked for (`--filter=blob:none`); no other filter, some of which
+// cost the box a walk of every tree.
+const GIT_SETTINGS: [(&str, &str); 5] = [
+    ("pack.window", "0"),
+    ("uploadpack.allowFilter", "true"),
+    ("uploadpackfilter.allow", "false"),
+    ("uploadpackfilter.blob:none.allow", "true"),
+    ("uploadpackfilter.blob:limit.allow", "true"),
+];
 
 // git http-backend, as CGI, for one served repository; its answer streamed
 async fn backend(e: &Entry, repo: &str, rest: &str, method: Method, query: &str, h: &HeaderMap, body: Bytes) -> Response {
@@ -849,7 +838,11 @@ async fn backend(e: &Entry, repo: &str, rest: &str, method: Method, query: &str,
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .env("GIT_CONFIG_COUNT", GIT_SETTINGS.len().to_string());
+    for (i, (k, v)) in GIT_SETTINGS.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
     if let Some(v) = plain(h, header::CONTENT_TYPE) {
         cmd.env("CONTENT_TYPE", v);
     }

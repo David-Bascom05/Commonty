@@ -5,6 +5,8 @@ use commonty_git::app::Local;
 use serde_json::Value;
 use std::path::Path;
 
+use crate::git::Counter;
+
 /// The git site (fleet.json `gitUrl`)
 pub fn site() -> String {
     let fleet: Value = serde_json::from_str(commonty_app_device::signin::FLEET).unwrap_or_default();
@@ -20,6 +22,15 @@ pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     // pass too (pulls.rs)
     l.names_key = device.cfg.names_key;
     l
+}
+
+/// `local`, with which a new issue or pull request takes its number as the
+/// window's does, where the users service is there to ask
+pub fn counted(device: &Device, local: Local) -> Local {
+    let (Ok(users), Ok(account)) = (device.users(), device.account_key()) else { return local };
+    let Ok(key) = device.by("git").with_client_mut(|c| Ok(c.device_key())) else { return local };
+    let names_key = local.names_key;
+    local.with_counter(std::sync::Arc::new(Counter { users, account, device: key }), names_key)
 }
 
 #[cfg(test)]

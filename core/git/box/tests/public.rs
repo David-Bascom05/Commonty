@@ -1,0 +1,558 @@
+// What a visitor with no account gets from git.commonty.org beside the code
+// (docs/design/git-public.md), from a made-up public repository: ann's, with
+// an issue, a pull request from bob's fork, and a release. Read as anyone
+// reads it: plain HTTP and stock git.
+use commonty_git::app::{Action, Local};
+use commonty_git::record::hex;
+use commonty_git_box::names::File as NameFile;
+use commonty_git_box::scan::{Scanner, Shared};
+use commonty_storage::client::Client;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+struct Numbers(ed25519_dalek::SigningKey, std::sync::Mutex<u64>);
+
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        use ed25519_dalek::Signer;
+        let mut g = self.1.lock().unwrap();
+        *g += 1;
+        Ok((*g, self.0.sign(&commonty_git_core::collab::number_message(rid, *g, subject)).to_bytes()))
+    }
+}
+
+struct NamesMap(std::collections::BTreeMap<String, [u8; 32]>);
+
+impl commonty_git::collabapp::Names for NamesMap {
+    fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+        self.0.get(username).copied()
+    }
+    fn name_of(&self, key: &[u8; 32]) -> Option<String> {
+        self.0.iter().find(|(_, k)| *k == key).map(|(n, _)| n.clone())
+    }
+}
+
+// a one-pixel PNG
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\xff\xff\xff\x7f\0\t\xfb\x03\xfd\x05CE\xca\0\0\0\0IEND\xaeB`\x82";
+const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\"><script>alert(1)</script><circle cx=\"20\" cy=\"20\" r=\"18\" fill=\"#1d5c42\"/></svg>";
+const ABOUT: &str = "Tides & \"harbours\" </title><script>alert(1)</script>";
+
+struct World {
+    tmp: tempfile::TempDir,
+    url: String,
+    scanner: Scanner,
+    ann: Local,
+    bob: Local,
+}
+
+impl World {
+    fn p(&self, s: &str) -> PathBuf {
+        self.tmp.path().join(s)
+    }
+    fn client(&self, who: &str) -> Client {
+        Client::open(&self.p(who)).unwrap()
+    }
+    // git as a member's device runs it, or as anyone with none of ours
+    fn git(&self, who: &str, cwd: &Path, args: &[&str]) -> (bool, String) {
+        git(self.tmp.path(), who, cwd, args)
+    }
+    fn ok(&self, who: &str, cwd: &Path, args: &[&str]) -> String {
+        let (ok, out) = self.git(who, cwd, args);
+        assert!(ok, "{who}: git {args:?}: {out}");
+        out
+    }
+    fn get(&self, path: &str) -> Got {
+        get(&format!("{}{path}", self.url))
+    }
+    fn json(&self, path: &str) -> Value {
+        let g = self.get(path);
+        assert_eq!(g.code, 200, "{path}: {}", g.text());
+        serde_json::from_slice(&g.body).unwrap()
+    }
+}
+
+struct Got {
+    code: u16,
+    headers: std::collections::BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl Got {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+    fn h(&self, k: &str) -> &str {
+        self.headers.get(k).map(String::as_str).unwrap_or("")
+    }
+}
+
+fn get(url: &str) -> Got {
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).build().into();
+    let mut r = agent.get(url).call().unwrap_or_else(|e| panic!("{url}: {e}"));
+    Got {
+        code: r.status().as_u16(),
+        headers: r.headers().iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string())).collect(),
+        body: r.body_mut().with_config().limit(1 << 30).read_to_vec().unwrap(),
+    }
+}
+
+fn git(top: &Path, who: &str, cwd: &Path, args: &[&str]) -> (bool, String) {
+    let mut path = std::env::var("PATH").unwrap_or_default();
+    if let Some(b) = option_env!("CARGO_BIN_EXE_commonty-git-box") {
+        path = format!("{}:{path}", Path::new(b).parent().unwrap().display());
+    }
+    let mut c = Command::new("git");
+    c.args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", top.join("home"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_AUTHOR_NAME", who)
+        .env("GIT_AUTHOR_EMAIL", format!("{who}@example.org"))
+        .env("GIT_COMMITTER_NAME", who)
+        .env("GIT_COMMITTER_EMAIL", format!("{who}@example.org"));
+    if who != "anon" {
+        c.env("COMMONTY_AGENT", commonty_git_testing::agent_for(&top.join(who), who));
+    }
+    let o = c.output().unwrap();
+    (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
+}
+
+// the site's files: the real ones when COMMONTY_GIT_SITE names them, else a
+// page of the same shape
+fn site(top: &Path) -> PathBuf {
+    if let Some(s) = std::env::var_os("COMMONTY_GIT_SITE") {
+        return s.into();
+    }
+    let s = top.join("site-files");
+    std::fs::create_dir_all(s.join("site")).unwrap();
+    std::fs::create_dir_all(s.join("kit")).unwrap();
+    std::fs::write(s.join("site/git.html"), "<!doctype html>\n<head>\n  <title>Git</title>\n  <script type=\"module\" src=\"/_/site/git.js\"></script>\n</head>\n").unwrap();
+    std::fs::write(s.join("site/git.js"), "import { el } from \"../kit/dom.js\";\n").unwrap();
+    std::fs::write(s.join("kit/dom.js"), "export const el = 1;\n").unwrap();
+    s
+}
+
+fn world() -> World {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let top = tmp.path().to_path_buf();
+    let p = |s: &str| top.join(s);
+    std::fs::create_dir_all(p("home")).unwrap();
+    let (mut c, _) = Client::init(&p("ann"), "laptop").unwrap();
+    c.add_box(&p("box"), "r", "h", "box").unwrap();
+    c.sync().unwrap();
+    let ann = c.owner();
+    let (mut bc, _) = Client::init(&p("bob"), "phone").unwrap();
+    let space = p("box").join("o").join(hex(&bc.owner()));
+    std::fs::create_dir_all(&space).unwrap();
+    bc.add_box(&space, "r", "h", "box").unwrap();
+    bc.sync().unwrap();
+    let bob = bc.owner();
+    drop(bc);
+
+    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+    let nk = names_key.verifying_key().to_bytes();
+    std::fs::write(p("names"), format!("ann {}\nbob {}\nnames-key: {}\n", hex(&ann), hex(&bob), hex(&nk))).unwrap();
+
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let shared = Arc::new(Shared::new(&p("state"), &url).with_site(Some(site(&top))).unwrap());
+    let mut scanner = Scanner::new(&p("box"), shared.clone(), Box::new(NameFile::new(p("names")))).unwrap();
+    l.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        tokio::runtime::Runtime::new().unwrap().block_on(async move {
+            let l = tokio::net::TcpListener::from_std(l).unwrap();
+            axum::serve(l, commonty_git_box::http::router(shared)).await.unwrap();
+        })
+    });
+    let numbers = Arc::new(Numbers(names_key, std::sync::Mutex::new(0)));
+    let log = Arc::new(NamesMap([("ann".to_string(), ann), ("bob".to_string(), bob)].into()));
+    let app = |who: &str| Local::new(&p(&format!("{who}-git")), who).with_site(&url).with_names(log.clone()).with_counter(numbers.clone(), Some(nk));
+    let (ann_app, bob_app) = (app("ann"), app("bob"));
+
+    // ann's repository: a picture, two commits, a branch, a tag
+    let g = |who: &str, cwd: &Path, args: &[&str]| {
+        let (ok, out) = git(&top, who, cwd, args);
+        assert!(ok, "{who}: git {args:?}: {out}");
+    };
+    g("ann", &top, &["init", "-q", "-b", "main", "w"]);
+    let w = p("w");
+    std::fs::create_dir_all(w.join("src")).unwrap();
+    std::fs::write(w.join("README.md"), "# Tide clock\n\nTurns once a tide.\n\n![A clock](clock.svg)\n![A dot](dot.png)\n").unwrap();
+    std::fs::write(w.join("clock.svg"), SVG).unwrap();
+    std::fs::write(w.join("dot.png"), PNG).unwrap();
+    std::fs::write(w.join("page.html"), "<script>alert(1)</script>\n").unwrap();
+    std::fs::write(w.join("src/tide.txt"), "one\ntwo\nthree\n").unwrap();
+    g("ann", &w, &["add", "-A"]);
+    g("ann", &w, &["commit", "-q", "-m", "First"]);
+    std::fs::write(w.join("src/tide.txt"), "one\n2\nthree\n").unwrap();
+    g("ann", &w, &["commit", "-q", "-am", "Count <properly>"]);
+    g("ann", &w, &["branch", "next/moon"]);
+    g("ann", &w, &["tag", "v1.0"]);
+    g("ann", &w, &["push", "-q", "commonty://ann/tide-clock", "main", "next/moon", "v1.0"]);
+    // and one that stays private
+    g("ann", &w, &["push", "-q", "commonty://ann/diary", "main"]);
+    commonty_git_testing::command(&p("ann"), "ann", &["public", "tide-clock"]).unwrap();
+    let mut c = Client::open(&p("ann")).unwrap();
+    ann_app
+        .run(&mut c, Action::Describe { repo: "tide-clock".into(), description: Some(ABOUT.into()), topics: Some(vec!["electronics".into(), "tides".into()]), default_branch: None })
+        .unwrap();
+    let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
+    std::fs::write(p("tide.bin"), b"a release's file").unwrap();
+    let asset = commonty_git::releases::upload(&mut c, "tide-clock", "tide.bin", &p("tide.bin")).unwrap();
+    commonty_git::releases::publish(
+        &mut c,
+        "tide-clock",
+        commonty_git::releases::New { tag: "v1.0".into(), name: "First tide".into(), notes: "It *turns*.".into(), draft: false, prerelease: false, assets: vec![asset], now: 1_700_000_000 },
+        &fresh,
+    )
+    .unwrap();
+    let opened = ann_app.run(&mut c, Action::NewIssue { owner: None, repo: "tide-clock".into(), title: "Slack water <b>".into(), body: "It stops for ten minutes.".into() }).unwrap();
+    assert_eq!(opened["number"], 1);
+    drop(c);
+    scanner.scan();
+
+    // bob, a member who is not in the repository: a comment, a fork, a pull request
+    let mut bc = Client::open(&p("bob")).unwrap();
+    bob_app.run(&mut bc, Action::Comment { owner: Some("ann".into()), repo: "tide-clock".into(), number: 1, text: "Here too".into() }).unwrap();
+    bob_app.run(&mut bc, Action::Fork { owner: "ann".into(), repo: "tide-clock".into(), name: None }).unwrap();
+    drop(bc);
+    g("bob", &top, &["clone", "-q", &format!("{url}/ann/tide-clock.git"), "b"]);
+    let b = p("b");
+    g("bob", &b, &["checkout", "-q", "-b", "moon"]);
+    std::fs::write(b.join("moon.txt"), "full\n").unwrap();
+    g("bob", &b, &["add", "-A"]);
+    g("bob", &b, &["commit", "-q", "-m", "Add the moon"]);
+    g("bob", &b, &["push", "-q", "commonty://bob/tide-clock", "moon"]);
+    scanner.scan();
+    // the base moves on meanwhile: the pull request shows only its own change
+    std::fs::write(w.join("later.txt"), "later\n").unwrap();
+    g("ann", &w, &["add", "-A"]);
+    g("ann", &w, &["commit", "-q", "-m", "Later"]);
+    g("ann", &w, &["push", "-q", "commonty://ann/tide-clock", "main"]);
+    scanner.scan();
+    let mut bc = Client::open(&p("bob")).unwrap();
+    let opened = bob_app
+        .run(&mut bc, Action::NewForkPull { repo: "tide-clock".into(), title: "Draw the moon".into(), body: "Spring tides.".into(), base: "main".into(), head: "moon".into(), draft: false })
+        .unwrap();
+    assert_eq!(opened["number"], 2);
+    drop(bc);
+    scanner.scan();
+    let mut c = Client::open(&p("ann")).unwrap();
+    ann_app.run(&mut c, Action::Review { owner: None, repo: "tide-clock".into(), number: 2, verdict: "approve".into(), text: "Lovely".into() }).unwrap();
+    drop(c);
+    scanner.scan();
+    World { tmp, url, scanner, ann: ann_app, bob: bob_app }
+}
+
+// From the front page alone, by what each answer names: to a clone with
+// stock git, a diff, a conversation, a release's file, an archive
+#[test]
+fn a_visitor_reaches_everything_from_the_front_page() {
+    let w = world();
+    let home = w.json("/api/v1/home");
+    assert_eq!(home["total"], 2, "{home}");
+    let names: Vec<String> = home["recent"].as_array().unwrap().iter().map(|c| format!("{}/{}", c["owner"].as_str().unwrap(), c["name"].as_str().unwrap())).collect();
+    assert!(names.contains(&"ann/tide-clock".to_string()) && names.contains(&"bob/tide-clock".to_string()), "{home}");
+    assert!(!home.to_string().contains("diary"));
+    assert!(home["topics"].as_array().unwrap().iter().any(|t| t["name"] == "tides"));
+    assert!(home["members"].as_array().unwrap().iter().any(|m| m["name"] == "ann" && m["repos"] == 1));
+
+    let r = "/api/v1/repos/ann/tide-clock";
+    let card = w.json(r);
+    assert_eq!((&card["openIssues"], &card["openPulls"], &card["takes"]), (&1.into(), &1.into(), &"members".into()), "{card}");
+    w.ok("anon", w.tmp.path(), &["clone", "-q", card["cloneUrl"].as_str().unwrap(), "cloned"]);
+    assert!(w.p("cloned/later.txt").exists());
+
+    // the issue and its conversation, under the names the names log gives
+    let list = w.json(&format!("{r}/issues?kind=issue&state=open"));
+    assert_eq!(list["items"][0]["title"], "Slack water <b>");
+    let one = w.json(&format!("{r}/issues/1"));
+    assert_eq!((&one["author"], &one["body"]), (&"ann".into(), &"It stops for ten minutes.".into()), "{one}");
+    assert_eq!((&one["comments"][0]["author"], &one["comments"][0]["text"]), (&"bob".into(), &"Here too".into()));
+
+    // the pull request, its review, and what it changes alone
+    let pulls = w.json(&format!("{r}/issues?kind=pull&state=open"));
+    assert_eq!(pulls["items"][0]["headRepo"], "bob/tide-clock");
+    let pull = w.json(&format!("{r}/issues/2"));
+    assert_eq!((&pull["reviews"][0]["verdict"], &pull["checks"]), (&"approve".into(), &serde_json::json!([])), "{pull}");
+    let diff = w.json(&format!("{r}/issues/2/diff"));
+    assert_eq!(diff["gone"], false, "{diff}");
+    assert_eq!(diff["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(diff["commits"][0]["summary"], "Add the moon");
+    let files: Vec<&str> = diff["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(files, ["moon.txt"], "the base's own changes are not the pull request's");
+    assert_eq!(w.get(&format!("{r}/issues/1/diff")).code, 404);
+    assert_eq!(w.get(&format!("{r}/issues/99")).code, 404);
+
+    // a release's file
+    let rel = w.json(&format!("{r}/releases"));
+    assert_eq!(get(rel["releases"][0]["assets"][0]["url"].as_str().unwrap()).body, b"a release's file");
+
+    // who wrote each line, and who wrote it all, without their addresses
+    let blame = w.json(&format!("{r}/blame?path=src/tide.txt"));
+    assert_eq!(blame["lines"], serde_json::json!(["one", "2", "three"]));
+    let runs: Vec<(u64, &str)> = blame["runs"].as_array().unwrap().iter().map(|x| (x["start"].as_u64().unwrap(), x["summary"].as_str().unwrap())).collect();
+    assert_eq!(runs, [(1, "First"), (2, "Count <properly>"), (3, "First")]);
+    let who = w.json(&format!("{r}/contributors"));
+    assert_eq!((&who["total"], &who["contributors"][0]["name"], &who["contributors"][0]["commits"]), (&1.into(), &"ann".into(), &3.into()), "{who}");
+    assert!(!who.to_string().contains("@example.org"));
+
+    // archives of a branch (with a slash), a tag and a commit
+    for (what, folder) in [("next/moon.tar.gz", "tide-clock-next-moon"), ("v1.0.tar.gz", "tide-clock-v1.0")] {
+        let a = w.get(&format!("/ann/tide-clock/archive/{what}"));
+        assert_eq!((a.code, a.h("cache-control")), (200, "no-store"), "{what}");
+        assert_eq!(a.h("content-disposition"), format!("attachment; filename=\"{folder}.tar.gz\""));
+        std::fs::write(w.p("a.tar.gz"), &a.body).unwrap();
+        let o = Command::new("tar").args(["-tzf"]).arg(w.p("a.tar.gz")).output().unwrap();
+        assert!(String::from_utf8_lossy(&o.stdout).contains(&format!("{folder}/src/tide.txt")), "{what}: {o:?}");
+    }
+    let id = blame["commit"].as_str().unwrap();
+    let z = w.get(&format!("/ann/tide-clock/archive/{id}.zip"));
+    assert!(z.code == 200 && z.body.starts_with(b"PK"));
+    assert_eq!(w.get("/ann/tide-clock/archive/nope.zip").code, 404);
+    assert_eq!(w.get("/ann/tide-clock/archive/--output=x.zip").code, 400);
+    assert_eq!(w.get("/ann/tide-clock/archive/main.rar").code, 404);
+}
+
+// The whole history without every old file: contents come as they are asked
+// for. A filter that would have the box walk every tree is refused
+#[test]
+fn a_clone_may_leave_old_contents_behind() {
+    let w = world();
+    let url = format!("{}/ann/tide-clock.git", w.url);
+    let top = w.tmp.path();
+    w.ok("anon", top, &["clone", "-q", "--no-checkout", "--filter=blob:none", &url, "thin"]);
+    let count = |dir: &str| w.ok("anon", &w.p(dir), &["rev-list", "--objects", "--all", "--missing=print"]).lines().filter(|l| l.starts_with('?')).count();
+    assert!(count("thin") > 0, "it came with every file");
+    w.ok("anon", &w.p("thin"), &["checkout", "-q", "main"]);
+    assert_eq!(std::fs::read_to_string(w.p("thin/src/tide.txt")).unwrap(), "one\n2\nthree\n");
+    assert!(w.ok("anon", &w.p("thin"), &["show", "HEAD~2:src/tide.txt"]).contains("two"));
+    let (ok, said) = w.git("anon", top, &["clone", "-q", "--filter=tree:0", &url, "none"]);
+    assert!(!ok, "{said}");
+    // the newest commit alone
+    w.ok("anon", top, &["clone", "-q", "--depth", "1", &url, "one"]);
+    assert_eq!(w.ok("anon", &w.p("one"), &["rev-list", "--count", "HEAD"]).trim(), "1");
+}
+
+// Each address has its own title and preview, with all a member wrote kept
+// as text; feeds, robots and the sitemap name what is public
+#[test]
+fn pages_say_what_they_are_and_nothing_written_becomes_markup() {
+    let w = world();
+    let page = |path: &str| {
+        let g = w.get(path);
+        (g.code, g.text())
+    };
+    let (code, html) = page("/ann/tide-clock");
+    assert_eq!(code, 200);
+    assert!(html.contains("<title>ann/tide-clock: Tides &amp; &quot;harbours&quot; &lt;/title&gt;&lt;script&gt;"), "{html}");
+    assert!(!html.contains("<script>alert"), "{html}");
+    assert!(html.contains("<meta property=\"og:description\" content=\"Tides &amp; &quot;"));
+    assert!(html.contains("href=\"/ann/tide-clock/releases.atom\""));
+    let (_, html) = page("/ann/tide-clock/issues/1");
+    assert!(html.contains("<title>Slack water &lt;b&gt; · issue #1 in ann/tide-clock · Commonty Git</title>"), "{html}");
+    assert!(html.contains("content=\"It stops for ten minutes.\""));
+    let (_, html) = page("/ann/tide-clock/pull/2");
+    assert!(html.contains("Draw the moon · pull request #2"));
+    assert!(page("/ann").1.contains("<title>ann · Commonty Git</title>"));
+    assert!(page("/").1.contains("<title>Commonty Git: public repositories</title>"));
+    assert!(page("/search?q=%3Cscript%3E").1.contains("noindex"));
+
+    // a clone address opened in a browser is the repository's page, and
+    // never a way to another site
+    let g = w.get("/ann/tide-clock.git");
+    assert_eq!((g.code, g.h("location")), (302, "/ann/tide-clock"));
+    for bad in ["//evil.example/x.git", "/%5Cevil.example/x.git", "/a%0d%0ab/x.git", "/ann/a/b.git"] {
+        let g = w.get(bad);
+        assert_eq!((g.code, g.h("location")), (404, ""), "{bad}");
+    }
+
+    let feed = w.get("/ann/tide-clock/commits.atom");
+    assert!(feed.h("content-type").starts_with("application/atom+xml"));
+    assert!(feed.text().contains("<title>Count &lt;properly&gt;</title>"), "{}", feed.text());
+    assert_eq!(feed.text().matches("<entry>").count(), 3);
+    let feed = w.get("/ann/tide-clock/releases.atom").text();
+    assert!(feed.contains("<title>First tide</title>") && feed.contains("<updated>2023-11-14T22:13:20Z</updated>"), "{feed}");
+    assert!(w.get("/robots.txt").text().contains(&format!("Sitemap: {}/sitemap.xml", w.url)));
+    let map = w.get("/sitemap.xml").text();
+    assert!(map.contains(&format!("<loc>{}/ann/tide-clock</loc>", w.url)) && !map.contains("diary"), "{map}");
+}
+
+// The page's files are kept for good under an address that holds their hash,
+// and by no one under another
+#[test]
+fn the_pages_files_are_kept_by_their_hash() {
+    let w = world();
+    let html = w.get("/").text();
+    let src = html.split("src=\"").nth(1).and_then(|s| s.split('"').next()).unwrap().to_string();
+    assert!(src.starts_with("/_/v-") && src.ends_with("/site/git.js"), "{src}");
+    assert!(html.contains("rel=\"modulepreload\"") && html.contains("/kit/dom.js\""), "{html}");
+    let g = w.get(&src);
+    assert_eq!((g.code, g.h("cache-control")), (200, "public, max-age=31536000, immutable"));
+    for other in ["/_/site/git.js", "/_/v-0000000000000000/site/git.js"] {
+        let g = w.get(other);
+        assert_eq!((g.code, g.h("cache-control")), (200, "no-cache"), "{other}");
+    }
+    for bad in ["/_/v-x/../../names", "/_/v-x/%2e%2e/%2e%2e/names", "/_/v-x//etc/passwd"] {
+        assert_eq!(w.get(bad).code, 404, "{bad}");
+    }
+    assert!(w.get("/").h("content-security-policy").contains("script-src 'self'"));
+    assert_eq!(w.get("/").h("set-cookie"), "");
+}
+
+// Nothing of a repository runs on this origin: pictures and raw files are
+// downloads in a sandbox, and what is not a picture is not sent as one
+#[test]
+fn a_repositorys_files_run_nothing_here() {
+    let w = world();
+    let r = "/api/v1/repos/ann/tide-clock";
+    for (path, kind) in [("clock.svg", "image/svg+xml"), ("dot.png", "image/png")] {
+        let g = w.get(&format!("{r}/image?path={path}"));
+        assert_eq!((g.code, g.h("content-type"), g.h("content-disposition")), (200, kind, "attachment"), "{path}");
+        assert_eq!(g.h("content-security-policy"), "sandbox; default-src 'none'");
+        assert_eq!((g.h("x-content-type-options"), g.h("cache-control")), ("nosniff", "no-store"));
+    }
+    assert_eq!(w.get(&format!("{r}/image?path=page.html")).code, 415);
+    let g = w.get(&format!("{r}/raw?path=page.html"));
+    assert_eq!((g.h("content-type"), g.h("content-security-policy")), ("text/plain; charset=utf-8", "sandbox; default-src 'none'"));
+}
+
+// Whoever pushes over HTTPS is told where pushing is done, in git's own
+// output, in the same words for a repository that is not there
+#[test]
+fn a_push_over_https_is_told_where_to_go() {
+    let w = world();
+    let say = |name: &str| {
+        let (ok, out) = w.git("anon", &w.p("w"), &["push", &format!("{}/{name}.git", w.url), "main"]);
+        assert!(!ok);
+        out.replace(name, "NAME")
+    };
+    let there = say("ann/tide-clock");
+    assert!(there.contains("remote: This address is for cloning and fetching only."), "{there}");
+    assert!(there.contains("commonty://NAME") && there.contains("fork it in the Commonty app"), "{there}");
+    assert_eq!(there, say("ann/diary"));
+    assert_eq!(there, say("nobody/nothing"));
+}
+
+// A commit no branch or tag reaches any more (a secret taken back) is not in
+// an archive, a blame, a picture or a pull request's diff
+#[test]
+fn what_nothing_reaches_is_not_read_by_its_id() {
+    let mut w = world();
+    let old = w.ok("bob", &w.p("b"), &["rev-parse", "HEAD"]).trim().to_string();
+    let r = "/api/v1/repos/bob/tide-clock";
+    assert_eq!(w.get(&format!("/bob/tide-clock/archive/{old}.zip")).code, 200);
+    w.ok("bob", &w.p("b"), &["push", "-q", "commonty://bob/tide-clock", ":moon"]);
+    w.scanner.scan();
+    for path in [
+        format!("/bob/tide-clock/archive/{old}.zip"),
+        format!("{r}/blame?ref={old}&path=moon.txt"),
+        format!("{r}/image?ref={old}&path=dot.png"),
+        format!("{r}/commit/{old}"),
+        // nor by the original's name
+        format!("/ann/tide-clock/archive/{old}.zip"),
+    ] {
+        assert_eq!(w.get(&path).code, 404, "{path}");
+    }
+    let d = w.json("/api/v1/repos/ann/tide-clock/issues/2/diff");
+    assert_eq!((&d["gone"], d["files"].as_array().unwrap().len()), (&true.into(), 0), "{d}");
+}
+
+// A repository gone private is nowhere, and its addresses answer as those of
+// one that never was
+#[test]
+fn a_repository_gone_private_leaves_no_trace() {
+    let mut w = world();
+    let mut c = w.client("ann");
+    w.ann.run(&mut c, Action::Visibility { repo: "tide-clock".into(), public: false }).unwrap();
+    drop(c);
+    w.scanner.scan();
+    for path in ["/api/v1/home", "/sitemap.xml", "/api/v1/search/repos?q=", "/api/v1/users/ann/repos", "/"] {
+        let t = w.get(path).text();
+        assert!(!t.contains("ann/tide-clock") && !t.contains("\"ann\""), "{path}: {t}");
+    }
+    for rest in ["", "/issues/1", "/pull/2", "/commits.atom", "/releases.atom", "/archive/main.zip", "/blob/README.md", "/info/refs?service=git-upload-pack"] {
+        let (was, never) = (w.get(&format!("/ann/tide-clock{rest}")), w.get(&format!("/ann/never-was{rest}")));
+        assert_eq!((was.code, was.text()), (never.code, never.text()), "{rest}");
+        assert_eq!(was.code, 404, "{rest}");
+    }
+    // nor does ann, with nothing public left
+    assert_eq!(w.get("/ann").code, 404);
+    for rest in ["", "/issues", "/issues/1", "/issues/2/diff", "/blame?path=README.md", "/contributors", "/image?path=dot.png"] {
+        assert_eq!(w.get(&format!("/api/v1/repos/ann/tide-clock{rest}")).code, 404, "{rest}");
+    }
+}
+
+// An issue whose number the counter never gave (signed by its writer, but
+// with a ticket of their own making) is not shown
+#[test]
+fn a_number_nobody_gave_is_not_shown() {
+    use commonty_git::talk::{self, Place};
+    use commonty_git_core::collab::{Body, Kind};
+    let mut w = world();
+    let mut c = w.client("bob");
+    let list = w.json("/api/v1/repos/ann/tide-clock/talk");
+    let bytes = |s: &str| -> Vec<u8> { (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect() };
+    let rid: [u8; 16] = bytes(list["rid"].as_str().unwrap()).try_into().unwrap();
+    let ann: [u8; 32] = bytes(list["owner"].as_str().unwrap()).try_into().unwrap();
+    let mine = Numbers(ed25519_dalek::SigningKey::from_bytes(&[51; 32]), std::sync::Mutex::new(6));
+    let me = c.owner();
+    let open = talk::numbered(&mine, &rid, &me, Kind::Issue, "Number seven", "Made up", None).unwrap();
+    let b = talk::seal(&rid, &me, false, c.device_key().as_ref(), 20, None, &[Body::Open(open)]).unwrap();
+    talk::store(&mut c, "tide-clock", &Place::Theirs { owner: ann }, &b).unwrap();
+    drop(c);
+    w.scanner.scan();
+    assert_eq!(w.get("/api/v1/repos/ann/tide-clock/issues/7").code, 404);
+    assert_eq!(w.get("/ann/tide-clock/issues/7").code, 404);
+    assert!(!w.json("/api/v1/repos/ann/tide-clock/issues").to_string().contains("Number seven"));
+    // one the counter numbered is
+    let mut c = w.client("bob");
+    let n = w.bob.run(&mut c, Action::NewIssue { owner: Some("ann".into()), repo: "tide-clock".into(), title: "A real one".into(), body: String::new() }).unwrap()["number"].as_u64().unwrap();
+    drop(c);
+    w.scanner.scan();
+    assert_eq!(w.json(&format!("/api/v1/repos/ann/tide-clock/issues/{n}"))["title"], "A real one");
+}
+
+// What the owner hid, a comment or a whole issue, is sent to no visitor, nor
+// written into the page's preview
+#[test]
+fn what_the_owner_hid_is_not_sent() {
+    use commonty_git::talk::{self, Place};
+    use commonty_git_core::collab::{Body, Field, Set};
+    let mut w = world();
+    let at = "/api/v1/repos/ann/tide-clock/issues/1";
+    let before = w.json(at);
+    assert_eq!((&before["body"], &before["comments"][0]["text"]), (&"It stops for ten minutes.".into(), &"Here too".into()));
+    assert!(w.get("/ann/tide-clock/issues/1").text().contains("It stops for ten minutes."));
+    let mut c = w.client("ann");
+    let key = before["comments"][0]["id"].as_str().unwrap().to_string();
+    w.ann.run(&mut c, Action::SetIssue { owner: None, repo: "tide-clock".into(), number: 1, field: "hide".into(), key, value: String::new() }).unwrap();
+    let list = w.json("/api/v1/repos/ann/tide-clock/talk");
+    let rid: [u8; 16] = (0..16).map(|i| u8::from_str_radix(&list["rid"].as_str().unwrap()[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>().try_into().unwrap();
+    let hide = Body::Set(Set { thread: 1, field: Field::Hidden, key: vec![], seq: 1, value: vec![1] });
+    let b = talk::seal(&rid, &c.owner(), true, c.device_key().as_ref(), 30, None, &[hide]).unwrap();
+    talk::store(&mut c, "tide-clock", &Place::Own { public: true }, &b).unwrap();
+    drop(c);
+    w.scanner.scan();
+    let after = w.json(at);
+    assert_eq!((&after["body"], &after["comments"][0]["text"], &after["comments"][0]["hidden"]), (&"".into(), &"".into(), &1.into()), "{after}");
+    assert!(!w.get("/ann/tide-clock/issues/1").text().contains("It stops for ten minutes."));
+}
+
+// The same world kept up to look at in a browser, with the real page:
+//   COMMONTY_GIT_SITE=$(nix build .#git-site --print-out-paths) \
+//     cargo test -p commonty-git-box --test public -- --ignored --nocapture
+#[test]
+#[ignore = "a preview, kept up until stopped"]
+fn preview() {
+    let w = world();
+    println!("PREVIEW {}", w.url);
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
