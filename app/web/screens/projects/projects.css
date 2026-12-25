@@ -71,6 +71,10 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-row.cursor { background: var(--bar); box-shadow: inset 2px 0 0 var(--ink-4); }
 .pj-row.picked { background: var(--picked); }
 .pj-row:focus { outline: none; }
+.pj-row.dragging { opacity: .4; }
+.pj-row.drop-above::before, .pj-row.drop-below::before { content: ""; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--navy); }
+.pj-row.drop-below::before { inset: auto 0 -1px; }
+.pj-group.drop-in { background: var(--picked); }
 /* a box to pick a row with the mouse, in the row's margin */
 .pj-row { position: relative; }
 .pj-pick-box { position: absolute; left: 3px; top: 8px; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; opacity: 0; cursor: pointer; }

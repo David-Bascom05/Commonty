@@ -18,6 +18,7 @@ import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
 import { description, writing, written } from "./written.js";
+import { landing, moved, nudge, stays } from "./order.js";
 import { act, addLine, backLink, drawIdle, field, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
@@ -51,7 +52,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
-  boardMemo = null; cards = new Map(); drafts.clear(); drawnAt = "";
+  boardMemo = null; cards = new Map(); drafts.clear(); drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -563,12 +564,14 @@ function drawRows(ans, triage) {
   shownRows = [];
   const frag = document.createDocumentFragment();
   const m = meta(place.team);
-  for (const g of ans.groups) {
+  const drags = !triage && place.scope !== "deleted" && ["list", "project"].includes(place.kind);
+  if (drags) dragRows(list, ans);
+  for (const [gi, g] of ans.groups.entries()) {
     if (!g.rows.length && g.key === "") continue;
     // Triage has its own page: its empty column is not a group of the list
     if (!g.rows.length && !triage && m?.statuses.find((x) => x.id === g.key)?.kind === "triage") continue;
     if (shape().group !== "none") {
-      frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup" },
+      frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup", dataset: { g: gi } },
         el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
         place.team && place.scope !== "deleted" ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
@@ -578,7 +581,11 @@ function drawRows(ans, triage) {
     for (let i = 0; i < known.length; i += 50) {
       const part = known.slice(i, i + 50);
       shownRows.push(...part.map(([id]) => id));
-      frag.append(el("div", { className: "rows-block", role: "presentation", style: `--rows:${part.length}` }, ...part.map(([id, depth]) => rowEl(ans.rows[id], depth, triage))));
+      frag.append(el("div", { className: "rows-block", role: "presentation", style: `--rows:${part.length}` }, ...part.map(([id, depth]) => {
+        const row = rowEl(ans.rows[id], depth, triage);
+        if (drags) { row.draggable = true; row.dataset.g = gi; }
+        return row;
+      })));
     }
   }
   if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
@@ -586,6 +593,108 @@ function drawRows(ans, triage) {
   cursor = Math.min(cursor, Math.max(0, shownRows.length - 1));
   queueMicrotask(() => markCursor(false));
   return list;
+}
+
+// ---- rows moved: dragged, or a step with Alt+Shift+Up and Down ----
+
+let dragged = []; // the issues being dragged, in the list's order: a redraw meanwhile takes the row they were picked up by
+
+// what a move to this column or group sets, for core's `move`
+function valueOf(group, key) {
+  if (group.startsWith("field:")) return { custom: { field: group.slice(6), value: key || null } };
+  if (!["status", "assignee", "priority", "project", "milestone", "cycle"].includes(group)) return {};
+  return { [group]: group === "priority" ? Number(key) : key };
+}
+
+function dragRows(list, ans) {
+  let mark = null;
+  const show = (node, cls) => {
+    if (mark && (mark.node !== node || mark.cls !== cls)) mark.node.classList.remove(mark.cls);
+    mark = node ? { node, cls } : null;
+    node?.classList.add(cls);
+  };
+  // where the pointer is: the group, and between which of its rows
+  const over = (e) => {
+    const n = e.target.closest?.(".pj-row, .pj-group");
+    const g = ans.groups[n?.dataset.g];
+    if (!g || !dragged.length) return null;
+    const { group, order } = shape();
+    const here = dragged.every((id) => g.rows.some((r) => r[0] === id));
+    // an issue has many labels: a drag never takes one off
+    if (!here && (group === "label" || group === "none")) return null;
+    if (order !== "manual") return here ? null : { g };
+    let at = 0;
+    if (n.matches(".pj-row")) {
+      const box = n.getBoundingClientRect();
+      at = g.rows.findIndex((r) => r[0] === n.dataset.id) + (e.clientY > box.top + box.height / 2 ? 1 : 0);
+    }
+    return { g, spot: landing(g.rows, dragged, rowOf(dragged[0])?.parent, at) };
+  };
+  list.addEventListener("dragstart", (e) => {
+    const id = e.target.closest?.(".pj-row")?.dataset.id;
+    if (!id) return;
+    dragged = selected.has(id) ? shownRows.filter((x, i) => selected.has(x) && shownRows.indexOf(x) === i) : [id];
+    e.dataTransfer.setData("text/plain", id);
+    e.dataTransfer.effectAllowed = "move";
+    for (const r of list.querySelectorAll(".pj-row")) if (dragged.includes(r.dataset.id)) r.classList.add("dragging");
+  });
+  list.addEventListener("dragover", (e) => {
+    // held at the top or bottom edge, the list goes on
+    const page = list.closest(".pj-main"), box = page.getBoundingClientRect();
+    if (dragged.length) page.scrollTop += e.clientY < box.top + 90 ? -18 : e.clientY > Math.min(box.bottom, innerHeight) - 48 ? 18 : 0;
+    const to = over(e);
+    if (!to) { show(null); return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    // the line is where they land, not where the pointer is
+    const rows = [...list.querySelectorAll(`.pj-row[data-g="${ans.groups.indexOf(to.g)}"]`)];
+    const next = to.spot?.before && rows.find((r) => r.dataset.id === to.spot.before);
+    if (next) show(next, "drop-above");
+    else if (to.spot?.after) {
+      let i = rows.findIndex((r) => r.dataset.id === to.spot.after);
+      const deep = to.g.rows[i][1];
+      while (to.g.rows[i + 1]?.[1] > deep) i++;
+      show(rows[i], "drop-below");
+    } else show(list.querySelector(`.pj-group[data-g="${ans.groups.indexOf(to.g)}"]`), "drop-in");
+  });
+  list.addEventListener("dragleave", (e) => { if (!list.contains(e.relatedTarget)) show(null); });
+  list.addEventListener("dragend", () => { dragged = []; show(null); for (const r of list.querySelectorAll(".dragging")) r.classList.remove("dragging"); });
+  list.addEventListener("drop", (e) => {
+    const to = over(e), ids = dragged;
+    dragged = [];
+    if (!to) return;
+    e.preventDefault();
+    moveRows(ans, to.g, ids, to.spot);
+  });
+}
+
+// `ids` to a group of the list, between the rows of `spot` when the order is
+// the person's own; painted at once
+function moveRows(ans, g, ids, spot) {
+  const { group } = shape();
+  const here = ids.every((id) => g.rows.some((r) => r[0] === id));
+  if (here && (!spot || stays(g.rows, ids, rowOf(ids[0])?.parent, spot))) { draw(); return; }
+  const set = here ? {} : valueOf(group, g.key);
+  moved(group === "label" ? [g] : ans.groups, g, ids, spot);
+  for (const id of ids) {
+    const { custom, ...own } = set;
+    if (ans.rows[id]) Object.assign(ans.rows[id], own, "project" in own ? { milestone: null } : {});
+  }
+  rev++;
+  draw();
+  behindPage(ask({ do: "move", ids, ...spot, ...set }));
+}
+
+function stepRow(by) {
+  const id = shownRows[cursor], ans = listNow();
+  const g = ans?.groups?.find((x) => x.rows.some((r) => r[0] === id));
+  if (!g || !root.querySelector(".pj-list .pj-row[draggable=true]")) return;
+  if (shape().order !== "manual") { toast("Order the list by Manual to move issues in it"); return; }
+  const spot = nudge(g.rows, id, rowOf(id)?.parent, by);
+  if (!spot) return;
+  moveRows(ans, g, [id], spot);
+  cursor = shownRows.indexOf(id);
+  markCursor();
 }
 
 function groupDefaults(g) {
@@ -710,9 +819,7 @@ function dropCard(e, col, s, cell) {
   const before = cards.find((c) => c.getBoundingClientRect().top + c.offsetHeight / 2 >= e.clientY);
   const a = { do: "move", id, after: after?.dataset.id, before: before?.dataset.id };
   const field = s.group === "none" ? "status" : s.group;
-  // a select field's column: the option set beside the move
-  if (field.startsWith("field:")) ask({ do: "setCustom", ids: [id], field: field.slice(6), value: col.key || null }).then(refresh, fail);
-  if (["status", "assignee", "priority", "project", "milestone", "cycle"].includes(field)) a[field] = field === "priority" ? Number(col.key) : col.key;
+  Object.assign(a, valueOf(field, col.key));
   const ans = listNow();
   if (ans?.board) {
     for (const lane of ans.board.lanes) for (const c of lane[2]) { const i = c.indexOf(id); if (i >= 0) c.splice(i, 1); }
@@ -773,6 +880,7 @@ function onKey(e) {
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
+  if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
   if (pendingG && Date.now() - pendingG < 1200) {
@@ -830,7 +938,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["J / K", "Move down / up"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];

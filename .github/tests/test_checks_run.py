@@ -99,6 +99,7 @@ FILES = {
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
     "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
+    "tests/web/projects_order.test.mjs": (".github/tests/test_web.py", "tests/web/projects_order.test.mjs"),
     "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
     "tests/kit/*.test.mjs": (".github/tests/test_web.py", '(ROOT / "tests/kit").glob("*.test.mjs")'),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
