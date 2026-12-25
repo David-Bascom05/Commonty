@@ -10,6 +10,8 @@ rust-version.workspace = true
 commonty-pdf = { path = ".." }
 # object streams made small, as the library reads them
 flate2 = "1"
+# a photo written again without what was under a box: as the library reads them
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # a file signed, and signatures checked: what the tree has already
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 ring = "0.17"

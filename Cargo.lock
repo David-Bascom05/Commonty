@@ -2768,6 +2768,7 @@ dependencies = [
  "commonty-pdf",
  "commonty-storage",
  "flate2",
+ "image",
  "p256 0.13.2",
  "ring",
  "sha2 0.10.9",

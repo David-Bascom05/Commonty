@@ -106,6 +106,24 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
 - The day is what the signer's clock said.
 - What is saved after signing is added after it, so the signature still matches what it was over.
 
+## Redaction (being built: `anew.rs`, `cut.rs`; `redact.rs` is written and not built in)
+
+A new file beside the original ("lease (redacted).pdf", never over an existing one); the original stays as it is, and
+the screen says why. The new file is made from nothing with what the pages draw, so notes, form values, titles,
+bookmarks, tags, scripts, attached files and earlier versions do not come along.
+
+- Every page's content is run and written again. A letter whose middle is under a box goes; if one of a text object
+  goes, the whole object is written with each run at its own place, so that no step tells how wide the letter was.
+- Lines lose the points in a box (`cut`); a picture's samples there become zero, in its mask as well (`blacken`). A
+  photo is decoded and written again. CCITT, JBIG2 and JPEG 2000 pictures under a box are refused.
+- Words nobody sees go, but not those over a scan and outside the boxes. Layers that are off go.
+- Looks of annotations and form answers become part of the page; web links outside the boxes stay unless the address
+  holds a removed word. A black box is painted last.
+- Refused, never guessed: damaged or encrypted files, fonts whose letters cannot be placed for sure.
+- Read back: pages and sizes the same, no text left in a box, pages drawn and compared outside the boxes. Removed
+  words still found elsewhere are told to the person.
+- Known limits: the gap's width shows; the letters used stay in the font.
+
 ## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs`, `forms.rs` and `sign.rs`; the last two in `app/tauri/src/pdf.rs`)
 
 | What could go wrong | What holds |

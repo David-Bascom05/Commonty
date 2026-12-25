@@ -1,0 +1,290 @@
+//! A new file's objects, taken over from another file one by one: only what is
+//! asked for by a page that draws, and of that nothing which is not drawn.
+use crate::append::Clean;
+use crate::cut::covered;
+use crate::marks::{key, name, Bounds};
+use crate::rewrite::{deflated, Plan};
+use crate::write;
+use crate::Refused;
+use commonty_pdf::{image, Cancel, Dict, Document, Mat, Name, ObjId, Object, Stream, StreamData};
+use std::collections::HashMap;
+
+// what a resource can hold that no page shows, or that leads away from it
+const UNSEEN: [&str; 17] = [
+    "Metadata", "PieceInfo", "StructParent", "StructParents", "LastModified", "Alternates", "OPI", "Thumb", "AF", "OC", "Measure", "PtData", "ID", "Parent", "P", "Pg", "Properties",
+];
+// parts of the document, not of a page's looks
+const PARTS: [&str; 7] = ["Page", "Pages", "Catalog", "Annot", "StructElem", "StructTreeRoot", "Outlines"];
+const PICTURE: &str = "a picture is of a kind that cannot be changed yet";
+// how good a photo is once it is written again
+const QUALITY: u8 = 92;
+
+pub fn int(n: usize) -> Object {
+    Object::Int(n as i64)
+}
+
+pub struct Anew<'a> {
+    pub doc: &'a Document,
+    pub cancel: &'a Cancel,
+    clean: Clean<'a>,
+    objects: Vec<Object>,
+    // the old object's number to the new one's, and those still to be taken over
+    taken: HashMap<u32, u32>,
+    todo: Vec<(u32, u32)>,
+}
+
+impl<'a> Anew<'a> {
+    pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Anew<'a> {
+        Anew { doc, cancel, clean: Clean::new(doc, cancel), objects: vec![], taken: HashMap::new(), todo: vec![] }
+    }
+
+    pub fn add(&mut self, o: Object) -> Object {
+        self.objects.push(o);
+        Object::Ref(ObjId::new(self.objects.len() as u32, 0))
+    }
+
+    /// A stream of these bytes, made small
+    pub fn add_stream(&mut self, mut dict: Dict, data: &[u8]) -> Result<Object, Refused> {
+        let data = deflated(data)?;
+        dict.insert(key("Filter"), name("FlateDecode"));
+        dict.insert(key("Length"), int(data.len()));
+        Ok(self.add(Object::Stream(Stream { dict, data: StreamData::Owned(data) })))
+    }
+
+    /// Whether the object, if it is one, was read without guessing
+    pub fn sure(&mut self, o: &Object) -> Result<(), Refused> {
+        match o {
+            Object::Ref(r) if self.doc.locate(r.num).is_some() && !self.clean.is(r.num) => Err(Refused::Damaged("an object was not read whole")),
+            _ => Ok(()),
+        }
+    }
+
+    /// `o` as the new file has it, with what it leads to
+    pub fn copy(&mut self, o: &Object) -> Object {
+        match o {
+            Object::Ref(r) => {
+                if let Some(new) = self.taken.get(&r.num) {
+                    return Object::Ref(ObjId::new(*new, 0));
+                }
+                let got = self.doc.resolve(o);
+                let part = got.as_dict().and_then(|d| self.doc.dict_get(d, "Type")).is_some_and(|t| t.as_name().is_some_and(|n| PARTS.iter().any(|p| *n == **p)));
+                if *got == Object::Null || part {
+                    return Object::Null;
+                }
+                let new = self.add(Object::Null);
+                if let Some(id) = new.as_ref() {
+                    self.taken.insert(r.num, id.num);
+                    self.todo.push((r.num, id.num));
+                }
+                new
+            }
+            Object::Array(a) => Object::Array(a.iter().map(|x| self.copy(x)).collect()),
+            Object::Dict(d) => Object::Dict(self.copy_dict(d)),
+            Object::Stream(s) => {
+                let mut dict = self.copy_dict(&s.dict);
+                dict.insert(key("Length"), int(self.doc.stream_raw(o).map_or(0, <[u8]>::len)));
+                Object::Stream(Stream { dict, data: s.data.clone() })
+            }
+            o => o.clone(),
+        }
+    }
+
+    fn copy_dict(&mut self, d: &Dict) -> Dict {
+        let mut out = Dict::new();
+        for (k, v) in d {
+            // TeX puts file names under names of its own
+            if UNSEEN.iter().any(|u| *k == **u) || k.0.starts_with(b"PTEX") {
+                continue;
+            }
+            let v = self.copy(v);
+            if v != Object::Null {
+                out.insert(k.clone(), v);
+            }
+        }
+        out
+    }
+
+    /// The next object that was asked for and is not here yet: its number in the old file, and in the new
+    pub fn next(&mut self) -> Option<(u32, u32)> {
+        self.todo.pop()
+    }
+
+    pub fn put(&mut self, new: u32, o: Object) {
+        if let Some(at) = self.objects.get_mut(new as usize - 1) {
+            *at = o;
+        }
+    }
+
+    /// What `root` leads to, numbered from 1, as a file is to have it
+    pub fn plan(self, root: &Object, pages: &[Object]) -> Plan {
+        fn moved(o: &Object, to: &mut HashMap<u32, u32>, order: &mut Vec<u32>) -> Object {
+            match o {
+                Object::Ref(r) => Object::Ref(ObjId::new(*to.entry(r.num).or_insert_with(|| { order.push(r.num); order.len() as u32 }), 0)),
+                Object::Array(a) => Object::Array(a.iter().map(|x| moved(x, to, order)).collect()),
+                Object::Dict(d) => Object::Dict(d.iter().map(|(k, v)| (k.clone(), moved(v, to, order))).collect()),
+                Object::Stream(s) => Object::Stream(Stream { dict: s.dict.iter().map(|(k, v)| (k.clone(), moved(v, to, order))).collect(), data: s.data.clone() }),
+                o => o.clone(),
+            }
+        }
+        let (mut to, mut order, mut objects) = (HashMap::new(), vec![], vec![]);
+        let trailer = Dict::from([(key("Root"), moved(root, &mut to, &mut order))]);
+        while let Some(num) = order.get(objects.len()).copied() {
+            let o = self.objects.get(num as usize - 1).cloned().unwrap_or(Object::Null);
+            objects.push((num, moved(&o, &mut to, &mut order)));
+        }
+        let pages = pages.iter().filter_map(|p| to.get(&p.as_ref()?.num).copied()).collect();
+        Plan { objects, trailer, pages }
+    }
+
+    fn get(&self, d: &Dict, long: &str, short: &str) -> Option<Object> {
+        d.get(&key(long)).or_else(|| d.get(&key(short))).map(|o| (*self.doc.resolve(o)).clone())
+    }
+
+    /// The picture, which `m` puts on the page, without what the boxes cover: its
+    /// samples there are gone, in its mask as well. `space`: its colour space as the new file has it
+    pub fn blacken(&mut self, picture: &Object, space: Option<Object>, m: Mat, boxes: &[Bounds], mask: bool) -> Result<Object, Refused> {
+        let cannot = Refused::Cannot(PICTURE);
+        let Object::Stream(s) = picture else { return Err(cannot) };
+        let d = &s.dict;
+        let side = |k, short| self.get(d, k, short).and_then(|n| usize::try_from(n.as_i64()?).ok()).filter(|n| (1..=1 << 20).contains(n));
+        let (Some(w), Some(h)) = (side("Width", "W"), side("Height", "H")) else { return Err(cannot) };
+        if (w as u64) * (h as u64) > self.doc.limits().picture_pixels {
+            return Err(commonty_pdf::Error::Limit("the size of a picture").into());
+        }
+        let stencil = self.get(d, "ImageMask", "IM") == Some(Object::Bool(true));
+        let own = self.get(d, "ColorSpace", "CS");
+        let parts = if stencil { 1 } else { own.as_ref().and_then(|c| self.parts(c, 0)).unwrap_or(0) };
+        let mut new = Dict::from([(key("Type"), name("XObject")), (key("Subtype"), name("Image")), (key("Width"), int(w)), (key("Height"), int(h))]);
+        for (long, short) in [("ImageMask", "IM"), ("Decode", "D"), ("Interpolate", "I"), ("Intent", "Intent"), ("BitsPerComponent", "BPC"), ("Matte", "Matte")] {
+            if let Some(v) = self.get(d, long, short) {
+                new.insert(key(long), self.copy(&v));
+            }
+        }
+        new.extend(space.map(|s| (key("ColorSpace"), s)));
+        if !mask {
+            for k in ["SMask", "Mask"] {
+                let Some(v) = d.get(&key(k)) else { continue };
+                self.sure(v)?;
+                let v = match &*self.doc.resolve(v) {
+                    m2 @ Object::Stream(ms) => {
+                        let space = ms.dict.get(&key("ColorSpace")).map(|c| self.copy(c));
+                        self.blacken(m2, space, m, boxes, true)?
+                    }
+                    o => self.copy(o),
+                };
+                new.insert(key(k), v);
+            }
+        }
+        let read = self.doc.stream_decoded(picture, self.cancel)?;
+        if let Some((kind, _)) = &read.image {
+            if *kind != *"DCTDecode" && *kind != *"DCT" {
+                return Err(cannot);
+            }
+            let Ok(Some(mut p)) = image::load(self.doc, picture, self.cancel, 1) else { return Err(cannot) };
+            for b in boxes {
+                for (y, x0, x1) in covered(m, p.width, p.height, b) {
+                    p.rgba[(y * p.width + x0) * 4..(y * p.width + x1) * 4].fill(0);
+                }
+            }
+            let gray = parts == 1;
+            if parts == 4 || parts == 0 {
+                new.insert(key("ColorSpace"), name("DeviceRGB"));
+                new.remove(&key("Decode"));
+            }
+            let data: Vec<u8> = p.rgba.chunks_exact(4).flat_map(|c| c[..if gray { 1 } else { 3 }].to_vec()).collect();
+            let mut out = vec![];
+            let kind = if gray { ::image::ExtendedColorType::L8 } else { ::image::ExtendedColorType::Rgb8 };
+            ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY).encode(&data, p.width as u32, p.height as u32, kind).map_err(|_| cannot)?;
+            new.extend([(key("Width"), int(p.width)), (key("Height"), int(p.height)), (key("BitsPerComponent"), Object::Int(8)), (key("Filter"), name("DCTDecode")), (key("Length"), int(out.len()))]);
+            return Ok(self.add(Object::Stream(Stream { dict: new, data: StreamData::Owned(out) })));
+        }
+        let bits = if stencil { 1 } else { self.get(d, "BitsPerComponent", "BPC").and_then(|b| b.as_i64()).unwrap_or(8) as usize };
+        if parts == 0 || ![1, 2, 4, 8, 16].contains(&bits) {
+            return Err(cannot);
+        }
+        let row = (w * parts * bits).div_ceil(8);
+        let mut data = read.data;
+        data.resize(row * h, 0);
+        for b in boxes {
+            for (y, x0, x1) in covered(m, w, h, b) {
+                self.cancel.check()?;
+                for bit in (x0 * parts * bits..x1 * parts * bits).step_by(bits.min(8)) {
+                    let mask = (((1u16 << bits.min(8)) - 1) << (8 - bits.min(8) - bit % 8)) as u8;
+                    data[y * row + bit / 8] &= !mask;
+                }
+            }
+        }
+        self.add_stream(new, &data)
+    }
+
+    // of how many numbers a colour is made
+    fn parts(&self, o: &Object, depth: usize) -> Option<usize> {
+        let o = self.doc.resolve(o);
+        let a = match &*o {
+            Object::Name(n) => return match n.as_str()? {
+                "DeviceGray" | "G" | "CalGray" => Some(1),
+                "DeviceRGB" | "RGB" | "CalRGB" => Some(3),
+                "DeviceCMYK" | "CMYK" => Some(4),
+                _ => None,
+            },
+            Object::Array(a) if depth < 4 => a,
+            _ => return None,
+        };
+        let first = self.doc.resolve(a.first()?);
+        match first.as_name()?.as_str()? {
+            "ICCBased" => {
+                let s = self.doc.resolve(a.get(1)?);
+                usize::try_from(self.doc.dict_get(s.as_dict()?, "N")?.as_i64()?).ok().filter(|n| [1, 3, 4].contains(n))
+            }
+            "CalGray" | "Separation" | "Indexed" | "I" => Some(1),
+            "CalRGB" | "Lab" => Some(3),
+            "DeviceN" => Some(self.doc.resolve(a.get(1)?).as_array()?.len()).filter(|n| (1..=32).contains(n)),
+            _ if a.len() == 1 => self.parts(&a[0], depth + 1),
+            _ => None,
+        }
+    }
+}
+
+/// The names one content stream draws with, and what they stand for
+#[derive(Default)]
+pub struct Used(Dict);
+
+impl Used {
+    /// `o` under the name it had, or another where that is taken
+    pub fn put(&mut self, kind: &str, had: &Name, o: Object) -> Name {
+        let list = self.0.entry(key(kind)).or_insert_with(|| Object::Dict(Dict::new()));
+        let Object::Dict(list) = list else { return had.clone() };
+        let mut n = had.clone();
+        let mut i = 0;
+        while list.get(&n).is_some_and(|x| *x != o) {
+            i += 1;
+            n = Name([&had.0[..], format!("_{i}").as_bytes()].concat());
+        }
+        list.insert(n.clone(), o);
+        n
+    }
+    pub fn dict(self) -> Dict {
+        self.0
+    }
+}
+
+/// An operation as a content stream has it
+pub fn op(operands: &[Object], operator: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    for o in operands {
+        write::object(&mut out, o);
+        out.push(b' ');
+    }
+    out.extend_from_slice(operator);
+    out.push(b'\n');
+    out
+}
+
+pub fn real(v: f64) -> Object {
+    // enough places for a page's own space however it is scaled
+    let r = (v * 1e7).round() / 1e7;
+    if r.fract() == 0.0 && r.abs() < 1e15 { Object::Int(r as i64) } else { Object::Real(r) }
+}
+pub fn six(m: Mat) -> Vec<Object> {
+    m.0.iter().map(|v| real(*v)).collect()
+}
