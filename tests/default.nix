@@ -632,6 +632,14 @@ in
       settings = builtins.fromJSON box.environment.etc."commonty-sites/box.json".source.text;
       front = box.commonty.storage.copies;
       unit = box.systemd.services.commonty-sites.serviceConfig;
+      # with the control agent, which keeps the keys of the sites' tunnel
+      control = {
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        controlEpoch = 1;
+      };
+      door = storageOf (service // control) (place // { cpus = 4; sites.domain = "sites.example.invalid"; }) none;
+      noDoor = storageOf (service // control) (place // { cpus = 4; }) none;
     in
     assert !without.commonty.sites.enable && !(without.commonty.storage.copies ? member_sites);
     assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
@@ -640,6 +648,12 @@ in
     assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
     assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;
+    # a door for sites' visitors only where sites are on: the key of their
+    # tunnel is asked for and used nowhere else
+    assert builtins.elem "sites:door" door.commonty.control.capabilities;
+    assert door.systemd.services ? "commonty-sites-tunnel@";
+    assert noDoor.commonty.control.enable && !(builtins.elem "sites:door" noDoor.commonty.control.capabilities);
+    assert !(noDoor.systemd.services ? "commonty-sites-tunnel@");
     pkgs.writeText "sites-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by

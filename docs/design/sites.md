@@ -178,6 +178,30 @@ open port, and shows no home's address to visitors.
 - What the rest knows of the way in is one value (`way.rs`), and a box is only
   asked over HTTP, so another way in changes neither records nor serving.
 
+### The tunnel's key
+
+`core/control/worker/src/doors.rs`, `core/control/agent/src/doors.rs`. Off
+unless the controller's settings name `sites_under`; none does, and nothing was
+tried at Cloudflare.
+
+- The controller makes the tunnel and the wildcard name, picks the doors and
+  gives each the key. A box can be one when its signed release says that its
+  front door knows the sites' domain (`sites:door`). Every owner's first box
+  goes before anyone's second, so no member fills the 25 places.
+- **All doors have the same key**, so a box taken out of the fleet keeps a
+  working one. Then the controller makes the next tunnel, the doors connect to
+  it beside the first, the name goes over once half of them are on it, and a
+  minute later the first is deleted. No visitor waits. With honest doors
+  answering, the box is off in two to three minutes; otherwise after ten.
+- What is noted is who was ever given a key, before it is given. A box that is
+  retired, removed or whose owner is banned changes the key; one that is
+  silent, paused or gave its place to another does not. One change ends before
+  the next begins, so boxes that come and go cannot hold one up.
+- A door that restarts connects again with the keys it has, without the
+  controller. The controller's silence takes no door away.
+- The sites' domain cannot be Commonty's own, nor above or below it: the
+  controller then makes no tunnel.
+
 ### A member's own domain
 
 Through [Cloudflare for SaaS](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/plans/),
@@ -192,7 +216,56 @@ read 2026-12-24:
 - The names come to one fallback address of ours, a proxied record to the
   tunnel. The visitor's host name is the member's, which the wildcard rule does
   not match: the tunnel's last rule must lead to the box too. Read, not tried.
-- The box needs a signed record of which site a domain is.
+
+**Design, not built.** To the member: they type `www.example.com` on the Site
+tab, which shows two DNS records to add and then, by itself, that the domain
+works.
+
+- **Whose a domain is.** Cloudflare only checks that a name leads to us. A name
+  still pointing here after its site was taken down could then be added by
+  anyone. So the first record is ours: a TXT at `_commonty.www.example.com`
+  with a hash of the account and the domain. The controller reads it before it
+  asks Cloudflare for anything, and again before it gives the domain to another
+  account. The second record is the CNAME.
+- **The controller** adds and deletes the names at Cloudflare, for it has the
+  zone. The member's device asks it, as it does for a computer. It counts: 3 a
+  member, 100 in all (`customDomains`, fleet.json). [A name counts from the
+  moment it is added](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/quotas-and-billing/),
+  also while it waits, so one whose records are not there after three days is
+  deleted. At 100 the member is told that no more are free.
+- **What a box needs.** A statement signed by the controller: domain, account,
+  number. The device puts it beside the site's record, and the record names the
+  domains. A box serves a domain only with both, and for the statement with the
+  highest number, so no member can name another's domain. It has no end date,
+  or a member who is away for a month would lose their site: a domain taken
+  back gets no more visitors, because its name is deleted at Cloudflare.
+- **The door** finds the site by a list of domains in the file it reads
+  already (`doors`), after the wildcard's names. Any other host stays 404. The
+  tunnel's last rule becomes the box. Cloudflare's
+  [reference design](https://developers.cloudflare.com/reference-architecture/design-guides/extending-cloudflares-benefits-to-saas-providers-end-customers/)
+  has a tunnel behind the fallback address; ours is to be tried.
+- **The site's first address** goes on working and names the domain as
+  canonical. Previews stay under the sites' domain: a script in a pull request
+  must not run where the member's visitors are signed in.
+- **When their DNS changes.** Cloudflare calls a name that no longer leads here
+  [moved, and deletes it after seven days](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/validation-status/).
+  The Site tab says so with the record that is missing. The place is free again
+  once it is deleted.
+- **Suspended** is by site, so it holds for its domains as well.
+- **My hardware only** gets no own domain on the shared tunnel, for the reason
+  above (The way in).
+
+| Threat | To be met by |
+| --- | --- |
+| A domain left pointing here is taken by another member | the TXT of the account, read again before it changes hands |
+| A member names another's domain in their record | the controller's statement for one account |
+| An old statement is shown again after a domain changed hands | the highest number a box has seen |
+| One member uses up the 100 | 3 a member, waiting ones deleted after three days |
+| A preview reads what a domain's visitors have stored | previews stay under the sites' domain |
+
+To build, each on its own: the controller's part against a Cloudflare made up in
+the tests; the statement in the record, box and door; the Site tab and
+`commonty site domain`. **David's:** turning Cloudflare for SaaS on.
 
 ## On a box
 
@@ -255,8 +328,9 @@ A browser cannot check our signature, so:
   would only take the site down. Not reaching a box is not a wrong answer.
 - The owner reads it on the Site tab and can let the boxes back in there, or
   with `commonty site let-back`.
-- Off the tunnel, whose key is then changed, only an admin can take a box:
-  until then it still answers the visitors Cloudflare sends straight to it.
+- Off the tunnel only an admin can take a box, by taking it out of the fleet
+  (The tunnel's key): until then it still answers the visitors Cloudflare sends
+  straight to it.
 
 What stays possible: while no device of the member is on, a box that lies is
 seen but goes on answering. A box that lies only to some visitors, or for a short
@@ -361,6 +435,8 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | A hostile box or door serves something else | **not stopped, found by chance**: the member's devices check at random, take the box out of the site and say so (A box is not trusted) | `a_box_that_changes_a_site_is_named_and_taken_out` (`core/sites/box/tests/homes.rs`), `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 | Another account of the computer, or a web page, reads a preview open on it | the address has 128 random bits, and any other name gets 404 | `a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks` |
 | A device taken off the account deploys | a box takes only the keys the account has now | `any_device_of_the_member_deploys_and_a_lost_one_no_longer` |
+| A box taken out of the fleet goes on answering with the tunnel's key | the key changes, with no visitor waiting | `a_box_taken_out_is_off_the_tunnel_within_minutes_and_no_visitor_waits` (`core/control/worker/tests/doors.rs`) |
+| One member's boxes take every place on the tunnel, or hold up a change of its key | each owner's first box first; one change ends before the next | `doors_are_at_most_what_a_tunnel_takes_and_one_owner_does_not_fill_them`, `a_change_ends_though_boxes_come_and_go_or_do_not_answer` (same file) |
 | Two devices deploy at once, or a run is read twice | live is worked out from all builds; one run is one deployment | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 
 The cookie is David's to decide; no site goes live before.
@@ -383,8 +459,8 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: taking a lying box off the tunnel, the tunnel's
-wildcard route, the users Worker's order for withdrawals, the check on the pull
+Not yet: the tunnel itself (its code and tests are there, no controller is set
+to make it), the users Worker's order for withdrawals, the check on the pull
 request, a page to report a site on, automatic scanning, own domains, and
 a list of all sites. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
