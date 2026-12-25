@@ -530,6 +530,15 @@ header.addEventListener("home", () => {
   if (phone.matches && current?.screen.back?.()) return;
   go("home");
 });
+// Android's own back, by its gesture or its button (MainActivity asks): a
+// popup closes, a screen deeper in goes back as its own way out does. Whether
+// it was for the page; if not, the phone does what it does
+function phoneBack() {
+  const popups = document.querySelectorAll(".c-veil .c-popup-x");
+  if (popups.length) { popups[popups.length - 1].click(); return true; }
+  return Boolean(current?.screen.back?.());
+}
+window.__back = phoneBack;
 header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });

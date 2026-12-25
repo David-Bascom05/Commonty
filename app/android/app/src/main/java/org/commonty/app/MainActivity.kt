@@ -2,6 +2,8 @@ package org.commonty.app
 
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -24,6 +26,22 @@ class MainActivity : TauriActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
+    }
+
+    // back, by its gesture or its button: the page's first (app.js, phoneBack:
+    // the photo editor asks about unsaved edits), then the phone's own
+    override fun onWebViewCreate(webView: WebView) {
+        super.onWebViewCreate(webView)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript("window.__back?.() === true") { taken ->
+                    if (taken == "true") return@evaluateJavascript
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
