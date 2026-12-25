@@ -32,6 +32,7 @@
     "allow-agent",
     "allow-photos",
     "allow-movies",
+    "allow-music",
     "allow-pages",
     "allow-apps",
     "allow-games",
@@ -40,6 +41,7 @@
     "allow-computers",
     "allow-crash",
     "allow-buckets",
+    "allow-projects",
     "allow-passwords",
     "allow-files"
   ]

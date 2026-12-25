@@ -519,6 +519,27 @@ mod tests {
         assert!(c.handle(Request::Rollback { save: 999 }).is_err());
     }
 
+    // a stop is the running runner's to remember, not the disk's: after its
+    // VM boots again (a restart, or Start) the game comes back by itself
+    #[test]
+    fn a_stopped_game_runs_again_after_the_next_boot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let before = control(tmp.path(), None);
+        before.handle(Request::Stop).unwrap();
+        assert_eq!(before.handle(Request::Status).unwrap()["want_running"], false);
+        drop(before);
+        let c = control(tmp.path(), None);
+        assert_eq!(c.handle(Request::Status).unwrap()["want_running"], true);
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        c.handle(Request::Stop).unwrap();
+    }
+
     #[test]
     fn auto_stop_says_asleep() {
         let tmp = tempfile::tempdir().unwrap();

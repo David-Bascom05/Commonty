@@ -284,8 +284,23 @@ impl Backend for AppBackend {
                 let me = self.username().ok_or("this device is not signed in to an account")?;
                 let local = commonty_app_git::git::local(&device, &device.dir.join("git"), &me);
                 device.order_ready();
+                // what the boxes hold is read first, the client held by
+                // nobody meanwhile; what follows a list read it there. A
+                // write asks for a sync of its own only where it counts
+                use commonty_app_git::git::{whole_for, writes};
+                let whole = match &req {
+                    Request::GitFetch { .. } | Request::GitLfsDownload { .. } => false,
+                    Request::GitPush { .. } | Request::GitLfsUpload { .. } => whole_for(&device, &local)?,
+                    Request::GitTalk { action } => serde_json::from_value(action.clone()).is_ok_and(|a| writes(&a)) && whole_for(&device, &local)?,
+                    _ => device.sync_whole()?,
+                };
+                match &req {
+                    Request::GitPush { repo, .. } => device.git_ahead(repo, false),
+                    Request::GitPublic { repo } | Request::GitPrivate { repo, .. } => device.git_ahead(repo, true),
+                    _ => {}
+                }
                 let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
-                    device.with_client_mut(|c| {
+                    device.git_held(whole, |c| {
                         f(c);
                         Ok(())
                     })
@@ -795,6 +810,19 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a program reaches a person's own music/ and projects/ folders, and never an app's files there
+    #[test]
+    fn programs_reach_a_persons_own_folders_and_no_apps_files() {
+        use commonty_app_core::apps::hidden_from_files;
+        let id = "0123456789abcdef0123456789abcdef";
+        for n in ["music/song.mp3", "music/t/notes.txt", "projects/house/plan.pdf", "photos/1"] {
+            assert!(!hidden_from_files(n), "{n}");
+        }
+        for n in [format!("music/o/{id}"), format!("projects/teams/{id}/0123456789abcdef/0"), "projects/you".into(), "mail/index.json".into(), "git/a/b".into(), ".commonty/apps".into()] {
+            assert!(hidden_from_files(&n), "{n}");
+        }
+    }
 
     // Developer settings drawn at once (2026-12-20: Programs on Loading
     // while a sync held the client): a look never waits for a read, one

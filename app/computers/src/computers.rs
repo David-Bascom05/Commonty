@@ -450,7 +450,18 @@ impl ComputersExt for Device {
             }
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                self.computer_now(sitting, &username, id)
+                let now = self.computer_now(sitting, &username, id);
+                // the page keeps its last look when this fails: said here, once per cause
+                let why = match &now {
+                    Err(e) => format!("not known: {e}"),
+                    Ok(v) if v["running"] == true && (v["cpu"].is_null() || v["memory"]["used"].is_null()) => "its box gave no CPU or memory".into(),
+                    Ok(_) => String::new(),
+                };
+                if !why.is_empty() && sitting.memory(|Said(last)| *last != why) == Some(true) {
+                    eprintln!("computers: what one is doing now: {why}");
+                }
+                sitting.memory(|Said(last)| *last = why);
+                now
             }
             "terminal" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
@@ -518,7 +529,7 @@ impl ComputersExt for Device {
         let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
         let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
         let ask = json!({ "node": node }).to_string();
-        let got = rt.block_on(async move {
+        let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(NOW_WAIT, async {
                 let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
@@ -529,7 +540,7 @@ impl ComputersExt for Device {
                 (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
                 Ok::<_, String>(out)
             }).await.map_err(|_| "its box did not answer".to_string())?
-        })?;
+        }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         if let Some(e) = v.get("error") {
             return Err(e.as_str().unwrap_or("its box refused").to_string());
@@ -687,6 +698,13 @@ impl Paced {
             }
         }
     }
+}
+
+// Why what a computer is doing now was not known, as the log last said
+#[derive(Default)]
+struct Said(String);
+impl OfSitting for Said {
+    const APP: &'static str = "computers";
 }
 
 static LIST: Held<Paced> = Held::new(Paced::new());

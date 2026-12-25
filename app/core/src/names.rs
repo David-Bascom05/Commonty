@@ -13,6 +13,7 @@
 /// An app that keeps files adds its lines here. In a line, `{n}` is a number,
 /// `{hex32}` that many hex digits, `{made}` 16 to 128 of
 /// them, `{mbid}` 36 hex digits and -, `{month}` like `2026-12`, `{id}` an id (letters, digits, - and _),
+/// `{any}` one folder of any name,
 /// and `**` at the end everything below. `**` only for a folder no version
 /// ever let a person write in: elsewhere it would take a person's files.
 pub const KEEPS: &[(&str, &[&str])] = &[
@@ -74,12 +75,13 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "music/p/h/{id}/{month}",
         ],
     ),
+    ("projects", &["projects/you", "projects/teams/{any}/{hex16}/{n}", "projects/money/{any}/{hex16}/{n}"]),
 ];
 
 const MARK: char = '~';
 
 fn hex(s: &str, n: usize) -> bool {
-    s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit())
+    s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 // one part of a name against one part of a line
@@ -98,7 +100,8 @@ fn part(said: &str, is: &str) -> bool {
         "made" => (16..=128).contains(&this.len()) && hex(this, this.len()),
         "mbid" => this.len() == 36 && this.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
         "month" => this.split_once('-').is_some_and(|(y, m)| y.len() == 4 && m.len() == 2 && digits(y) && digits(m)),
-        "n" => !this.is_empty() && this.len() <= 20 && this.bytes().all(|b| b.is_ascii_digit()),
+        "n" => this.parse::<u64>().is_ok_and(|v| v.to_string() == this),
+        "any" => !this.is_empty(),
         "id" => !this.is_empty() && this.len() <= 64 && this.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
         _ => kind.strip_prefix("hex").and_then(|n| n.parse().ok()).is_some_and(|n| hex(this, n)),
     }
@@ -177,7 +180,7 @@ mod tests {
     // the folder is an ordinary one, but for the very names an app writes
     #[test]
     fn a_folder_called_like_any_app_is_the_persons() {
-        for f in ["photos", "movies", "music", "games", "projects"] {
+        for f in ["photos", "movies", "music", "projects", "games"] {
             for rest in ["cat.jpg", "2026/a.jpg", "index.json", "e/x", "o/holiday", "t/notes.txt", "gone/list"] {
                 let name = format!("{f}/{rest}");
                 assert_eq!((place(&name), keeper(&name)), (name.clone(), None));

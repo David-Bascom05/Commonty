@@ -53,8 +53,18 @@ class Asked(Case):
         for wf in ("os", "storage", "proofs"):
             self.assertEqual(set(self.plan(wf).values()), {"test", "true"}, wf)
         asked = [t["check"] for t in json.loads(self.plan("vm")["vm"])]
-        self.assertEqual(sorted(asked), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows")))
-        self.assertEqual(asked[0], "ci-vm-ubuntu-full")
+        self.assertEqual(sorted(asked), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows") and n != changes.IMAGE))
+        self.assertEqual(asked[0], "storage-mixed")
+
+    def test_the_full_image_is_tested_for_what_it_is_made_from_alone(self):
+        def asked(*files):
+            return [t["check"] for t in json.loads(self.plan("vm", list(files))["vm"])]
+
+        for f in changes.IMAGE_READS:
+            self.assertTrue(units.os.path.exists(units.os.path.join(units.ROOT, f)), f)
+            self.assertIn(changes.IMAGE, asked(f))
+        for f in ("core/ci/executor/src/main.rs", "flake.lock", ".github/vm-plan.py"):
+            self.assertNotIn(changes.IMAGE, asked(f), f)
 
     def test_notes_start_nothing(self):
         files = ["docs/design/ci.md", "proofs/README.md"]
@@ -80,7 +90,7 @@ class Asked(Case):
 
     def test_a_file_no_area_names_starts_every_vm_test_but_the_long(self):
         asked = {t["check"] for t in json.loads(self.plan("vm", ["flake.lock"])["vm"])}
-        self.assertEqual(asked, {n for n in changes.tests() if not n.startswith("ci-vm-windows")} - set(changes.LONG))
+        self.assertEqual(asked, {n for n in changes.tests() if not n.startswith("ci-vm-windows")} - {*changes.LONG, changes.IMAGE})
 
     def test_every_area_is_a_folder_of_tests(self):
         for path, areas in changes.AREAS.items():
@@ -179,6 +189,12 @@ class Passed(Case):
         self.assertIn("mail-vm", bases)
         bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["tests/prebuilt.sh"], **kw)["vm"])}
         self.assertEqual(bases["git-vm"], "")
+
+
+    def test_a_run_by_hand_passes_nothing(self):
+        kw = {"runs": [run(1, title="vm by hand git-vm")], "jobs": {1: {"vm (git-vm)": "success"}}}
+        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", **kw)["vm"])}
+        self.assertEqual(bases.get("git-vm"), "")
 
 
 class Desktops(unittest.TestCase):

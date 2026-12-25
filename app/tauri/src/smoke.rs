@@ -28,13 +28,30 @@ pub fn start() {
     });
 }
 
+/// The web process ended once already (SMOKE_WEB_PROCESS_ENDS, Linux)
+#[cfg(target_os = "linux")]
+static ENDED: AtomicBool = AtomicBool::new(false);
+
 pub fn seen_status() {
-    if SMOKE.load(Ordering::SeqCst) {
-        // said, not judged: a runner's speed is not the app's
-        let ms = BEGAN.get().map(|b| b.elapsed().as_millis()).unwrap_or_default();
-        println!("smoke: the page loaded and called status, {ms} ms after the start");
+    if !SMOKE.load(Ordering::SeqCst) {
+        return;
+    }
+    // SMOKE_WEB_PROCESS_ENDS: the page's process is killed once the page has
+    // asked, and the check passes only when a page asks again: the window
+    // comes back by itself (webprocess.rs), never stays a blank one
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("SMOKE_WEB_PROCESS_ENDS").is_some() {
+        if !ENDED.swap(true, Ordering::SeqCst) {
+            println!("smoke: the web process ended: {}", crate::webprocess::end_it());
+            return;
+        }
+        println!("smoke: the page came back after its web process ended");
         std::process::exit(0);
     }
+    // said, not judged: a runner's speed is not the app's
+    let ms = BEGAN.get().map(|b| b.elapsed().as_millis()).unwrap_or_default();
+    println!("smoke: the page loaded and called status, {ms} ms after the start");
+    std::process::exit(0);
 }
 
 /// Problems with the configuration built in, for `--audit`
