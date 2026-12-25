@@ -112,6 +112,8 @@ static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
 // shuffle and repeat, as the walk leaves them
 static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
+// whether what plays is a radio or the mix
+static RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // the songs in Trash
 static TRASH: Mutex<Vec<String>> = Mutex::new(vec![]);
 
@@ -148,7 +150,7 @@ fn status() -> Value {
         Some((queue, at, playing)) => json!({
             "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
                 .or_else(|| queue.get(*at).and_then(|id| look(id))),
-            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false,
+            "track": queue.get(*at), "at": at, "ms": PLACE.load(Ordering::SeqCst), "length": 232_000, "playing": playing, "locked": false, "radio": RADIO.load(Ordering::SeqCst),
             "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
@@ -181,6 +183,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
             let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
             let start = action["start"].as_u64().unwrap_or(0) as usize;
             if queue.is_empty() { return Err("nothing is queued".into()); }
+            RADIO.store(false, Ordering::SeqCst);
             *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((queue, start, true));
             Ok(status())
@@ -244,8 +247,9 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "serverCover" => Ok(json!({ "name": format!("sv-{}", action["cover"].as_str().unwrap_or_default()) })),
         "catalogueHome" => {
             let row = |key: &str, title: &str, from: usize| json!({ "source": "made", "key": key, "title": title, "items": (0..RECORDS.len()).map(|i| record((i + from) % RECORDS.len())).collect::<Vec<_>>() });
+            let songs: Vec<Value> = (0..if OFFLINE.load(Ordering::SeqCst) { 0 } else { 6 }).map(|i| { let mut s = record_songs(i).remove(1); s["found"] = record(i); s }).collect();
             let rows = if OFFLINE.load(Ordering::SeqCst) { vec![] } else { vec![row("popular", "Popular", 0), row("new", "New", 3), row("jazz", "Jazz", 5)] };
-            Ok(json!({ "played": [], "rows": rows, "old": false, "asking": false }))
+            Ok(json!({ "played": [], "rows": rows, "songs": songs, "old": false, "asking": false }))
         }
         "catalogueSuggest" => {
             let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();
@@ -287,7 +291,20 @@ pub fn music(action: &Value) -> Result<Value, String> {
             if action["on"] == true { s.insert(0, i); }
             Ok(json!({ "ok": true }))
         }
+        // the song pressed, then others of the library and of the records, as the app mixes them
+        "radio" => {
+            let first = match (action["track"].as_str(), action["id"].is_string()) {
+                (Some(id), _) => id.to_string(),
+                (_, true) => format!("{}/{}", action["id"].as_str().unwrap_or(""), action["song"].as_str().unwrap_or("1.mp3")),
+                _ => "r4/2.mp3".into(),
+            };
+            *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            RADIO.store(true, Ordering::SeqCst);
+            *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((vec![first, "r5/1.mp3".into(), "s4".into(), "r6/3.mp3".into()], 0, true));
+            Ok(status())
+        }
         "cataloguePlay" => {
+            RADIO.store(false, Ordering::SeqCst);
             let i = at(&action["id"])?;
             let songs = record_songs(i);
             *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;

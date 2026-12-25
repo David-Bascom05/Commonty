@@ -146,6 +146,7 @@ crate::player: impl Feed :: pub fn fill(&self, out: &mut[f32])
 crate::player: impl Feed :: pub fn fill_waiting(&self, out: &mut[f32])
 crate::player: impl Inner
 crate::player: impl Player
+crate::player: impl Player :: pub fn add(&self, of: &Alive, more: LockedQueue) -> Result<bool, Refused>
 crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
 crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>

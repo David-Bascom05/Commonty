@@ -676,6 +676,31 @@ impl Player {
         Ok(())
     }
 
+    /// Songs after the last of the queue `of` is the token of. False, and nothing
+    /// added, once the player has another queue. One that had played out goes on.
+    pub fn add(&self, of: &Alive, more: LockedQueue) -> Result<bool, Refused> {
+        let mut g = self.unlocked()?;
+        if more.is_empty() || !Arc::ptr_eq(&g.alive.0, &of.0) || !of.is() {
+            return Ok(false);
+        }
+        let Some(queue) = g.queue.as_mut() else { return Ok(false) };
+        let old = queue.len();
+        queue.append(more);
+        let new = queue.len();
+        let last = g.at + 1 == g.order.len();
+        g.order.extend(old..new);
+        if last {
+            // what was to follow the last song was the first again, or nothing
+            g.drop_next();
+            if g.current.is_none() {
+                let at = g.at + 1;
+                g.go(at, 0);
+                g.playing = true;
+            }
+        }
+        Ok(true)
+    }
+
     /// The waits that ended since this was last asked, each once.
     pub fn heard(&self) -> Vec<Heard> {
         let mut g = self.inner();

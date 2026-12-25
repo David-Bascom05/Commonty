@@ -6,6 +6,7 @@
 //! person's name, account or box.
 pub(crate) mod archive;
 pub(crate) mod keep;
+pub(crate) mod mix;
 pub(crate) mod radio;
 pub(crate) mod shelf;
 pub(crate) mod suggest;

@@ -18,6 +18,8 @@ crate::catalogue::keep: impl Keep :: pub fn put<T: Serialize>(&self, what: What,
 crate::catalogue::keep: impl Keep :: pub fn put_bytes(&self, what: What, name: &str, at: u64, bytes: &[u8]) -> Result<(), String>
 crate::catalogue::keep: impl Keep :: pub fn remove(&self, what: What, name: &str) -> Result<(), String>
 crate::catalogue::keep: impl What
+crate::catalogue::mix: impl Dice
+crate::catalogue::mix: impl Pool
 crate::catalogue::radio: impl Catalogue for Radio
 crate::catalogue::radio: impl Radio
 crate::catalogue::shelf: impl Ask for Through<'_>
@@ -29,15 +31,21 @@ crate::catalogue::shelf: impl Shelf :: pub fn forget_played(&self) -> Result<(),
 crate::catalogue::shelf: impl Shelf :: pub fn forget_search(&self, words: &str) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn forget_searches(&self) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn found(&self, source: &str, id: &str) -> Result<Found, String>
+crate::catalogue::shelf: impl Shelf :: pub fn from_played(&self, dice: &mut Dice) -> (Vec<Found>, Vec<String>)
 crate::catalogue::shelf: impl Shelf :: pub fn has_played(&self, f: &Found) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn home(&self) -> Value
+crate::catalogue::shelf: impl Shelf :: pub fn near(&self, f: &Found, kept: bool, dice: &mut Dice) -> Vec<Found>
 crate::catalogue::shelf: impl Shelf :: pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf
+crate::catalogue::shelf: impl Shelf :: pub fn of_genres(&self, names: &[String], dice: &mut Dice) -> Vec<Found>
+crate::catalogue::shelf: impl Shelf :: pub fn own_played(&self, id: &str) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn press(&self) -> u64
 crate::catalogue::shelf: impl Shelf :: pub fn recent(&self) -> Result<Vec<String>, String>
 crate::catalogue::shelf: impl Shelf :: pub fn refresh(&self, still: &(dyn Fn() -> bool + Sync), told: &dyn Fn())
+crate::catalogue::shelf: impl Shelf :: pub fn refresh_songs(&self, still: &(dyn Fn() -> bool + Sync))
 crate::catalogue::shelf: impl Shelf :: pub fn row(&self, source: &str, key: &str, kept: bool) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn search(&self, source: &str, words: &str, turn: u64, kept: bool, pause: &dyn Fn()) -> Result<Value, String>
 crate::catalogue::shelf: impl Shelf :: pub fn searched(&self, words: &str) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn songs(&self) -> (Vec<Value>, bool)
 crate::catalogue::shelf: impl Shelf :: pub fn still_pressed(&self, press: u64) -> bool
 crate::catalogue::shelf: impl Shelf :: pub fn streams(&self, source: &str, id: &str) -> Result<(Page, Vec<(Song, Stream)>), String>
 crate::catalogue::shelf: impl Shelf :: pub fn suggest(&self, words: &str, stamp: u64, own: impl FnOnce() -> Vec<Name>) -> Value
@@ -54,6 +62,7 @@ crate::music: impl Items for Maker
 crate::music: impl MusicExt for Device
 crate::music: impl RangeSource for Bytes
 crate::music: impl RangeSource for FileSource
+crate::music: impl commonty_app_device::sitting::OfSitting for Going
 crate::music: impl commonty_app_device::sitting::OfSitting for Importing
 crate::music: impl commonty_app_device::sitting::OfSitting for Shelved
 crate::music: impl tags::Source for FileSource

@@ -768,6 +768,25 @@ are kept in memory. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 
+**Radio and the mix** (`catalogue/mix.rs`) keep it playing, from the sources
+there are and no other. A radio begins with the song pressed (a song's menu,
+the Radio button of a record, album, artist or playlist, a song of Home) and
+goes on into others: of a song of one's own, the songs by the same people and
+of its genres in the library, one of each in turn, and records of the same
+genre in the catalogue; of a record, the maker's others and the records of
+the genres it stands in, or the popular ones when no genre of it is on the
+device. The mix goes by the last 10 records and 10 own songs pressed on this
+device and by what is near to them, asking nobody what that is; with nothing
+played it takes the popular records and the library. One song of each record
+in turn, none twice, whole songs (1 to 15 minutes) before others. The first
+song sounds as fast as any; five more are found behind it and added when
+fewer than three are left, so a record is asked for when it is about to play.
+A source that does not answer is left alone for a minute. The own songs
+pressed are kept as the records played are (sealed, on this device, 100),
+forgotten with them, and not kept while history is paused. Home shows the mix,
+radios of the makers played and of the person's artists, and a song of each
+of the 12 most popular records; those records are asked for once and kept.
+
 **How long it took** is a line in `music.log` beside the device's files:
 `press 412 ms` or `jump 38 ms`, from what the person did to the first sound
 handed to the output. The milliseconds and nothing else: no title, artist,
@@ -777,7 +796,7 @@ device.
 The commands: `catalogueHome`, `catalogueRow`, `catalogueSearch` (one source
 at a time, so a slow one holds up no other), `catalogueSuggest`,
 `catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `catalogueWarm`,
-`cataloguePlay`. With
+`cataloguePlay`, `radio`. With
 `kept` a row, search, album or artist answers from the device alone. Covers
 are at `photo:` `/<token>/mr/<source>/<id>`.
 
