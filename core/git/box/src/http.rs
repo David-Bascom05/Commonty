@@ -805,6 +805,19 @@ pub(crate) fn plain(h: &HeaderMap, name: header::HeaderName) -> Option<String> {
         .map(str::to_string)
 }
 
+// How git answers a clone. The repository is one pack whose differences are
+// already worked out (scan.rs), so none are looked for again: the same bytes
+// for less than half the work. A clone may leave files' older contents until
+// they are asked for (`--filter=blob:none`); no other filter, some of which
+// cost the box a walk of every tree.
+const GIT_SETTINGS: [(&str, &str); 5] = [
+    ("pack.window", "0"),
+    ("uploadpack.allowFilter", "true"),
+    ("uploadpackfilter.allow", "false"),
+    ("uploadpackfilter.blob:none.allow", "true"),
+    ("uploadpackfilter.blob:limit.allow", "true"),
+];
+
 // git http-backend, as CGI, for one served repository; its answer streamed
 async fn backend(e: &Entry, repo: &str, rest: &str, method: Method, query: &str, h: &HeaderMap, body: Bytes) -> Response {
     let root = e.dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -825,7 +838,11 @@ async fn backend(e: &Entry, repo: &str, rest: &str, method: Method, query: &str,
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .env("GIT_CONFIG_COUNT", GIT_SETTINGS.len().to_string());
+    for (i, (k, v)) in GIT_SETTINGS.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
     if let Some(v) = plain(h, header::CONTENT_TYPE) {
         cmd.env("CONTENT_TYPE", v);
     }

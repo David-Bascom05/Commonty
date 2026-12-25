@@ -115,3 +115,14 @@ the same 404, word for word.
   their hash (`/_/v-<hash>/`), for a year, by browser and edge. The modules
   are named in the page's head, so they load side by side.
 - The box answers `/api/v1/home` from memory.
+- A clone is nearly all wire. Of a made-up repository like the slowest one
+  (8,662 files, one pack of 555 MB), the newest commit alone is 229 MB: git
+  makes that answer in 1.5 s on a 4-core machine, and it takes about 45 s at
+  the 5 MB/s measured from outside. Keeping such an answer ready would save
+  the 1.5 s and hold a second copy for every branch, so none is kept. The box
+  keeps each repository as one pack with a bitmap (41 packs, one for each
+  push, take 4.9 s and 16 s of processor), and looks for no new differences
+  while answering (2.4 s of processor become 1.1 s, the same bytes).
+- What would shorten the wire is a copy at the edge, which the first rule
+  here excludes. A visitor who wants the history without its old files asks
+  for that: `git clone --filter=blob:none`.

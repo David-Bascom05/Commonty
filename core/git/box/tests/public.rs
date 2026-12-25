@@ -319,6 +319,26 @@ fn a_visitor_reaches_everything_from_the_front_page() {
     assert_eq!(w.get("/ann/tide-clock/archive/main.rar").code, 404);
 }
 
+// The whole history without every old file: contents come as they are asked
+// for. A filter that would have the box walk every tree is refused
+#[test]
+fn a_clone_may_leave_old_contents_behind() {
+    let w = world();
+    let url = format!("{}/ann/tide-clock.git", w.url);
+    let top = w.tmp.path();
+    w.ok("anon", top, &["clone", "-q", "--no-checkout", "--filter=blob:none", &url, "thin"]);
+    let count = |dir: &str| w.ok("anon", &w.p(dir), &["rev-list", "--objects", "--all", "--missing=print"]).lines().filter(|l| l.starts_with('?')).count();
+    assert!(count("thin") > 0, "it came with every file");
+    w.ok("anon", &w.p("thin"), &["checkout", "-q", "main"]);
+    assert_eq!(std::fs::read_to_string(w.p("thin/src/tide.txt")).unwrap(), "one\n2\nthree\n");
+    assert!(w.ok("anon", &w.p("thin"), &["show", "HEAD~2:src/tide.txt"]).contains("two"));
+    let (ok, said) = w.git("anon", top, &["clone", "-q", "--filter=tree:0", &url, "none"]);
+    assert!(!ok, "{said}");
+    // the newest commit alone
+    w.ok("anon", top, &["clone", "-q", "--depth", "1", &url, "one"]);
+    assert_eq!(w.ok("anon", &w.p("one"), &["rev-list", "--count", "HEAD"]).trim(), "1");
+}
+
 // Each address has its own title and preview, with all a member wrote kept
 // as text; feeds, robots and the sitemap name what is public
 #[test]
