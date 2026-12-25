@@ -378,6 +378,24 @@ pub struct View {
     pub hide: Vec<String>,
 }
 
+/// What a new issue can start from, saved by name for the team. Kept beside
+/// the views, in a field of its own
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IssueTemplate {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub status: Option<String>,
+    pub priority: u8,
+    pub assignee: Option<String>,
+    pub project: Option<String>,
+    pub milestone: Option<String>,
+    pub estimate: Option<u32>,
+    pub labels: Vec<String>,
+}
+
 /// How often a recurring issue comes (docs/design/projects.md, Rules on a
 /// timer)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

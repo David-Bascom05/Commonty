@@ -115,6 +115,31 @@ fn an_issues_milestone_is_its_projects_and_goes_with_it() {
 }
 
 #[test]
+fn a_teams_templates_are_kept_changed_and_deleted() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let held = |w: &mut Workspace| ask(w, json!({ "do": "team", "team": t }))["issueTemplates"].clone();
+    let bug = json!({ "title": "Broken: ", "description": "What happened?", "priority": 9, "labels": ["bug"], "estimate": 2, "status": "todo" });
+    let id = ask(&mut w, json!({ "do": "issueTemplate", "team": t, "name": " Bug ", "issue": bug }))["id"].clone();
+    ask(&mut w, json!({ "do": "issueTemplate", "team": t, "name": "Ask", "issue": {} }));
+    let l = held(&mut w);
+    assert_eq!((&l[0]["name"], &l[1]["name"]), (&json!("Ask"), &json!("Bug")));
+    assert_eq!((&l[1]["title"], &l[1]["priority"], &l[1]["labels"], &l[1]["estimate"]), (&json!("Broken:"), &json!(4), &json!(["bug"]), &json!(2)));
+    // never a view, nor a recurring issue
+    assert_eq!(ask(&mut w, json!({ "do": "home" }))["teams"][0]["views"], json!([]));
+    assert_eq!(ask(&mut w, json!({ "do": "team", "team": t }))["templates"], json!([]));
+    ask(&mut w, json!({ "do": "issueTemplate", "team": t, "id": id, "name": "Fault", "issue": {} }));
+    assert_eq!((held(&mut w)[1]["name"].clone(), held(&mut w)[1]["title"].clone()), (json!("Fault"), json!("")));
+    ask(&mut w, json!({ "do": "issueTemplate", "team": t, "id": id, "deleted": true }));
+    assert_eq!(held(&mut w).as_array().unwrap().len(), 1);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(held(&mut w).as_array().unwrap().len(), 2);
+    for bad in [json!({ "do": "issueTemplate", "team": t, "name": " ", "issue": {} }), json!({ "do": "issueTemplate", "team": t, "name": "x", "issue": 3 })] {
+        assert!(w.handle(&bad, NOW).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn triage_projects_cycles_and_views() {
     let mut w = ws();
     let t = team(&mut w);

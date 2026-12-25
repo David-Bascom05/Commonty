@@ -1247,6 +1247,21 @@ impl Team {
             .collect()
     }
 
+    /// What new issues can start from, by name
+    pub fn issue_templates(&self) -> Vec<IssueTemplate> {
+        let mut out: Vec<IssueTemplate> = self
+            .ids(Entity::View)
+            .into_iter()
+            .filter(|id| self.val(Entity::View, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let t: IssueTemplate = serde_json::from_value(self.val(Entity::View, &id, "issue")?.clone()).ok()?;
+                Some(IssueTemplate { id, ..t })
+            })
+            .collect();
+        out.sort_by(|a, b| (a.name.to_lowercase(), &a.id).cmp(&(b.name.to_lowercase(), &b.id)));
+        out
+    }
+
     pub fn templates(&self) -> Vec<Template> {
         self.ids(Entity::Template)
             .into_iter()

@@ -445,7 +445,7 @@ impl Workspace {
             "estimates": s.estimates, "scale": s.estimates.values().iter().map(|v| json!({ "value": v, "word": s.estimates.word(*v) })).collect::<Vec<_>>(),
             "cycleWeeks": s.cycle_weeks, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
             "statuses": team.statuses(), "labels": team.labels(), "projects": team.projects(), "milestones": team.milestones(),
-            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "roles": team.roles(), "branch": s.branch,
+            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "issueTemplates": team.issue_templates(), "roles": team.roles(), "branch": s.branch,
             "people": self.people().iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
             "rung": rung, "role": role.id, "limits": role.limits, "version": team.version,
             "fields": team.field_defs(), "money": self.holds_money(&team.id),
@@ -590,6 +590,7 @@ impl Workspace {
                 Ok(json!({ "id": id }))
             }
             "template" => self.template(a, now),
+            "issueTemplate" => self.issue_template(a, now),
             other => self.handle_more(other, a, now),
         }
     }
@@ -1121,6 +1122,34 @@ impl Workspace {
             })
             .collect();
         Ok(json!({ "cycles": out, "today": day }))
+    }
+
+    /// Saves what new issues can start from, or deletes it
+    fn issue_template(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let gone = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
+        let w = if gone {
+            (Key::new(Entity::View, &id, "deleted"), json!(true))
+        } else {
+            let mut x: IssueTemplate = serde_json::from_value(a.get("issue").cloned().unwrap_or(Value::Null)).map_err(|e| format!("not a template: {e}"))?;
+            x.id = String::new();
+            x.name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+            if x.name.is_empty() {
+                return Err("A template needs a name".into());
+            }
+            x.title = bounded(x.title.trim().to_string(), MAX_TITLE, "A title")?;
+            x.description = bounded(x.description, MAX_TEXT, "A description")?;
+            x.priority = x.priority.min(4);
+            x.estimate = x.estimate.map(|e| e.min(10_000));
+            x.labels.truncate(50);
+            (Key::new(Entity::View, &id, "issue"), serde_json::to_value(x).unwrap_or(Value::Null))
+        };
+        self.write(t, now, vec![w]);
+        if self.teams[t].team.issue_templates().iter().any(|x| x.id == id) == gone {
+            return Err("Your role does not allow this".into());
+        }
+        Ok(json!({ "id": id }))
     }
 
     fn save_view(&mut self, a: &Value, now: i64) -> Result<Value, String> {
