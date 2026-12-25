@@ -753,12 +753,35 @@ impl Saves {
         crate::reads::within(crate::reads::READ_DEADLINE, move || f.bytes(&c, app, &name, stamp))
     }
 
+    /// The text that the waiting text `stamp` was typed on, to join it with
+    /// another device's. None: `stamp` is storage's own, or typed on nothing
+    pub fn typed_on(&self, name: &str, stamp: Stamp) -> Result<Option<Vec<u8>>, String> {
+        if !under(self.app, name) {
+            return Err(format!("not a name of {}'s", self.app));
+        }
+        let Some(base) = stamp.base.filter(|_| stamp.waits()) else { return Ok(None) };
+        let (c, name) = (self.device.read_copy()?, name.to_string());
+        crate::reads::within(crate::reads::READ_DEADLINE, move || {
+            let v = c.versions_of(&name).into_iter().find(|v| v.id == base).ok_or("no longer there")?;
+            c.read_version(&v).map(Some).map_err(|e| e.to_string())
+        })
+    }
+
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
         self.told(name, self.folder().remove(self.app, name, upto))
     }
 
     pub fn waiting(&self) -> Vec<Waiting> {
         self.device.saves_waiting().into_iter().filter(|w| w.app == self.app).collect()
+    }
+
+    /// Everything waiting goes into storage now, not after its pause: for one
+    /// about to write the same name there itself. Waits for a sync under way
+    pub fn give_now(&self) -> Result<(), String> {
+        self.device.with_client_mut_bg(|c| {
+            self.folder().give(c, true);
+            Ok(())
+        })
     }
 }
 

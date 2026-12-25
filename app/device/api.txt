@@ -636,11 +636,13 @@ crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
 crate::saves: impl Saves
+crate::saves: impl Saves :: pub fn give_now(&self) -> Result<(), String>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
 crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Saves :: pub fn typed_on(&self, name: &str, stamp: Stamp) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl Stamp
 crate::saves: impl Stamp :: pub fn waits(&self) -> bool

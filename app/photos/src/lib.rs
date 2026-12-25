@@ -7,6 +7,8 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
 #[cfg(all(test, unix))]
+mod e2e_albums_saved;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 // they stand on the test device, which is unix-only
@@ -20,6 +22,7 @@ pub mod photos_fit;
 pub mod photos_import;
 pub mod photos_mend;
 pub mod photos_zoom;
+mod photos_saves;
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;

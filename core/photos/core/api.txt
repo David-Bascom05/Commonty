@@ -89,6 +89,10 @@ crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserializ
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub created: i64
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub items: Vec<[u8; 32]>
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Album :: pub name: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details :: pub about: String
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details :: pub by_hand: bool
+crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Details :: pub cover: Option<String>
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub lat: f64
 crate::library: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Place :: pub lon: f64
@@ -118,6 +122,7 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub width: u32
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub albums: BTreeMap<String, Album>
+crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub details: BTreeMap<String, Details>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub items: BTreeMap<String, Item>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Library :: pub trash_days: u32
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep
@@ -128,7 +133,9 @@ crate::library: impl Library
 crate::library: impl Library :: pub fn add(&mut self, item: Item) -> Result<(), String>
 crate::library: impl Library :: pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
 crate::library: impl Library :: pub fn album_new(&mut self, id: &str, name: &str, now: i64) -> Result<(), String>
+crate::library: impl Library :: pub fn album_order(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
 crate::library: impl Library :: pub fn album_remove(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
+crate::library: impl Library :: pub fn album_rename(&mut self, id: &str, name: &str) -> Result<(), String>
 crate::library: impl Library :: pub fn caption(&mut self, id: &[u8; 32], text: Option<String>) -> Result<(), String>
 crate::library: impl Library :: pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item>
 crate::library: impl Library :: pub fn edit(&mut self, id: &[u8; 32], recipe: Option<Recipe>) -> Result<(), String>
