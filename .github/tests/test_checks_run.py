@@ -92,6 +92,7 @@ FILES = {
     "app/web/screens/photos/frame.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/frame.test.mjs}"),
     "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
+    "tests/movies/pieces.test.mjs": (".github/tests/test_web.py", "tests/movies/pieces.test.mjs"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
     "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
@@ -116,6 +117,7 @@ FILES = {
     # helpers and scripts a person runs, not tests of their own
     "tests/photos/samples.sh": (".github/workflows/package.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
+    "tests/movies/jump-film.sh": None,  # makes the films of tests/movies/jumps.py
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
@@ -140,6 +142,8 @@ UNUSED = {
     # the unlock service's first stand-in; the VM tests run the real Worker
     # (tests/disks/worker.nix) and nothing has read this since
     "tests/unlock/worker.py": "superseded by workers/unlock/worker.js",
+    # hundreds of jumps in thirteen films, up to an hour (docs/design/movies.md, Jumps)
+    "tests/movies/jumps.py": "by hand: too long for a check, and best with a GPU",
     # a tuned adapter's making, on the laptop with a GPU and a teacher model
     # (tests/monty/tuning/README.md)
     "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",

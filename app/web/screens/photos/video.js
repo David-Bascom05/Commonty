@@ -7,6 +7,7 @@
 "use strict";
 
 import { createFile, Log, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
+import { edgeAt, joined, withoutLeading } from "./pieces.js";
 
 // mp4box.js's errors go to the file's own onError, which says so on the
 // page; one it has no file for (its box parser on bytes that are not a
@@ -23,6 +24,17 @@ export function turn(matrix) {
   if (!matrix || matrix.length < 2) return 0;
   const deg = Math.round(Math.atan2(matrix[1], matrix[0]) * 180 / Math.PI);
   return ((deg % 360) + 360) % 360;
+}
+
+// whether a key picture of a track is followed by pictures shown before it
+function leads(samples = []) {
+  let key = null;
+  for (const s of samples) {
+    if (s.is_sync) key = s;
+    else if (key && s.cts < key.cts) return true;
+    else key = null;
+  }
+  return false;
 }
 
 // The opening range of the videos on screen, asked for before a tap (photos.md,
@@ -102,12 +114,24 @@ function player(video, source, url) {
   const file = createFile();
   const buffers = [];
   let next = 0, total = Infinity, fetching = false, stopped = false, ready = false, failed = false;
-  const fail = (w) => { if (failed || stopped) return; failed = true; stop(); if (waiting) why = w; else cannot(w); };
+  // `decoder`: the window's decoder stopped at it, though its kind is one it plays
+  const fail = (w, decoder = false) => { if (failed || stopped) return; failed = true; stop(); if (waiting) why = w; else cannot(w, decoder); };
   const tellTurned = (d) => { if (waiting) turnedBy = d; else turned(d); };
 
+  // the picture's own buffer, and whether its next segment is the first after a jump
+  let picture = null, jumped = false, openGroups = false;
+  // each track's ticks a second, for pieces.js
+  let times = null;
+
+  const within = (b, t) => { for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && t < b.end(i)) return true; return false; };
   // each track's SourceBuffer takes its segments one after another
   const feed = (sb) => {
     if (sb.updating || !sb.queue.length || source.readyState !== "open") return;
+    // what a jump waits for can come with the next segment: together, then (pieces.js)
+    if (times && !within(sb.buffered, video.currentTime) && edgeAt(sb.queue[0], times, video.currentTime)) {
+      if (sb.queue.length > 1) sb.queue.splice(0, 2, joined(sb.queue[0], sb.queue[1]));
+      else if (next < total) return;
+    }
     try { sb.appendBuffer(sb.queue.shift()); } catch (e) { fail(String(e)); }
   };
   const ahead = () => {
@@ -161,9 +185,12 @@ function player(video, source, url) {
       const ab = r.ab;
       if (stopped || at !== next) { fetching = false; queueMicrotask(pump); return; }
       const end = at + ab.byteLength;
-      next = file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(ab, at), end >= total) ?? end;
+      // (told that a range is the file's last, mp4box.js makes each picture in
+      // it a segment of its own; flush, below, ends the file)
+      next = file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(ab, at)) ?? end;
       if (end >= total && next >= total) {
         file.flush();
+        for (const sb of buffers) feed(sb);
         // read to its end and still no movie in it
         if (!ready) { fetching = false; fail("the file does not read as a video"); return; }
       }
@@ -226,19 +253,31 @@ function player(video, source, url) {
         sb.queue = [];
         // an update that ends after the video was let go (its buffers no
         // longer the window's: reading them throws) is nothing to act on
-        sb.addEventListener("updateend", () => { if (stopped) return; atFirstFrame(); feed(sb); });
+        sb.addEventListener("updateend", () => {
+          sb.removing = false;
+          if (stopped) return;
+          if (sb.resets) { sb.resets = false; if (source.readyState === "open") sb.abort(); }
+          atFirstFrame();
+          feed(sb);
+        });
         sb.addEventListener("error", () => fail("the window refused part of the video"));
         buffers.push(sb);
+        picture ??= sb;
         file.setSegmentOptions(t.id, sb, { nbSamples, rapAlignement: true });
       }
       for (const seg of file.initializeSegmentation("per-track")) { seg.user.queue.push(seg.buffer); feed(seg.user); }
     } catch (e) { fail(String(e)); return; }
+    times = new Map(tracks.map((t) => [t.id, { ticks: t.timescale }]));
+    openGroups = /^avc/.test(videoTrack.codec) && leads(file.getTrackSamplesInfo(videoTrack.id));
     ready = true;
     file.start();
     if (!waiting) video.play?.().catch(() => {});
   };
   file.onSegment = (id, sb, buffer, sampleNumber) => {
-    sb.queue.push(buffer);
+    // a jump begins with nothing its decoder cannot make (pieces.js)
+    const first = sb === picture && jumped;
+    if (first) jumped = false;
+    sb.queue.push(first ? withoutLeading(buffer) : buffer);
     feed(sb);
     file.releaseUsedSamples(id, sampleNumber);
   };
@@ -255,25 +294,48 @@ function player(video, source, url) {
   // a seek elsewhere reads from the keyframe before it
   const seeking = () => {
     if (!ready || stopped || holds(video.currentTime)) return;
-    for (const sb of buffers) sb.queue.length = 0;
+    for (const sb of buffers) {
+      sb.queue.length = 0;
+      // what comes next is no continuation of what came last: without this the
+      // window (WebKitGTK 2.52) now and then dropped the first second of sound
+      // after a jump back, and waited there for good. While it removes, which
+      // no abort may end, just after
+      if (sb.removing) sb.resets = true;
+      else if (source.readyState === "open") sb.abort();
+    }
     const { offset, time } = file.seek(video.currentTime, true);
     from = time ?? video.currentTime;
     next = offset;
+    jumped = true;
     file.start();
     pump();
+  };
+  // Before a jump of an H.264 film with open groups of pictures: what the
+  // window holds is let go, so the jump is read anew and begins as above. The
+  // window begins a jump inside what it holds by itself, at a key picture
+  // with the ones shown before it behind it, which its decoder cannot make
+  const fresh = async () => {
+    if (!openGroups || !ready || stopped) return;
+    for (const sb of buffers) sb.queue.length = 0;
+    file.stop();
+    for (const sb of buffers) {
+      while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true }));
+      if (stopped || source.readyState !== "open") return;
+      if (sb.buffered.length) { sb.remove(0, Infinity); sb.removing = true; while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); }
+    }
   };
   // what has played long ago leaves the window's memory
   const trim = () => {
     for (const sb of buffers) {
       if (sb.updating || !sb.buffered.length) continue;
       const from = sb.buffered.start(0), to = video.currentTime - BEHIND;
-      if (to > from + 1) { try { sb.remove(from, to); } catch { /* a remove is only tidying */ } }
+      if (to > from + 1) { try { sb.remove(from, to); sb.removing = true; } catch { /* a remove is only tidying */ } }
     }
     pump();
   };
   video.addEventListener("seeking", seeking);
   video.addEventListener("timeupdate", trim);
-  video.addEventListener("error", () => fail("the window could not play this video"));
+  video.addEventListener("error", () => fail("the window could not play this video", true));
 
   function stop() {
     stopped = true;
@@ -282,6 +344,7 @@ function player(video, source, url) {
     video.removeEventListener("timeupdate", trim);
     release(video);
   }
+  stop.fresh = fresh;
   source.addEventListener("sourceopen", () => phase("open"), { once: true });
   if (source.readyState === "open") pump();
   else source.addEventListener("sourceopen", pump, { once: true });

@@ -108,6 +108,8 @@
    plays and the pointer rests, and stay while it is paused */
 .mv-player { position: fixed; inset: 0; z-index: 60; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; outline: none; }
 .mv-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.mv-before { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.mv-before[hidden] { display: none; }
 .mv-held { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .mv-p-top { position: absolute; left: 0; right: 0; top: 0; padding: 20px 28px; display: flex; justify-content: flex-end; align-items: flex-start; background: linear-gradient(rgba(0, 0, 0, .65), transparent); }
 .mv-p-top, .mv-controls, .mv-center { transition: opacity .25s ease; }

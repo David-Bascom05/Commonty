@@ -378,6 +378,32 @@ that made them).
 - A touch has no hover: a tap on the bar is a far jump with nothing asked ahead.
   A finger dragged along the bar and held still for 0.4 s before it lifts goes
   through the same handler (pointer events of a touch drag), untried on a phone.
+- The picture from before a jump stands, copied from the video, until the first
+  new one is drawn: the window drops its own at once and showed black, or what
+  its decoder had left. Only a picture of the new place takes it away (of two
+  jumps on each other's heels the window can still tell of the first).
+- No decoder is given a picture without the ones it is made from
+  (`app/web/screens/photos/pieces.js`), or it shows a broken one until the next
+  key picture, or stops:
+  - Each piece of a rewrapped or converted stream is written again without
+    composition offsets under zero: the window (GStreamer's qtdemux) moves a
+    piece by its own lowest one, and a key picture moved onto its neighbour's
+    time was dropped, in plain playing too. The film's first pictures are decoded
+    in quicker succession, so none is decoded before 0 (such were dropped too).
+  - The pictures shown before the first key picture after a jump, which are made
+    from ones before it (open groups, as on discs), are cut. For H.264 what the
+    window holds is let go first, as it begins jumps inside it by itself.
+  - A piece that ends just before the place jumped to, or lacks just that
+    picture, is appended together with the next one.
+  - A jump in a file played as it is resets the window's buffers (`abort`)
+    before it feeds them from the new place.
+- If the window's decoder stops all the same, the film goes on from the same
+  place, encoded anew, and that film is encoded anew while the app runs.
+- `tests/movies/jumps.py` makes 200 jumps in each of thirteen films made for it
+  (H.264, HEVC, 10 bit, AV1; open and closed groups; played as they are,
+  rewrapped and converted) and reads the window's screen about 60 times a second:
+  no black, green, half or foreign picture. By hand, not in CI: it takes up to
+  an hour. `--gpu` is for a computer whose graphics chip decodes.
 - Tried and not kept: keeping the ranges of what was played when a jump begins
   another stream (a jump back is then inside what is loaded). A jump into the
   end of an earlier stream's range stalled, and the ranges fragmented over a

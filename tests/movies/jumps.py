@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Jumps in the Movies player, seen on the screen of the app's own window.
+
+For each kind of film (jump-film.sh), 200 jumps, near and far, on and back
+(app/tauri/src/walk_jumps.js). The hidden display's memory is read about 60
+times a second meanwhile: after every jump the picture is the one from before
+it, or a whole one of the place jumped to. Never a green, broken, black or
+foreign one, not for two readings in a row (one alone can be a picture the
+window was half way through drawing).
+
+Made-up films, a display of its own (Xvfb) and an empty home: nothing of the
+person's is read or shown, nothing is heard, and all of it is deleted after.
+
+  jumps.py <commonty-app, from "cargo build -p commonty-app"> [kind.way ...]
+
+kinds as in jump-film.sh; ways: mp4 (played as it is), mkv (rewrapped),
+converted (encoded again). With none named, all of CASES.
+  --jumps 200   how many for each film
+  --jobs 2      windows at once
+  --gpu         decoded and drawn by this computer's graphics chip where its
+                drivers do it, as in a person's window; else all in software
+  --keep DIR    keeps the logs and a picture of each wrong moment there
+"""
+import argparse
+import concurrent.futures
+import json
+import mmap
+import os
+import pathlib
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+CASES = ["h264.mp4", "h264.mkv", "h264.converted", "h264-open.mp4", "h264-open.mkv", "hevc.mp4", "hevc.mkv",
+         "hevc10-open.mp4", "hevc10-open.mkv", "hevc10-open.converted", "av1-10.mp4", "av1-10.mkv", "av1-10.converted"]
+FPS = 24
+# ms the picture from before a jump may stand after the player landed
+LATE = 1000
+FILM = (640, 360)
+# the walk's steps before the player that these runs do without
+SKIP = ("Login,SecurityKey,Recovery,RecoveryShow,RecoveryCheck,RecoveryCheckWrong,Approve,ApproveOlder,ApproveCompare,TypeCode,TypedCode,Welcome,"
+        "Scanned,ScannedCompare,Join,PickName,PinSix,PinShort,Home,Docs,MoviesRibbon,MoviesPlay,MoviesSeek,MoviesClose,MoviesImport,MoviesSlow,MoviesTmdb,MoviesOpenFails,MoviesEmpty,MoviesFull,MoviesUnread")
+
+
+# the windows open now, each its own process group
+running = set()
+
+
+def end(pid):
+    running.discard(pid)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+class Screen:
+    """The hidden display's memory (Xvfb -fbdir: an XWD file)."""
+
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            self.m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        head = struct.unpack(">20I", self.m[:80])
+        self.at = head[0] + head[19] * 12
+        self.width, self.height, self.line = head[4], head[5], head[12]
+
+    def rgb(self, x, y):
+        i = self.at + int(y) * self.line + int(x) * 4
+        b, g, r = self.m[i], self.m[i + 1], self.m[i + 2]
+        return r, g, b
+
+    def save(self, path):
+        rows = (self.m[self.at + y * self.line:self.at + y * self.line + self.width * 4] for y in range(self.height))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", f"{self.width}x{self.height}",
+                        "-i", "-", "-frames:v", "1", str(path)], input=b"".join(rows), check=False)
+
+
+def picture_in(box):
+    """Where the film's picture is inside the video's box (contained in it)."""
+    x, y, w, h = box
+    s = min(w / FILM[0], h / FILM[1])
+    return x + (w - FILM[0] * s) / 2, y + (h - FILM[1] * s) / 2, s
+
+
+def read(screen, box):
+    """The number of the picture on the screen, and what is wrong with it."""
+    ox, oy, s = picture_in(box)
+    at = lambda x, y: screen.rgb(ox + x * s, oy + y * s)
+    n = half = green = dark = 0
+    for k in range(12):
+        lum = sum(sum(at(k * 52 + 30 + dx, y)) for dx in (-9, 0, 9) for y in (105, 115, 125)) / 27
+        if lum > 150:
+            n |= 1 << k
+        elif lum > 70:
+            half += 1
+    # colours: beside the middle (the play button) and below the film's name
+    spots = [at(x, y) for y in (40, 55, 70, 158, 175, 195, 215, 230) for x in range(130 if y < 80 else 20, 630, 24) if not 240 < x < 400]
+    for r, g, b in spots:
+        green += g > r + 24 and g > b + 24
+        dark += r + g + b < 36
+    wrong = [w for w, is_so in (("green", green > 3), ("black", dark > len(spots) * 0.8), ("bars half way", half > 0)) if is_so]
+    return n, wrong
+
+
+def judge(jump, readings):
+    """The readings during a jump that are neither from before it nor of its
+    place, and how long after it landed the picture from before still stood
+    (that is what a slow decoder shows; the jump is bad when it is LATE)."""
+    until = jump["landed"] or jump["seen"][-1][0]
+    out, run, stood = [], [], 0
+    # what was on the screen when it began (the one before this jump may have
+    # begun it: jumps come faster than a slow computer draws)
+    was = next((n for when, n, wrong in reversed(readings) if when < jump["t0"] and not wrong), None)
+
+    def ended():
+        # the display's memory read while a picture is copied into it shows the
+        # old one below the new; a broken picture stands far longer
+        if len(run) > 1 and not (run[-1][0] - run[0][0] < 100 and all(w == ["bars half way"] for _, _, w in run)):
+            out.extend(run)
+    for when, n, wrong in readings:
+        if not jump["t0"] <= when <= jump["seen"][-1][0]:
+            continue
+        # where the film was in the last 0.4 s
+        right = any(when - 400 <= t <= when + 120 and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
+        # or still a picture from before the jump, or of a place it went by
+        # (one jump on another's heels), which played on for a moment
+        if not right and (n == was or any(t <= until and -10 <= n - at * FPS / 1000 <= 6 for t, at in jump["seen"])
+                          or 0 <= n - jump["from"] * FPS / 1000 + 10 <= (until - jump["t0"]) * FPS / 1000 + 16):
+            stood = max(stood, when - until)
+            right = when <= until + LATE
+        if wrong or not right:
+            run.append((when, n, wrong))
+        else:
+            ended()
+            run = []
+    ended()
+    return out, stood
+
+
+def one(app, case, a, root, logs):
+    kind, way = case.rsplit(".", 1)
+    d = root / case
+    for sub in ("data", "config", "cache", "state", "run", "tmp", "etc", "fb"):
+        (d / sub).mkdir(parents=True)
+    (d / "run").chmod(0o700)
+    film = d / f"Jump.Film.2020.{'mp4' if way == 'mp4' else 'mkv'}"
+    subprocess.run(["bash", str(HERE / "jump-film.sh"), "ffmpeg", kind, str(film)], check=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS")}
+    env.update(HOME=str(d), XDG_DATA_HOME=str(d / "data"), XDG_CONFIG_HOME=str(d / "config"),
+               XDG_CACHE_HOME=str(d / "cache"), XDG_STATE_HOME=str(d / "state"), XDG_RUNTIME_DIR=str(d / "run"),
+               XDG_CONFIG_DIRS=str(d / "etc"), TMPDIR=str(d / "tmp"), GDK_BACKEND="x11", PULSE_SERVER="unix:/nonexistent",
+               GST_PLUGIN_FEATURE_RANK="fakeaudiosink:MAX", WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="1",
+               WALK_MOVIE=str(film), WALK_JUMPS=str(a.jumps), WALK_SECTIONS="movies", WALK_SKIP=SKIP)
+    if way == "converted":
+        env["WALK_MOVIE_CONVERT"] = "1"
+    if not a.gpu:
+        env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
+    log = logs / f"{case}.log"
+    bad, jumps, count, late, again, first, stands, p = [], 0, 0, 0, 0, [], [], None
+    try:
+        with open(log, "wb") as out, open(log, "rb") as said:
+            # a display of its own, which the walk checks is a hidden one
+            p = subprocess.Popen(["xvfb-run", "-a", "-s", f"-screen 0 1400x900x24 -fbdir {d / 'fb'}", "dbus-run-session", "--", str(app), "--walk"],
+                                 env=env, stdout=out, stderr=out, start_new_session=True)
+            running.add(p.pid)
+            screen, box, readings, rest, shots = None, None, [], b"", 0
+            started = time.monotonic()
+            while p.poll() is None and time.monotonic() - started < a.limit:
+                if box is None:
+                    time.sleep(0.05)
+                else:
+                    now = time.time() * 1000
+                    readings.append((now, *read(screen, box)))
+                    count += 1
+                    # a wrong moment kept as it was seen
+                    if readings[-1][2] and shots < 5 and len(readings) > 1 and readings[-2][2]:
+                        shots += 1
+                        screen.save(logs / f"{case}-{shots}.png")
+                    time.sleep(max(0.0, 0.016 - (time.time() - now / 1000)))
+                rest += said.read()
+                *lines, rest = rest.split(b"\n")
+                for line in lines:
+                    m = re.search(rb"jump (\{.*\})", line)
+                    if not m:
+                        continue
+                    j = json.loads(m[1])
+                    j["seen"] = [s for s in j["seen"] if s[1] is not None]
+                    # the first jump says where the picture is; judged from the next on
+                    if box is None:
+                        box, screen = j["box"], Screen(d / "fb" / "Xvfb_screen0")
+                        continue
+                    jumps += 1
+                    if j.get("again"):
+                        again += 1
+                    if not j["landed"]:
+                        late += 1
+                        bad.append((j, "did not land in 15 s"))
+                    wrong, stood = judge(j, readings)
+                    stands.append(stood)
+                    if wrong:
+                        what = "; ".join(f"{w[0] - j['t0']:.0f} ms picture {w[1]} {' '.join(w[2])}".strip() for w in wrong[:4])
+                        bad.append((j, f"{len(wrong)} wrong readings: {what}"))
+                    new = [w[0] - j["t0"] for w in readings if w[0] >= j["t0"] and abs(w[1] - j["to"] * FPS / 1000) <= 30]
+                    if new:
+                        first.append(new[0])
+                    readings = readings[-60:]
+            if p.poll() is None:
+                bad.append(({}, f"not done in {a.limit} s"))
+            elif p.returncode:
+                bad.append(({}, f"the window ended with {p.returncode}"))
+    finally:
+        if p:
+            end(p.pid)
+        shutil.rmtree(d, ignore_errors=True)
+    if jumps < a.jumps - 1:
+        bad.append(({}, f"only {jumps} jumps seen"))
+    first.sort()
+    middle = f"{first[len(first) // 2]:.0f} ms" if first else "never"
+    lines = [f"{'BAD' if bad else 'ok '} {case}: {jumps} jumps, {len(bad)} bad, {count} pictures read; the new picture after {middle} in the middle, the one before stood at most {max(stands, default=0):.0f} ms after landing{f'; encoded anew after its decoder stopped, {again} time' if again else ''}"]
+    if again > 1:
+        bad.append(({}, f"its decoder stopped {again} times"))
+    for j, why in bad[:8]:
+        lines.append(f"      jump {j['i']} (kind {j['kind']}), {j['from'] / 1000:.2f} to {j['to'] / 1000:.2f}, landed after {(j['landed'] or 0) - j['t0']:.0f} ms: {why}" if j else f"      {why}")
+    print("\n".join(lines), flush=True)
+    return not bad
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("app")
+    ap.add_argument("cases", nargs="*")
+    ap.add_argument("--jumps", type=int, default=200)
+    ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--gpu", action="store_true")
+    ap.add_argument("--keep")
+    ap.add_argument("--limit", type=int, default=1200)
+    a = ap.parse_args()
+    root = pathlib.Path(tempfile.mkdtemp(prefix="commonty-jumps-"))
+    logs = pathlib.Path(a.keep).resolve() if a.keep else root / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    app = pathlib.Path(a.app).resolve()
+
+    # ended from outside: its windows and files go too
+    def ended(*_):
+        for pid in list(running):
+            end(pid)
+        shutil.rmtree(root, ignore_errors=True)
+        os._exit(1)
+    signal.signal(signal.SIGTERM, ended)
+    signal.signal(signal.SIGINT, ended)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+            good = list(pool.map(lambda c: one(app, c, a, root, logs), a.cases or CASES))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    sys.exit(0 if all(good) else 1)
+
+
+if __name__ == "__main__":
+    main()

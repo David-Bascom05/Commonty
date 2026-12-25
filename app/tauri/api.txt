@@ -209,6 +209,7 @@ crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn set(value: &Value)
 crate::walk_games: pub struct Stand
+crate::walk_movies: pub fn direct(path: &str) -> Option<&'static std::path::Path>
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>

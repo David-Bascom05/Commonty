@@ -90,6 +90,8 @@ pub fn set(v: &Value) {
 // and its subtitles from its own text tracks
 struct Film {
     path: std::path::PathBuf,
+    // mkv, or mp4 played as it is (jumps.py)
+    container: &'static str,
     // its name and year as the file's name says (Import's parse)
     name: String,
     year: u32,
@@ -108,12 +110,19 @@ fn film() -> Option<&'static Film> {
         let path = std::path::PathBuf::from(std::env::var_os("WALK_MOVIE")?);
         let f = commonty_app_movies::movies::LocalFile::open(&path)?;
         let size = std::fs::metadata(&path).ok()?.len();
-        let found = commonty_movies_core::probe::probe("mkv", &f)?;
+        let container = if path.extension().is_some_and(|e| e == "mp4") { "mp4" } else { "mkv" };
+        let found = commonty_movies_core::probe::probe(container, &f)?;
         let subs = commonty_movies_core::subtitles::mkv_text(&f).into_iter().filter(|t| !t.cues.is_empty())
             .map(|t| (t.language, commonty_movies_core::subtitles::vtt(&t.cues))).collect();
         let parsed = commonty_movies_core::name::parse(&path.file_name()?.to_string_lossy());
-        Some(Film { path, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })
+        Some(Film { path, container, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })
     }).as_ref()
+}
+
+/// The film itself, when it is one played as it is (an MP4) and `path` is its.
+pub fn direct(path: &str) -> Option<&'static std::path::Path> {
+    if path.strip_prefix("/walk/mv/")? != id(200 + FILM) { return None; }
+    film().filter(|f| f.container == "mp4").map(|f| f.path.as_path())
 }
 
 fn id(n: u32) -> String { format!("{n:032x}") }
@@ -153,9 +162,10 @@ fn film_video(f: &Film) -> Value {
     let mut v = video(200 + FILM, FILM, None, None, &f.name, Value::Null);
     v["size"] = json!(f.size);
     v["file"] = json!(f.path.file_name().map(|n| n.to_string_lossy().to_string()));
-    v["container"] = json!("mkv");
+    v["container"] = json!(f.container);
     v["ms"] = json!(f.ms);
-    v["mime"] = json!(commonty_movies_core::probe::mime(&f.tracks, false));
+    // WALK_MOVIE_CONVERT: a film whose kind the window is not told, so all of it is converted
+    v["mime"] = if std::env::var_os("WALK_MOVIE_CONVERT").is_some() { Value::Null } else { json!(commonty_movies_core::probe::mime(&f.tracks, false)) };
     v["subs"] = json!(f.subs.iter().map(|(l, _)| l).collect::<Vec<_>>());
     v["burn"] = json!([]);
     // a French track the file holds and this cannot read (the Subtitles menu says so)
@@ -273,7 +283,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             });
             let target = commonty_movies_convert::plan::Target::for_link(12_000);
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
-            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
+            let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, f.container, read, target, from, copy, None)?;
             let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone());
             let held = std::time::Instant::now();

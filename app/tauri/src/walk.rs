@@ -1154,6 +1154,35 @@ fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
     }
 }
 
+/// `WALK_JUMPS=n`: n jumps of the film WALK_MOVIE names (walk_jumps.js), for
+/// tests/movies/jumps.py, which reads the screen meanwhile. Ends the walk: 0
+/// when they were made, 3 when the page stopped answering.
+fn jumps(win: &tauri::WebviewWindow, n: u32) {
+    let _ = win.eval(include_str!("walk_jumps.js").replace("JUMPS", &n.to_string()));
+    let start = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval("window.__TAURI__.core.invoke('set_setting', { name: 'walk-step', value: window.__jumps?.done ? 'jumps-done' : 'jumps-going' })");
+        let said = {
+            let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+            let t = std::time::Instant::now();
+            while seen.is_none() && t.elapsed() < Duration::from_secs(25) {
+                seen = STEP.1.wait_timeout(seen, Duration::from_secs(25)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+            seen.clone()
+        };
+        match said.as_deref() {
+            None => {
+                eprintln!("walk: jumps not reported after {} s: the page stopped answering", start.elapsed().as_secs());
+                crate::testexit::end(3);
+            }
+            Some("jumps-done") => crate::testexit::end(0),
+            _ => {}
+        }
+    }
+}
+
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
 struct Step {
@@ -2681,6 +2710,11 @@ pub fn run(app: tauri::AppHandle) {
                     }
                 }
                 // a shorter walk while working on one screen: no verdict
+                if st.name == "PlayerOpen" {
+                    if let Some(n) = std::env::var("WALK_JUMPS").ok().and_then(|v| v.parse().ok()) {
+                        jumps(&w, n);
+                    }
+                }
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
                     crate::testexit::end(2);
@@ -3020,6 +3054,17 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
         let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
         if at >= to { return Err("past the video's end".into()); }
         return Ok(commonty_app_photos::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
+    }
+    // the walk's film, when it is an MP4 (jumps.py): read as from storage
+    if let Some(film) = crate::walk_movies::direct(path) {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(film).map_err(|e| e.to_string())?;
+        let total = f.metadata().map_err(|e| e.to_string())?.len();
+        if start >= total { return Err("past the video's end".into()); }
+        f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        f.take(len.min(commonty_photos_store::library::MOST_READ)).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        return Ok(commonty_app_photos::photos::Played { bytes, start, total });
     }
     // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
     let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
