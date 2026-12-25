@@ -223,6 +223,8 @@ pub struct Parts {
     pub locking: std::sync::atomic::AtomicUsize,
     // shared changes made whose copy this device did not keep (`shared_unkept`)
     pub(crate) unkept: std::sync::atomic::AtomicU64,
+    // how far the uploads were that a lock ended (uploads.rs): numbers alone
+    pub(crate) uploads_cut: Arc<Mutex<Option<crate::uploads::Cut>>>,
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
@@ -536,6 +538,7 @@ impl Device {
             online: Default::default(),
             locking: Default::default(),
             unkept: Default::default(),
+            uploads_cut: Default::default(),
             #[cfg(test)]
             in_step: Mutex::new(None),
             no_room: Default::default(),

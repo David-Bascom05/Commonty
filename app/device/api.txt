@@ -230,6 +230,7 @@ crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl By<'_>
 crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
+crate::device: impl By<'_> :: pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
@@ -842,6 +843,7 @@ crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Pa
 crate::uploads: #[derive(Clone)] pub enum Source
 crate::uploads: #[derive(Clone)] pub enum Source :: Bytes(std::sync::Arc<Vec<u8>>)
 crate::uploads: #[derive(Clone)] pub enum Source :: Path(PathBuf)
+crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Cut
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Both
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Skip
@@ -857,6 +859,8 @@ crate::uploads: impl Device :: pub fn upload_retry(&self, id: u64) -> Result<Val
 crate::uploads: impl Device :: pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_take_dropped(&self, to: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn uploads(&self) -> Result<Value, String>
+crate::uploads: impl Drop for Queue
+crate::uploads: impl From<String> for Not
 crate::uploads: impl OfSitting for Queue
 crate::uploads: impl Queue
 crate::uploads: impl Read for Counted<'_>
