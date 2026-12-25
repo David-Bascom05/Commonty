@@ -12,7 +12,7 @@ const ANSWERS = {
   tree: { entries: [{ name: "src", path: "src", kind: "dir" }, { name: "README.md", path: "README.md", kind: "file" }] },
   blob: { text: "water", size: 5 }, readme: { text: "# Garden", path: "README.md" }, paths: ["README.md"], last: {},
   commits: { commits: [commit] }, commit: { commit, files: [{ path: "README.md", additions: 1, deletions: 0, hunks: [] }] },
-  releases: [{ tag: "v1", name: "v1", created: 1, assets: [] }], packages: [], images: { images: [], commit: id }, runs: [], caches: [],
+  releases: [{ tag: "v1", name: "v1", created: 1, assets: [] }], packages: [], images: { images: [], commit: id }, runs: [{ run: "1", commit: id, job: "test", workflow: ".commonty/workflows/test.yml", conclusion: "success", started: 1, finished: 61, outputs: [] }], caches: [],
   about: { languages: [{ name: "rust", bytes: 900 }, { name: "nix", bytes: 100 }], contributors: [{ name: "ann", commits: 1 }] },
   actions: [], secrets: [], environments: [], environmentWaiting: [], jobTokens: [], workflows: { workflows: [] }, onFailure: {},
   notifications: { unread: 1, items: [{ owner: "ann", repo: "garden", number: 1, what: "commented", by: "bo", title: "Dry beds", time: 1, why: "yours" }] },

@@ -998,6 +998,7 @@ function commits(p, host, root) {
 function commit(p, host, root) {
   repoPage(p, host, root, "commits", (main) => {
     main.append(el("div", { className: "card" }, loading()));
+    const checks = commitRuns(p, host);
     host.data.commit(p.owner, p.repo, p.id).then((d) => {
       const c = d.commit;
       const body = (c.message ?? "").split("\n").slice(1).join("\n").trim();
@@ -1014,10 +1015,34 @@ function commit(p, host, root) {
             linkBtn(to.tree(p.owner, p.repo, c.id, ""), "Browse files", "code"))),
         el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
           el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
+        checks,
         ...d.files.map((f) => el("c-diff", { file: f })),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
     }).catch((e) => problem(e, root));
   });
+}
+
+// a run's workflow: its file as it was at the run's commit
+function workflowName(p, run) {
+  const props = { className: "wf mono", text: run.workflow, title: run.workflow };
+  return run.commit && /\.ya?ml$/.test(run.workflow ?? "") ? link(to.blob(p.owner, p.repo, run.commit, run.workflow), props) : el("span", props);
+}
+
+// the runs of the commit being read, each with its workflow and the way to
+// its outputs; nothing when it has none
+function commitRuns(p, host) {
+  const card = el("div", { className: "card rrows commit-runs", hidden: true });
+  host.data.runs(p.owner, p.repo).then((all) => {
+    const runs = (all ?? []).filter((r) => r.commit === p.id);
+    if (!runs.length) return;
+    card.hidden = false;
+    card.replaceChildren(...runs.map((run) => {
+      const [word, tone] = run.live ? ["Running", "blue"] : CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
+      return el("div", { className: "rrow" }, el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run),
+        el("span", { className: "grow" }), link(to.actions(p.owner, p.repo), { text: "All runs" })));
+    }));
+  }).catch(() => {});
+  return card;
 }
 
 function branches(p, host, root) {
@@ -1126,7 +1151,7 @@ function actions(p, host, root) {
           : el("span", { className: "out", text: `${o.name} · ${size(o.size)}` })));
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
-          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
+          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), workflowName(p, run)),
           el("span", { className: "by" }, commitLink,
             el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
           outs.length ? el("div", { className: "outs" }, ...outs) : null,
