@@ -323,7 +323,10 @@ stands below it, or its own:
 | `screens/<app>` | an app | the shared parts, the kit, and what the window gives: `app.js`, `apps.js`, `space.js`, `screens/monty-w9.js` |
 | the rest | the window | everything: it alone knows every app |
 
-A shared part does not load `app.js` either: the app hands it the call. Rust
+A shared part does not load `app.js` either: the app hands it the call.
+[example_shared.js](example_shared.js) is a new app that shows a photo so, with
+a test. What a part needs its app for (a call, a time written, a failure said)
+is an argument, and `.github/units.py` names the apps that walk it. Rust
 that apps share goes in `app/shared/<name>`, a crate below them all.
 
 `.github/tests/test_layers.py` holds the page to this too. A file is loaded by
@@ -378,7 +381,7 @@ follow. What is still wrong is in `PAGE_STILL_WRONG`, and only gets shorter.
    | What | Where |
    |---|---|
    | the steps, and the command's made-up answer | `app/tauri/src/walk_<app>.rs`, named in `walk.rs`: `SECTIONS`, `DESKTOP_SECTIONS`, `walk_apps`, `answer` |
-   | which change walks it, and for how long | `.github/units.py`: `SECTIONS`, `WALKED`, `SCREENS`, `WALK_FILES`; `.github/walk-shards.py`: `SECONDS` |
+   | which change walks it, and for how long | `.github/units.py`: `SECTIONS`, `WALKED`, `SCREENS`, `WALK_FILES`, `SECONDS` |
    | the crate's tests | `app/package.nix`; `.github/workflows/app.yml`, three times |
 
 5. Then, and after each later change of a dependency or a `pub` item:
