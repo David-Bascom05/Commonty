@@ -212,6 +212,7 @@ export const photoEdit = {
     // what is not saved is kept on this device half a second after each
     // change, sealed: a lock that comes by itself takes nothing
     let due = null, drafts = Promise.resolve(), inDraft = null;
+    const met = []; // every edit of this photo the person was shown
     let spare = false; // the draft kept is one only Redo brings: it stays until there is another
     const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: inside(r.markup) });
     function drafted() {
@@ -243,19 +244,36 @@ export const photoEdit = {
       draft();
       await drafts;
       // nothing left of the edits: the photo has none, on every device
-      const send = (more) => invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent), over: sendable(saved), ...more } });
+      const instead = []; // another device's, which one's own were chosen over
+      const send = (more) => invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent), over: sendable(saved), seen: met, instead, ...more } });
       try {
         let answer = await send();
-        // another device saved this photo's edits while they were open here
+        // another device saved this photo's edits while they were open here:
+        // `there` is stored now, `unseen` is every one not shown yet
         while (answer.changed) {
-          const there = answer.there, choice = await chosen();
+          const { there, unseen } = answer, choice = await chosen();
           if (over) return false;
-          if (choice === "mine") { answer = await send({ over: there, instead: there }); continue; }
+          if (choice === "mine") {
+            met.push(...unseen);
+            instead.push(...unseen);
+            answer = await send({ over: there });
+            continue;
+          }
           if (choice === "theirs") {
+            // the stored one, or one that a save here took the place of
+            const moved = !same({ ...plain(), ...(there ?? {}) }, saved), theirs = moved ? there : unseen[0];
+            const others = unseen.filter((r) => !same(r, theirs ?? plain()));
+            met.push(...unseen);
+            if (!moved) {
+              answer = await send({ recipe: theirs, over: there, instead: [...others, ...(there ? [there] : [])] });
+              if (answer.changed) continue;
+              inDraft = null; // it went with that save
+            }
             // these stay one Undo away, and are kept as a draft
             draft();
             spare = true;
-            saved = { ...plain(), ...(there ?? {}) };
+            for (const r of others) history.push({ ...plain(), ...r });
+            saved = { ...plain(), ...(theirs ?? {}) };
             recipe = structuredClone(saved);
             history.push(recipe);
             paint();
@@ -352,9 +370,12 @@ export const photoEdit = {
       recipe = structuredClone(saved);
       // another version saved over what was done here: that is one step back
       history = steps(was.made ? { ...plain(), ...was.made } : recipe);
-      if (was.apart) {
+      met.push(...[was.edits, was.made, ...(was.apart ?? [])].filter(Boolean));
+      if (was.apart?.length) {
         // chosen over, or saved later, than another device's: those are a step back too
-        history = steps({ ...plain(), ...was.apart });
+        const [first, ...more] = was.apart.map((r) => ({ ...plain(), ...r }));
+        history = steps(first);
+        for (const r of more) history.push(r);
         if (was.made) history.push({ ...plain(), ...was.made });
         history.push(recipe);
         toast("Another device edited this photo too. Undo brings its edits back.", "long");

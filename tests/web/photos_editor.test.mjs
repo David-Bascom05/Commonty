@@ -44,7 +44,12 @@ globalThis.page = {
     if (action?.do === "details") return { width: 400, height: 300 };
     if (action?.do === "edits") return { edits: null, made: null, ...kept };
     if (action?.do === "edit" && refuse) throw new Error("no");
-    if (action?.do === "edit" && there && JSON.stringify(action.over) !== JSON.stringify(there.edits)) return { changed: true, there: there.edits };
+    if (action?.do === "edit" && there) {
+      // as Photos::edit_over answers
+      const has = (list, r) => list.some((x) => JSON.stringify(x) === JSON.stringify(r));
+      const unseen = [there.edits, ...(there.apart ?? [])].filter((r) => r && !has([...action.seen, action.over, action.recipe], r));
+      if (unseen.length || !has([action.over, action.recipe], there.edits)) return { changed: true, there: there.edits, unseen };
+    }
     return {};
   },
   // as app.js: a screen with something not saved is asked first
@@ -223,7 +228,7 @@ test("edits another device saved meanwhile are asked about, and neither is lost"
   assert.deepEqual([photoEdit.holds(), e.edits().length, went], [true, 1, []]);
   await e.press("Save");
   await e.answer("Use mine");
-  assert.deepEqual([e.edits().at(-1).recipe.turns, e.edits().at(-1).over, e.edits().at(-1).instead, went], [1, theirs, theirs, ["photo"]]);
+  assert.deepEqual([e.edits().at(-1).recipe.turns, e.edits().at(-1).over, e.edits().at(-1).instead, went], [1, theirs, [theirs], ["photo"]]);
   photoEdit.leave();
 
   e = await opened();
@@ -242,7 +247,7 @@ test("edits another device saved meanwhile are asked about, and neither is lost"
   there = null;
 
   // and on the next opening the other's are a step back
-  kept = { edits: { ...page.plain(), turns: 1 }, apart: theirs }; told = [];
+  kept = { edits: { ...page.plain(), turns: 1 }, apart: [theirs] }; told = [];
   e = await opened();
   assert.deepEqual([photoEdit.holds(), told.length], [false, 1]);
   await e.press("Undo");
@@ -283,4 +288,45 @@ test("a change saved within half a second is a draft before the question about t
   await settled();
   assert.deepEqual(said.filter((a) => a.do === "draft").length, 1, "and it is not taken away");
   there = null;
+});
+
+test("another device's edits that lie beside the stored ones are asked about too", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [one, two] = [{ ...page.plain(), flip: true }, { ...page.plain(), turns: 3 }];
+  const mine = { ...page.plain(), turns: 1 };
+  // saved here before; the other device's came after the editor opened, and
+  // the one stored is still the one it opened on
+  const open = async () => { kept = { edits: mine }; there = null; const e = await opened(); there = { edits: mine, apart: [one] }; await e.press("Turn right"); await e.press("Save"); return e; };
+  let e = await open();
+  assert.equal(question?.title, "Another device edited this photo");
+  // a second one arrives while the question is open
+  there.apart.push(two);
+  await e.answer("Use mine");
+  assert.equal(question?.title, "Another device edited this photo", "asked again");
+  await e.answer("Use mine");
+  assert.deepEqual([e.edits().at(-1).recipe.turns, e.edits().at(-1).over, e.edits().at(-1).instead, went], [2, mine, [one, two], ["photo"]]);
+  photoEdit.leave();
+
+  e = await open();
+  await e.answer("Keep theirs");
+  assert.deepEqual([e.edits().at(-1).recipe, e.edits().at(-1).instead, photoEdit.holds(), went], [one, [mine], false, []], "theirs is saved, mine lies beside");
+  t.mock.timers.tick(500);
+  await settled();
+  assert.equal(said.filter((a) => a.do === "draft").at(-1).recipe?.turns, 2, "what was not saved stays kept");
+  await e.press("Undo");
+  assert.equal(photoEdit.holds(), true);
+  photoEdit.leave();
+
+  // two at once: the one not taken is a step back, before one's own
+  kept = { edits: mine }; there = null;
+  e = await opened();
+  there = { edits: one, apart: [two] };
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.answer("Keep theirs");
+  await e.press("Undo");
+  await e.press("Save");
+  assert.equal(e.edits().at(-1).recipe.turns, 3);
+  photoEdit.leave();
+  kept = there = null;
 });
