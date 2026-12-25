@@ -945,7 +945,7 @@ mod tests {
         assert!(Vault::load(&a).unwrap().long_in_trash().is_empty());
         notes_age(&a, 2);
         both();
-        assert_eq!(Vault::load(&b).unwrap().long_in_trash(), [id.clone()]);
+        assert_eq!(Vault::load(&b).unwrap().long_in_trash(), std::slice::from_ref(&id));
         // the older version takes it out and in again on the phone: new days
         for on in [false, true] {
             Vault::load(&b).unwrap().trash(&b, &id, on).unwrap();
