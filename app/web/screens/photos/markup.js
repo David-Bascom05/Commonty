@@ -2,7 +2,7 @@
 // editor's strip, and drawing with them over the photo.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { wordsLayer } from "./words.js";
 import { dropper } from "./dropper.js";

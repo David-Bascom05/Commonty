@@ -4,8 +4,8 @@
 // after the person says yes to its real host
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { rows } from "../../kit/rows.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { rows } from "../../shared/kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows

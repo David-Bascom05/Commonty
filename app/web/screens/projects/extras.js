@@ -6,7 +6,7 @@
 // (core/projects); money only on a device holding the team's grant
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 import * as gantt from "./gantt.js";
 import * as time from "./time.js";

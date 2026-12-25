@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./page.mjs";
 
-const { popup } = await import("../../app/web/kit/popup.js");
-const { el } = await import("../../app/web/kit/dom.js");
+const { popup } = await import("../../app/web/shared/kit/popup.js");
+const { el } = await import("../../app/web/shared/kit/dom.js");
 document.getElementById = () => null;
 document.removeEventListener = () => { /* none was told of */ };
 

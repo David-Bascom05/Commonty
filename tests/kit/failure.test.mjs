@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { settled } from "./page.mjs";
 
-const { tells, failure, copyDetails, failures, keep, says } = await import("../../app/web/kit/failure.js");
-const { el } = await import("../../app/web/kit/dom.js");
+const { tells, failure, copyDetails, failures, keep, says } = await import("../../app/web/shared/kit/failure.js");
+const { el } = await import("../../app/web/shared/kit/dom.js");
 globalThis.ClipboardItem = class { constructor(o) { this.o = o; } };
 const asked = [], copied = [];
 let pressed = false;

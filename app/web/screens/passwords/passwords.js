@@ -7,7 +7,7 @@
 // views
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, fail, toast, go, take } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 import { passwordsSettings } from "./settings.js";

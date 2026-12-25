@@ -957,8 +957,8 @@ in
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
-        cp ${../app/web/kit/monty.js} monty.js
-        cp ${../app/web/kit/monty.test.mjs} monty.test.mjs
+        cp ${../app/web/shared/kit/monty.js} monty.js
+        cp ${../app/web/shared/kit/monty.test.mjs} monty.test.mjs
         HOME=$TMPDIR node --test monty.test.mjs
         touch $out
       '';
@@ -1009,8 +1009,8 @@ in
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
-        mkdir -p kit screens
-        cp ${../app/web/kit/monty.js} kit/monty.js
+        mkdir -p shared/kit screens
+        cp ${../app/web/shared/kit/monty.js} shared/kit/monty.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
@@ -1030,8 +1030,8 @@ in
         cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
         cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
         cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
-        cp ${../app/web/kit/within.js} screens/within.js
-        cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
+        cp ${../app/web/shared/kit/within.js} screens/within.js
+        cp ${../app/web/shared/kit/within.test.mjs} screens/within.test.mjs
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js

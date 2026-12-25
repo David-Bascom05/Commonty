@@ -6,11 +6,11 @@
 // app's sign-in asks for, wherever the window is (this file is loaded with the app)
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import "../../kit/codebox.js";
-import { says } from "../../kit/failure.js";
-import "../../kit/pin.js";
-import { popup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import "../../shared/kit/codebox.js";
+import { says } from "../../shared/kit/failure.js";
+import "../../shared/kit/pin.js";
+import { popup } from "../../shared/kit/popup.js";
 import { invoke, fail, toast, take, go } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 

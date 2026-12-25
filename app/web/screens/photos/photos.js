@@ -6,8 +6,8 @@
 // what opens already decoded. Nothing on screen waits on the network.
 "use strict";
 
-import "../../kit/pin.js";
-import { el, icon } from "../../kit/dom.js";
+import "../../shared/kit/pin.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import { base, ready as photoReady, opened, forget, tileUrl } from "../../shared/photo/photo.js";

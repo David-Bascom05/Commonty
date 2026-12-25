@@ -75,6 +75,7 @@ class Units(unittest.TestCase):
     def test_a_shared_part_walks_the_apps_that_use_it(self):
         self.assertEqual(plan("app/web/shared/video/video.js")["sections"], ["shell", "photos", "movies"])
         self.assertEqual(plan("app/web/shared/photo/photo.js")["sections"], ["shell", "photos", "pages"])
+        self.assertEqual(plan("app/web/shared/kit/dom.js")["sections"], units.SECTIONS)
 
     def test_shared_pages_walk_everything(self):
         p = plan("app/web/app.js")

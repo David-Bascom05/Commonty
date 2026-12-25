@@ -3,7 +3,7 @@
 // storage, the same on every device; downloads are this device's
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail, size } from "../../app.js";
 
 const ask = (action) => invoke("movies", { action: { space: null, ...action } });

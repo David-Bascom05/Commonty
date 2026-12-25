@@ -8,8 +8,8 @@ document.addEventListener = (name, f) => { (told[name] ??= []).push(f); };
 Object.assign(globalThis, { innerWidth: 800, innerHeight: 600 });
 HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, top: 100, right: 60, bottom: 130, width: 50, height: 30, x: 10, y: 100 });
 Object.defineProperty(HTMLElement.prototype, "style", { get() { return {}; } });
-await import("../../app/web/kit/tip.js");
-const { el } = await import("../../app/web/kit/dom.js");
+await import("../../app/web/shared/kit/tip.js");
+const { el } = await import("../../app/web/shared/kit/dom.js");
 
 test("a tooltip with nothing to say is none", () => {
   const b = el("span", {});

@@ -3,8 +3,8 @@
 // its secret is shown once
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { confirmPopup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { confirmPopup } from "../../shared/kit/popup.js";
 import { invoke, go, fail, when } from "../../app.js";
 
 const ask = (action) => invoke("buckets", { action });
@@ -145,7 +145,7 @@ export const buckets = {
         ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
     };
-    import("../../kit/empty.js");
+    import("../../shared/kit/empty.js");
     page.replaceChildren(el("c-empty", { icon: "folder", title: "Buckets" }));
     ask({ do: "list" }).then(draw).catch(fail);
     return page;

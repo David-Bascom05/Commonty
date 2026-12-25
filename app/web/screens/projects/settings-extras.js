@@ -4,7 +4,7 @@
 // view, and the team's export. Drawn by settings/projects.js
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
 const ask = (action) => invoke("projects", { action });

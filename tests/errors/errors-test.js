@@ -3,7 +3,7 @@
 // MARK; each screen is opened, its fields filled with MARK, and each of its
 // buttons pressed. The verdict is on <html>, a line each
 import { go, invoke, toast } from "./app.js";
-import { forget, recent } from "./kit/failure.js";
+import { forget, recent } from "./shared/kit/failure.js";
 
 const { MARK, status } = window.engine;
 const SAYS = `could not open ${MARK}`;

@@ -2,8 +2,8 @@
 // shown exactly as it would go, with Don't send, Send and Always send
 "use strict";
 
-import { el } from "./kit/dom.js";
-import { popup } from "./kit/popup.js";
+import { el } from "./shared/kit/dom.js";
+import { popup } from "./shared/kit/popup.js";
 
 let open = false;
 // the popup showing: a screen drawn over it takes it away, and it is asked again

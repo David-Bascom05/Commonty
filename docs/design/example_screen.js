@@ -1,7 +1,7 @@
 // The screen of the example app in layers.md. A real one is
 // app/web/screens/<app>/<app>.js; .github/tests/test_web.py runs this one
 "use strict";
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail } from "../../app.js";
 
 const ask = (action) => invoke("notes", { action });

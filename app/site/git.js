@@ -3,11 +3,11 @@
 // page asks nothing of anywhere else, and offers no sign-in
 "use strict";
 
-import "../kit/header.js";
-import "../kit/notice.js";
-import "../kit/select.js";
-import { tells } from "../kit/failure.js";
-import { toast as say } from "../kit/toast.js";
+import "../shared/kit/header.js";
+import "../shared/kit/notice.js";
+import "../shared/kit/select.js";
+import { tells } from "../shared/kit/failure.js";
+import { toast as say } from "../shared/kit/toast.js";
 import { render, to, title, parse, webData } from "../screens/git/git.js";
 
 const header = document.getElementById("header");

@@ -5,8 +5,8 @@
 // each person's planned load per week against their capacity
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { popup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { popup } from "../../shared/kit/popup.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, again, bar, loading, save, keep } from "./extras.js";
 import { reportView } from "./charts.js";

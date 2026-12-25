@@ -1,7 +1,7 @@
 // The page's menu: one button in its corner, the same on every size
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 
 // items: { label, icon, run, danger }, one with `choices` ([label, run]) beside
 // its label, { note, icon } for a line that only says something, "-" for a rule

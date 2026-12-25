@@ -259,7 +259,7 @@ def desktop(logo):
 
 
 def web(logo):
-    kit = "app/web/kit"
+    kit = "app/web/shared/kit"
     return {
         # the app's own logo: on dark, and on light
         f"{kit}/logo-light.svg": logo.svg(),

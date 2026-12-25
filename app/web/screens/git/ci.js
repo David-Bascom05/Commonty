@@ -4,9 +4,9 @@
 // job wrote: drawn by kit/markdown.js, which never reads markup, without links
 "use strict";
 
-import { el } from "../../kit/dom.js";
-import { markdown } from "../../kit/markdown.js";
-import { says } from "../../kit/failure.js";
+import { el } from "../../shared/kit/dom.js";
+import { markdown } from "../../shared/kit/markdown.js";
+import { says } from "../../shared/kit/failure.js";
 
 export function ciData(call, wrote) {
   return {

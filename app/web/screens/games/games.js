@@ -5,7 +5,7 @@
 // over it. The servers list is drawn from the last answer and refreshed behind it
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
 let library = null;

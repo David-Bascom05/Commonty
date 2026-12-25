@@ -4,7 +4,7 @@
 // `core/monty/w9`; a test there holds this table equal to them.
 "use strict";
 
-import { monty } from "../kit/monty.js";
+import { monty } from "../shared/kit/monty.js";
 
 // place id: [screen, Settings tab or null]. One line each: the Rust test
 // reads this table.

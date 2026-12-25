@@ -5,9 +5,9 @@
 // behind it
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
-import "../../kit/badge.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { says } from "../../shared/kit/failure.js";
+import "../../shared/kit/badge.js";
 import { invoke, go, fail, toast } from "../../app.js";
 
 // the library is the member's own, whatever space the header shows

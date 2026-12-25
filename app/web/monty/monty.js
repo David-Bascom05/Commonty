@@ -5,7 +5,7 @@
 // only its own code and asks the shell for words and button ids (docs/design/
 // monty.md). Text from Monty is drawn with textContent only.
 
-import { el, icon } from "../kit/dom.js";
+import { el, icon } from "../shared/kit/dom.js";
 import { empty, member, applyAll, chip } from "./model.js";
 import { lift, hides, gutter, SIZE, STRIP, EDGE } from "./place.js";
 

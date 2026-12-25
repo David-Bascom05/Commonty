@@ -1387,7 +1387,7 @@ grammar-safe parameters), the contract kit, the fixtures
 (`files+git+settings@v3`, Passwords, a large one), the mock app and the
 `monty-debug` tool; the device's index store and the shortlist; and the
 screens' `data-monty` marks and `monty.state()` hook
-(`app/web/kit/monty.js`). Its tests are the Nix checks `monty-api` and
+(`app/web/shared/kit/monty.js`). Its tests are the Nix checks `monty-api` and
 `monty-ui`.
 
 Not yet from W2: nothing; changes to its types come from the other workstreams' first round, by W2's own pull request.

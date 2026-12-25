@@ -7,8 +7,8 @@
 // app's, computed from what this device holds
 "use strict";
 
-import { el } from "../../kit/dom.js";
-import { popup } from "../../kit/popup.js";
+import { el } from "../../shared/kit/dom.js";
+import { popup } from "../../shared/kit/popup.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, again, bar, loading, crossNote } from "./extras.js";
 import { span, ruler, toDays, fromDays } from "./timeline.js";

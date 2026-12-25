@@ -5,8 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { settled, type } from "./page.mjs";
 
-const { el } = await import("../../app/web/kit/dom.js");
-await import("../../app/web/kit/field.js");
+const { el } = await import("../../app/web/shared/kit/dom.js");
+await import("../../app/web/shared/kit/field.js");
 const field = (props) => { const f = el("c-field", props); document.body.append(f); return f; };
 
 test("what is typed is there after any change, and the typing goes on", () => {
@@ -53,7 +53,7 @@ test("an error stands outside the label, once, and goes", async () => {
 });
 
 test("Copied is said in one place that was there before, and in no button", async () => {
-  const { copyDetails, failure } = await import("../../app/web/kit/failure.js");
+  const { copyDetails, failure } = await import("../../app/web/shared/kit/failure.js");
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async () => {} } }, configurable: true });
   const a = copyDetails(failure("one")), b = copyDetails(failure("two"));
   document.body.append(a, b);
@@ -66,7 +66,7 @@ test("Copied is said in one place that was there before, and in no button", asyn
 });
 
 test("a first toast goes in the place the page began with", async () => {
-  const { toast } = await import("../../app/web/kit/toast.js");
+  const { toast } = await import("../../app/web/shared/kit/toast.js");
   const began = el("div", { className: "c-toasts", role: "status" });
   document.body.append(began);
   const close = toast("Saved");

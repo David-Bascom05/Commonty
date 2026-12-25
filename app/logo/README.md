@@ -36,7 +36,7 @@ heavier arc and dot, without the tile.
 | Windows: exe, taskbar, tray, Explorer's drive, installers | `app/tauri/icons/icon.ico`, `nsis-*.bmp`, `wix-*.bmp` |
 | macOS: app, menu bar | `app/tauri/icons/icon.icns`, `tray-template.png` |
 | Linux: launcher, tray, deb, rpm, AppImage | `app/tauri/icons/linux/hicolor/`, `app/tauri/icons/*.png` |
-| The app's own header, git.commonty.org | `app/web/kit/logo-light.svg`, `logo.svg`, `favicon.svg` |
+| The app's own header, git.commonty.org | `app/web/shared/kit/logo-light.svg`, `logo.svg`, `favicon.svg` |
 | commonty.org and its docs | `workers/site/partials/mark.html`, `static/icon.svg`, `apple-touch-icon.png`, `social.png` |
 | The status page | `workers/status/static/assets/icon.svg` |
 | The installer stick's boot menus | `os/installer/splash-*.png` |

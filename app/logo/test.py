@@ -93,7 +93,7 @@ class Scan(unittest.TestCase):
             "app/tauri/icons/extra.png",
             "app/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml",
             "workers/site/static/favicon.ico",
-            "app/web/kit/icons/mail.svg",
+            "app/web/shared/kit/icons/mail.svg",
             "app/android/app/src/main/res/values/strings.xml",
         ]
         self.assertEqual(scan.strays(files, set(MADE)), sorted(files[:3]))

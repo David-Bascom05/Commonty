@@ -3,7 +3,7 @@
 // from photos.js, which this file is only loaded by.
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import { viewer } from "../../shared/photo/viewer.js";

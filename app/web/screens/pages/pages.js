@@ -6,8 +6,8 @@
 // animation frame. Nothing here holds a key or a document: the app does
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { confirmPopup, popup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { confirmPopup, popup } from "../../shared/kit/popup.js";
 import { ready as photoReady, screenUrl, tileUrl } from "../../shared/photo/photo.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";

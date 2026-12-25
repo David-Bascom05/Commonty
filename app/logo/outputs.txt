@@ -25,9 +25,9 @@ app/tauri/icons/nsis-sidebar.bmp
 app/tauri/icons/tray-template.png
 app/tauri/icons/wix-banner.bmp
 app/tauri/icons/wix-dialog.bmp
-app/web/kit/favicon.svg
-app/web/kit/logo-light.svg
-app/web/kit/logo.svg
+app/web/shared/kit/favicon.svg
+app/web/shared/kit/logo-light.svg
+app/web/shared/kit/logo.svg
 os/installer/splash-bios.png
 os/installer/splash-efi.png
 workers/site/partials/mark.html

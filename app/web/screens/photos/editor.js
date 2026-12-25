@@ -1,7 +1,7 @@
 // The editor (docs/design/photos.md, Editing). Loaded by photos.js only.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { screenUrl } from "../../shared/photo/photo.js";
 import { ready, decoded, forgetMonths, nowIn, leftHidden } from "./photos.js";

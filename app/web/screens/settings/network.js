@@ -3,7 +3,7 @@
 // them, and joining through the system once the person allows it
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
 const ask = (action) => invoke("network", { action });

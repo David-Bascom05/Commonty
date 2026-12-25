@@ -39,7 +39,7 @@ fn controls_are_marked_in_the_screens() {
 /// The sidebar lets a section carry its control id, and Movies opens the tab it is told
 #[test]
 fn the_kit_and_movies_take_the_marks_and_the_tab() {
-    assert!(web("kit/sidenav.js").contains("t.monty"));
+    assert!(web("shared/kit/sidenav.js").contains("t.monty"));
     assert!(web("screens/movies/movies.js").contains("p?.tab"));
     assert!(web("screens/movies/movies.js").contains("p?.title"), "movies/title opens a title");
 }

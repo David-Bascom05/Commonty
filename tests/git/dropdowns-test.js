@@ -29,7 +29,7 @@ const settle = () => new Promise((r) => { setTimeout(r, 60); });
 const work = document.getElementById("work");
 async function page(href) {
   work.replaceChildren(render(href, host));
-  await import("./kit/late.js"); // after the screen is drawn, as app.js does
+  await import("./shared/kit/late.js"); // after the screen is drawn, as app.js does
   await settle();
   for (const s of work.querySelectorAll("select")) if (!s.closest("c-select")) bad.push(`${href}: a select that is not the kit's`);
 }

@@ -3,7 +3,7 @@
 // dragged moves its end. Plain elements, drawn at once, saved behind
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 
 const DAY = 86_400_000;
 export const toDays = (s) => Math.floor(Date.parse(`${s}T00:00:00Z`) / DAY);

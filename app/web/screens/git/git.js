@@ -4,17 +4,17 @@
 // (docs/design/git.md, Pages); `host` says where the data comes from and
 // how to move to another address. Everything a repository holds is shown as
 // text: file names, messages, code and diffs; its README through
-// kit/markdown.js, which never reads markup
+// shared/kit/markdown.js, which never reads markup
 "use strict";
 
-import { el, icon, link } from "../../kit/dom.js";
-import { markdown } from "../../kit/markdown.js";
-import { failure, says } from "../../kit/failure.js";
-import "../../kit/badge.js";
-import "../../kit/repohead.js";
-import "../../kit/tree.js";
-import "../../kit/code.js";
-import "../../kit/diff.js";
+import { el, icon, link } from "../../shared/kit/dom.js";
+import { markdown } from "../../shared/kit/markdown.js";
+import { failure, says } from "../../shared/kit/failure.js";
+import "../../shared/kit/badge.js";
+import "../../shared/kit/repohead.js";
+import "../../shared/kit/tree.js";
+import "../../shared/kit/code.js";
+import "../../shared/kit/diff.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 
 // ---- addresses

@@ -3,8 +3,8 @@
 // the small copies Import makes, and what this device holds.
 "use strict";
 
-import { el } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import { el } from "../../shared/kit/dom.js";
+import { says } from "../../shared/kit/failure.js";
 import { invoke, go, fail, take } from "../../app.js";
 
 const ask = (action, pin) => invoke("music", { action, pin: pin ?? null });

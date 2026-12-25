@@ -2,7 +2,7 @@
 // already in, the recovery key shown once, and the lock screen
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, $, take, status, go, refresh, toast } from "../../app.js";
 
 // the logo, a card, and what goes below it

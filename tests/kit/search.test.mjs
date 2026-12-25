@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { settled, type } from "./page.mjs";
 
-await import("../../app/web/kit/search.js");
-const { el } = await import("../../app/web/kit/dom.js");
+await import("../../app/web/shared/kit/search.js");
+const { el } = await import("../../app/web/shared/kit/dom.js");
 
 test("what is typed is there after any change, and the typing goes on", async () => {
   const s = el("c-search", { label: "Search", value: "first" });

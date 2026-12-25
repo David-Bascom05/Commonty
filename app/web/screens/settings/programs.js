@@ -1,7 +1,7 @@
 // Settings, Programs: every key a program holds, in one list
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail } from "../../app.js";
 import { keyRow } from "../files/buckets.js";
 

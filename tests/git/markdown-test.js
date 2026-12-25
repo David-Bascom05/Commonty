@@ -1,6 +1,6 @@
 // kit/markdown.js against Markdown that tries to run script or reach
 // elsewhere, and Markdown it must draw: the verdict is the page's text
-import { markdown } from "./kit/markdown.js";
+import { markdown } from "./shared/kit/markdown.js";
 
 const TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "PRE", "CODE", "BLOCKQUOTE", "HR", "BR",
   "A", "STRONG", "EM", "DEL", "SPAN", "DIV", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "INPUT"]);

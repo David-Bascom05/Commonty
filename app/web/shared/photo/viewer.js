@@ -4,7 +4,7 @@
 // what it shows and what it may do.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../kit/dom.js";
 import { iconButton } from "./parts.js";
 import { look, deep, fitted } from "./look.js";
 

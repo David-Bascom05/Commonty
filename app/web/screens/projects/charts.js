@@ -3,7 +3,7 @@
 // with a legend and the facts above it. No chart library
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 
 const TONES = ["--navy-2", "--green", "--amber", "--ink-4", "--danger", "--link"];
 
