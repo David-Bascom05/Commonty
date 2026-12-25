@@ -1654,3 +1654,40 @@ fn unfinished_entries_are_kept_over_a_lock_and_found_nowhere_in_the_clear() {
     api.open(commonty_passwords::keys::DeviceKeys::from_bytes(&bytes).unwrap(), None).unwrap();
     assert_eq!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["drafts"].as_array().unwrap().len(), 1, "it was not removed by another key");
 }
+
+// Passwords made (passwords.md): kept only while Passwords is open, over a
+// lock, for these keys alone; in the clear nowhere, in no record and no error
+#[test]
+fn passwords_made_are_kept_over_a_lock_and_found_nowhere_in_the_clear() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let dir = d.host.icons.dir.lock().unwrap().clone().unwrap();
+    let does = |what: &str| api.made(&dir, &json!({ "do": what, "password": "Xq7-made-up-one" }));
+    for what in ["madeKeep", "madeRead", "madeClear"] {
+        assert_eq!(does(what), Err("Passwords is closed".into()), "closed");
+    }
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    let bytes = keys.to_bytes();
+    api.open(keys, None).unwrap();
+    does("madeKeep").unwrap();
+    let long = api.made(&dir, &json!({ "do": "madeKeep", "password": "Xq7-made-up-one".repeat(40) })).unwrap_err();
+    assert!(!long.contains("Xq7"), "{long}");
+    assert!(d.host.store.0.lock().unwrap().is_empty(), "nothing in the member's storage");
+    let mut stack = vec![dir.clone()];
+    while let Some(p) = stack.pop() {
+        for e in std::fs::read_dir(&p).unwrap().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else {
+                assert!(!std::fs::read(e.path()).unwrap().windows(7).any(|w| w == b"Xq7-mad"), "in the clear in {:?}", e.path());
+            }
+        }
+    }
+    api.close();
+    assert!(does("madeRead").is_err(), "locked");
+    api.open(commonty_passwords::keys::DeviceKeys::from_bytes(&bytes).unwrap(), None).unwrap();
+    let back = does("madeRead").unwrap();
+    assert_eq!((back["made"].as_array().unwrap().len(), back["made"][0]["password"].as_str()), (1, Some("Xq7-made-up-one")));
+    does("madeClear").unwrap();
+    assert_eq!(does("madeRead").unwrap(), json!({ "made": [] }));
+}

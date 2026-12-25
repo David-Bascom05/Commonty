@@ -303,7 +303,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
             "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
-            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop",
+            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder", "draftKeep", "draftRead", "draftDrop", "madeKeep", "madeRead", "madeClear",
         ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "stopJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("projects", &[

@@ -70,6 +70,13 @@ pub(crate) fn locked(dir: &Path) {
     server(dir).locked();
 }
 
+// this device is no longer the account's: what it kept of the passwords made goes
+pub(crate) fn left() {
+    if let Some(p) = SERVER.get() {
+        commonty_passwords::recent::drop_all(p.dir());
+    }
+}
+
 pub(crate) fn synced(dir: &Path) {
     server(dir).synced();
 }
@@ -324,6 +331,8 @@ impl PasswordsExt for Device {
         let dir = self.dir.clone();
         self.behind("passwords", move |_| {
             if let Some(api) = server(&dir).api() {
+                // read, those made too long ago go; closed again meanwhile: at the next opening
+                let _ = api.made(&dir, &serde_json::json!({ "do": "madeRead" }));
                 api.empty_trash();
             }
         });
@@ -366,6 +375,7 @@ impl PasswordsExt for Device {
                     p.stop();
                     // unfinished entries are not kept for a Passwords that is off
                     commonty_passwords::draft::drop_all(&self.dir);
+                    commonty_passwords::recent::drop_all(&self.dir);
                 }
                 follow(p);
                 view(p, on)
@@ -452,6 +462,7 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
+            Some("madeKeep" | "madeRead" | "madeClear") => p.api().ok_or("the app is still starting")?.made(&self.dir, action),
             Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
             _ => p.api().ok_or("the app is still starting")?.screen(action),
         }
@@ -815,10 +826,11 @@ mod tests {
         assert_eq!(shown(&a), ["laptop", "phone two"]);
     }
 
-    // Passwords opened by the person empties Trash of what is there too long
+    // Passwords opened by the person empties Trash of what is there too long;
+    // and when the passwords made on this device go
     #[cfg(unix)]
     #[test]
-    fn opening_passwords_empties_trash_of_what_is_old() {
+    fn opening_passwords_empties_trash_and_leaving_drops_the_passwords_made() {
         use super::PasswordsExt;
         use commonty_app_device::testing::{alone, PIN};
         let tmp = tempfile::tempdir().unwrap();
@@ -840,6 +852,22 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(left(), ["29"]);
+
+        // what is kept of the passwords made goes when the device leaves the
+        // account, and when Passwords is turned off on it; a lock leaves it
+        use commonty_app_device::hooks::Service;
+        let made = || d.passwords(&json!({ "do": "madeRead" })).unwrap()["made"].as_array().unwrap().len();
+        let file = d.dir.join("passwords-made");
+        for ends in [&|| crate::Passwords.revoked(), &|| { d.passwords(&json!({ "do": "turn", "on": false })).unwrap(); }] as [&dyn Fn(); 2] {
+            d.passwords(&json!({ "do": "madeKeep", "password": "made-up-one" })).unwrap();
+            super::locked(&d.dir);
+            assert!(d.passwords(&json!({ "do": "madeRead" })).is_err(), "locked");
+            super::unlocked(&d.dir);
+            d.passwords_unlock(Some(PIN)).unwrap();
+            assert_eq!(made(), 1);
+            ends();
+            assert!(!file.exists());
+        }
     }
 
     // An entry long in Trash that the phone took out again, while this device

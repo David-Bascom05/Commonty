@@ -22,6 +22,7 @@ const APP = `(() => {
   const entry = (id, name, more = {}, login = {}) => ({ id, type: 1, name, editable: true, favorite: false, folderId: null, notes: null, revisionDate: "2026-12-22T10:00:00.000Z", deletedDate: null,
     login: { username: "ana", password: "correct horse battery", totp: null, uris: [], ...login }, ...more });
   window.__sent = [];
+  window.__made = [];
   window.__items = [
     entry("a", "Bank", {}, { uris: [{ uri: "https://bank.example", match: 3, uriChecksum: "one" }, { uri: "https://pay.bank.example", match: 1, uriChecksum: "two" }, { uri: "androidapp://org.example.bank", match: null }] }),
     entry("b", "Cafe"),
@@ -30,13 +31,14 @@ const APP = `(() => {
     entry("d", "Bank (conflict, phone, 2026-12-20)", { editable: false }, { password: "from the phone" }),
   ];
   const answers = {
-    status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }),
+    status: () => ({ on: true, open: true, setUp: true }), items: () => ({ items: window.__items, folders: [], shared: [], revision: 1 }), sends: () => ({ available: false }), emergency: () => ({ available: false }), draftRead: () => ({ drafts: [] }), madeRead: () => ({ made: window.__made }),
+    madeKeep: (a) => { window.__made.unshift({ password: a.password, at: Date.now() }); }, madeClear: () => { window.__made = []; },
     save: (a) => { const at = window.__items.findIndex((r) => r.id === a.item.id); const r = { ...a.item, id: a.item.id ?? "new" }; if (at < 0) window.__items.push(r); else window.__items[at] = r; return r; },
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["passwords"], settings: {} });
     if (name !== "passwords") return Promise.resolve(null);
-    if (!["status", "items", "sends", "emergency", "draftRead"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
+    if (!["status", "items", "sends", "emergency", "draftRead", "madeRead"].includes(args.action.do)) window.__sent.push(structuredClone(args.action));
     return Promise.resolve(structuredClone(answers[args.action.do]?.(args.action) ?? null));
   } } };
 })();`;
@@ -122,6 +124,32 @@ await step("another device's version of an entry is deleted, the entry stays", a
   assert.equal(await p.run("window.__sent.length"), 0);
   await p.run(`[...document.querySelectorAll(".pw-item c-row .danger, .c-popup .danger")].filter((x) => x.checkVisibility()).pop().click()`);
   assert.deepEqual(await sent("purge"), { do: "purge", id: "d" });
+});
+
+await step("a password made and used is there again, though the entry was never saved", async (p, { pick, sent, press }) => {
+  await pick("Cafe");
+  await press("Edit");
+  await press("Generate");
+  await p.run("new Promise((r) => setTimeout(r, 200))");
+  assert.equal(await p.run(`Boolean(window.__button("Made before"))`), false, "none yet: nothing is said of it");
+  await press("Use this");
+  const { password } = await sent("madeKeep");
+  assert.equal(await p.run(`window.__fields("Password")[0].value`), password);
+  await press("Cancel");
+  await p.until(`window.__button("Discard")`, "the question");
+  await press("Discard");
+  await p.until(`window.__button("Edit")`, "the entry");
+  await press("Edit");
+  await press("Generate");
+  await p.until(`window.__button("Made before")`, "Made before");
+  const hidden = `!document.querySelector(".pw-made .pw-card").checkVisibility()`;
+  assert.ok(await p.run(hidden));
+  await press("Made before");
+  assert.equal(await p.run(`document.querySelectorAll(".pw-made c-copyfield").length`), 1);
+  assert.ok(!(await p.run(`document.querySelector(".pw-made").innerText`)).includes(password), "covered until Show");
+  await press("Clear");
+  await sent("madeClear");
+  await p.until(`!window.__button("Made before")`, "gone");
 });
 
 for (const [name, , hash, digits, period] of CODES) {

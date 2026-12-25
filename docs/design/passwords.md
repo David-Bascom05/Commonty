@@ -707,6 +707,20 @@ draft of an entry another device deleted is not lost: it comes back as a new
 entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
 log or an error text. A version without this ignores the folder.
 
+### Passwords made
+
+A password made by the generator and used in a form is kept for a while, for
+the form may never be saved while the site has the password already. The last
+twenty, none older than thirty days, newest first, are one value sealed under a
+key made for them from the entries' own user key, padded to a multiple of
+1 KiB, in one file of mode 0600 in this device's own data folder. It is not in
+the member's storage: it never syncs and is in no backup, and no Bitwarden app
+sees it. No log and no error text says one (a test reads the app's whole folder).
+
+They are read only while Passwords is open, in the generator under "Made
+before", each covered until Show; Clear takes them all away. They go too when
+the device leaves the account and when Passwords is turned off on it.
+
 ## Local HTTPS and the per-device secret
 
 Bitwarden's apps refuse `http://` for a self-hosted server outside
