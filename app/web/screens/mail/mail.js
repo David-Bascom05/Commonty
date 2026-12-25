@@ -146,10 +146,13 @@ async function load() {
 
 async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
+  const asked = filter(screen.query), now = () => screen && JSON.stringify(filter(screen.query)) === JSON.stringify(asked);
   let l;
-  try { l = await invoke("mail", { action: { do: "list", filter: filter(screen.query) } }); }
-  catch (e) { fail(e); return; }
-  if (!screen) return;
+  try { l = await invoke("mail", { action: { do: "list", filter: asked } }); }
+  catch (e) { if (now()) notRead(e, asked); return; }
+  // another folder was picked meanwhile: its own answer is the one to show
+  if (!now()) return;
+  screen.shown = asked;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
   screen.protection.text = l.protectionWarning || "";
@@ -158,6 +161,15 @@ async function read() {
   for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
   drawFolders();
   drawList();
+}
+
+// the list could not be read: the one that stands stays, if it is this one;
+// else what went wrong is said in its place
+function notRead(e, asked) {
+  if (JSON.stringify(screen.shown) === JSON.stringify(asked)) { fail(e); return; }
+  screen.shown = null;
+  screen.entries = [];
+  screen.items.replaceChildren(el("c-empty", { className: "nothing", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: load }) }));
 }
 
 // new mail taken in behind the list already drawn, one at a time; drawn
