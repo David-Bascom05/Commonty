@@ -2,6 +2,7 @@
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Damaged(&'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Encrypted
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Letter(char)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: OffPage
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: OtherFile
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Pdf(commonty_pdf::Error)
@@ -11,6 +12,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Unchanged
 crate: impl From<commonty_pdf::Error> for Refused
 crate: impl fmt::Display for Refused
 crate: impl std::error::Error for Refused
+crate: pub mod lines
 crate: pub use arrange::
 crate: pub use marks::
 crate: pub use rewrite::may_delete
@@ -39,6 +41,12 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::lines: pub const PAD: f64
+crate::lines: pub const PITCH: f64
+crate::lines: pub const RISE: f64
+crate::lines: pub fn code(c: char) -> Option<u8>
+crate::lines: pub fn lines(text: &str, size: f64, room: f64) -> Vec<String>
+crate::lines: pub fn width(s: &str, size: f64) -> f64
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
@@ -47,6 +55,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Text { at: [f64; 2], size: f64, wide: f64 }
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<(String, String)>
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub at: usize
@@ -64,8 +73,10 @@ crate::marks: pub const MOST: usize
 crate::marks: pub const MOST_POINTS: usize
 crate::marks: pub const MOST_TEXT: usize
 crate::marks: pub const SIGN: f64
+crate::marks: pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String>, f64), Refused>
 crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<Found>
+crate::marks: pub fn tall(lines: usize, size: f64) -> f64
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]
 crate::rewrite: impl Numbers

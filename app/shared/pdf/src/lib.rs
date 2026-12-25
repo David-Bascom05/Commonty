@@ -14,7 +14,8 @@
 #![forbid(unsafe_code)]
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
-use commonty_pdf_edit::{mark, marks, may_delete, may_save, save, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::lines::{lines, width, PAD};
+use commonty_pdf_edit::{laid, mark, marks, tall, may_delete, may_save, save, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,8 @@ pub enum Failure {
     Stopped,
     /// the page took longer than it may
     TooSlow,
+    /// a letter text on a page cannot have yet
+    Letter(char),
     /// the library failed on this file (a bug, caught at the edge): the window shows the file card
     Crashed,
     /// it cannot be changed: why, for the person
@@ -52,6 +55,7 @@ impl From<Refused> for Failure {
             Refused::OtherFile => Failure::Fixed("These are not the pages of this PDF."),
             Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
             Refused::OffPage => Failure::Fixed("A mark is not on its page."),
+            Refused::Letter(c) => Failure::Letter(c),
             Refused::ReadBack(_) => Failure::Fixed("The changed PDF did not read back right, so it was not saved."),
             Refused::Pdf(Error::Cancelled) => Failure::Stopped,
             Refused::Pdf(e) => Failure::Unreadable(e.to_string()),
@@ -68,6 +72,7 @@ impl std::fmt::Display for Failure {
             Failure::TooMany => write!(f, "Too many PDFs are open."),
             Failure::Stopped => write!(f, "Stopped."),
             Failure::TooSlow => write!(f, "This page takes too long to draw."),
+            Failure::Letter(c) => write!(f, "“{c}” cannot be written on a page yet. Letters of Western Europe can."),
             Failure::Crashed => write!(f, "This PDF could not be shown."),
             Failure::Fixed(why) => write!(f, "{why}"),
         }
@@ -265,6 +270,11 @@ impl Viewer {
             let answers: Vec<Value> = f.answers.iter().map(|(by, text)| json!({ "by": by, "text": text })).collect();
             let mut out = json!({ "at": f.at, "color": format!("#{r:02x}{g:02x}{b:02x}"), "text": f.mark.text, "by": f.by, "answers": answers });
             match &f.mark.shape {
+                Shape::Text { at, size, wide } => {
+                    let rows = lines(&f.mark.text, *size, wide - 2.0 * PAD);
+                    (out["kind"], out["spot"], out["size"], out["wide"]) = (json!("text"), json!(at), json!(size), json!(wide));
+                    (out["tall"], out["rows"]) = (json!(tall(rows.len(), *size)), rowed(&rows, *size));
+                }
                 Shape::Highlight(boxes) => (out["kind"], out["boxes"]) = (json!("highlight"), json!(boxes)),
                 Shape::Note(spot) => (out["kind"], out["spot"]) = (json!("note"), json!(spot)),
                 Shape::Draw { lines, width } => (out["kind"], out["lines"], out["width"]) = (json!("draw"), json!(lines), json!(width)),
@@ -381,6 +391,10 @@ impl Sessions {
                 let out = if what == "marks" { v.marks(n) } else { v.words(n, &Cancel::new()) };
                 Ok(json!({ what: out.map_err(|e| e.to_string())? }))
             }
+            Some("lay") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                lay(&v, action).map_err(|e| e.to_string())
+            }
             // may the person change it? Refused here with why, or fine
             Some("arrange") => {
                 let v = self.get(id).ok_or("this PDF is not open")?;
@@ -407,9 +421,22 @@ pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
     pages.as_array()?.iter().map(one).collect()
 }
 
+/// Text for a box on a page, before it is there: `{ "text", "size", "x" }` to its lines and size
+fn lay(v: &Viewer, action: &Value) -> Result<Value, Failure> {
+    let page = action["page"].as_u64().and_then(|n| v.pages.get(n as usize)).ok_or(Refused::OtherFile)?;
+    let (Some(text), Some(size), Some(x)) = (action["text"].as_str(), action["size"].as_f64(), action["x"].as_f64()) else { return Err(Refused::TooMuch.into()) };
+    let (rows, wide) = laid(text, size, x, page.size().0)?;
+    Ok(json!({ "wide": wide, "tall": tall(rows.len(), size), "rows": rowed(&rows, size) }))
+}
+
+// each line with how wide it is, for the window to draw it as wide
+fn rowed(rows: &[String], size: f64) -> Value {
+    rows.iter().map(|r| json!([r, width(r, size)])).collect()
+}
+
 /// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "text", ... }] }`,
 /// a highlight with its `boxes`, a note with its `spot`, a
-/// drawing with its `lines` and `width`. One in `new` with `was` is the mark at that place, changed
+/// drawing with its `lines` and `width`, a text box with its `spot`, `size` and how `wide` it is. One in `new` with `was` is the mark at that place, changed
 pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
     let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
@@ -419,6 +446,11 @@ pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
             "draw" => Shape::Draw {
                 lines: serde_json::from_value(m["lines"].clone()).ok()?,
                 width: m["width"].as_f64()?,
+            },
+            "text" => Shape::Text {
+                at: [m["spot"][0].as_f64()?, m["spot"][1].as_f64()?],
+                size: m["size"].as_f64()?,
+                wide: m["wide"].as_f64()?,
             },
             "note" => Shape::Note([m["spot"][0].as_f64()?, m["spot"][1].as_f64()?]),
             _ => return None,

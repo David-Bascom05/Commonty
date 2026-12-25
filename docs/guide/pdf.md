@@ -2,7 +2,7 @@
 title: Mark and change a PDF
 section: Files
 order: 1
-description: Highlight text, write notes and draw in a PDF in Files, and move, turn and delete its pages.
+description: Highlight text, write notes and text and draw in a PDF in Files, and move, turn and delete its pages.
 ---
 
 ## Mark
@@ -13,17 +13,20 @@ Open a PDF in Files and choose **Mark**, then what to put on the page.
   a colour, **Comment** or **Delete**.
 - **Note**: click where it goes and write. Click a note to change or delete it.
 - **Draw**: draw with the mouse, a pen or a finger. Two fingers scroll. Click a line to change or delete it.
+- **Text**: click where it goes and write. Choose its size and colour. So far only the letters of Western Europe can
+  be written.
+- **Move** a note or a text: choose **Note** or **Text**, then drag it.
 - **Undo** takes back one step at a time.
 - **Save** keeps your changes. You stay in the marks; **Done** goes back to reading. **Cancel** leaves without
   saving.
 
 While reading, click a note, or a highlight with a comment, to see what it says.
 
-Highlights, notes and drawings are part of the PDF, so other programs show them too, and anyone you send it to can read
-them. Those made in other programs show here, with the answers to them. Text boxes, stamps and
-shapes do not yet.
+Highlights, notes, drawings and text are part of the PDF, so other programs show them too, and anyone you send it to can read
+them. Those made in other programs show here, with the answers to them. Stamps and shapes
+do not yet.
 
-Once you save, the words of a note you deleted or changed are no longer in the PDF file. In a signed PDF they
+Once you save, the words of a note or text you deleted or changed are no longer in the PDF file. In a signed PDF they
 are, out of sight: taking them out would break the signature. The same goes for the few PDFs that cannot be
 written anew. The earlier version in Commonty still has them.
 

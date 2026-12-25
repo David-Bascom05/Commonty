@@ -167,6 +167,19 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
         m[k] = bad;
         assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
     }
+    let typed = json!({ "page": 0, "kind": "text", "color": "#1a1a1a", "text": "Paid\n850", "spot": [10, 20], "size": 12, "wide": 40 });
+    let got = put(json!({ "gone": [], "new": [typed] })).unwrap().marks(0).unwrap();
+    assert_eq!((&got[0]["kind"], &got[0]["text"], got[0]["rows"].as_array().unwrap().len(), &got[0]["rows"][1][0]), (&json!("text"), &typed["text"], 2, &json!("850")));
+    for k in ["spot", "size", "wide"] {
+        let mut m = typed.clone();
+        m[k] = json!("x");
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
+    let s = Sessions::new();
+    let id = s.open(text_file(), &Cancel::new()).unwrap();
+    let lay = |text: &str| s.handle(&json!({ "session": id, "do": "lay", "page": 0, "text": text, "size": 12, "x": 10 }));
+    assert_eq!(lay("Paid\n850").unwrap()["rows"][1], json!(["850", 20.016]));
+    assert!(lay("да").unwrap_err().contains('д'));
     let mut nowhere = note.clone();
     nowhere["spot"] = json!([10]);
     assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());

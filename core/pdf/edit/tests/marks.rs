@@ -1,7 +1,7 @@
 //! Marks put on a page and taken off, as other programs read them too
 mod support;
 use commonty_pdf::{Cancel, Document, Limits};
-use commonty_pdf_edit::{mark, marks, save, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
+use commonty_pdf_edit::{laid, mark, marks, save, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
 use support::{objects, open, shown, stream, swap, table};
 
 const YELLOW: [u8; 3] = [255, 230, 109];
@@ -299,4 +299,66 @@ fn a_drawing_is_where_it_was_drawn_however_the_page_is_turned() {
     // another program's: the width where older ones say it, a line of no use left out
     let d = with("[<< /Subtype /Ink /Rect [0 0 9 9] /C [0 0 1] /Border [0 0 3] /InkList [[1 390 2 391 7] (x) [] [/A 4]] >> << /Subtype /Ink /Rect [0 0 9 9] /InkList [[]] >>]", &[]);
     assert_eq!(on(&d, 0), [(0, Mark { color: [0, 0, 255], ..blue(vec![vec![[1.0, 10.0], [2.0, 9.0]]], 3.0) })]);
+}
+
+#[test]
+fn text_on_a_page_is_where_and_what_was_typed() {
+    let said = "Zoë paid 850 €\n(half) \\ in “March”";
+    let boxed = |at, wide| Mark { color: [29, 78, 216], shape: Shape::Text { at, size: 12.0, wide }, text: said.into() };
+    for turn in 0..4 {
+        let mut d = open(stream(&objects(2)));
+        if turn > 0 {
+            let mut a = Arrangement::of(2);
+            a.rotate(0, turn);
+            d = save(&d, &a, &Cancel::new()).unwrap();
+        }
+        let (rows, wide) = laid(said, 12.0, 20.0, d.pages(&Cancel::new()).unwrap()[0].size().0).unwrap();
+        assert_eq!(rows, ["Zoë paid 850 €", "(half) \\ in “March”"]);
+        let one = put(&d, &[], &[(0, boxed([20.0, 40.0], wide))]).unwrap();
+        let got = on(&one, 0);
+        let Shape::Text { at, size, wide: w } = got[0].1.shape else { panic!("text") };
+        assert!((at[0] - 20.0).abs() < 0.01 && (at[1] - 40.0).abs() < 0.01 && (w - wide).abs() < 0.02 && size == 12.0, "turn {turn}");
+        assert_eq!((got[0].1.text.as_str(), got[0].1.color), (said, [29, 78, 216]));
+        assert_eq!(commonty_pdf_edit::lines::lines(said, 12.0, w - 4.0), rows, "read, it breaks as it was written");
+        // deleted, its words are gone
+        let none = mark(&one, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+        assert!(on(&none, 0).is_empty() && !bytes_say(&none, "850") && !bytes_say(&none, "5a6feb"));
+    }
+    let d = open(table(&objects(1)));
+    let with = |text: &str, at, size, wide| put(&d, &[], &[(0, Mark { color: YELLOW, shape: Shape::Text { at, size, wide }, text: text.into() })]).err();
+    assert_eq!(with("да", [0.0, 0.0], 12.0, 50.0), Some(Refused::Letter('д')));
+    assert_eq!(with("a", [5000.0, 0.0], 12.0, 50.0), Some(Refused::OffPage));
+    for (text, at, size, wide) in [(" ", [0.0; 2], 12.0, 50.0), ("a", [0.0, f64::NAN], 12.0, 50.0), ("a", [0.0; 2], 0.0, 50.0), ("a", [0.0; 2], 12.0, f64::INFINITY), (&"a".repeat(20_001), [0.0; 2], 12.0, 50.0)] {
+        assert_eq!(with(text, at, size, wide), Some(Refused::TooMuch));
+    }
+}
+
+#[test]
+fn long_text_is_broken_between_words() {
+    let (rows, wide) = laid("The rent is paid on the first day of each month", 12.0, 100.0, 200.0).unwrap();
+    assert!(rows.len() > 2 && wide <= 100.0, "{rows:?} {wide}");
+    assert_eq!(rows.join(" "), "The rent is paid on the first day of each month");
+    let (rows, _) = laid(&"m".repeat(30), 12.0, 100.0, 200.0).unwrap();
+    assert_eq!((rows.len(), rows.concat().len()), (4, 30));
+    // no room at all: a letter a line, and no end of time
+    assert_eq!(laid("abc\n\nd", 12.0, 500.0, 200.0).unwrap().0, ["a", "b", "c", "", "d"]);
+}
+
+#[test]
+fn text_of_other_programs_is_read_as_far_as_it_says() {
+    let free = |more: &str| format!("<< /Subtype /FreeText /Rect [10 300 110 340] {more} >>");
+    let d = with("[9 0 R 10 0 R 11 0 R]", &[
+        "null",
+        &free("/Contents (Hello there) /C [1 1 0] /RC (<p>Hello</p>) /DA (1 0 0 rg /Arial 0 Tf /Arial 14 Tf)"),
+        &free("/Contents (Plain) /DA (nonsense 5 ] rg)"),
+        &free("/DA (0 g)"),
+    ]);
+    let got = on(&d, 0);
+    assert_eq!(got.len(), 2, "one without words is none");
+    assert_eq!((got[0].1.color, &got[0].1.shape), ([255, 0, 0], &Shape::Text { at: [10.0, 60.0], size: 14.0, wide: 100.0 }));
+    assert_eq!((got[1].1.color, &got[1].1.shape), ([0, 0, 0], &Shape::Text { at: [10.0, 60.0], size: 12.0, wide: 100.0 }));
+    // changed, nothing contradicts what it says now
+    let new = mark(&d, &[(0, Change::To(0, Mark { text: "Goodbye".into(), ..got[0].1.clone() }))], &Cancel::new()).unwrap();
+    assert_eq!(on(&new, 0)[0].1.text, "Goodbye");
+    assert!(!bytes_say(&new, "Hello"));
 }
