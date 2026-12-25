@@ -51,8 +51,22 @@ const stamp = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", mon
 const KIND = { computer: "Computer", folders: "Folders", phone: "Phone" };
 const KIND_ICON = { computer: "laptop", folders: "folder", phone: "phone" };
 
-const act = (label, onclick, o = {}) => el("button", { type: "button", className: `act ${o.cls ?? ""}`, title: o.title, ariaLabel: o.title, disabled: Boolean(o.disabled), onclick }, // a small action button sized by the page; c-button is larger
-  o.icon ? icon(o.icon) : null, label);
+// a small action: the kit's c-button; with only an icon its label is the title, said and not shown
+const act = (label, onclick, o = {}) => {
+  const cls = o.cls ?? "";
+  const b = el("c-button", { label: label || o.title || "", variant: /\bdanger\b/.test(cls) ? "danger" : /\bsave\b/.test(cls) ? "primary" : "secondary", size: "small", icon: o.icon, disabled: Boolean(o.disabled), onclick });
+  if (o.title) b.title = o.title;
+  b.className = `act${/\bsq\b/.test(cls) ? " sq" : ""}${/\bon\b/.test(cls) ? " on" : ""}`;
+  return b;
+};
+// back to where it came from: a quiet c-button
+const backTo = (label, onclick, cls = "") => { const b = el("c-button", { label, variant: "quiet", size: "small", icon: "back", onclick }); b.className = cls; return b; };
+// one of a list in a line: the kit's bare c-select; onchange gets the value
+const pickOf = (label, list, value, onchange) => {
+  const x = el("c-select", { label, bare: true, size: "small", options: list.map(([v, t]) => ({ value: String(v), label: t })), value: String(value) });
+  x.addEventListener("change", (e) => onchange(e.detail));
+  return x;
+};
 const btn = (label, onclick, o = {}) => el("c-button", { label, variant: o.variant, icon: o.icon, disabled: Boolean(o.disabled), onclick });
 const badge = (tone, text) => el("c-badge", { tone, text });
 const notice = (tone, text) => el("c-notice", { tone, text });
@@ -89,7 +103,7 @@ function devStatus(d) {
 }
 
 function devItem(d) {
-  return el("button", { type: "button", className: `dev${S.dev === d.id ? " on" : ""}`, dataset: { id: d.id }, onclick: () => pick(d.id) }, // a card, row or tab of this page, not a kit button
+  return el("button", { type: "button", className: `dev${S.dev === d.id ? " on" : ""}`, dataset: { id: d.id }, onclick: () => pick(d.id) }, // a selectable card, row or tab: the kit has no selectable list row yet
     icon(d.kind === "phone" ? "phone" : "laptop"),
     el("span", { className: "w" },
       el("span", { className: "n" }, d.name, d.here ? el("span", { className: "here", text: "This computer" }) : null),
@@ -101,11 +115,11 @@ function listPane() {
   const groups = [["Computers", all.filter((d) => !d.old && d.kind !== "phone")], ["Phones", all.filter((d) => !d.old && d.kind === "phone")], ["Old devices", all.filter((d) => d.old)]];
   const n = V?.deleted?.length ?? 0;
   return el("aside", { className: "bk-list" },
-    el("button", { type: "button", className: "back-link bk-back", onclick: back }, icon("back"), "Back"), // the page's back link, a text link not a button
+    backTo("Back", back, "bk-back"),
     ...groups.filter(([, l]) => l.length).flatMap(([t, l]) => [el("span", { className: "group", text: t }), ...l.map(devItem)]),
     V ? null : el("p", { className: "bk-wait", text: "Reading your backups" }),
     el("span", { className: "grow" }), el("span", { className: "rule" }),
-    el("button", { type: "button", className: `dev small${S.dev === "deleted" ? " on" : ""}`, onclick: () => pick("deleted") }, // a card, row or tab of this page, not a kit button
+    el("button", { type: "button", className: `dev small${S.dev === "deleted" ? " on" : ""}`, onclick: () => pick("deleted") }, // a selectable card, row or tab: the kit has no selectable list row yet
       icon("trash"), el("span", { className: "w" }, el("span", { className: "n", text: "Recently deleted" })), el("span", { className: "count", text: n ? String(n) : "" })));
 }
 
@@ -227,9 +241,9 @@ async function otherFolders() {
 function choosePanel() {
   const list = S.suggest;
   const rows = (list ?? []).map((f) => {
-    const box = el("input", { type: "checkbox", ariaLabel: f.path, checked: S.pick.has(f.path), // inline in a row, where c-check/c-field/c-search would add their own label and height
-      onchange: (e) => { if (e.target.checked) S.pick.add(f.path); else S.pick.delete(f.path); draw(); } });
-    return el("label", { className: "d" }, box, icon("folder"), el("span", { className: "nm", text: f.path }), el("span", { className: "what", text: fmt(f.size) }));
+    const box = el("c-check", { label: f.path, line: fmt(f.size), checked: S.pick.has(f.path) });
+    box.addEventListener("change", (e) => { if (e.detail) S.pick.add(f.path); else S.pick.delete(f.path); draw(); });
+    return el("div", { className: "d" }, box);
   });
   return el("div", { className: "panel" }, el("h2", { text: "Which folders should be backed up?" }),
     el("p", { className: "sub", text: "Nothing is backed up until you choose. You will see the size before anything starts." }),
@@ -361,11 +375,7 @@ function schedTab(d) {
   const phone = d.kind === "phone";
   const s = d.schedule ?? { on: false, freq: "weekly", day: 6, hour: 2 };
   const save = (patch) => setting(d, { schedule: { ...s, ...patch, tzMinutes: -new Date().getTimezoneOffset() } });
-  const sel = (label, list, value, onchange) => {
-    const x = el("select", { className: "sel", ariaLabel: label }, ...list.map(([v, t]) => el("option", { value: String(v), text: t, selected: v === value }))); // a compact inline list on a schedule line; c-select is a labelled block
-    x.addEventListener("change", () => onchange(Number(x.value)));
-    return x;
-  };
+  const sel = (label, list, value, onchange) => pickOf(label, list, value, (v) => onchange(Number(v)));
   const toggle = el("c-toggle", { label: phone ? "Back up when charging on Wi-Fi" : "Back up on a schedule" });
   toggle.checked = s.on;
   toggle.addEventListener("change", (e) => save({ on: e.detail }));
@@ -385,15 +395,11 @@ function schedTab(d) {
   const saveKeep = (patch) => setting(d, { keep: [S.keepKind, { ...k, ...patch }] });
   const list = (d.backups ?? []).filter((b) => b.kind === S.keepKind);
   const now = thinned(k, list);
-  const kindSel = kinds.length > 1 ? (() => {
-    const x = el("select", { className: "sel", ariaLabel: "Kind of backup" }, ...kinds.map((v) => el("option", { value: v, text: `${KIND[v]} backups`, selected: v === S.keepKind }))); // a compact inline list on a schedule line; c-select is a labelled block
-    x.addEventListener("change", () => { S.keepKind = x.value; draw(); });
-    return x;
-  })() : null;
+  const kindSel = kinds.length > 1 ? pickOf("Kind of backup", kinds.map((v) => [v, `${KIND[v]} backups`]), S.keepKind, (v) => { S.keepKind = v; draw(); }) : null;
   const mode = el("c-choice", { options: [{ value: "some", label: "Thin out old backups" }, { value: "all", label: "Keep everything" }], value: k.all ? "all" : "some" });
   mode.addEventListener("change", (e) => saveKeep({ all: e.detail === "all" }));
   const num = (key, label, unit) => {
-    const x = el("input", { className: "numin", type: "number", min: "0", max: "999", value: String(k[key]), disabled: k.all, ariaLabel: label }); // inline in a row, where c-check/c-field/c-search would add their own label and height
+    const x = el("c-field", { className: "numin", type: "number", min: "0", max: "999", value: String(k[key]), disabled: k.all, label, bare: true });
     x.addEventListener("change", () => saveKeep({ [key]: Math.max(0, Math.min(999, Number(x.value) || 0)) }));
     return el("div", { className: `line${k.all ? " off" : ""}` }, el("span", { className: "lab", text: label }), x, unit ? el("span", { text: unit }) : null);
   };
@@ -521,7 +527,7 @@ function treePane(id) {
   const rows = [];
   const walk = (root, names, label, depth) => {
     const on = S.b.root === root && JSON.stringify(S.b.names) === JSON.stringify(names);
-    rows.push(el("button", { type: "button", className: `tr${on ? " on" : ""}`, style: `--depth:${depth}`, onclick: () => openDir(root, names) }, icon("folder", 16), el("span", { className: "label", text: label }))); // a card, row or tab of this page, not a kit button
+    rows.push(el("button", { type: "button", className: `tr${on ? " on" : ""}`, style: `--depth:${depth}`, onclick: () => openDir(root, names) }, icon("folder", 16), el("span", { className: "label", text: label }))); // a selectable card, row or tab: the kit has no selectable list row yet
     if (!S.b.open.has(key(id, root, names))) return;
     for (const e of listed.get(key(id, root, names))?.entries ?? []) if (e.dir) walk(root, [...names, e.name], e.name, depth + 1);
   };
@@ -531,17 +537,16 @@ function treePane(id) {
 
 function browseView() {
   const [d, b] = findBackup(S.b.id);
-  if (!b) return [el("button", { type: "button", className: "back-link", onclick: () => { S.sub = null; draw(); } }, icon("back"), d?.name ?? "Back")]; // the page's back link, a text link not a button
+  if (!b) return [backTo(d?.name ?? "Back", () => { S.sub = null; draw(); })];
   if (d.kind === "phone") return phoneBrowse(d, b);
   const [, text] = checkWords(b);
-  const search = el("input", { type: "search", placeholder: `Search ${d.name}'s backups`, value: S.b.q, ariaLabel: "Search backups" }); // inline in a row, where c-check/c-field/c-search would add their own label and height
-  search.addEventListener("input", () => findAll(search.value));
-  const pickB = el("select", { className: "sel", ariaLabel: "Backup" }, ...(d.backups ?? []).map((x) => el("option", { value: x.id, text: `${when(x.time)} · ${KIND[x.kind]}`, selected: x.id === b.id }))); // a compact inline list on a schedule line; c-select is a labelled block
-  pickB.addEventListener("change", () => browse(pickB.value));
+  const search = el("c-search", { label: `Search ${d.name}'s backups`, size: "small", value: S.b.q });
+  search.addEventListener("input", (e) => findAll(e.detail));
+  const pickB = pickOf("Backup", (d.backups ?? []).map((x) => [x.id, `${when(x.time)} · ${KIND[x.kind]}`]), b.id, (v) => browse(v));
   const head = [
-    el("button", { type: "button", className: "back-link", onclick: () => { S.sub = null; draw(); } }, icon("back"), d.name), // the page's back link, a text link not a button
+    backTo(d.name, () => { S.sub = null; draw(); }),
     el("div", { className: "bk-head" }, el("div", { className: "t" }, el("h1", { text: when(b.time) }), el("span", { className: "meta", text: `${KIND[b.kind]} · ${fmt(b.size)} · ${text}` })),
-      el("div", { className: "buttons" }, el("label", { className: "findall" }, icon("search", 16), search), pickB)),
+      el("div", { className: "buttons" }, el("div", { className: "findall" }, search), pickB)),
   ];
   if (S.b.q.trim()) return [...head, searchHits()];
   const here = listed.get(key(b.id, S.b.root, S.b.names));
@@ -561,15 +566,15 @@ function browseView() {
     if (e.dir) {
       // a folder can be ticked for restore as a file is; its name opens it
       const onDir = sel.has(e.name);
-      const tick = el("input", { type: "checkbox", checked: onDir, ariaLabel: `${e.name} (folder)`, // inline in a row, where c-check/c-field/c-search would add their own label and height
-        onclick: (ev) => { ev.stopPropagation(); if (onDir) sel.delete(e.name); else sel.add(e.name); S.b.versions = null; S.b.note = null; draw(); } });
+      const tick = el("c-check", { className: "tick", label: `${e.name} (folder)`, checked: onDir });
+      tick.addEventListener("change", () => { if (onDir) sel.delete(e.name); else sel.add(e.name); S.b.versions = null; S.b.note = null; draw(); });
       rows.push(el("div", { className: `fr${onDir ? " on" : ""}` }, tick,
         el("span", { className: "fn dir", onclick: () => openDir(S.b.root, [...S.b.names, e.name]) }, icon("folder"), el("span", { text: e.name })), el("span", { className: "d" }), el("span", { className: "s" })));
       continue;
     }
     const on = sel.has(e.name);
     rows.push(el("div", { className: `fr${on ? " on" : ""}`, onclick: () => { if (on) sel.delete(e.name); else sel.add(e.name); S.b.versions = null; S.b.note = null; draw(); } },
-      el("input", { type: "checkbox", tabIndex: -1, checked: on, ariaLabel: e.name }), el("span", { className: "fn" }, icon("file"), el("span", { text: e.name })), // inline in a row, where c-check/c-field/c-search would add their own label and height
+      el("c-check", { className: "tick", label: e.name, checked: on }), el("span", { className: "fn" }, icon("file"), el("span", { text: e.name })),
       el("span", { className: "d", text: stamp(e.mtime) }), el("span", { className: "s", text: fmt(e.size) })));
     if (on && S.b.versions && sel.size === 1) rows.push(versionsBlock(e.name, restoreHere));
   }
@@ -658,11 +663,11 @@ function phoneBrowse(d, b) {
   const [, text] = checkWords(b);
   const p = S.b.phone;
   const head = [
-    el("button", { type: "button", className: "back-link", onclick: () => { S.sub = null; draw(); } }, icon("back"), d.name), // the page's back link, a text link not a button
+    backTo(d.name, () => { S.sub = null; draw(); }),
     el("div", { className: "bk-head" }, el("div", { className: "t" }, el("h1", { text: when(b.time) }), el("span", { className: "meta", text: `${KIND[b.kind]} · ${fmt(b.size)} · ${text}` }))),
   ];
   const count = (k) => { const c = p?.counts?.[k]; return c ? (k === "files" || k === "photos" ? fmt(c.bytes) : (c.files ?? 0).toLocaleString()) : "–"; };
-  const cats = el("div", { className: "cats" }, ...CATS.map(([k, l, i]) => el("button", { type: "button", className: `cat${S.b.cat === k ? " on" : ""}`, onclick: () => { S.b.cat = k; S.b.conv = 0; draw(); loadPhone(); } }, // a card, row or tab of this page, not a kit button
+  const cats = el("div", { className: "cats" }, ...CATS.map(([k, l, i]) => el("button", { type: "button", className: `cat${S.b.cat === k ? " on" : ""}`, onclick: () => { S.b.cat = k; S.b.conv = 0; draw(); loadPhone(); } }, // a selectable card, row or tab: the kit has no selectable list row yet
     icon(i), el("span", { className: "w" }, el("span", { className: "n", text: l }), el("span", { className: "c", text: count(k) })))));
   const items = p?.items ?? [];
   const line = (ic, name, ...rest) => el("div", { className: "frow" }, icon(ic), el("span", { className: "p person", text: name }), ...rest.map((r) => (typeof r === "string" ? el("span", { className: "sz", text: r }) : r)));
@@ -674,7 +679,7 @@ function phoneBrowse(d, b) {
     body = el("div", { className: "card msgs" },
       el("div", { className: "convs" }, ...items.map((c, i) => {
         const last = c.msgs?.at(-1);
-        return el("button", { type: "button", className: `conv${i === S.b.conv ? " on" : ""}`, onclick: () => { S.b.conv = i; draw(); } }, // a card, row or tab of this page, not a kit button
+        return el("button", { type: "button", className: `conv${i === S.b.conv ? " on" : ""}`, onclick: () => { S.b.conv = i; draw(); } }, // a selectable card, row or tab: the kit has no selectable list row yet
           el("span", { className: "top" }, el("span", { className: "who", text: c.who }), el("span", { className: "tm", text: last ? day(last.time) : "" })),
           el("span", { className: "last", text: last ? (last.mms && !last.text ? "Photo" : last.text) : "" }));
       })),
