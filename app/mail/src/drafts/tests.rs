@@ -38,7 +38,7 @@ fn two(dir: &Path) -> (Client, Client) {
 
 fn saved(at: &Arc<Folder>, body: &str, on: Option<Stamp>) -> Result<Stamp, NotSaved> {
     let text = DraftText { body: body.into(), ..DraftText::default() };
-    at.save("mail", NAME, &encode(&text).unwrap(), on, true)
+    at.save("mail", NAME, &encode(&text).unwrap(), on)
 }
 
 fn save(c: &Client, body: &str, on: Option<Stamp>) -> Stamp {
@@ -97,9 +97,9 @@ fn nothing_is_saved_before_the_first_unlock_outside_mail_or_past_a_megabyte() {
     let (a, _b) = two(tmp.path());
     let at = folder(a.dir());
     for name in ["files/a", "mail/../a", "mail/", "mail//a", "mail"] {
-        assert!(matches!(at.save("mail", name, b"x", None, true), Err(NotSaved::Refused(_))), "{name}");
+        assert!(matches!(at.save("mail", name, b"x", None), Err(NotSaved::Refused(_))), "{name}");
     }
-    assert_eq!(at.save("mail", NAME, &vec![b'a'; MOST_BYTES + 1], None, true), Err(NotSaved::TooLarge));
+    assert_eq!(at.save("mail", NAME, &vec![b'a'; MOST_BYTES + 1], None), Err(NotSaved::TooLarge));
     assert_eq!(texts(&a), Vec::<String>::new());
 }
 
@@ -154,6 +154,8 @@ fn two_devices_typing_on_one_draft_lose_neither_text() {
     save(&a, "start, laptop", Some(on_a));
     save(&b, "start, phone", Some(on_b));
     send(&mut a);
+    // it hears of the laptop's text while its own still waits
+    b.sync().unwrap();
     send(&mut b);
     a.sync().unwrap();
     b.sync().unwrap();
@@ -213,4 +215,131 @@ fn a_second_window_is_told_and_overwrites_nothing() {
     assert_eq!(saved(&at, "one three", Some(first)), Err(NotSaved::Changed));
     assert_eq!(saved(&at, "other", None), Err(NotSaved::Changed));
     assert_eq!(texts(&a), ["one two"]);
+}
+
+#[cfg(unix)]
+mod files {
+    use super::super::{attached, keep_file, name_of, open, remove, save, saves, stored};
+    use commonty_app_core::commands::{DraftFile, DraftText};
+    use commonty_app_device::device::Device;
+    use commonty_app_device::testing::{alone, PIN};
+    use std::path::Path;
+
+    fn unlocked(dir: &Path) -> Device {
+        crate::register();
+        let d = alone(dir);
+        d.unlock(Some(PIN)).unwrap();
+        d
+    }
+
+    fn with_file(d: &Device, id: &str, file: &DraftFile) -> String {
+        let text = DraftText { body: "see the file".into(), files: vec![file.clone()], ..DraftText::default() };
+        save(d, id, &text, None).unwrap()["stamp"].as_str().unwrap().into()
+    }
+
+    // A draft that cannot be read now (its text on a box, or written by a newer
+    // version) may name the file that goes with another draft: it stays
+    #[test]
+    fn a_file_stays_while_a_draft_that_may_name_it_cannot_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let file = keep_file(&d, "a.txt", b"a note").unwrap();
+        let (one, two) = ("1".repeat(32), "2".repeat(32));
+        let (first, second) = (with_file(&d, &one, &file), with_file(&d, &two, &file));
+        let s = saves(&d);
+        let name = name_of(&two).unwrap();
+        let newer = s.save(&name, b"\x02 as a newer version writes it", Some(second.parse().unwrap())).unwrap();
+        remove(&d, &one, &first).unwrap();
+        // readable again
+        let bytes = super::encode(&DraftText { files: vec![file.clone()], ..DraftText::default() }).unwrap();
+        s.save(&name, &bytes, Some(newer)).unwrap();
+        assert!(s.stamp(&stored(&file).unwrap()).unwrap().is_some(), "the file went");
+        assert_eq!(attached(&d, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
+        // the last draft that names it takes it along
+        let last = open(&d, &two).unwrap()["stamp"].as_str().unwrap().to_string();
+        remove(&d, &two, &last).unwrap();
+        assert!(s.stamp(&stored(&file).unwrap()).unwrap().is_none(), "nothing names it now");
+    }
+
+    // The version before kept an attached file by the hash of its bytes, and
+    // its drafts name it by nothing else
+    #[test]
+    fn a_draft_of_the_version_before_keeps_its_text_and_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let (id, hash) = ("3".repeat(32), blake3::hash(b"a note").to_hex().to_string());
+        d.with_client_mut(|c| c.put(&format!("mail/drafts-files/{hash}"), b"a note").map(drop).map_err(|e| e.to_string())).unwrap();
+        let old = format!(r#"{{"to":"bob","subject":"","body":"half written","files":[{{"name":"a.txt","mime":"text/plain","size":6,"hash":"{hash}"}}],"at":1}}"#);
+        saves(&d).save(&name_of(&id).unwrap(), old.as_bytes(), None).unwrap();
+        let shown = open(&d, &id).unwrap();
+        assert_eq!(shown["body"], "half written");
+        let files: Vec<DraftFile> = serde_json::from_value(shown["files"].clone()).unwrap();
+        assert_eq!(attached(&d, &files).unwrap()[0].bytes, b"a note");
+        // typed on here, then let go: the file goes with it
+        let on = shown["stamp"].as_str().unwrap();
+        let now = save(&d, &id, &DraftText { body: "written".into(), files: files.clone(), ..DraftText::default() }, Some(on)).unwrap();
+        assert_eq!(attached(&d, &files).unwrap()[0].bytes, b"a note");
+        remove(&d, &id, now["stamp"].as_str().unwrap()).unwrap();
+        assert!(saves(&d).stamp(&stored(&files[0]).unwrap()).unwrap().is_none(), "nothing names it now");
+    }
+
+    // Whoever has the disk and a copy of a file cannot tell that it was
+    // attached: neither its hash nor a name made from it is anywhere
+    #[test]
+    fn nothing_on_the_disk_is_named_after_an_attached_files_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let bytes = b"a file others have too";
+        let file = keep_file(&d, "a.txt", bytes).unwrap();
+        with_file(&d, &"1".repeat(32), &file);
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        let made = [hash.clone(), blake3::hash(format!("mail/drafts-files/{hash}").as_bytes()).to_hex()[..32].to_string()];
+        let mut left = vec![tmp.path().to_path_buf()];
+        let mut seen = 0;
+        while let Some(p) = left.pop() {
+            if p.is_dir() {
+                left.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            seen += 1;
+            let kept = std::fs::read(&p).unwrap();
+            for m in &made {
+                assert!(!p.to_string_lossy().contains(m.as_str()), "{} is named after it", p.display());
+                assert!(!kept.windows(m.len()).any(|w| w == m.as_bytes()), "{} says it", p.display());
+            }
+        }
+        assert!(seen > 3);
+        assert_ne!(stored(&keep_file(&d, "a.txt", bytes).unwrap()), stored(&file), "the same file twice has two names");
+    }
+}
+
+// A draft typed on, and one discarded, by an app that ends at every step
+#[cfg(unix)]
+#[test]
+fn a_draft_is_there_whichever_step_the_app_ends_at() {
+    use commonty_app_core::commands::DraftText;
+    use commonty_app_device::testing::ended_at_every_step;
+    use commonty_app_device::device::Device;
+    crate::register();
+    const ID: &str = "00112233445566778899aabbccddeeff";
+    let open = |d: &Device| crate::drafts::open(d, ID);
+    let typed = |d: &Device, body: &str| -> Result<(), String> {
+        let on = open(d)?["stamp"].as_str().map(String::from);
+        let r = crate::drafts::save(d, ID, &DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() }, on.as_deref())?;
+        r["stamp"].as_str().map(drop).ok_or(r.to_string())
+    };
+    let shows = |d: &Device| {
+        let v = open(d).unwrap();
+        format!("{} {} {}", v["body"], v["others"].as_array().map_or(0, Vec::len), crate::drafts::list(d).unwrap().len())
+    };
+    let before = |d: &Device| typed(d, "Dear").unwrap();
+    ended_at_every_step(&before, &|d| typed(d, "Dear Bob"), &shows);
+    ended_at_every_step(
+        &before,
+        &|d| {
+            let on = open(d)?["stamp"].as_str().map(String::from).ok_or("no draft")?;
+            crate::drafts::remove(d, ID, &on)
+        },
+        &shows,
+    );
 }

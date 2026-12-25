@@ -549,9 +549,8 @@ pub enum Mail {
     Drafts,
     DraftOpen { id: String },
     /// kept on this device before the answer: works locked and offline
-    /// `on` is what of it the window had when this was typed (none: new);
-    /// `now` when the screen goes (left, hidden, locking), with no pause
-    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
+    /// `on` is what of it the window had when this was typed (none: new)
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String> },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
     /// the draft the window has open (and where in it), or none
@@ -578,9 +577,13 @@ pub struct DraftText {
     pub files: Vec<DraftFile>,
 }
 
-/// A file attached to a draft, kept by the hash of its bytes
+/// A file attached to a draft, kept under `id`, a random name: one made from
+/// its bytes would tell whoever has the disk which file it is
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
+    /// none in a draft of the version before: its files are kept by hash
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub mime: String,
     pub size: u64,

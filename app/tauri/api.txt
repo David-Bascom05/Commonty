@@ -137,6 +137,9 @@ crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn holds(&self) -> bool
 crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn yes(&self)
 crate::leaving: impl Leaving :: pub fn said(&self, holds: bool)
 crate::leaving: impl Leaving :: pub fn sent(&self, holds: bool)
+crate::leaving: pub const HAND_OVER: Duration
+crate::leaving: pub fn hand_over(app: &tauri::AppHandle, most: Duration) -> bool
+crate::leaving: pub fn lock(app: &tauri::AppHandle, why: Why)
 crate::leaving: pub static LEAVING: Leaving
 crate::leaving: pub struct Leaving
 crate::livecheck: impl T

@@ -10,6 +10,26 @@ pub(super) enum Base {
     /// a save taken in long after it was made, at this time: beside what was
     /// saved there since, never over it
     Late(u64),
+    /// `On`, for a save that was kept elsewhere until now
+    Saved(Option<VersionId>, Saved),
+}
+
+/// A save kept outside storage until storage has it, and given again when
+/// nobody knows whether it was: what tells its own version from another with
+/// the same bytes
+#[derive(Clone, Copy, Debug)]
+pub struct Saved {
+    /// when it was made, in seconds: its version is no older
+    pub at: u64,
+    /// the version an earlier save of the name became: its own came after
+    pub after: Option<VersionId>,
+}
+
+impl Saved {
+    // whether `v`, made by `device`, can be what this save became
+    fn may_be(&self, v: &Version, device: u64) -> bool {
+        v.id.device == device && v.time >= self.at && self.after.is_none_or(|a| a.device != device || v.id.seq > a.seq)
+    }
 }
 
 /// A name with parts between single slashes, none empty, `.` or `..`, and no
@@ -35,11 +55,11 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) => self.cat.index.versions.of_path(path.as_bytes())
+            Base::On(Some(b)) | Base::Saved(Some(b), _) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) | Base::Late(_) => None,
+            Base::On(None) | Base::Saved(None, _) | Base::Late(_) => None,
         }
     }
 
@@ -47,7 +67,8 @@ impl Client {
     // one that still stands, itself or in what was made from it, its content
     // kept. One deleted since is no answer to a new save, and a save given
     // again after a deletion it did not hear of brings the file back: seen
-    // again rather than lost
+    // again rather than lost. For a `Saved`, only a version that can be its
+    // own: another's with the same bytes is no answer to it
     pub(super) fn same_save(&self, path: &str, content: Hash, parent: Option<VersionId>, base: Base) -> Option<VersionId> {
         if matches!(base, Base::Head) {
             return None;
@@ -57,6 +78,7 @@ impl Client {
         let mut like = all
             .iter()
             .filter(|v| !v.deleted && v.content == content && v.parent == parent && !contains_id(gone, &v.id))
+            .filter(|v| if let Base::Saved(_, s) = base { s.may_be(v, self.cat.device) } else { true })
             .peekable();
         like.peek()?;
         let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
@@ -78,7 +100,21 @@ impl Client {
         self.put_at(usable_name(path)?, data, Base::On(base))
     }
 
-    /// The same, read in segments
+    /// `put_on` for a save kept elsewhere until now: given twice it is one
+    /// version, and never taken for another save with the same bytes
+    pub fn put_saved(&mut self, path: &str, data: &[u8], base: Option<VersionId>, saved: Saved) -> Result<VersionId, Error> {
+        self.put_at(usable_name(path)?, data, Base::Saved(base, saved))
+    }
+
+    /// The versions of `path` that stand and can be what a save became of which
+    /// nobody knows whether storage had it: made by this device on one of
+    /// `on`, and no older than the save
+    pub fn became(&self, path: &str, on: &[Option<VersionId>], saved: Saved) -> Vec<VersionId> {
+        let own = self.heads_of(path).into_iter().filter(|v| on.contains(&v.parent) && saved.may_be(v, self.cat.device));
+        own.map(|v| v.id).collect()
+    }
+
+    /// The same as `put_on`, read in segments
     pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
         self.put_reader_at(usable_name(path)?, reader, Base::On(base))
     }

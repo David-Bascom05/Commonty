@@ -38,7 +38,7 @@ fn aside(path: &Path) -> Option<Vec<u8>> {
 
 fn save(d: &Device, id: &str, body: &str, on: Option<&str>, files: Vec<DraftFile>) -> Result<Value, String> {
     let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files };
-    d.mail(&Mail::DraftSave { id: id.into(), text, on: on.map(str::to_string), now: true })
+    d.mail(&Mail::DraftSave { id: id.into(), text, on: on.map(str::to_string) })
 }
 
 fn drafts(d: &Device) -> Vec<Value> {
@@ -50,11 +50,12 @@ fn problems(rows: &[Value]) -> String {
     rows.iter().filter_map(|r| r["problem"].as_str()).collect::<Vec<_>>().join("; ")
 }
 
-// the one file core keeps of a draft that waits
-fn saved_file(d: &Device) -> PathBuf {
-    let all: Vec<PathBuf> = std::fs::read_dir(d.storage_dir().join("saves")).unwrap().map(|e| e.unwrap().path()).collect();
-    assert_eq!(all.len(), 1, "{all:?}");
-    all[0].clone()
+// the file core keeps of this draft, which waits
+fn saved_file(d: &Device, id: &str) -> PathBuf {
+    let name = blake3::hash(format!("mail/drafts/{id}").as_bytes()).to_hex();
+    let at = d.storage_dir().join("saves").join(&name[..32]);
+    assert!(at.is_file(), "{at:?}");
+    at
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn a_draft_that_cannot_be_read_now_is_said_and_not_written_over() {
     let w = world(tmp.path());
     let (ann, _) = &w.member("ann");
     let stamp = save(ann, ID, "the only copy", None, vec![]).unwrap()["stamp"].as_str().unwrap().to_string();
-    let at = saved_file(ann);
+    let at = saved_file(ann, ID);
 
     unreadable(&at);
     let rows = drafts(ann);
@@ -134,7 +135,7 @@ fn a_damaged_draft_is_set_aside_and_said() {
         let w = world(tmp.path());
         let (ann, _) = &w.member("ann");
         let stamp = save(ann, ID, "half written", None, vec![]).unwrap()["stamp"].as_str().unwrap().to_string();
-        let at = saved_file(ann);
+        let at = saved_file(ann, ID);
         let mut damaged = std::fs::read(&at).unwrap();
         if last_byte {
             *damaged.last_mut().unwrap() ^= 1;
@@ -157,7 +158,7 @@ fn a_damaged_draft_nobody_has_open_is_said_by_the_list() {
     let w = world(tmp.path());
     let (ann, _) = &w.member("ann");
     save(ann, ID, "never sent to a box", None, vec![]).unwrap();
-    let at = saved_file(ann);
+    let at = saved_file(ann, ID);
     std::fs::write(&at, b"damaged").unwrap();
     let rows = drafts(ann);
     assert!(problems(&rows).contains("set aside"), "{rows:?}");
@@ -171,14 +172,15 @@ fn no_attached_file_goes_while_a_draft_cannot_be_read() {
     let w = world(tmp.path());
     let (ann, _) = &w.member("ann");
     let file: DraftFile = serde_json::from_value(ann.attach_files(&[], vec![("a.txt".into(), b"kept".to_vec())]).unwrap()[0].clone()).unwrap();
-    let stored = format!("mail/drafts-files/{}", file.hash);
+    let stored = format!("mail/drafts-files/{}", file.id);
     save(ann, ID, "names it", None, vec![file.clone()]).unwrap();
-    let at = saved_file(ann);
+    let at = saved_file(ann, ID);
     let stamp = save(ann, OTHER, "names it too", None, vec![file]).unwrap()["stamp"].as_str().unwrap().to_string();
 
     unreadable(&at);
     ann.mail(&Mail::DraftRemove { draft: DraftRef { id: OTHER.into(), stamp } }).unwrap();
-    assert!(ann.file_exists(&stored).unwrap(), "the draft that cannot be read may name it");
+    // (there, or still on its way into storage)
+    assert!(crate::drafts::saves(ann).stamp(&stored).unwrap().is_some(), "the draft that cannot be read may name it");
 }
 
 #[test]
@@ -189,7 +191,7 @@ fn a_save_of_a_newer_format_is_left_where_it_is_and_said() {
         let w = world(tmp.path());
         let (ann, _) = &w.member("ann");
         let stamp = save(ann, ID, "written by a newer one", None, vec![]).unwrap()["stamp"].as_str().unwrap().to_string();
-        let at = saved_file(ann);
+        let at = saved_file(ann, ID);
         let mut newer = std::fs::read(&at).unwrap();
         newer[at_byte] = byte;
         std::fs::write(&at, &newer).unwrap();
@@ -199,4 +201,46 @@ fn a_save_of_a_newer_format_is_left_where_it_is_and_said() {
         assert_eq!(std::fs::read(&at).unwrap(), newer, "where and as it was");
         assert!(aside(&at).is_none());
     }
+}
+
+// the list on this device, not one this version reads, and the device's own
+// copy of it not to be written: a folder stands where it is written first
+fn no_list(d: &Device) -> PathBuf {
+    d.with_client_mut(|c| c.put(crate::mail::INDEX, b"not here yet").map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    let part = d.dir.join(format!("mail-list-{}.part", hex::encode(d.account_key().unwrap())));
+    std::fs::create_dir(&part).unwrap();
+    part
+}
+
+#[test]
+fn a_sent_copy_that_cannot_be_listed_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let (_bob, _) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let send = |subject: &str| ann.mail(&Mail::Send { to: "bob".into(), subject: subject.into(), body: "hello".into(), confirm: None, files: vec![], draft: None }).unwrap();
+    let part = no_list(ann);
+    let said = send("not listed");
+    assert!(said["ok"] == true && said["notKept"].is_string(), "sent, and said to be missing from Sent: {said}");
+    // held on this device once that can be written: nothing to say
+    std::fs::remove_dir(&part).unwrap();
+    assert_eq!(send("listed later"), json!({ "ok": true }));
+}
+
+#[test]
+fn mail_taken_in_and_not_listed_is_taken_in_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let (bob, bob_box) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    ann.mail(&Mail::Send { to: "bob".into(), subject: "once".into(), body: "hello".into(), confirm: None, files: vec![], draft: None }).unwrap();
+    bob.test_box_fetch(bob_box);
+    let part = no_list(bob);
+    assert_eq!(bob.take_in_mail().unwrap(), 0, "nothing new to show");
+    std::fs::remove_dir(&part).unwrap();
+    assert_eq!(bob.take_in_mail().unwrap(), 1);
+    let l = list(bob, MailFilter::default());
+    assert_eq!(l["entries"].as_array().unwrap().iter().filter(|e| e["subject"] == "once").count(), 1);
 }

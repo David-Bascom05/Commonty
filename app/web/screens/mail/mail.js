@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
 import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
@@ -40,7 +41,7 @@ const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inb
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
-const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // kept still, Mail only opens on the draft once more
+const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {});
 
 const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
 
@@ -244,6 +245,7 @@ function drawList() {
   const items = screen.items;
   if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
+    rows(items, [], () => el("span"));
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("c-empty", { className: "nothing", icon: view.folder === "sent" ? "sent" : "inbox", title: empty ? "Inbox is empty" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
@@ -478,21 +480,20 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =
 let writing = null;
 // the last save of the screen left, waited for before a draft is read again
 let settling = Promise.resolve();
-// what was typed and is not saved yet: said until it is
+// what was typed and is not saved yet: said until it is, but not on the lock
+// screen; it is tried again there too, and said again once unlocked
 let banner = null;
 function unsaved(why) {
   banner?.remove();
-  // said only while the app is open: a lock or a sign-out takes it away
-  const open = status?.setUp && status.unlocked && !status.needsLock;
-  banner = why === null || !open ? null : el("c-notice", { tone: "warn", className: "mail-unsaved", role: "alert" });
-  if (banner) banner.failure = `This draft is not saved yet (${why}). Trying again…`;
+  banner = why === null || !status.unlocked || !status.setUp || status.needsLock ? null
+    : el("c-notice", { className: "mail-unsaved", failure: failure(`This draft is not saved yet. Trying again: ${why}`) });
   if (banner) document.body.append(banner);
 }
+window.addEventListener("commonty-locked", () => unsaved(null));
 // hidden, or closing: what was typed is saved at once
 const flush = () => writing?.atOnce();
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 window.addEventListener("pagehide", flush);
-window.addEventListener("commonty-locked", () => unsaved(null));
 window.addEventListener("commonty-closing", flush);
 
 export const compose = {
@@ -511,6 +512,9 @@ export const compose = {
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
     let files = [], stamp = null;
+    // how often the person changed it here, and whether to read it again once
+    // that is saved
+    let typed = 0, again = false;
 
     const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
     const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
@@ -522,15 +526,13 @@ export const compose = {
     const write = async ({ draft, at }) => {
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
-      const now = mine.hurry || mine.closed || writing !== mine;
-      mine.hurry = false;
       try {
-        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp, now });
+        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp });
         if (r.changed) {
           // another window saved it: this text is kept as a draft of its own
           id = newId();
           at.id = id;
-          r = await mailDo({ do: "draftSave", id, text: draft, on: null, now: true });
+          r = await mailDo({ do: "draftSave", id, text: draft, on: null });
           toast("Changed in another window: kept as its own draft");
         }
         stamp = r.stamp;
@@ -544,13 +546,13 @@ export const compose = {
         if (!mine.closed) keeper.changed();
       }
     };
-    const keeper = keeps(() => ({ draft: text(), at: place() }), write);
+    const idle = () => { if (again) { again = false; reload(); } };
+    const keeper = keeps(() => ({ draft: text(), at: place() }), write, { idle });
     // the screen goes: saved with no pause
     const atOnce = () => {
-      mine.hurry = true;
       return keeper.now();
     };
-    const changed = () => keeper.changed();
+    const changed = () => { typed++; keeper.changed(); };
     for (const f of [to, subject, body]) f.addEventListener("input", changed);
 
     const drawAttached = () => {
@@ -566,13 +568,13 @@ export const compose = {
     const drawOthers = (list) => {
       others.replaceChildren(...list.map((o) => {
         const gone = () => mailDo({ do: "draftRemove", draft: { id, stamp: o.stamp } });
-        const act = (label, run) => el("c-button", { label, size: "tiny", variant: "secondary", onclick: async () => {
+        const act = (label, run) => btn(label, async () => {
           try { await run(); await reload(); } catch (e) { fail(e); }
-        } });
+        });
         return el("div", { className: "other" },
           el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
             act("Open as its own draft", async () => {
-              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null, now: true });
+              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null });
               await gone();
             }),
             act("Delete", gone)),
@@ -585,11 +587,17 @@ export const compose = {
       stamp = d.stamp;
       drawAttached();
     };
-    // the draft as it is now: what another device did with it
+    // the draft as it is now: what another device did with it. What is typed
+    // or saved here while it is read, which can take seconds, stands: the
+    // answer is of an older text then, and it is asked again after the save
     const reload = async () => {
-      if (keeper.waiting || mine.closed) return;
+      if (mine.closed) return;
+      if (keeper.waiting) { again = true; return; }
+      const was = [typed, stamp];
+      // (the text here stands, and the next change asks again)
       const d = await mailDo({ do: "draftOpen", id }).catch((e) => { say(String(e)); return undefined; });
-      if (d === undefined || keeper.waiting || mine.closed) return;
+      if (d === undefined || mine.closed) return;
+      if (keeper.waiting || typed !== was[0] || stamp !== was[1]) { await reload(); return; }
       if (d === null) {
         if (!stamp) return;
         toast("Sent or discarded on another device");
@@ -646,9 +654,11 @@ export const compose = {
     });
     const attach = btn("Attach", async () => {
       try {
+        const had = files.length;
         const all = await mailDo({ do: "attach", files });
         if (!Array.isArray(all)) return;
-        files = all;
+        // the new ones, beside those there are by now
+        files = [...files, ...all.slice(had)];
         drawAttached();
         changed();
         keeper.now();
@@ -664,15 +674,15 @@ export const compose = {
     }, { icon: "trash" });
     const closing = btn("Close", close, { icon: "x" });
 
-    const mine = { keeper, closed: false, failed: false, hurry: false, reload, close, place, atOnce, stamped: () => stamp };
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp };
     writing = mine;
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
         if (mine.closed || writing !== mine) return;
+        // typed before it was read: that is saved, and both are kept
+        if (typed) return;
         // sent or discarded since: nothing to come back to
         if (!d) { await done(); return; }
-        // typed before it was read: that is saved, and both are kept
-        if (keeper.waiting || stamp) return;
         show(d);
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost
@@ -705,7 +715,7 @@ export const compose = {
     const at = mine.place();
     settling = mine.atOnce().then(async () => {
       if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: at });
-    }).catch(() => {}); // a save that failed is said by the save itself, and tried again
+    }).catch(() => {}); // the draft is saved; Mail opens on its list
   },
   // the lock button: saved before the app locks
   flush: () => writing?.atOnce(),

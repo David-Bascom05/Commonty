@@ -40,22 +40,51 @@ impl<T> Merged<T> {
     pub fn conflicted(&self) -> bool {
         !self.over.is_empty()
     }
+
+    /// what it was read from: the version that holds the name, and the
+    /// copies merged in
+    pub fn versions(&self) -> (Option<VersionId>, &[VersionId]) {
+        (self.base, &self.over)
+    }
 }
 
 /// The file at `path` with every version of it merged in. An error means it
 /// is there and cannot be read now: write nothing over it
 pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error> {
-    read_by(c, path, &Rules { decode: &T::decode, merge: &T::merge })
+    read_by(c, path, &Rules::typed(), &[])
 }
 
-// how a file is read and joined: a type's (`Mergeable`), or a record's join
-struct Rules<'a, T> {
-    decode: &'a dyn Fn(&[u8]) -> Option<T>,
-    merge: &'a dyn Fn(Option<&T>, &T, &T) -> T,
+/// How a file is read, written and joined: a type's own way, or a record's join
+pub struct Rules<'a, T> {
+    pub decode: Decode<'a, T>,
+    pub encode: Encode<'a, T>,
+    pub merge: Merge<'a, T>,
 }
 
-fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>) -> Result<Merged<T>, Error> {
-    let heads = c.heads_of(path);
+type Decode<'a, T> = Box<dyn Fn(&[u8]) -> Option<T> + 'a>;
+type Encode<'a, T> = Box<dyn Fn(&T) -> Vec<u8> + 'a>;
+type Merge<'a, T> = Box<dyn Fn(Option<&T>, &T, &T) -> T + 'a>;
+
+impl<'a, T: Mergeable + 'a> Rules<'a, T> {
+    pub fn typed() -> Self {
+        Rules { decode: Box::new(T::decode), encode: Box::new(T::encode), merge: Box::new(T::merge) }
+    }
+}
+
+impl Rules<'_, Vec<u8>> {
+    pub fn joined(join: Join) -> Self {
+        Rules {
+            decode: Box::new(move |b| join(None, b, b).map(|_| b.to_vec())),
+            encode: Box::new(Vec::clone),
+            merge: Box::new(move |base, a, b| join(base.map(Vec::as_slice), a, b).unwrap_or_else(|| a.clone())),
+        }
+    }
+}
+
+/// `read` by these rules, as if the versions `gone` were deleted already
+pub fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, gone: &[VersionId]) -> Result<Merged<T>, Error> {
+    let mut heads = c.heads_of(path);
+    heads.retain(|v| !gone.contains(&v.id));
     let Some(first) = heads.first() else {
         // never saved (or purged); or every version deleted, and then the
         // last one there was
@@ -134,11 +163,7 @@ pub type Change<'a> = dyn FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>, String
 /// it. Folded copies are written even when `change` leaves the record. The
 /// record as it now is; one that cannot be read is an error, left as it is
 pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
-    let rules = Rules {
-        decode: &|b: &[u8]| join(None, b, b).map(|_| b.to_vec()),
-        merge: &|base: Option<&Vec<u8>>, a: &Vec<u8>, b: &Vec<u8>| join(base.map(Vec::as_slice), a, b).unwrap_or_else(|| a.clone()),
-    };
-    let r = read_by(c, path, &rules).map_err(|e| e.to_string())?;
+    let r = read_by(c, path, &Rules::joined(join), &[]).map_err(|e| e.to_string())?;
     let new = change(r.value.as_deref())?;
     let changed = new.is_some() && new != r.value;
     let now = new.or_else(|| r.value.clone());

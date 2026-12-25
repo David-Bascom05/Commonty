@@ -37,7 +37,7 @@
 .phone-tabs { display: none; }
 .items { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 .items .day { padding: 10px 16px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
-.items .day + .day, .msg + .day, .rows-block + .rows-block > .day:first-child { padding-top: 14px; }
+.items .day + .day, .msg + .day, .items .rows-block + .rows-block > .day:first-child { padding-top: 14px; }
 .msg { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); cursor: pointer; font-family: var(--sans); color: var(--ink); }
 .msg:hover { background: var(--panel); }
 .msg.on { background: var(--picked); }
@@ -102,7 +102,7 @@
 .other-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--t-sm); }
 .other-head b { margin-right: auto; }
 .other-text { margin-top: 8px; font-size: var(--t-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
-c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
+.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; width: max-content; max-width: min(560px, 90vw); }
 .msg .versions { font-size: var(--t-sm); color: var(--ink-2); }
 
 /* addresses */
@@ -147,8 +147,9 @@ c-notice.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: tra
   .mail.reading .fab { display: none; }
   .ask-open { padding-left: 18px; flex-wrap: wrap; }
   .compose-bar { padding: 0 16px; }
-  /* a phone's width holds their icons: the names stay for a screen reader */
-  .compose-bar c-button:not(.send) button > span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* four buttons fit by their icons; their names are still read out */
+  .compose-bar c-button:not(.send) button { position: relative; }
+  .compose-bar c-button:not(.send) span:not(.icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .compose-form { padding: 8px 16px; }
   .addresses { padding: 20px 16px; }
 }
