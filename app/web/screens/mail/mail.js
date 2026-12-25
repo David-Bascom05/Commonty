@@ -5,8 +5,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { keeps } from "../../kit/keeps.js";
 import { mountPdf } from "../../shared/pdf/pdf.js";
+import { keeps } from "../../kit/keeps.js";
 import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
@@ -160,13 +160,18 @@ async function load() {
 
 async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
+  const asked = filter(screen.query), of = place(), now = () => screen && place() === of;
   // beside the list, never before it: a draft from another device may still
   // be on its way
   readDrafts(screen);
+  // never another folder's messages under this name
+  if (view.folder === "drafts") drawList();
   let l;
-  try { l = await invoke("mail", { action: { do: "list", filter: filter(screen.query) } }); }
-  catch (e) { fail(e); return; }
-  if (!screen) return;
+  try { l = await invoke("mail", { action: { do: "list", filter: asked } }); }
+  catch (e) { if (now()) notRead(e, of); return; }
+  // another folder was picked meanwhile: its own answer is the one to show
+  if (!now()) return;
+  screen.shown = of;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
   screen.protection.text = l.protectionWarning || "";
@@ -177,12 +182,41 @@ async function read() {
   drawList();
 }
 
+// which list is looked at: Drafts asks for the inbox's beside its own
+const place = () => JSON.stringify([view.folder, filter(screen.query)]);
+
+// what could not be read is said in its place
+function sayNotRead(e) {
+  rows(screen.items, [el("c-empty", { className: "nothing", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: load }) })], (x) => x);
+}
+
+// the list could not be read: the one that stands stays, if it is this one.
+// The drafts are read by themselves
+function notRead(e, of) {
+  if (view.folder === "drafts") screen.shown = null;
+  if (view.folder === "drafts" || screen.shown === of) { fail(e); return; }
+  screen.shown = null;
+  screen.entries = [];
+  sayNotRead(e);
+}
+
 async function readDrafts(mine) {
-  const read = await mailDo({ do: "drafts" }).catch((e) => [{ problem: String(e) }]);
+  let read;
+  try { read = await mailDo({ do: "drafts" }); }
+  catch (e) {
+    if (screen !== mine) return;
+    // the drafts that stand stay; else the Drafts list says what went wrong
+    if (!mine.draftsRead) mine.draftsFailed = e;
+    if (view.folder !== "drafts") return;
+    if (mine.draftsRead) fail(e); else drawList();
+    return;
+  }
   if (screen !== mine) return;
-  const rows = Array.isArray(read) ? read : [];
-  mine.drafts = rows.filter((d) => !d.problem);
-  mine.problems = rows.flatMap((d) => d.problem ?? []);
+  mine.draftsRead = true;
+  mine.draftsFailed = null;
+  const all = Array.isArray(read) ? read : [];
+  mine.drafts = all.filter((d) => !d.problem);
+  mine.problems = all.flatMap((d) => d.problem ?? []);
   // a damaged one is said by one look only: not left to the Drafts list
   if (view.folder !== "drafts") mine.problems.forEach((p) => toast(p, "error"));
   drawFolders();
@@ -242,6 +276,9 @@ function markOpen() {
 const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
 
 function drawDrafts() {
+  if (screen.draftsFailed) { sayNotRead(screen.draftsFailed); return; }
+  // not answered yet: nothing is said of them
+  if (!screen.draftsRead) { rows(screen.items, [], (x) => x); return; }
   const problems = (screen.problems ?? []).map((p) => el("c-notice", { tone: "warn", text: p }));
   if (!screen.drafts.length && !problems.length) {
     rows(screen.items, [el("c-empty", { className: "nothing", icon: "file", title: "No drafts" })], (e) => e);
