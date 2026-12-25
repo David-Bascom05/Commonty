@@ -121,6 +121,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
+    // how long Trash keeps photos is read back as it was set
+    let kept = || ask(serde_json::json!({ "do": "trashKept" })).unwrap()["days"].as_u64();
+    assert_eq!(kept(), Some(30));
+    ask(serde_json::json!({ "do": "trashDays", "days": 90 })).unwrap();
+    assert_eq!(kept(), Some(90));
+
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();

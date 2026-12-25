@@ -632,7 +632,7 @@ impl PhotosExt for Device {
             opened(self)?.deep.leave(&i);
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
+        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places" | "trashKept") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
@@ -655,6 +655,7 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
+                "trashKept" => Ok(json!({ "days": lib.trash_days() })),
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
                 // [id, lat, lon, taken] each, for the map's clusters
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),

@@ -1163,6 +1163,8 @@ impl Photos {
         Ok(id)
     }
 
+    pub fn trash_days(&self) -> u32 { self.lib.trash_days }
+
     pub fn set_trash_days(&mut self, b: &dyn Blobs, days: u32) -> Result<(), String> {
         Self::writable(b)?;
         self.lib.set_trash_days(days)?;

@@ -989,9 +989,16 @@ export const photoSettings = {
   frame: "app",
   service: "Photos",
   render() {
-    const days = el("select", { id: "trash-days", onchange: async () => {
-      try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); toast("Saved"); } catch (e) { fail(e); }
-    } }, ...[7, 30, 90, 365].map((d) => el("option", { value: d, text: d === 365 ? "1 year" : `${d} days`, selected: d === 30 })));
+    // nothing is chosen until this device has said what is set
+    let kept = 0;
+    const days = el("select", { id: "trash-days", disabled: true, onchange: async () => {
+      try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); kept = Number(days.value); toast("Saved"); } catch (e) { days.value = kept; fail(e); }
+    } });
+    ready().then(() => invoke("photos", { action: { do: "trashKept" } })).then((k) => {
+      kept = k.days;
+      days.append(...[...new Set([7, 30, 90, 365, kept])].sort((a, b) => a - b).map((d) => el("option", { value: d, text: d === 365 ? "1 year" : d === 1 ? "1 day" : `${d} days`, selected: d === kept })));
+      days.disabled = false;
+    }).catch(fail);
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     // this computer's watched folders (photos_backup.rs)
     const folders = el("div", { className: "ph-folders" });
