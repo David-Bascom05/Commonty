@@ -182,11 +182,13 @@ function speakerMenu(button) {
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
   ask({ do: "outputs" }).then((o) => {
+    // the menu closed meanwhile: nothing to draw into
+    if (!pop.isConnected) return;
     pop.querySelector("p").remove();
     if (!o.found.length) pop.append(el("p", { className: "mu-modal-note", text: "No speakers found on this network." }));
     for (const s of o.found) pop.append(el("button", { type: "button", role: "menuitem", text: s.name + (s.sonos ? " (Sonos)" : ""), onclick: () => { pop.remove(); ask({ do: "castStart", id: s.id }).then(() => { castTo = s.name; drawBar(); }, fail); } }));
     pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 8)}px`;
-  }, (e) => { pop.querySelector("p").textContent = String(e); });
+  }, (e) => { if (pop.isConnected) pop.querySelector("p").textContent = String(e); });
 }
 
 function openMenu(button) {
@@ -635,8 +637,13 @@ function drawPanel() {
     }));
   } else if (status.track) {
     box.append(el("h2", { text: "Lyrics" }), el("p", { className: "mu-empty", text: "Opening…" }));
-    ask({ do: "lyrics", track: status.track }).then((l) => {
-      const lines = l.synced?.length ? l.synced.map(([ms, t]) => el("p", { className: Number(status.ms) >= ms ? "past" : "", text: t })) : [el("p", { text: l.plain ?? "No lyrics for this song." })];
+    const track = status.track;
+    ask({ do: "lyrics", track }).then((l) => {
+      // an answer for a song or a panel no longer there draws nothing
+      if (!box.isConnected || status?.track !== track) return;
+      // without a player's place the lines stand from the start
+      const at = Number(status?.ms ?? 0);
+      const lines = l.synced?.length ? l.synced.map(([ms, t]) => el("p", { className: at >= ms ? "past" : "", text: t })) : [el("p", { text: l.plain ?? "No lyrics for this song." })];
       box.querySelector("p")?.remove();
       box.append(...lines);
     }, () => {});
