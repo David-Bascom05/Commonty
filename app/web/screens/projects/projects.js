@@ -139,12 +139,15 @@ export const screens = {
     render: (params) => {
       if (params.place) place = params.place;
       root = el("div", { className: "pj-page" });
+      // read with the first screen of Projects, not at the start (kit/late.js)
+      const page = root;
+      import("../../kit/menu.js").then((m) => m.contextMenu(page, issueMenu, { label: "Issue" }), fail);
       if (!keysOn) { document.addEventListener("keydown", onKey); keysOn = true; }
       draw();
       refresh();
       return root;
     },
-    leave: () => { document.removeEventListener("keydown", onKey); keysOn = false; },
+    leave: () => { liftToast(false); document.removeEventListener("keydown", onKey); keysOn = false; },
     onSearch: (text) => openSearch(text),
     // changed on another device: asked again where the person is
     changed: (services) => { if (services.includes("projects")) refresh(); },
@@ -178,6 +181,46 @@ function draw() {
   else if (ex.EXTRA_KINDS.includes(place.kind)) main.append(ex.draw(place));
   else main.append(drawList());
   root.replaceChildren(nav, main);
+  if (selected.size) root.append(pickedBar());
+  liftToast();
+}
+
+// the toasts over the bar, not on it. Set on their place itself: a rule that
+// asks whether the page has a bar costs a board 60 ms at every draw
+function liftToast(on = selected.size > 0) {
+  document.querySelector(".c-toasts").style.bottom = !on ? "" : innerWidth <= 720 ? "230px" : "92px"; // measured, it would lay the page out
+}
+
+// What can be done to issues, one or many: the bar's, the right click's and
+// Ctrl+K's. Each a name, what it does and its key
+const issueActions = (ids) => [
+  ["Status", () => pickStatus(ids), "S"], ["Priority", () => pickPriority(ids), "P"], ["Assignee", () => pickAssignee(ids), "A"],
+  ["Labels", () => pickLabels(ids), "L"], ["Estimate", () => pickEstimate(ids), "E"], ["Due date", () => pickDue(ids), "Shift D"],
+  ["Cycle", () => pickCycle(ids)], ["Project", () => pickProject(ids)]];
+
+function pickedBar() {
+  const ids = [...selected];
+  if (place.scope === "deleted") return bar(ids, [act("Restore", () => restoreIssues(ids))]);
+  return bar(ids, [...issueActions(ids).map(([label, run, key]) => act(label, run, { title: key && `${label} (${key})` })), act("Delete", () => deleteIssues(ids), { variant: "danger" })]);
+}
+
+function bar(ids, acts) {
+  return el("div", { className: "pj-picked", role: "toolbar", ariaLabel: "Picked issues" }, el("strong", { text: `${ids.length} picked` }), ...acts,
+    el("c-iconbutton", { icon: "x", label: "Pick none (Esc)", size: "small", onclick: () => { selected = new Set(); draw(); } }));
+}
+
+// a right click on an issue: for all picked when it is one of them
+function issueMenu(e) {
+  const id = e.target.closest?.(".pj-row, .pj-card")?.dataset.id;
+  if (!id) return null;
+  const ids = selected.has(id) ? [...selected] : [id];
+  if (place.scope === "deleted") return [{ label: "Restore", onpick: () => restoreIssues(ids) }];
+  const one = ids.length === 1;
+  return [...(one ? [{ label: "Open", hint: "Enter", onpick: () => openIssue(id) }] : []),
+    ...issueActions(ids).map(([label, onpick, hint]) => ({ label, onpick, hint })),
+    ...(one ? [{ label: "Copy branch name", hint: "Ctrl B", onpick: () => copyBranch(id) }] : []),
+    { label: selected.has(id) ? "Do not pick" : "Pick", hint: "X", onpick: () => toggle(id, false) },
+    { label: "Delete", danger: true, onpick: () => deleteIssues(ids) }];
 }
 
 function navItem(label, p, { count, ic, sub } = {}) {
@@ -438,6 +481,7 @@ function rowEl(r, depth, triage) {
       if (e.shiftKey || e.metaKey || e.ctrlKey) { toggle(r.id, e.shiftKey); return; }
       openIssue(r.id);
     } },
+  el("button", { type: "button", className: "pj-pick-box", tabIndex: -1, role: "checkbox", ariaChecked: String(on), ariaLabel: `Pick ${r.key}`, onclick: (e) => toggle(r.id, e.shiftKey) }, icon("check", 12)), // one in each of hundreds of rows: as little as can be
   el("span", { className: "pj-cell prio", title: PRIORITY[r.priority], text: PRIORITY_MARK[r.priority] }),
   el("span", { className: "pj-cell key", text: r.key }),
   el("span", { className: `pj-dot k-${st?.kind ?? "backlog"}`, title: st?.name ?? "" }),
@@ -669,7 +713,7 @@ function onKey(e) {
   // a key a popup took is not the page's too: Esc in one leaves the page
   if (!root?.isConnected || e.defaultPrevented) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); commandMenu(); return; }
-  if (document.querySelector(".c-veil")) return;
+  if (document.querySelector(".c-veil, .c-menu")) return;
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
@@ -933,8 +977,7 @@ function pickProject(ids) {
   picker("Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name }))], { onpick: (v) => setField(ids, "project", v || null) });
 }
 
-async function copyBranch() {
-  const id = targets()[0];
+async function copyBranch(id = targets()[0]) {
   if (!id) return;
   const v = issues.get(id) ?? await ask({ do: "issue", id }).catch(fail);
   if (!v) return;
@@ -1537,9 +1580,7 @@ function commandMenu() {
     ]),
   ];
   if (ids.length) {
-    cmds.unshift(["Change status", () => pickStatus(ids)], ["Set priority", () => pickPriority(ids)], ["Assign", () => pickAssignee(ids)],
-      ["Assign to me", () => setField(ids, "assignee", home?.me)], ["Labels", () => pickLabels(ids)], ["Estimate", () => pickEstimate(ids)],
-      ["Due date", () => pickDue(ids)], ["Move to cycle", () => pickCycle(ids)], ["Move to project", () => pickProject(ids)],
+    cmds.unshift(...issueActions(ids).map(([label, run]) => [`Set ${label.toLowerCase()}`, run]), ["Assign to me", () => setField(ids, "assignee", home?.me)],
       ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
       ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
       ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
