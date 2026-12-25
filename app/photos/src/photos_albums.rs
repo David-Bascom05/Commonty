@@ -162,6 +162,7 @@ pub trait PhotosAlbumsExt {
     fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>;
     fn photos_shared(&self, action: &Value) -> Result<Value, String>;
     fn shared_card(&self, v: &Value) -> Value;
+    fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value;
     fn shared_refresh(&self) -> Result<Value, String>;
     fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
@@ -221,6 +222,7 @@ impl PhotosAlbumsExt for Device {
                 getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
                 let account = self.account_key()?;
                 let users = self.users()?;
+                let before = self.shared_unkept();
                 // the album's thing, made from this account: its name is taken from it
                 let (thing, nonce) = album::make_thing(&account, nonce);
                 let ns = Namespace { record: hex::encode(record), service: "photos".into(), thing: hex::encode(thing) };
@@ -230,19 +232,22 @@ impl PhotosAlbumsExt for Device {
                     album::put_name(&mut space, &name, Some(nonce))?;
                     album::Space::commit(&mut space)
                 })?;
-                let v = self.shared_sync(&ns)?;
+                let mut v = self.after_change(&ns, before, &[]);
+                if v["name"].is_null() { v["name"] = json!(name); }
                 let mut list = self.shared_cache_get("albums").and_then(|l| l.as_array().cloned()).unwrap_or_default();
                 list.retain(|a| a["album"] != v["album"]);
                 list.insert(0, self.shared_card(&v));
-                self.shared_cache_put("albums", &json!(list))?;
+                if let Err(e) = self.shared_cache_put("albums", &json!(list)) { v["unkept"] = json!(e); }
                 Ok(v)
             }
             "sharedAdd" | "sharedRemove" => {
                 let ns = parse(&text("album"))?;
                 let ids: Vec<Key> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).collect()).unwrap_or_default();
                 if action["ids"].as_array().is_none_or(|a| a.is_empty() || a.len() != ids.len() || a.len() > 1000) { return Err("say which photos".into()); }
+                let before = self.shared_unkept();
                 self.shared_change(&ns, action["do"] == "sharedAdd", &ids)?;
-                self.shared_sync(&ns)
+                let removed: &[Key] = if action["do"] == "sharedRemove" { &ids } else { &[] };
+                Ok(self.after_change(&ns, before, removed))
             }
             "sharedMembers" => self.shared_members(&parse(&text("album"))?),
             "sharedInvite" | "sharedUninvite" => {
@@ -257,11 +262,33 @@ impl PhotosAlbumsExt for Device {
                 } else {
                     Org::Ungrant { id: ns.record.clone(), who: Who::Person(person), at, pin }
                 };
-                self.org(&change)?;
-                self.shared_members(&ns)
+                let made = self.org(&change)?;
+                // the grant is made: what cannot be read back is not its failure
+                let mut v = self.shared_members(&ns).unwrap_or_else(|e| json!({ "unkept": e }));
+                if let Some(e) = made["syncError"].as_str() { v["unkept"] = json!(e); }
+                Ok(v)
             }
             _ => Err("not a Photos request".into()),
         }
+    }
+
+    // A shared album after a change this device made, which its members see
+    // already: read again, else what was last kept (without what was taken
+    // out), and said when this device could not keep its copy
+    fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value {
+        let (mut v, mut why) = match self.shared_sync(ns) {
+            Ok(v) => (v, None),
+            Err(e) => {
+                let mut v = self.shared_cache_get(&format!("a/{}", named(ns))).unwrap_or_else(|| json!({ "album": named(ns), "entries": [] }));
+                if let Some(entries) = v["entries"].as_array_mut() {
+                    entries.retain(|x| !removed.iter().any(|id| x["id"].as_str() == Some(hex::encode(id).as_str())));
+                }
+                (v, Some(e))
+            }
+        };
+        if why.is_none() && self.shared_unkept() != before { why = Some("it has no room for it".to_string()); }
+        if let Some(e) = why { v["unkept"] = json!(e); }
+        v
     }
 
     // an album as its card in the list
