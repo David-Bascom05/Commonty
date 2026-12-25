@@ -1,0 +1,20 @@
+# scratch: the APK build and the phone walk under an emulator, which no gated run builds; never on main
+name: probe-android
+on:
+  push:
+    branches: [probe-android-*]
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: ./.github/actions/vm-test
+      - name: android-apk
+        run: nix build -L --no-link .#checks.x86_64-linux.android-apk
+      - name: android-vm
+        run: nix build -L --no-link .#checks.x86_64-linux.android-vm
