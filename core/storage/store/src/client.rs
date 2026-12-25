@@ -6210,7 +6210,11 @@ impl Client {
         let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
         steps.done("boxes seen");
         for &place in &answered {
-            self.cat.seen.insert(place, now);
+            // the first time a place answers is kept at once: the save before
+            // the telling came before it
+            if self.cat.seen.insert(place, now).is_none() {
+                self.unsaved = true;
+            }
         }
         self.answered = answered.into_iter().collect();
         if !self.keeps_elsewhere {
