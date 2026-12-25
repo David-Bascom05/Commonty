@@ -10,16 +10,17 @@ use commonty_accounts::tokens::Wallet;
 use commonty_accounts_core::{log, signin};
 use commonty_accounts_worker::allowance::{self as al, STAMP};
 use commonty_accounts_worker::service::State as Names;
-use commonty_app_device::device::now;
+use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::Speak;
 use commonty_app_device::sitting::Sitting;
-use commonty_people::item::{Item, Refused};
+use commonty_people::item::{Item, Pass, Refused};
 use commonty_people::link::{Code, Link, LIFE};
 use commonty_people::list::{passes, Door, With};
 use commonty_people::{Facts, Key, SKEW};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::people::{body, Door as By, Left, Named, INBOX, LINKS, PASSES};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 /// This sitting's
 #[derive(Default)]
@@ -33,6 +34,8 @@ pub(crate) struct Memory {
     seen: BTreeSet<(u64, String)>,
     // how many mail keys the account had then
     keys: usize,
+    // when the boxes were last asked whether Friends works yet (`live`)
+    asked_live: Option<Instant>,
     // the month whose asks are used up, as the users service said
     pub(crate) used_up: Option<u32>,
 }
@@ -70,9 +73,44 @@ pub(crate) fn run(sitting: &Sitting) {
     }
 }
 
+// Whether Friends works: a box of this person's has read the month's stamp key
+// from the users service, so both run what an ask needs. Until then nobody can
+// ask, and the window shows no Friends. Once seen it stays so on this device:
+// a box out of reach hides nothing
+const LIVE: &str = "friends-live";
+const LIVE_EVERY: Duration = Duration::from_secs(600);
+
+pub(crate) fn live(device: &Device) -> bool {
+    device.dir.join(LIVE).exists()
+}
+
+fn look_live(sitting: &Sitting) -> Result<bool, String> {
+    let device = sitting.device();
+    if live(device) {
+        return Ok(true);
+    }
+    let due = sitting.memory(|h: &mut Held| h.post.asked_live.is_none_or(|t| t.elapsed() >= LIVE_EVERY)).ok_or("locked")?;
+    if !due {
+        return Ok(false);
+    }
+    // under a key made for this one question, as an ask is
+    let by = Pass::new()?.key();
+    if device.with_client(|c| Ok(device.net.stamp_key(c, &by, &c.owner())))?.is_none() {
+        sitting.memory(|h: &mut Held| h.post.asked_live = Some(Instant::now()));
+        return Ok(false);
+    }
+    std::fs::write(device.dir.join(LIVE), b"").map_err(|e| e.to_string())?;
+    device.tell_page(crate::APP);
+    Ok(true)
+}
+
 fn round(sitting: &Sitting) -> Result<(), String> {
     let r = crate::reading(sitting)?;
     let boxes = sitting.device().net.stores();
+    // before anyone here chose anything there is nothing to send or to read
+    if boxes.is_empty() || (!look_live(sitting)? && r.all.settings.is_none()) {
+        return Ok(());
+    }
     // asked for nothing yet and nothing asked: the boxes are not told that
     // this person has no friends, and their inbox is still read
     if r.all.settings.is_some() {

@@ -1834,6 +1834,9 @@ fn desktop() -> Vec<Step> {
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
+        // before an ask can be taken nothing of Friends shows
+        s("FriendsNotLive", "__w.world({ friendsLive: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=!document.querySelector('c-header .me .dot') && ![...document.querySelectorAll('c-header [role=menuitem]')].some((b) => b.textContent.startsWith('Friends'))"),
+        s("FriendsLive", "__w.world({ friendsLive: true }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "c-header .me .dot"),
         // Friends, from the account menu: an ask waits there, counted
         s("FriendsMenu", "__w.click('c-header .me')", "=document.querySelector('c-header .me .dot') && [...document.querySelectorAll('c-header [role=menuitem]')].filter((b) => !b.hidden).slice(0, 3).map((b) => b.textContent).join() === 'Friends1,Settings,Docs'"),
         s("Friends", "__w.click('c-header [role=menuitem]', 'Friends')", "=document.querySelector('.friends [data-part=asks] .name')?.textContent === 'sam' && document.querySelectorAll('.friends [data-part=friends] .who-row').length === 2"),

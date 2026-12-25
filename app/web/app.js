@@ -193,7 +193,8 @@ onSpaces(() => {
 });
 
 // asks to be friends that wait (docs/design/people.md), for the header; null
-// for who has no Friends: a guest, or no account
+// for who has no Friends: a guest, no account, or before the boxes and the
+// users service can take an ask
 let asks = null;
 export function friendsWait(n) {
   if (n === asks) return;
@@ -202,7 +203,6 @@ export function friendsWait(n) {
 }
 async function countFriends() {
   if (!status?.unlocked || !status.account || status.account.closed || status.guest) { friendsWait(null); return; }
-  if (asks === null) friendsWait(0);
   try {
     const { count } = await invoke("people", { action: { do: "count" } });
     if (status?.unlocked) friendsWait(count);

@@ -34,7 +34,8 @@ pub const APP: &str = "people";
 pub enum Ask {
     /// everything the screen shows
     List,
-    /// how many asks wait, for the account button
+    /// how many asks wait, for the account button; null while Friends does
+    /// not work yet, which shows none of it
     Count,
     /// who has exactly this username
     Find { name: String },
@@ -195,6 +196,10 @@ impl PeopleExt for Device {
             }
             Ask::Count => {
                 let r = reading(&sitting)?;
+                if r.all.settings.is_none() && !post::live(self) {
+                    self.people_post();
+                    return Ok(json!({ "count": null }));
+                }
                 Ok(json!({ "count": r.all.people.values().filter(|r| r.state_at(t) == State::Wants).count() }))
             }
             Ask::Find { name } => {
