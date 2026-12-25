@@ -1,7 +1,9 @@
 # The streaming recogniser (libcommonty_listen)
 
 Words as they are spoken, for Live Translator and Dictation: X-ASR, a streaming transducer, run by ONNX Runtime. One source file,
-`core/listen/native/listen.cpp` (the one `core/translate` has for the phone, byte for byte), three functions:
+`core/listen/native/listen.cpp`, which is **the** source of the listener for every app and every system: Translate's branches drop their
+own copy (`core/translate/native/listen.cpp`) and build this one for the phone, and nothing else in the repository may have another.
+Three functions:
 `commonty_listen_open(encoder, decoder, joiner, tokens, why, room)`, `commonty_listen_hear(model, pcm16, n, end, out, room)` and
 `commonty_listen_close(model)`. The apps open the library by name when they need it, so an app built or run without it still starts.
 
