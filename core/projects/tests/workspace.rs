@@ -306,3 +306,39 @@ fn a_recurring_issue_is_listed_and_stopped() {
     w.handle(&json!({ "do": "home" }), NOW + 30 * 86_400).unwrap();
     assert_eq!(ask(&mut w, json!({ "do": "list", "team": t }))["count"], before, "none made after it was stopped");
 }
+
+#[test]
+fn several_issues_dragged_together_land_in_their_order_and_undo_as_one() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let made = |w: &mut Workspace, title: &str| ask(w, json!({ "do": "create", "team": t, "title": title, "status": "todo" }))["id"].as_str().unwrap().to_string();
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|x| made(&mut w, x));
+    let rows = |w: &mut Workspace, status: &str| {
+        let l = ask(w, json!({ "do": "list", "team": t, "group": "status", "order": "manual" }));
+        let g = l["groups"].as_array().unwrap().iter().find(|g| g["key"] == status).unwrap()["rows"].clone();
+        g.as_array().unwrap().iter().map(|r| r[0].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let was = rows(&mut w, "todo");
+    assert_eq!(was.len(), 4);
+    let [first, second, third, last] = [0, 1, 2, 3].map(|i| was[i].clone());
+    // the last and the first, in between the other two
+    ask(&mut w, json!({ "do": "move", "ids": [last, first], "after": second, "before": third }));
+    let now = vec![second.clone(), last.clone(), first.clone(), third.clone()];
+    assert_eq!(rows(&mut w, "todo"), now);
+    // to another group with nothing in it: its value, and the order they had
+    let blue = json!({ "do": "move", "ids": [second, first], "status": "doing", "priority": 1 });
+    ask(&mut w, blue);
+    assert_eq!(rows(&mut w, "doing"), [second.clone(), first.clone()]);
+    assert_eq!(rows(&mut w, "todo"), [last.clone(), third.clone()]);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(rows(&mut w, "todo"), now, "status, priority and both issues in one step");
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(rows(&mut w, "todo"), was);
+    // refused whole
+    assert!(w.handle(&json!({ "do": "move", "ids": [a, b], "after": c, "before": d, "status": "nope" }), NOW).is_err());
+    assert_eq!(rows(&mut w, "todo"), was);
+    let other = ask(&mut w, json!({ "do": "newTeam", "name": "Work", "prefix": "WRK" }))["id"].clone();
+    let far = ask(&mut w, json!({ "do": "create", "team": other, "title": "Far" }))["id"].clone();
+    assert!(w.handle(&json!({ "do": "move", "ids": [a, far], "status": "done" }), NOW).is_err());
+    assert_eq!(rows(&mut w, "todo"), was);
+}
