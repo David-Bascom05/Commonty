@@ -240,7 +240,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   JPEG's, a raw's, a HEIC's Exif item), a video's movie header (mvhd); the
   file's own time only when it says nothing. Versions before 0.14 read
   neither for videos and HEIC, so those fell in the month their files were
-  copied (David's library, 2026-12-14). After an unlock, a computer reads
+  copied. After an unlock, a computer reads
   each such entry once (`dated` in the entry, synced) and moves it to its
   own date when the one it had is more than a day later, never otherwise
   (`app/tauri/src/photos_mend.rs`).
@@ -466,7 +466,7 @@ namespace must not learn which account reads or writes it.
 
 1. Shared content: boxes do not learn who; then organisations switched on.
 2. The library: what is kept, fingerprints, thumbnails, the timeline index.
-3. Import: Ente and Google Takeout; then David's 4,748 rescued photos.
+3. Import: Ente and Google Takeout; then an existing library.
 4. Backup: computers, then Android.
 5. The app: timeline, viewer, details, albums, favourites, map, hidden,
    Trash, search (version one), editing and markup.
@@ -556,7 +556,7 @@ The recent cache is one budget, "Keep recently viewed" (200 MB by default,
 0 allowed), shared by Photos, Movies, the map and Games' covers. Storage's cache keeps a
 bundle only until every piece of it is on a box that holds it now
 (`Cached::stored_safely`); the uploader lets it go then, and a one-time
-pass does the same for bundles stored before (David's 21 GB). A bundle not
+pass does the same for bundles stored before. A bundle not
 Stored is never let go.
 
 Git's mirrors are the one gap: whether a mirror can be let go safely
