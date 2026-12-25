@@ -2,7 +2,9 @@
 of the app, and whether a test has done it while a sync is held (testing.rs
 `during_a_held_sync` holds the `ok` rows to that). This holds the list to the
 code: an action with no row, or a row with no action, fails."""
+import os
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -67,9 +69,16 @@ def actions():
     return out | {("door", a) for a in DOOR + wire}
 
 
+def parsed(text):
+    return [l.split("\t") for l in text.splitlines() if l and not l.startswith("#")]
+
+
 def rows():
-    lines = (APP / "actions.tsv").read_text().splitlines()
-    return [l.split("\t") for l in lines if l and not l.startswith("#")]
+    return parsed((APP / "actions.tsv").read_text())
+
+
+def not_run(rows):
+    return sum(r[2] == "unproven" for r in rows)
 
 
 class TheListOfActions(unittest.TestCase):
@@ -81,8 +90,19 @@ class TheListOfActions(unittest.TestCase):
 
     def test_every_row_says_what_is_known(self):
         for r in rows():
-            self.assertIn(r[2], ("ok", "unproven"), r)
+            self.assertIn(r[2:3], (["ok"], ["unproven"]), r)
+            self.assertEqual(len(r), 3 if r[2] == "ok" else 4, f"say why a row is not run, and nothing for one that is: {r}")
+            if r[2] == "unproven":
+                self.assertTrue(r[3].strip(), r)
 
-    def test_the_rows_not_run_only_get_fewer(self):
-        most = int(re.search(r"^# most unproven: (\d+)$", (APP / "actions.tsv").read_text(), re.M)[1])
-        self.assertEqual(sum(r[2] == "unproven" for r in rows()), most, "do the new action while a sync is held, or say the new count at the top: it may only go down")
+    def test_no_more_are_left_not_run_than_on_main(self):
+        base = os.environ.get("ACTIONS_BASE") or "origin/main"
+        git = lambda *a: subprocess.run(["git", "-C", str(APP.parent), *a], capture_output=True, text=True)
+        if git("rev-parse", "--verify", "-q", base + "^{commit}").returncode:
+            # a checkout without main: CI's has it
+            self.assertFalse(os.environ.get("CI"), f"{base} is not in this checkout, so nothing is compared")
+            self.skipTest(f"no {base} here")
+        there = git("show", base + ":app/actions.tsv")
+        if there.returncode:
+            self.skipTest("the list is not on main yet")
+        self.assertLessEqual(not_run(rows()), not_run(parsed(there.stdout)), "do the new action while a sync is held (testing.rs, during_a_held_sync)")
