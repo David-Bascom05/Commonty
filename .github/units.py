@@ -188,6 +188,7 @@ def reads(d, deps):
             todo += deps.get(x, ())
     more = [p for x in all_of for p in ALSO_READ.get(x, [])]
     more += [p for p, ds in READ_BY.items() if all_of & set(ds)]
+    more += [p for p, ds in TESTS_READ.items() if all_of & set(ds)]
     return sorted(all_of) + more + EVERYTHING
 
 
@@ -211,7 +212,7 @@ def plan(files, names, deps):
     """What a change runs. files None: everything (main, tags, an unknown range)"""
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
-        return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [],
+        return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
     files = [f for f in files if any(matches(f, p) for p in READ_BY) or not any(matches(f, p) for p in NOTHING)]
     touched, promised, sections, tested = set(), set(), set(), set()
@@ -231,6 +232,9 @@ def plan(files, names, deps):
     run = touched | up(promised, rev)
     for d in run:
         sections.update(WALKED.get(names[d], []))
+    # started only for their audits of what they read: apart, so they never
+    # stand in for the units a change touches (changes.py's desktop fallback)
+    audits = tested - run
     run |= tested
     # the window's own code, beyond the walk's fixtures: every section
     for f in files:
@@ -254,6 +258,7 @@ def plan(files, names, deps):
         "units": sorted(names[d] for d in run),
         "touched": sorted(names[d] for d in touched),
         "promised": sorted(names[d] for d in promised),
+        "audits": sorted(names[d] for d in audits),
         "sections": [s for s in SECTIONS if s in sections],
         "walk": walk,
         "every_section": every,

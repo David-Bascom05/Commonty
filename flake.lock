@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "controller": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798179632,
+        "narHash": "sha256-aSNw461i15xg8pktirJF5SEWHbP8fZ/BZqpDSiVthY4=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "59900da1f4606cea6273f5b216ea46beb777aa25",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "59900da1f4606cea6273f5b216ea46beb777aa25",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1789760033,
@@ -133,22 +150,23 @@
     "released": {
       "flake": false,
       "locked": {
-        "lastModified": 1797797029,
-        "narHash": "sha256-dKfREUUkhxAVrrlYAAWm0io+fBIz6mOxmL7uVlvRaqA=",
+        "lastModified": 1798132553,
+        "narHash": "sha256-pBpau4E/otxS2WQXPUAIV/aiLS4WjEYwrGNf+cpHJxs=",
         "owner": "David-Bascom05",
         "repo": "Commonty",
-        "rev": "efd6fd05ba6e6f75c13414f5b4a3f0ff05ee782e",
+        "rev": "302794400baac32168fbb350642fe3d4c8d29245",
         "type": "github"
       },
       "original": {
         "owner": "David-Bascom05",
-        "ref": "v0.46",
+        "ref": "v0.47",
         "repo": "Commonty",
         "type": "github"
       }
     },
     "root": {
       "inputs": {
+        "controller": "controller",
         "disko": "disko",
         "kernel": "kernel",
         "lanzaboote": "lanzaboote",
