@@ -175,6 +175,8 @@ let
         # Music's opus crate builds libopus with CMake, for the phone with the NDK's toolchain
         pkgs.cmake
       ];
+      # cmake is for that build script only, not this derivation's own configure step
+      dontUseCmakeConfigure = true;
       # minSdk in app/android/app/build.gradle.kts
       buildPhase = ''
         runHook preBuild
