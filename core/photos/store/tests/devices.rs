@@ -3,7 +3,7 @@
 use commonty_photos_core::library::Library;
 use commonty_photos_store::colours::{self, Change};
 use commonty_photos_store::library::Upload;
-use commonty_photos_store::{joined, Added, Blobs, Given, Photos};
+use commonty_photos_store::{joined, marks, Added, Blobs, Given, Photos};
 use commonty_storage::boxes::MemStore;
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
@@ -207,4 +207,40 @@ fn saved_colours_are_on_every_device() {
     for (color, name) in [("red", "Red"), ("#1D5C42FF", " "), ("#1D5C42FF", &"x".repeat(61))] {
         assert!(does(&w, 0, Change::Save { color, name }).is_err());
     }
+}
+
+// how solid marks are, and the edit before another version's, on every
+// device; the marks of the edit that lost are as they were too, and the
+// record goes with its photo
+#[test]
+fn marks_are_as_solid_on_every_device() {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let recipe = |x: f32, o: f32| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": [{ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o }] })).unwrap() };
+    let edit = |w: &mut World, d: usize, now, r: Option<Recipe>| { let (b, p) = &mut w.devices[d]; p.edit(b, &id, now, r) };
+    let on = |w: &World, d: usize| marks::read(&w.devices[d].0, w.devices[d].1.library().get(&id).unwrap()).unwrap();
+    edit(&mut w, 0, T + 1, Some(recipe(0.1, 0.3))).unwrap();
+    w.sync();
+    for d in 0..2 { assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(recipe(0.1, 0.3)), None), "device {d}"); }
+    // both edit apart: the later is shown, with its own opacity, on both
+    edit(&mut w, 0, T + 9, Some(recipe(0.2, 0.4))).unwrap();
+    edit(&mut w, 1, T + 5, Some(recipe(0.3, 0.6))).unwrap();
+    w.sync();
+    for d in 0..2 { assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(recipe(0.2, 0.4)), None), "device {d}"); }
+    // refused: nothing of it is kept
+    assert!(edit(&mut w, 0, T + 10, Some(recipe(0.2, 1.5))).is_err());
+    assert_eq!(on(&w, 0).edits, Some(recipe(0.2, 0.4)));
+    // one that does not read is said, never shown as solid
+    let name = format!("photos/marks/{}", hex::encode(id));
+    let was = w.devices[0].0.get(&name).unwrap();
+    w.devices[0].0.put(&name, b"[]").unwrap();
+    assert!(marks::read(&w.devices[0].0, w.devices[0].1.library().get(&id).unwrap()).is_err());
+    assert!(edit(&mut w, 0, T + 11, Some(recipe(0.5, 0.5))).is_err());
+    w.devices[0].0.put(&name, &was).unwrap();
+    // gone for good with the photo
+    w.change(0, T + 12, |l, id| l.trash(id, T + 12)).unwrap();
+    let (b, p) = &mut w.devices[0];
+    assert_eq!(p.purge(b, T + 13, true, true).unwrap(), 1);
+    assert!(b.list("photos/marks/").unwrap().is_empty());
 }

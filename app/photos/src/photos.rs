@@ -638,6 +638,11 @@ impl PhotosExt for Device {
             };
             return Ok(json!({ "recent": c.recent, "saved": c.saved }));
         }
+        if what == "edits" {
+            // its saved edits whole, for the editor to open on
+            let i = p.read().unwrap_or_else(|e| e.into_inner()).get(&id(action)?, shown).ok_or("no such photo")?.clone();
+            return Ok(json!(commonty_photos_store::marks::read(&b, &i)?));
+        }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
@@ -669,10 +674,7 @@ impl PhotosExt for Device {
                 }
                 "details" => {
                     let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
-                    let mut d = json!(i);
-                    d["edits"] = json!(i.recipe());
-                    d["made"] = json!(i.earlier());
-                    Ok(d)
+                    Ok(json!(i))
                 }
                 // [id, lat, lon, taken] each, for the map's clusters
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
@@ -700,7 +702,7 @@ impl PhotosExt for Device {
             "edit" => {
                 let i = id(action)?;
                 let recipe = if action["recipe"].is_null() { None } else { Some(serde_json::from_value(action["recipe"].clone()).map_err(|e| e.to_string())?) };
-                lib.change(&b, &i, commonty_app_device::device::now() as i64, |l| l.edit(&i, recipe))?;
+                lib.edit(&b, &i, commonty_app_device::device::now() as i64, recipe)?;
                 Ok(json!({ "ok": true }))
             }
             "trashDays" => {

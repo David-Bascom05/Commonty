@@ -12,7 +12,7 @@
 //! device wrote that refers to an original is seen before it is freed
 //! (proofs/model/Photos/Devices.lean).
 use crate::cache::{Disk, Memory, Recent};
-use crate::joined;
+use crate::{joined, marks};
 use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
@@ -426,7 +426,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
             _ => None,
         },
-        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None, made: None,
+        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
         from: up.from.clone(), changed: 0,
         // read from the file itself by this version (videos, HEIC)
         dated: true,
@@ -1114,6 +1114,17 @@ impl Photos {
         self.save()
     }
 
+    /// Save an edit, or none: what an entry cannot say of it goes beside it
+    /// first (marks.rs).
+    pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<commonty_photos_core::recipe::Recipe>) -> Result<(), String> {
+        Self::writable(b)?;
+        if let Some(r) = &recipe { r.check()?; }
+        let recipe = recipe.filter(|r| !r.is_empty());
+        let at = now.max(self.lib.get(id).ok_or("no such photo")?.changed.saturating_add(1));
+        marks::save(b, id, recipe.as_ref(), at)?;
+        self.change(b, id, at, |l| l.edit(id, recipe))
+    }
+
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.albums.get(album).cloned();
@@ -1168,6 +1179,7 @@ impl Photos {
             if !leaves(&fresh) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
+            let _ = b.delete(&marks::name(&id));
             self.recent.forget(&screen_name(&id));
             self.screens.forget(&screen_name(&id));
             let _ = b.delete(&half_name(&id));
@@ -1222,6 +1234,11 @@ impl Photos {
             let content = name.trim_start_matches("photos/gone/").to_string();
             let Ok(Ok(when)) = b.get(&name).map(|x| String::from_utf8_lossy(&x).parse::<i64>()) else { continue };
             marks.push((name, content, when));
+        }
+        // what was kept of the marks of photos another version deleted for good
+        for (name, _) in b.list(marks::FOLDER)? {
+            let Some(id) = fingerprint::parse(name.trim_start_matches(marks::FOLDER)) else { continue };
+            if self.lib.get(&id).is_none() && b.list(&entry_name(&id))?.is_empty() { b.delete(&name)?; }
         }
         // a mark from this device's future: its clock or another's is wrong,
         // so this pass frees nothing at all

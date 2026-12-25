@@ -108,7 +108,6 @@ crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub s
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub hidden: bool
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub id: [u8; 32]
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub kind: String
-crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub made: Option<Recipe>
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub media: u8
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub name: String
 crate::library: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Item :: pub offset_minutes: i16
@@ -125,9 +124,6 @@ crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep :: New(String)
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Keep :: Same(String)
 crate::library: impl Default for Library
-crate::library: impl Item
-crate::library: impl Item :: pub fn earlier(&self) -> Option<Recipe>
-crate::library: impl Item :: pub fn recipe(&self) -> Option<Recipe>
 crate::library: impl Library
 crate::library: impl Library :: pub fn add(&mut self, item: Item) -> Result<(), String>
 crate::library: impl Library :: pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String>
@@ -236,9 +232,10 @@ crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub en
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
 crate::recipe: impl Mark
 crate::recipe: impl Mark :: pub fn alpha(&self) -> f32
+crate::recipe: impl Mark :: pub fn opacity(&self) -> Option<f32>
+crate::recipe: impl Mark :: pub fn set_opacity(&mut self, to: Option<f32>)
 crate::recipe: impl Recipe
 crate::recipe: impl Recipe :: pub fn adjust(&self, rgba: &mut[u8])
-crate::recipe: impl Recipe :: pub fn as_in(mut self, made: &Recipe) -> Self
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
 crate::recipe: impl Recipe :: pub fn is_empty(&self) -> bool
 crate::recipe: impl Recipe :: pub fn solid(mut self) -> Self
