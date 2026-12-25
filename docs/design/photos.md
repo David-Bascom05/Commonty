@@ -227,7 +227,8 @@ at the size it is shown. It is met by making loading and drawing fast:
   (CacheStorage, other origins' local storage) is let go (`webdata.rs`).
 - One way to play on every system (David, 2026-12-08): the page reads a
   video's bytes by ranges from the app's own `photo:` address, mp4box.js
-  (vendored and pinned in `app/web/vendor/mp4box`) cuts them into
+  (vendored and pinned in `app/web/vendor/mp4box`, loaded with the first
+  video held, read ahead or played, not at the start) cuts them into
   fragments as they arrive, nothing re-encoded, and a MediaSource plays
   them (`app/web/shared/video/video.js`). A seek reads from the keyframe
   before it. A video the window cannot play (a codec it lacks, a file that

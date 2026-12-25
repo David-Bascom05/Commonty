@@ -6,12 +6,18 @@
 // so; it never fails silently.
 "use strict";
 
-import { createFile, Log, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
-
-// mp4box.js's errors go to the file's own onError, which says so on the
-// page; one it has no file for (its box parser on bytes that are not a
-// video) is not printed: the file then fails to read, and that is said
-Log.error = (module, msg, isofile) => isofile?.onError?.(module, msg);
+// mp4box.js, loaded with the first video held, asked for ahead or played: a
+// quarter of all the page would load at its start, for who opens no video.
+// Its errors go to the file's own onError, which says so on the page; one it
+// has no file for (its box parser on bytes that are not a video) is not
+// printed: the file then fails to read, and that is said
+let lib = null;
+const mp4box = () => (lib ??= import("../../vendor/mp4box/mp4box.js").then((m) => {
+  m.Log.error = (module, msg, isofile) => isofile?.onError?.(module, msg);
+  return m;
+}, (e) => { lib = null; throw e; }));
+/// A video may be played soon: the press does not wait for mp4box.js (about 50 ms)
+export function prepare() { mp4box().catch(() => {}); } // the video, played, says so
 
 // how much is asked for at once, and kept ahead of what plays
 const CHUNK = 1 << 20;
@@ -33,6 +39,7 @@ const MOST_EARLY = 8;
 const taken = (r) => r.arrayBuffer().then((ab) => ({ status: r.status, range: r.headers.get("content-range"), ab }));
 export function ahead(url) {
   if (early.has(url)) return;
+  prepare();
   early.set(url, fetch(url, { headers: { Range: `bytes=0-${CHUNK - 1}` } }).then(taken).catch(() => null));
   while (early.size > MOST_EARLY) early.delete(early.keys().next().value);
 }
@@ -99,7 +106,11 @@ export function takeHeld(url) {
 function player(video, source, url) {
   // until start: what the file said, told once there is someone to tell
   let waiting = true, cannot = null, turned = null, why = null, turnedBy = 0;
-  const file = createFile();
+  // the file's reader once mp4box is here, and what it tells
+  let file = null;
+  const on = {};
+  const reader = mp4box().then((m) => { file = Object.assign(m.createFile(), on); return m; });
+  reader.catch(() => {}); // the first read awaits it and says so
   const buffers = [];
   let next = 0, total = Infinity, fetching = false, stopped = false, ready = false, failed = false;
   const fail = (w) => { if (failed || stopped) return; failed = true; stop(); if (waiting) why = w; else cannot(w); };
@@ -150,6 +161,7 @@ function player(video, source, url) {
     try {
       const r = await (at === 0 && first ? first : fromKept(at) ?? range(at));
       if (at === 0) phase("bytes");
+      const { MP4BoxBuffer } = await reader;
       // before the index is known, what is read is kept (at most the opening range and the index)
       if (!ready && r.status === 206 && kept.length < 3 && !kept.some((x) => x.at === at)) kept.push({ at, ab: r.ab });
       // the opening range is let go once the index is read and the reading is past it
@@ -172,7 +184,7 @@ function player(video, source, url) {
     queueMicrotask(pump);
   }
 
-  file.onError = (_, msg) => fail(msg ?? "the file does not read as a video");
+  on.onError = (_, msg) => fail(msg ?? "the file does not read as a video");
   // the first media the window holds, and from when (for the walk's note)
   let started = false;
   const atFirstFrame = () => {
@@ -189,7 +201,7 @@ function player(video, source, url) {
   const phase = (name) => { phases[name] ??= Math.round(performance.now() - t0); };
   video.addEventListener("playing", () => phase("playing"), { once: true });
 
-  file.onReady = (info) => {
+  on.onReady = (info) => {
     phase("ready");
     const fps = (t) => (t.nb_samples && t.duration ? t.nb_samples / (t.duration / t.timescale) : 30);
     const videoTrack = info.videoTracks?.[0];
@@ -237,7 +249,7 @@ function player(video, source, url) {
     file.start();
     if (!waiting) video.play?.().catch(() => {});
   };
-  file.onSegment = (id, sb, buffer, sampleNumber) => {
+  on.onSegment = (id, sb, buffer, sampleNumber) => {
     sb.queue.push(buffer);
     feed(sb);
     file.releaseUsedSamples(id, sampleNumber);
@@ -277,7 +289,7 @@ function player(video, source, url) {
 
   function stop() {
     stopped = true;
-    file.stop();
+    file?.stop();
     video.removeEventListener("seeking", seeking);
     video.removeEventListener("timeupdate", trim);
     release(video);

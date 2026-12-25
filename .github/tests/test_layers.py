@@ -60,6 +60,17 @@ class Screens(unittest.TestCase):
                          "no app loads another, a shared part no app, the kit neither (docs/design/layers.md, Shared by apps)")
         self.assertEqual([e for e in PAGE_STILL_WRONG if e not in now], [], "fixed: delete these from PAGE_STILL_WRONG")
 
+    def test_nothing_large_is_loaded_at_the_start(self):
+        # what index.html loads and the imports from there, but for import(), which waits for its first use
+        files, todo, seen = layers.page_files(), ["app.js"], set()
+        while todo:
+            f = todo.pop()
+            if f not in seen:
+                seen.add(f)
+                todo += layers.loads(f, re.sub(r"\bimport\(", "later(", files.get(f, "")))
+        self.assertIn("shared/video/video.js", seen)
+        self.assertEqual([f for f in sorted(seen) if f.startswith("vendor/") or f == "screens/git/git.js"], [], "load it with import() when it is first used")
+
     def test_a_shared_part_walks_every_app_that_loads_it(self):
         files = layers.page_files()
         for f, text in files.items():

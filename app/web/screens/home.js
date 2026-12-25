@@ -77,6 +77,8 @@ export const home = {
     if (shown.some((a) => a.key === "games")) import("./games/games.js").then((g) => g.loadLibrary()).catch(() => {});
     // and Photos' first screen, so it opens drawn (photos.js, warm)
     if (shown.some((a) => a.key === "photos")) import("./photos/photos.js").then((p) => p.warm()).catch(() => {});
+    // Git's screens, not loaded at the start (git/inapp.js): once Home has drawn
+    if (shown.some((a) => a.key === "git")) requestAnimationFrame(() => setTimeout(() => import("./git/inapp.js").then((g) => g.ready()).catch(() => {}), 0)); // Git, opened, says so
     if (shown.some((a) => a.key === "mail")) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
