@@ -423,6 +423,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Repo
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Revise { repo: String, number: u64 }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunDelete { repo: String, run: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunLog { repo: String, run: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSave { repo: String, run: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSummary { repo: String, run: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Runs { repo: String }

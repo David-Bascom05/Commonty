@@ -9,6 +9,7 @@ import "../../kit/button.js";
 import "../../kit/field.js";
 import "../../kit/notice.js";
 import "../../kit/toggle.js";
+import { logOf } from "./ci.js";
 
 export function siteData(call, k, at, me) {
   const key = (r) => at(me(), r, "site");
@@ -80,8 +81,13 @@ export function sitePage(p, host, main, show) {
         text: back ? "New pushes are built, but wait until you put one live." : "New pushes go live again.",
         onyes: () => change({ to: "live", id: d.id, hold: back }, back ? "Went back" : "Live") });
     };
+    const log = (run) => {
+      if (!run) return [];
+      const [press, body] = logOf(p, host, run);
+      return [el("div", { className: "outs" }, press), body];
+    };
     const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
-      el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d)), el("span", { className: "end" }, ...end));
+      el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d), ...log(d.run)), el("span", { className: "end" }, ...end));
     const open = (d) => {
       const b = button("Open", () => {
         b.disabled = true;
@@ -97,6 +103,7 @@ export function sitePage(p, host, main, show) {
       t.addEventListener("change", async (e) => { try { await change(what(e.detail), "Saved"); } catch { t.checked = on; } });
       return el("section", { className: "card set inline" }, el("div", { className: "grow-row site-switch" }, el("h2", { text: title }), note(text)), t);
     };
+    const bad = site.failed;
     return [
       site.suspended ? el("c-notice", { tone: "warn", text: "Commonty's admins suspended this site after a report. Visitors get a page that says so. Your repository and deployments are not touched. Write to abuse@commonty.org if you think this is a mistake." }) : null,
       site.wrong ? el("c-notice", { tone: "warn", text: `A check ${show.ago(site.wrong.at)} got something at ${site.wrong.path} that you did not deploy. A box, or the way to it, changed it. Visitors may get it too: take the site down if you are not sure.` }) : null,
@@ -104,6 +111,8 @@ export function sitePage(p, host, main, show) {
         button("Let back in", () => confirmPopup({ title: "Let it hold the site again?", danger: false, yes: "Let back in",
           text: "Do this only if you know why the answer was wrong. If it happens again, it is taken out again.", onyes: () => change({ to: "letBack" }, "Let back in") }))) : null,
       site.held ? el("c-notice", { text: "You went back to an earlier deployment. New pushes wait until you put one live." }) : null,
+      bad ? el("section", { className: "card set site-failed" }, el("h2", { text: bad.passed ? "The last build was not deployed" : "The last build failed" }),
+        note(`“${bad.summary || "A commit"}”, ${show.ago(bad.at)}. ${bad.passed ? "The end of its log says why." : ""}${live ? " What is live stays." : ""}`.replace(/ +/g, " ").trim()), ...log(bad.run)) : null,
       card(`${site.label}.${domain}`,
         note(live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.` : `Nothing is live yet. The first push to ${site.branch} that builds goes live.`),
         live ? null : link(show.actions, { text: "See the build" })),
