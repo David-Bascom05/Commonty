@@ -6,7 +6,8 @@
 #   vm-plan.py build <dir>   build $CHECKS ([{check, base}]) but those that are the
 #                            same at `base`, where they passed; <dir> is the run's artifact
 #   vm-plan.py fetch <dir> <check> <artifact>   that test's part of the artifact, and no more
-#   vm-plan.py run <dir> <check>   run one from it
+#   vm-plan.py run <dir> <check> [<part>]   run one from it, or the one part
+#                            (`passthru.parts`: each a job of its own)
 # Tests: .github/tests/test_vm_plan.py
 import collections
 import concurrent.futures
@@ -41,7 +42,7 @@ def flake(root=None, sha=None):
 
 
 def evaluated(ref, check):
-    ask = "c: { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; }"
+    ask = "c: { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; parts = c.config.passthru.parts or [ ]; }"
     args = ["nix", "eval", "--json", "--no-write-lock-file", f"{ref}#checks.x86_64-linux.{check}", "--apply", ask]
     if check.startswith(("releases-", "rollout")):
         with HEAVY:
@@ -96,7 +97,7 @@ def chosen(asked):
         raise SystemExit(f"::error::{', '.join(more)}: the derivation does more than run its driver")
     print(f"{len(asked)} tests evaluated, {len(found)} to run: {' '.join(found)}", flush=True)
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write(f"vm={json.dumps(list(found))}\n")
+        f.write(f"vm={json.dumps([{'check': c, 'part': p} for c, t in found.items() for p in t['parts'] or ['']])}\n")
     return found
 
 
@@ -204,7 +205,7 @@ def fetch(where, check, number):
         print(f"{sum(z.getinfo(s).file_size for s in shares) / 1e9:.2f} GB in {len(shares)} files")
 
 
-def run(where, check):
+def run(where, check, part=""):
     if "GH_TOKEN" in os.environ or sh("nix", "config", "show", "access-tokens").strip():
         raise SystemExit("::error::the test would see the job's token")
     if check in ALONE:
@@ -224,7 +225,7 @@ def run(where, check):
     here = os.environ["RUNNER_TEMP"]
     for d in ("run", "out"):
         os.makedirs(f"{here}/{d}", exist_ok=True)
-    env = [f"out={here}/out",
+    env = [f"PART={part}", f"out={here}/out",
            # the machines' state lies there, a small tmpfs unless set
            "LOGFILE=/dev/null", f"TMPDIR={here}", f"XDG_RUNTIME_DIR={here}"]
     driver = [f"{t['driver']}/bin/nixos-test-driver", "-o", f"{here}/out"]
@@ -247,4 +248,4 @@ if __name__ == "__main__":
     elif sys.argv[1] == "fetch":
         fetch(os.path.abspath(sys.argv[2]), *sys.argv[3:])
     else:
-        run(os.path.abspath(sys.argv[2]), sys.argv[3])
+        run(os.path.abspath(sys.argv[2]), *sys.argv[3:])

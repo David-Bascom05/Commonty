@@ -20,14 +20,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-// Each fixture simulates several homes in one process. Production admission is
-// process-wide, so independent scenarios must not consume each other's permits.
-// Concurrency within each scenario remains real and is tested separately.
-static SCENARIO_RESOURCES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn scenario_resources() -> std::sync::MutexGuard<'static, ()> {
-    SCENARIO_RESOURCES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 fn data(len: usize, seed: u64) -> Vec<u8> {
     let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut out = Vec::with_capacity(len + 8);
@@ -77,6 +69,29 @@ struct World {
     keys: Keys,
     boxes: Vec<Served>,
     arbiter: LocalArbiter,
+    // given back last, once the folders are gone
+    _disks: Disks,
+}
+
+// One process keeps account of 32 disks at most (usage_index.rs), and a test's
+// boxes are all in this one: a World waits until there is room for its own
+struct Disks(usize);
+
+static DISKS: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(24), std::sync::Condvar::new());
+
+impl Disks {
+    fn take(n: usize) -> Disks {
+        let left = DISKS.0.lock().unwrap();
+        *DISKS.1.wait_while(left, |left| *left < n).unwrap() -= n;
+        Disks(n)
+    }
+}
+
+impl Drop for Disks {
+    fn drop(&mut self) {
+        *DISKS.0.lock().unwrap() += self.0;
+        DISKS.1.notify_all();
+    }
 }
 
 // A box as the tests' devices see it. The boxes of a World share one disk, and
@@ -152,6 +167,7 @@ impl World {
     }
 
     fn built(n: usize, others: &[[u8; 32]], gate: Option<Arc<commonty_storage_net::removed::RootGate>>, listed: Option<Arc<Listed>>) -> World {
+        let disks = Disks::take(n);
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -178,6 +194,7 @@ impl World {
             keys,
             boxes: Vec::new(),
             arbiter: LocalArbiter::from_seed([42; 32]),
+            _disks: disks,
         };
         for (i, k) in box_keys.into_iter().enumerate() {
             let disk = authority_disk(&w.dir.path().join(format!("box{i}")));
@@ -224,7 +241,9 @@ impl World {
             l.replace(w.boxes.iter().enumerate().map(|(i, b)| w.listed_box(i, b)).collect());
         }
         // a box takes nothing signed in the second it started
-        std::thread::sleep(std::time::Duration::from_millis(1100));
+        for b in &w.boxes {
+            b.server.restarted_at(now() - 1);
+        }
         w
     }
 
@@ -471,7 +490,6 @@ fn ask_raw(
 // A keep record never goes over a newer one, and only the owner's goes in
 #[test]
 fn an_older_keep_record_is_refused() {
-    let _scenario = scenario_resources();
     let w = World::new(2);
     let s = &w.boxes[0].server;
     let me = s.key();
@@ -519,7 +537,6 @@ fn an_older_keep_record_is_refused() {
 // than SKEW off (storage-boxes 2026-12-10: a reader refused twice after a restart)
 #[test]
 fn a_reader_a_little_behind_a_restarted_box_is_served_and_far_behind_is_not() {
-    let _scenario = scenario_resources();
     use commonty_storage_net::server::{SKEW, STARTED};
     let w = World::new(1);
     let owner = owner_signer(&w.keys);
@@ -555,7 +572,6 @@ fn a_reader_a_little_behind_a_restarted_box_is_served_and_far_behind_is_not() {
 
 #[test]
 fn requests_must_be_signed_fresh_once_and_for_this_box() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let s = &w.boxes[0].server;
     let me = s.key();
@@ -605,7 +621,6 @@ fn requests_must_be_signed_fresh_once_and_for_this_box() {
 // piece is rebuilt on another box (storage-boxes, the liar turned honest).
 #[test]
 fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
-    let _scenario = scenario_resources();
     let w = World::new(4);
     let mut c = w.device("laptop");
     let movie = data(3_000_000, 7);
@@ -663,7 +678,6 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
 // rebuild elsewhere happened by chance in a busy CI run, 2026-12-23)
 #[test]
 fn a_damaged_copy_rebuilt_on_another_box_leaves_no_record_of_it() {
-    let _scenario = scenario_resources();
     let mut w = World::new(4);
     let mut c = w.device("laptop");
     let movie = data(3_000_000, 7);
@@ -715,7 +729,6 @@ fn a_damaged_copy_rebuilt_on_another_box_leaves_no_record_of_it() {
 
 #[test]
 fn files_survive_a_box_going_away_and_coming_back() {
-    let _scenario = scenario_resources();
     let mut w = World::new(4);
     let mut c = w.device("laptop");
     let files: Vec<(String, Vec<u8>)> = vec![
@@ -794,7 +807,6 @@ fn files_survive_a_box_going_away_and_coming_back() {
 
 #[test]
 fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("laptop");
     c.put("a", &data(500_000, 3)).unwrap();
@@ -900,7 +912,6 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
 
 #[test]
 fn a_box_with_damaged_pieces_fails_its_checks_and_loses_nothing() {
-    let _scenario = scenario_resources();
     let w = World::new(4);
     let mut c = w.device("laptop");
     let d = data(4_000_000, 5);
@@ -968,7 +979,6 @@ fn a_box_with_damaged_pieces_fails_its_checks_and_loses_nothing() {
 
 #[test]
 fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let rt = &w.rt;
     // a route that passes the bytes on, flipping one on the way back
@@ -1009,7 +1019,6 @@ fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
 
 #[test]
 fn names_that_leave_the_box_are_refused() {
-    let _scenario = scenario_resources();
     let w = World::new(2);
     let s = &w.boxes[0].server;
     let me = s.key();
@@ -1173,7 +1182,6 @@ fn proxy_seen(
 
 #[test]
 fn the_house_network_sees_neither_names_nor_bytes_and_only_the_box_answers() {
-    let _scenario = scenario_resources();
     let w = World::new(2);
     let owner = owner_signer(&w.keys);
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1208,7 +1216,6 @@ fn the_house_network_sees_neither_names_nor_bytes_and_only_the_box_answers() {
 
 #[test]
 fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let owner = owner_signer(&w.keys);
     let remote = |addr: SocketAddr| {
@@ -1239,7 +1246,6 @@ fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
 
 #[test]
 fn a_new_device_joins_through_a_box_on_the_network() {
-    let _scenario = scenario_resources();
     use commonty_storage::catalog::BoxRec;
     use commonty_storage::client::{finish_join_with, request_join, Access};
     let other_owner = Keys::generate().unwrap();
@@ -1320,7 +1326,6 @@ fn a_new_device_joins_through_a_box_on_the_network() {
 
 #[test]
 fn reads_rank_boxes_by_measured_round_trips() {
-    let _scenario = scenario_resources();
     use commonty_storage::client::Ranker;
     use commonty_storage_net::remote::Nearest;
     let w = World::new(2);
@@ -1355,7 +1360,6 @@ fn reads_rank_boxes_by_measured_round_trips() {
 
 #[test]
 fn a_request_is_taken_once_even_across_a_restart() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let b = &w.boxes[0];
     let owner = owner_signer(&w.keys);
@@ -1379,7 +1383,6 @@ fn a_request_is_taken_once_even_across_a_restart() {
 
 #[test]
 fn a_box_says_who_it_is_with_its_tpm_key() {
-    let _scenario = scenario_resources();
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     use base64::Engine;
     use commonty_storage_net::tpm;
@@ -1431,7 +1434,6 @@ fn a_box_says_who_it_is_with_its_tpm_key() {
 // big piece is not refused for ever.
 #[test]
 fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
-    let _scenario = scenario_resources();
     let mut w = World::new(4);
     let mut c = w.device("laptop");
     c.put("big", &data(1_500_000, 21)).unwrap();
@@ -1479,7 +1481,6 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
 // link, its old account cannot be put back, and records it signs are refused.
 #[test]
 fn boxes_refuse_a_revoked_device() {
-    let _scenario = scenario_resources();
     use commonty_storage::account::ACCOUNT;
     use commonty_storage::client::{finish_join_with, request_join, Access};
     let w = World::new(3);
@@ -1573,7 +1574,6 @@ fn boxes_refuse_a_revoked_device() {
 // devices sign changes the other's; an owner the box does not serve is refused.
 #[test]
 fn two_owners_on_one_box_are_kept_apart() {
-    let _scenario = scenario_resources();
     let other = Keys::generate().unwrap();
     let w = World::serving(3, &[other.owner()]);
     let mut a = w.device("a");
@@ -1698,7 +1698,6 @@ fn two_owners_on_one_box_are_kept_apart() {
 // space when it starts serving with an allow-list of that one owner.
 #[test]
 fn a_one_owner_box_moves_its_blobs_into_the_owners_space() {
-    let _scenario = scenario_resources();
     let dir = TempDir::new().unwrap();
     let disk = DirStore::create(dir.path()).unwrap();
     disk.put("pieces/ab/x.2-1.0", b"piece").unwrap();
@@ -1725,7 +1724,6 @@ fn a_one_owner_box_moves_its_blobs_into_the_owners_space() {
 // since the box keeps the newest head apart. Unserved owners cost nothing.
 #[test]
 fn the_account_on_a_box_only_moves_forward() {
-    let _scenario = scenario_resources();
     use commonty_storage::account::{ACCOUNT, ACCOUNT_HEAD};
     let w = World::new(1);
     let mut laptop = w.device("laptop");
@@ -1771,7 +1769,6 @@ fn the_account_on_a_box_only_moves_forward() {
 // and the device it added, are refused.
 #[test]
 fn the_recovery_key_takes_back_a_box_that_took_a_revoked_devices_branch() {
-    let _scenario = scenario_resources();
     use commonty_storage::account::{Member, ACCOUNT};
     use commonty_storage::keys::{DeviceKey, FileDeviceKey};
     let mut w = World::new(3);
@@ -1870,7 +1867,6 @@ fn the_recovery_key_takes_back_a_box_that_took_a_revoked_devices_branch() {
 // owner is served as before. Erasure stays blocked without retention evidence.
 #[test]
 fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
-    let _scenario = scenario_resources();
     let other = Keys::generate().unwrap();
     let w = World::serving(3, &[other.owner()]);
     let mut a = w.device("a");
@@ -1957,7 +1953,6 @@ fn a_removed_owner_is_refused_but_retention_blocks_physical_erasure() {
 // the new key and never taken again.
 #[test]
 fn boxes_refuse_the_old_root_once_they_hold_the_hand_over() {
-    let _scenario = scenario_resources();
     use commonty_storage::account::{Member, ACCOUNT};
     use commonty_storage::keys::{DeviceKey, FileDeviceKey};
     let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
@@ -2114,7 +2109,6 @@ impl commonty_storage_net::removed::RootSource for FakeRoots {
 // extension at the root held that adds no one (a revoke goes through).
 #[test]
 fn boxes_take_chains_only_at_the_root_the_users_log_holds() {
-    let _scenario = scenario_resources();
     let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
     let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
     let w = World::gated(3, &[], Some(gate));
@@ -2182,7 +2176,6 @@ fn boxes_take_chains_only_at_the_root_the_users_log_holds() {
 // them; the first member served throughout. No list names the second.
 #[test]
 fn boxes_serve_the_members_the_users_log_holds_and_no_one_else() {
-    let _scenario = scenario_resources();
     let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
     let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
     let w = World::gated(3, &[], Some(gate.clone()));
@@ -2242,7 +2235,6 @@ fn boxes_serve_the_members_the_users_log_holds_and_no_one_else() {
 // whoever made it, since nothing anchors the new root
 #[test]
 fn a_box_without_a_users_log_takes_no_hand_over() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut a = w.device("laptop");
     a.put("f", &data(30_000, 8)).unwrap();
@@ -2269,7 +2261,6 @@ impl commonty_storage_net::removed::RootSource for PolicyRoots {
 
 #[test]
 fn export_policy_denies_new_content_even_via_peer_but_keeps_existing_repairs() {
-    let _scenario = scenario_resources();
     use commonty_accounts_core::policy::{Status as PolicyStatus, EXPORT_SECONDS};
     let policy = Arc::new(std::sync::Mutex::new(Some(PolicyStatus::Active)));
     let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(PolicyRoots { policy: policy.clone() }), 0));
@@ -2303,7 +2294,6 @@ fn export_policy_denies_new_content_even_via_peer_but_keeps_existing_repairs() {
 // no relay frame: the relay is only the fallback (docs/internal/cloudflare-budget.md)
 #[test]
 fn a_box_reached_at_its_own_address_costs_no_relay_frame() {
-    let _scenario = scenario_resources();
     use std::io::Read;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let w = World::new(1);
@@ -2388,7 +2378,6 @@ fn counting_relay(server: Arc<PieceServer>) -> (String, Arc<std::sync::atomic::A
 // records do not name is refused before a frame
 #[test]
 fn over_the_transport_cloudflare_carries_no_frame() {
-    let _scenario = scenario_resources();
     use commonty_storage_net::link::{roster_of, serve, BoxTrust, Link, ALPN};
     use commonty_transport::iroh::{Config, IrohTransport};
     use commonty_transport::{Path, Roster, Transport};
@@ -2464,7 +2453,6 @@ fn over_the_transport_cloudflare_carries_no_frame() {
 // closed when that newer chain arrives
 #[test]
 fn a_box_relay_serves_members_devices_by_their_chain_and_drops_revoked_ones() {
-    let _scenario = scenario_resources();
     use commonty_storage::client::{finish_join_with, request_join, Access};
     use commonty_storage_net::relay_gate::{token, RelayGate};
     use commonty_transport::{NodeKey, Roster};
@@ -2536,7 +2524,6 @@ fn a_box_relay_serves_members_devices_by_their_chain_and_drops_revoked_ones() {
 // back; and a recheck closes the keys of an owner the users log dropped.
 #[test]
 fn a_box_relay_keeps_revocations_across_connections_restarts_and_rechecks() {
-    let _scenario = scenario_resources();
     use commonty_storage::client::{finish_join_with, request_join, Access};
     use commonty_storage_net::relay_gate::{token, RelayGate};
     use commonty_transport::relay::Admit;
@@ -2636,7 +2623,6 @@ fn a_box_relay_keeps_revocations_across_connections_restarts_and_rechecks() {
 // the next check, which runs after each refresh of the list
 #[test]
 fn a_box_dropped_from_the_list_loses_its_relay_session() {
-    let _scenario = scenario_resources();
     use commonty_storage_net::relay_gate::RelayGate;
     use commonty_transport::relay::Admit;
     use commonty_transport::{NodeKey, Roster};
@@ -2670,7 +2656,6 @@ fn a_box_dropped_from_the_list_loses_its_relay_session() {
 // frame. Without the chain the relay does not serve it.
 #[test]
 fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
-    let _scenario = scenario_resources();
     use commonty_storage_net::link::{roster_of, serve, BoxTrust, Link, ALPN};
     use commonty_storage_net::relay_gate::{token, RelayGate};
     use commonty_transport::iroh::{Config, IrohTransport};
@@ -2754,7 +2739,6 @@ fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
 // guest off.
 #[test]
 fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
-    let _scenario = scenario_resources();
     use commonty_storage_net::relay_gate::{invite_message, GuestPass, RelayGate};
     use commonty_transport::{NodeKey, Roster};
     let w = World::new(1);
@@ -2855,7 +2839,6 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
 // passes nothing.
 #[test]
 fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
-    let _scenario = scenario_resources();
     use commonty_storage_net::link::roster_of;
     use commonty_storage_net::relay_check::{answer, check_others, RelayRole, RelaySet, CHECK_ALPN};
     use commonty_storage_net::relay_gate::RelayGate;
@@ -2944,7 +2927,6 @@ fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
 #[cfg(unix)]
 #[test]
 fn a_box_converts_its_owners_video_from_the_stripes() {
-    let _scenario = scenario_resources();
     use commonty_storage_convert::{self as order, Kind, Order, Start};
     use commonty_storage_net::convert::{Convert, Stores};
     let w = World::new(3);
@@ -3109,7 +3091,6 @@ fn a_box_opens_each_chunk_of_a_conversion_once() {
 #[cfg(unix)]
 #[test]
 fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
-    let _scenario = scenario_resources();
     use commonty_storage_convert::{self as order, Order};
     use commonty_storage_net::convert::{Convert, Stores};
     use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
@@ -3171,7 +3152,6 @@ fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
 // and a box the list drops is out of the fleet and refused as a peer
 #[test]
 fn boxes_with_no_peers_set_repair_each_other_through_the_signed_list() {
-    let _scenario = scenario_resources();
     let (w, listed) = World::listed(3);
     let mut c = w.device("laptop");
     c.put("photo.jpg", &data(3_000_000, 7)).unwrap();
@@ -3232,7 +3212,6 @@ fn boxes_with_no_peers_set_repair_each_other_through_the_signed_list() {
 // its live alias without weakening the recovery pin.
 #[test]
 fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
-    let _scenario = scenario_resources();
     use commonty_storage::repair::{FullCheck, WEEK};
     let w = World::new(3);
     let mut c = w.device("laptop");
@@ -3296,7 +3275,6 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
 // Each piece's turn comes exactly once a cycle, however the rounds fall
 #[test]
 fn every_piece_has_one_turn_a_week() {
-    let _scenario = scenario_resources();
     use commonty_storage::repair::{FullCheck, WEEK};
     let bundles: Vec<[u8; 32]> = (0..200).map(|i| data(32, 1000 + i).try_into().unwrap()).collect();
     let start = 1_700_000_123;
@@ -3361,7 +3339,6 @@ fn a_device_joins_through_a_box_kept_mailbox() {
 #[test]
 #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
-    let _scenario = scenario_resources();
     use commonty_storage::{recovery, recovery_certificate::Receipt};
     let w=World::new(1);
     let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32])), commonty_storage::FleetConfig::TOOL).unwrap();
@@ -3386,7 +3363,6 @@ fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
 
 #[test]
 fn signed_remote_inventory_pages_are_exclusive_and_complete() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let owner = owner_signer(&w.keys);
     for i in 0..13 { w.boxes[0].store.put(&format!("records/page-{i:03}"), b"small").unwrap(); }
@@ -3409,7 +3385,6 @@ fn signed_remote_inventory_pages_are_exclusive_and_complete() {
 
 #[test]
 fn scrub_batches_resume_after_daemon_restart_and_report_pending() {
-    let _scenario = scenario_resources();
     let dir = TempDir::new().unwrap();
     let store = Arc::new(DirStore::create_local(&dir.path().join("data")).unwrap());
     let owner = key(95).verifying_key().to_bytes();
@@ -3449,7 +3424,6 @@ fn scrub_batches_resume_after_daemon_restart_and_report_pending() {
 #[test]
 #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn a_device_commits_recovery_over_the_network_inline_and_chunked() {
-    let _scenario = scenario_resources();
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) { commonty_storage::recovery_list::set_inline_limit_for_tests(commonty_storage::recovery_list::INLINE_LIMIT); }
@@ -3497,7 +3471,6 @@ fn one_daemon_shares_repair_state_and_separate_daemons_do_not() {
 // thousand bundles) had every other member refused, and repair with them
 #[test]
 fn threat_a_member_asking_without_end_locks_out_no_one() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let other = Keys::generate().unwrap();
     let (a, b, peer) = (owner_signer(&w.keys), owner_signer(&other), key(7));
@@ -3534,7 +3507,6 @@ fn threat_a_member_asking_without_end_locks_out_no_one() {
 #[test]
 fn threat_listing_anothers_device_does_not_cut_it_off() {
     use commonty_storage::account::{Account, Member, ACCOUNT};
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let victim = Keys::generate().unwrap();
     let laptop = key(60);
@@ -3972,6 +3944,18 @@ fn an_owner_whose_turn_comes_too_late_begins_the_next_round() {
 // relay alone, slower, never a flood
 #[test]
 fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
+    // it turns the clock's minutes: in a process of its own
+    if std::env::var_os("OWN_CLOCK").is_none() {
+        let me = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget"])
+            .env("OWN_CLOCK", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&me.stdout);
+        assert!(me.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&me.stderr));
+        return;
+    }
+    let next_minute = || commonty_storage_net::wire::skip(61 - now() % 60);
     use commonty_storage_net::relay_budget::{Caps, RelayBudget, BOX};
     use std::sync::atomic::Ordering;
     let (w, listed) = World::listed(3);
@@ -4025,10 +4009,7 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     let budget = Arc::new(RelayBudget::new(caps));
     let r = repairer(&blind, budget.clone());
     // the start of a minute, so one round falls within it
-    let into = now() % 60;
-    if into > 40 {
-        std::thread::sleep(std::time::Duration::from_secs(61 - into));
-    }
+    next_minute();
     let rep = r.round();
     let sent = frames.load(Ordering::SeqCst);
     assert!(sent > 0 && sent <= caps.minute as usize, "{sent} relay frames in one round, the cap {}", caps.minute);
@@ -4049,7 +4030,7 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     // and the day: however many rounds, never more than the day's cap
     let (day0, _) = budget.counts();
     if day0 < u64::from(caps.day) {
-        std::thread::sleep(std::time::Duration::from_secs(61 - now() % 60));
+        next_minute();
         r.round();
         r.round();
     }
@@ -4134,10 +4115,7 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     let old_budget = Arc::new(RelayBudget::new(caps));
     let mut old = Repairer::new(&cfg, &o.key, o.disk.clone()).unwrap().with_listed(old_view).with_relay_budget(old_budget.clone());
     old.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
-    let into = now() % 60;
-    if into > 40 {
-        std::thread::sleep(std::time::Duration::from_secs(61 - into));
-    }
+    next_minute();
     let before = frames.load(Ordering::SeqCst);
     for _ in 0..3 {
         let x = old.round();
@@ -4210,7 +4188,6 @@ fn the_uploader_sends_under_a_new_name_what_a_box_refuses() {
 }
 
 fn a_name_already_held(uploader: bool) {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("phone");
     c.put("zero.txt", b"zero").unwrap();
@@ -4264,7 +4241,6 @@ fn a_name_already_held(uploader: bool) {
 // from them, on the device itself, on another that knew the first content, and
 // on a new one, also after the boxes' own repair
 fn two_contents_under_one_name(first: [u64; 3], second: [u64; 3], uploader: bool) {
-    let _scenario = scenario_resources();
     use std::{fs, path::Path};
     let what = format!("room {first:?} then {second:?}, uploader {uploader}");
     let w = World::new(3);
@@ -4387,7 +4363,6 @@ fn a_name_used_twice_in_another_ratio_loses_no_file() {
 // holders is taken from both
 #[test]
 fn a_box_keeps_its_record_from_one_that_names_other_content() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("laptop");
     c.put("a", &data(500_000, 3)).unwrap();
@@ -4436,7 +4411,6 @@ fn record_over_another(w: &World, device: Arc<dyn KeySigner>, held: &Stripe, new
 // way round
 #[test]
 fn a_removed_devices_record_gives_way_to_one_that_counts() {
-    let _scenario = scenario_resources();
     use commonty_storage::client::{finish_join_with, request_join, Access};
     let w = World::new(3);
     let mut laptop = w.device("laptop");
@@ -4524,7 +4498,6 @@ fn phone_beside(w: &World, laptop: &mut Client) -> Client {
 // read after repairs and syncs, whichever comes first
 #[test]
 fn a_removed_devices_file_outlives_another_record_of_its_name() {
-    let _scenario = scenario_resources();
     for (repair_first, away) in [(false, 0..3), (true, 0..3), (false, 1..3), (true, 1..3)] {
         let w = World::new(3);
         let mut laptop = w.device("laptop");
@@ -4566,7 +4539,6 @@ fn a_removed_devices_file_outlives_another_record_of_its_name() {
 // of yet: its record stays
 #[test]
 fn a_record_of_a_device_the_box_has_not_heard_of_stays() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("laptop");
     c.put("a", &data(500_000, 3)).unwrap();
@@ -4603,7 +4575,6 @@ fn put_while_the_disk_waits(w: &World, name: &str, puts: [(&dyn KeySigner, Vec<u
 // name at once: one is taken, the other refused, whichever comes first
 #[test]
 fn of_two_records_put_under_one_name_at_once_one_is_kept() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("laptop");
     c.put("a", &data(500_000, 3)).unwrap();
@@ -4632,7 +4603,6 @@ fn of_two_records_put_under_one_name_at_once_one_is_kept() {
 // The same with a keep record and a receipt: the newer one stays
 #[test]
 fn of_two_versions_put_at_once_the_newer_stays() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let owner = owner_signer(&w.keys);
     let name = keep_name(&[3; 32], 2, 1);
@@ -4668,7 +4638,6 @@ fn of_two_versions_put_at_once_the_newer_stays() {
 // other bytes under its name: the record's piece stays
 #[test]
 fn of_two_pieces_put_at_once_the_records_own_stays() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("laptop");
     c.put("a", &data(500_000, 3)).unwrap();
@@ -4690,7 +4659,6 @@ fn of_two_pieces_put_at_once_the_records_own_stays() {
 // named as not on the boxes, and its good chunk and the bundle beside it go up
 #[test]
 fn a_bundle_both_taken_and_damaged_is_set_apart_once_and_the_rest_goes_up() {
-    let _scenario = scenario_resources();
     use std::fs;
     let w = World::new(3);
     let dir = w.dir.path().join("phone");
@@ -4762,7 +4730,6 @@ fn a_bundle_both_taken_and_damaged_is_set_apart_once_and_the_rest_goes_up() {
 // moment (a copied folder): one is taken, the other refused
 #[test]
 fn of_two_pieces_put_under_one_name_at_once_one_is_kept() {
-    let _scenario = scenario_resources();
     let w = World::new(1);
     let s = &w.boxes[0].server;
     let (me, owner) = (s.key(), owner_signer(&w.keys));
@@ -4796,7 +4763,6 @@ fn of_two_pieces_put_under_one_name_at_once_one_is_kept() {
 // owner, keeps what it had, and refuses only other bytes under a name it has
 #[test]
 fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
-    let _scenario = scenario_resources();
     let w = World::new(3);
     let mut c = w.device("phone");
     c.put("f", &[5u8; 400_000]).unwrap();
@@ -4824,7 +4790,6 @@ fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
 #[test]
 #[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
 fn a_pass_with_a_round_cut_short_counts_as_whole() {
-    let _scenario = scenario_resources();
     let (w, listed) = World::listed(3);
     let mut c = w.device("laptop");
     for i in 0..4 {
