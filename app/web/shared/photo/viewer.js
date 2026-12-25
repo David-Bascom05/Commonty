@@ -65,20 +65,32 @@ export function viewer({ actions, step, again, original, letGo }) {
     shown.sharp?.clear();
     letGo(shown.id);
   }
-  // fitted for this window it is drawn one for one; another size's picture fits it
-  const sizeOf = (img) => {
+  // fitted for this window it is drawn one for one; another size's picture
+  // fits it, one made for a narrower window as far as the original goes
+  const sizeOf = (img, original) => {
     const own = { w: img.naturalWidth / devicePixelRatio, h: img.naturalHeight / devicePixelRatio };
-    const b = eye.box();
-    return own.w <= b.w + 1 && own.h <= b.h + 1 ? own : fitted(b, own);
+    const b = eye.box(), all = fitted(b, own);
+    if (own.w > b.w + 1 || own.h > b.h + 1) return all;
+    const most = original ? Math.max(original.w, original.h) / devicePixelRatio / Math.max(own.w, own.h) : 1;
+    const k = Math.min(all.w / own.w, most);
+    return k * Math.max(own.w, own.h) > Math.max(own.w, own.h) + 1 ? { w: own.w * k, h: own.h * k } : own;
+  };
+  // the same photo's picture for this window, the view as it is
+  const swap = (s, img) => {
+    if (s.img === img) return;
+    img.draggable = false;
+    s.img.replaceWith(img);
+    s.img = img;
+    eye.resize(() => sizeOf(img, eye.original));
   };
   let refit = 0;
   const seen = new ResizeObserver(() => {
     if (!shown) return;
-    eye.resize(() => sizeOf(shown.img));
+    eye.resize(() => sizeOf(shown.img, eye.original));
     clearTimeout(refit);
     refit = setTimeout(() => {
       const s = shown;
-      if (s) again(s.id).then((img) => { if (img && shown === s && eye.view.s === 1) api.show(s.id, img, s.size); });
+      if (s) again(s.id).then((img) => { if (img && shown === s) swap(s, img); });
     }, 200);
   });
   seen.observe(stage);
@@ -118,7 +130,7 @@ export function viewer({ actions, step, again, original, letGo }) {
       shown = { id, size, box, img, layer, sharp: null, asked: false };
       zoom.hidden = false;
       eye.resize();
-      eye.show(sizeOf(img), size ?? { w: img.naturalWidth, h: img.naturalHeight });
+      eye.show(sizeOf(img, size), size ?? { w: img.naturalWidth, h: img.naturalHeight });
     },
     // the next is on its way: not zoomed any more
     fit(id) { if (shown && shown.id !== id) eye.fit(); },

@@ -1,5 +1,7 @@
 // Photos in a real window, narrow and wide: below the menu and the title the
 // grid shows its photos, as far down as the window goes, and scrolls to more.
+// And a photo open while the window is made wide again fills it, zoomed
+// meanwhile or not.
 //   node photos.mjs <app/web> <chromium> [folder for pictures]
 // The app's own page with made-up answers (corner.mjs); nothing is asked of
 // any network.
@@ -11,13 +13,22 @@ const APP = `(() => {
   const id = (m, i) => m.toString(16).padStart(32, "0") + i.toString(16).padStart(32, "0");
   const summary = Array.from({ length: 36 }, (_, k) => ({ month: 202512 - Math.floor(k / 12) * 100 - k % 12, count: 100 }));
   const month = (m) => Array.from({ length: 100 }, (_, i) => ({ id: id(m, i), taken: 1764000000 - i * 3600, offset: 0, w: 4000, h: 3000, media: 0, flags: 0, duration: 0, tile: true }));
-  const answers = { session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] } };
+  const answers = { session: { token: "t" }, summary, open: { token: "t", summary, first: { month: 202512, entries: month(202512) } }, importState: { running: false, folders: [], failures: [] }, deep: { width: 4000, height: 3000 } };
   window.__TAURI__ = { core: { convertFileSrc: () => "/photo/", invoke: (name, args) => {
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["photos"], settings: {} });
     if (name !== "photos") return new Promise(() => {});
     const { do: what, month: m } = args.action;
     return Promise.resolve(what === "month" ? month(m) : answers[what] ?? { ok: true });
   } } };
+  // the screen's picture of a 4000x3000 photo for the size asked, as the
+  // device makes it, and pieces of the original
+  const drawn = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").fillRect(0, 0, w, h); return c.toDataURL(); };
+  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+  Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(url) {
+    const at = /\\/v\\/(\\d+)x(\\d+)\\//.exec(url);
+    if (at) { const k = Math.min(at[1] / 4000, at[2] / 3000); src.set.call(this, drawn(Math.round(4000 * k), Math.round(3000 * k))); }
+    else src.set.call(this, String(url).includes("/photo/") ? drawn(256, 256) : url);
+  } });
   const real = window.fetch;
   window.fetch = async (url, o) => {
     if (!String(url).includes("/photo/")) return real(url, o);
@@ -67,7 +78,36 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   }
   await p.close();
 }
+// narrow, then wide: at rest, and zoomed before the picture for the new size
+// is there
+for (const zoomed of [false, true]) {
+  const what = zoomed ? "made wide and zoomed at once" : "made wide";
+  const p = await page(b, { width: 390, height: 844, script: APP });
+  const size = (width, height) => p.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await p.run(`import("./app.js").then((m) => m.go("photo", { view: "timeline", month: 202512, id: (202512).toString(16).padStart(32, "0") + "3".padStart(32, "0") }))`);
+  await p.until("document.querySelector('.ph-pic img')?.naturalWidth > 300", "the photo, narrow");
+  await size(1280, 800);
+  await p.until("innerWidth === 1280 && document.querySelector('.ph-stage').clientWidth > 1200", "the wide window");
+  if (zoomed) await p.key("+", 187, "+");
+  const fills = `(() => { const i = document.querySelector(".ph-pic").getBoundingClientRect(), t = document.querySelector(".ph-stage").getBoundingClientRect(); return Math.max(i.width / t.width, i.height / t.height); })()`;
+  if (!zoomed) { const now = await p.run(fills); hold(now > 0.99, `${what}: the photo fills ${Math.round(now * 100)}% before its new picture is there`); }
+  const before = zoomed && await p.run(fills);
+  await new Promise((r) => setTimeout(r, 1500));
+  hold(await p.run("document.querySelector('.ph-pic img').naturalWidth > 800"), `${what}: the picture is still the narrow window's`);
+  if (zoomed) {
+    const after = await p.run(fills);
+    hold(Math.abs(after / before - 1) < 0.01, `${what}: the zoomed photo went from ${before.toFixed(2)} to ${after.toFixed(2)} of the window as its picture came`);
+    await p.key("0", 48, "0");
+    await p.rest();
+  }
+  const at = await p.run(fills);
+  hold(at > 0.99 && at < 1.01, `${what}: fitted, the photo fills ${Math.round(at * 100)}% of the window`);
+  if (pictures) await writeFile(join(pictures, `refit-${zoomed}.png`), await p.shot());
+  await p.close();
+}
 await b.close();
 site.close();
 if (failed.length) { console.error(`${failed.length} of Photos' checks failed`); process.exit(1); }
-console.log("Photos shows its photos in narrow and wide windows");
+console.log("Photos shows its photos in narrow and wide windows, and an open one fills a window made wide");
