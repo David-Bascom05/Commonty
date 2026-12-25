@@ -2084,8 +2084,10 @@ mod tests {
         assert!(bad.exists(), "the one that cannot be read is left, never deleted");
     }
 
+    #[cfg(unix)]
     #[derive(Clone, Debug, PartialEq)]
     struct Words(BTreeSet<String>);
+    #[cfg(unix)]
     impl Mergeable for Words {
         fn decode(b: &[u8]) -> Option<Words> {
             Some(Words(std::str::from_utf8(b).ok()?.split_whitespace().map(String::from).collect()))
@@ -2099,6 +2101,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn add(m: &Saves, w: String) -> Arc<Words> {
         let more = |now: Option<&Words>| Ok(Some(Words(now.into_iter().flat_map(|n| n.0.clone()).chain([w]).collect())));
         m.update::<Words>("mail/words", more).unwrap().unwrap()
