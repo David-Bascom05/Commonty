@@ -102,6 +102,7 @@ door	photos.trash	unproven	no test yet
 door	raise	unproven	no test yet
 door	terminal.fetch	unproven	no test yet
 door	terminal.push	unproven	no test yet
+explain	-	unproven	words an error from a table in the program: no device in it
 games	backupNow	unproven	no test yet
 games	chipIn	unproven	no test yet
 games	command	unproven	no test yet
