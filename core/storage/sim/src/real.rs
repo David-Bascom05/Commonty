@@ -57,11 +57,26 @@ pub struct Reached {
     held: Mutex<Vec<(String, Option<Vec<u8>>)>>,
     // whether what names a device's files is held too
     lists: bool,
+    // run before each call, on the thread that makes it
+    before: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Reached {
     fn new(lists: bool) -> Reached {
-        Reached { inner: Arc::new(MemStore::retaining(1 << 32)), hold: AtomicU32::new(0), held: Mutex::default(), lists }
+        Reached { inner: Arc::new(MemStore::retaining(1 << 32)), hold: AtomicU32::new(0), held: Mutex::default(), lists, before: None }
+    }
+
+    /// One device's way to a box others reach too: `before` runs ahead of
+    /// each of its calls (tests/together.rs takes turns there)
+    pub fn through(inner: Arc<MemStore>, before: Box<dyn Fn() + Send + Sync>) -> Reached {
+        Reached { inner, hold: AtomicU32::new(0), held: Mutex::default(), lists: false, before: Some(before) }
+    }
+
+    fn reach(&self) -> &MemStore {
+        if let Some(before) = &self.before {
+            before();
+        }
+        &self.inner
     }
 
     /// The next `n` writes land only when `land` is called
@@ -104,83 +119,83 @@ impl Reached {
 impl PieceStore for Reached {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         self.held_back(name, Some(bytes))?;
-        self.inner.put(name, bytes)
+        self.reach().put(name, bytes)
     }
     fn delete(&self, name: &str) -> io::Result<()> {
         self.held_back(name, None)?;
-        self.inner.delete(name)
+        self.reach().delete(name)
     }
     fn protection_receipt(&self, namespace:&str) -> io::Result<Vec<u8>> {
-        self.inner.protection_receipt(namespace)
+        self.reach().protection_receipt(namespace)
     }
     fn shared_challenge(&self, namespace: &str) -> io::Result<[u8; 32]> {
-        self.inner.shared_challenge(namespace)
+        self.reach().shared_challenge(namespace)
     }
     fn authorize_shared(&self, namespace: &str, commit: [u8; 32], authorization: &[u8]) -> io::Result<()> {
-        self.inner.authorize_shared(namespace, commit, authorization)
+        self.reach().authorize_shared(namespace, commit, authorization)
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.inner.get(name)
+        self.reach().get(name)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
-        self.inner.get_range(name, offset, len)
+        self.reach().get_range(name, offset, len)
     }
     fn exists(&self, name: &str) -> io::Result<bool> {
-        self.inner.exists(name)
+        self.reach().exists(name)
     }
     fn retention_capability(&self) -> io::Result<bool> {
-        self.inner.retention_capability()
+        self.reach().retention_capability()
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
-        self.inner.retention_protected(namespace)
+        self.reach().retention_protected(namespace)
     }
     fn latch_protection(&self, namespace: &str) -> io::Result<()> {
-        self.inner.latch_protection(namespace)
+        self.reach().latch_protection(namespace)
     }
     fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
-        self.inner.commit_recovery(name, bytes, dependencies)
+        self.reach().commit_recovery(name, bytes, dependencies)
     }
     fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
-        self.inner.commit_recovery_listed(name, bytes, list)
+        self.reach().commit_recovery_listed(name, bytes, list)
     }
     fn authority_key(&self) -> io::Result<[u8; 32]> {
-        self.inner.authority_key()
+        self.reach().authority_key()
     }
     fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
-        self.inner.recovery_receipt(name, epoch)
+        self.reach().recovery_receipt(name, epoch)
     }
     fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.inner.admit_recovery_certificate(name, bytes)
+        self.reach().admit_recovery_certificate(name, bytes)
     }
     fn reserve_capacity(&self, namespace: &str, desired_total_bytes: u64) -> io::Result<u64> {
-        self.inner.reserve_capacity(namespace, desired_total_bytes)
+        self.reach().reserve_capacity(namespace, desired_total_bytes)
     }
     fn capacity_grant(&self, namespace: &str) -> io::Result<u64> {
-        self.inner.capacity_grant(namespace)
+        self.reach().capacity_grant(namespace)
     }
     fn charged_usage(&self, namespace: &str) -> io::Result<u64> {
-        self.inner.charged_usage(namespace)
+        self.reach().charged_usage(namespace)
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
-        self.inner.list(prefix)
+        self.reach().list(prefix)
     }
     fn free(&self) -> io::Result<u64> {
-        self.inner.free()
+        self.reach().free()
     }
     fn space(&self) -> io::Result<(u64, u64)> {
-        self.inner.space()
+        self.reach().space()
     }
     fn list_page(&self,prefix:&str,after:&str,limit:usize) -> io::Result<Vec<String>> {
-        self.inner.list_page(prefix, after, limit)
+        self.reach().list_page(prefix, after, limit)
     }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
-        self.inner.disks()
+        self.reach().disks()
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
-        self.inner.takes_checkpoints()
+        self.reach().takes_checkpoints()
     }
     fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.inner.retirement_proof(name)
+        self.reach().retirement_proof(name)
     }
 }
 

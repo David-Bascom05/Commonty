@@ -338,6 +338,15 @@ which repairs at the same steps and harms nothing, and hold no write in either
 (`on_time`), since a wiped box no longer has what was late or old. Writes of what names a
 device's files are held only where asked (`late_lists`, by hand).
 
+`tests/together.rs` has two devices add boxes and spread the same files at
+the same moment. Each keeps its own list of boxes, so neither need have heard
+what the other did. A seeded turnstile lets one at a time through to the boxes
+and may change over between any two calls, so a seed is one interleaving. At
+once and after settling, a newly joined device reads every file, then again
+with each box off in turn; on the gate's fixed seeds a repair also has nothing
+left to report. Many seeds by hand: `SEEDS=20000 cargo test --release -p
+commonty-storage-sim --test together -- --ignored --nocapture`.
+
 10,000 walks of up to 200 steps with up to three devices take about 145 s on 4
 cores, and the rate rises with the cores (3.8 times from 1 to 4). Run by hand:
 `cargo test --release -p commonty-storage-sim --test speed -- --ignored --nocapture`.
