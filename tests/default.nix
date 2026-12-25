@@ -988,6 +988,18 @@ in
         cat log
         mv log $out
       '';
+  # Photos at a phone's and a window's sizes in a real Chromium: its photos
+  # show below the menu (tests/window/photos.mjs)
+  photos-window =
+    pkgs.runCommand "photos-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/photos.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share
