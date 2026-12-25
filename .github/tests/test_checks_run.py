@@ -109,9 +109,9 @@ FILES = {
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
+    "tests/kit/bar-end.sh": ("tests/default.nix", "${./kit/bar-end.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     "tests/kit/icon-lines.sh": ("tests/default.nix", "${./kit/icon-lines.sh}"),
-    "tests/kit/bar-end.sh": ("tests/default.nix", "${./kit/bar-end.sh}"),
     "tests/errors/errors.sh": ("tests/default.nix", "${./errors/errors.sh}"),
     "tests/web/lists-test.sh": ("tests/default.nix", "${./web/lists-test.sh}"),
     # helpers and scripts a person runs, not tests of their own
