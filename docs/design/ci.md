@@ -1186,16 +1186,22 @@ python3 .github/queue.py status        # the queue, from a checkout
 A pull request is merged when its turn passes, or labelled `queue-failed` with
 a comment linking what failed. Fix it and add `queue` again.
 
-- Order is when `queue` was added. One pull request is tested at a time
-  (`QUEUE_DEPTH`): merged onto main as it is, on the branch `queue/<n>`, where
-  the six workflows are dispatched with `base` that main.
+- Order is when `queue` was added. One run is tested at a time
+  (`QUEUE_DEPTH`), of up to four finished pull requests together
+  (`QUEUE_GROUP`): merged onto main in order, on the branch `queue/<n>` of the
+  last, where the six workflows are dispatched with `base` that main. Green,
+  they merge in order; the trees in between were built, never run.
+- A pull request that changes CI itself (`.github/`, `tests/ci/`) or is
+  labelled `queue-alone` is tested alone.
+- A red group is split, the front half tested next, until the one that broke
+  it is found: only that one goes out. Four take three runs at most.
 - One driver at a time, started by the label, by hand or every 15 minutes. It
   keeps no state: the labels, the branches and their runs are all of it.
 - It passes when each workflow's run succeeded with its gate job green. A run
   counts only by the id GitHub's dispatch answered with, read back: this
   workflow, branch, commit and base, by the queue's own identity.
 - The first job that had a machine and failed decides: the other runs are
-  stopped, the pull request goes out, the next starts. Nothing that failed is
+  stopped and the group is split (one alone goes out). Nothing that failed is
   retried. A cancelled run with no failed job is asked for again.
 - A push to a queued pull request takes it out. Main moved by anything but the
   queue builds the combination again.

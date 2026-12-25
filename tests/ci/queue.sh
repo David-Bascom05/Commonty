@@ -21,7 +21,7 @@ trap done_ EXIT
 # GitHub about QUEUE_TOKEN, which refuses this test's
 unset GITHUB_ACTIONS GITHUB_API_URL GITHUB_SERVER_URL QUEUE_TOKEN
 export FAKE_ORIGIN=$tmp/origin.git FAKE_STATE=$tmp/state.json
-export GITHUB_REPOSITORY=owner/repo QUEUE_DEPTH=4 GH_TOKEN=test QUEUE_POLL_DISPATCH=0 PYTHONDONTWRITEBYTECODE=1
+export GITHUB_REPOSITORY=owner/repo QUEUE_DEPTH=4 QUEUE_GROUP=1 GH_TOKEN=test QUEUE_POLL_DISPATCH=0 PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
 git config --global user.name test
 git config --global user.email test@invalid
@@ -728,5 +728,212 @@ fake ci
 q
 [ "$(state 100)" = merged ] || fail "#100 not merged: $(state 100) $(labels 100)"
 ok "a cancelled run with no failed job is asked for again"
+
+# Groups (QUEUE_GROUP, default 4): one test run of main with several finished
+# pull requests on it
+export QUEUE_GROUP=4 QUEUE_DEPTH=1
+git -C "$tmp/work" fetch -q origin
+files() { git -C "$FAKE_ORIGIN" ls-tree -r --name-only main; }
+has() { files | grep -qx "$1"; }
+runs_of() { echo $((($(dispatches) - $1) / g)); }  # combinations tested since
+queued() { get prs | jq '[.[] | select(.state == "open" and (.labels | index("queue")))] | length'; }
+drive() { for _ in $(seq 20); do q; [ "$(queued)" = 0 ] && return 0; fake ci; done; fail "the queue never emptied"; }
+branches() { git -C "$FAKE_ORIGIN" for-each-ref --format='%(refname:lstrip=3)' refs/heads/queue/ | tr '\n' ' '; }
+# four pull requests n..n+3, adding the files given, labelled in order
+four() {
+  local n=$1 i=0 f
+  shift
+  for f in "$@"; do pr $((n + i)) "g$((n + i))" "$f"; i=$((i + 1)); done
+  for i in 0 1 2 3; do fake label $((n + i)) queue; done
+}
+pos() { merged | tr ' ' '\n' | grep -nx "$1" | cut -d: -f1; }
+
+# 28. A group that passes: one run, of the last commit alone; merged in order,
+# each merge the tree the queue built, main ending on the tree tested; main's
+# runs asked for once; one comment each saying which group and where
+four 100 a100 a101 a102 a103
+d=$(dispatches)
+before=$(ref main)
+q
+[ "$(branches)" = "103 " ] || fail "not one branch for the group: $(branches)"
+[ "$(runs_of "$d")" = 1 ] || fail "not one run for four pull requests"
+built=$(for i in 3 2 1 0; do git -C "$FAKE_ORIGIN" rev-parse "queue/103~$i^{tree}"; done)
+top=$(ref queue/103)
+m_runs=$(main_runs)
+fake ci
+q
+[ "$(merged | awk '{print $(NF-3), $(NF-2), $(NF-1), $NF}')" = "100 101 102 103" ] || fail "merged: $(merged)"
+landed=$(for i in 3 2 1 0; do tree "main~$i"; done)
+[ "$built" = "$landed" ] || fail "a merge is not the tree the queue built"
+[ "$(tree main)" = "$(tree "$top")" ] || fail "main did not end on the tree tested"
+[ "$(ref main~4)" = "$before" ] || fail "something else landed"
+[ "$(($(main_runs) - m_runs))" = 0 ] || fail "main's runs dispatched with a token"
+for n in 100 101 102 103; do
+  [ "$(comments $n | grep -c 'in one group with')" = 1 ] || fail "#$n not told once which group tested it"
+  comments $n | grep -q "queue/103 ($top): https" || fail "#$n not told where"
+done
+get statuses | jq -e --arg h "$(ref g100)" '[.[] | select(.sha == $h and .state == "success")] | length == 1' >/dev/null || fail "#100 has no queue-tested"
+get checks | jq -e --arg h "$(ref g100)" '[.[] | select(.head_sha == $h and .name == "queue-tested") | .output.summary] | .[0] | test("step 1 of 4")' >/dev/null || fail "#100's check claims its own tree ran"
+[ -z "$(branches)" ] || fail "branches left: $(branches)"
+ok "a group of four: one run, four merges of the trees built, main on the tree tested"
+
+# 29. The bad one first: found in 3 runs, only it taken out, the three behind
+# tested as one group
+four 110 fail-app a111 a112 a113
+d=$(dispatches)
+drive
+[ "$(labels 110)" = queue-failed ] && [ "$(state 110)" = open ] || fail "#110: $(state 110) $(labels 110)"
+[ "$(state 111)$(state 112)$(state 113)" = mergedmergedmerged ] || fail "behind #110: $(state 111) $(state 112) $(state 113)"
+[ "$(labels 111)$(labels 112)$(labels 113)" = "" ] || fail "another taken out"
+# the four, the two in front, #110 alone, then the three behind
+[ "$(runs_of "$d")" = 4 ] || fail "runs: $(runs_of "$d")"
+ok "one bad member first: split, only it out, the others merged"
+
+# 30. In the middle: the front passes and merges, then it is the only suspect
+four 120 a120 fail-app a122 a123
+d=$(dispatches)
+drive
+[ "$(labels 121)" = queue-failed ] && [ "$(state 121)" = open ] || fail "#121: $(state 121) $(labels 121)"
+[ "$(state 120)$(state 122)$(state 123)" = mergedmergedmerged ] || fail "#120 $(state 120) #122 $(state 122) #123 $(state 123)"
+# the four, the two in front (red), #120 alone (green: #121 is it), #122-123
+[ "$(runs_of "$d")" = 4 ] || fail "runs: $(runs_of "$d")"
+comments 121 | grep -q 'passed and merged without it' || fail "#121 not told why"
+ok "one bad member in the middle: only it out, deduced without a run of its own"
+
+# 31. Last: the front half and then one more pass; no run of the bad one alone
+four 130 a130 a131 a132 fail-app
+d=$(dispatches)
+drive
+[ "$(labels 133)" = queue-failed ] && [ "$(state 133)" = open ] || fail "#133: $(state 133) $(labels 133)"
+[ "$(state 130)$(state 131)$(state 132)" = mergedmergedmerged ] || fail "in front of #133"
+[ "$(runs_of "$d")" = 3 ] || fail "runs: $(runs_of "$d")"
+ok "one bad member last: found in three runs"
+
+# 32. Two that only fail together: the later of the two goes, the earlier
+# merges, as do the others
+fake set together '[["t141", "t143"]]'
+four 140 a140 t141 a142 t143
+drive
+[ "$(labels 143)" = queue-failed ] && [ "$(state 143)" = open ] || fail "#143: $(state 143) $(labels 143)"
+[ "$(state 140)$(state 141)$(state 142)" = mergedmergedmerged ] || fail "#140 $(state 140) #141 $(state 141) #142 $(state 142)"
+fake set together '[]'
+ok "two that fail only together: one taken out, the other merged"
+
+# 33. A member pushed to while its group runs: it is taken out, the group's
+# runs stop, the others are tested together without it
+four 150 a150 a151 a152 a153
+fake set hold '["a150"]'
+q
+old=$(ref queue/153)
+git checkout -q g151
+echo late > late151
+git add late151
+git commit -qm late
+git push -q origin g151
+fake sync 151
+q
+[ "$(labels 151)" = queue-failed ] || fail "#151 still queued after a push"
+get runs | jq -e --arg s "$old" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == 6' >/dev/null || fail "the group's runs not stopped"
+git -C "$FAKE_ORIGIN" cat-file -e queue/153:a151 2>/dev/null && fail "#151 still in the group"
+fake set hold '[]'
+drive
+[ "$(state 150)$(state 152)$(state 153)" = mergedmergedmerged ] || fail "the others not merged"
+[ "$(state 151)" = open ] && ! has late151 || fail "#151's push landed"
+ok "a member pushed to leaves; the rest are grouped again and merge"
+
+# 34. main moves under a running group: built again on it, then merged
+four 160 a160 a161 a162 a163
+fake set hold '["a160"]'
+q
+git fetch -q origin
+git checkout -q -B admin2 origin/main
+echo admin > admin2.txt
+git add admin2.txt
+git commit -qm admin2
+git push -q origin admin2:main
+q
+git -C "$FAKE_ORIGIN" cat-file -e queue/163:admin2.txt || fail "the group not built again on the new main"
+fake set hold '[]'
+drive
+[ "$(state 160)$(state 163)" = mergedmerged ] && has admin2.txt || fail "not merged on the new main"
+ok "main moved under a group: built again on it and tested again"
+
+# 35. main moves while a red group is being split: what was known is dropped,
+# all are grouped again on the new main
+four 170 a170 a171 a172 fail-app
+q
+fake ci
+q  # red: split, the front two running
+[ -n "$(ref queue/red)" ] && [ "$(branches)" = "171 red " ] || fail "not split: $(branches)"
+git fetch -q origin
+git checkout -q -B admin3 origin/main
+echo admin > admin3.txt
+git add admin3.txt
+git commit -qm admin3
+git push -q origin admin3:main
+q
+[ -z "$(ref queue/red)" ] && [ "$(branches)" = "173 " ] || fail "the split kept across a new main: $(branches)"
+drive
+[ "$(labels 173)" = queue-failed ] && [ "$(state 170)$(state 172)" = mergedmerged ] || fail "#173 $(labels 173)"
+ok "main moved during a split: started again from a full group"
+
+# 36. A member that conflicts with another of its group waits for the next
+# group; it goes out only if it conflicts with main
+pr 180 g180 same180 one
+pr 181 g181 same180 two
+pr 182 g182 a182
+for n in 180 181 182; do fake label $n queue; done
+q
+[ "$(branches)" = "182 " ] || fail "branches: $(branches)"
+[ "$(labels 181)" = queue ] || fail "#181 taken out for a conflict with another queued: $(labels 181)"
+git -C "$FAKE_ORIGIN" show queue/182:same180 | grep -qx one || fail "#181 in the group"
+fake ci
+q
+q
+[ "$(state 180)$(state 182)" = mergedmerged ] || fail "#180 $(state 180) #182 $(state 182)"
+[ "$(labels 181)" = queue-failed ] && comments 181 | grep -q 'does not merge cleanly' || fail "#181, now conflicting with main: $(labels 181)"
+ok "a conflict inside a group waits; with main it is taken out"
+
+# 37. Changes to CI itself and what the owner marks are tested alone
+pr 190 g190 a190
+pr 191 g191 .github/x.py x
+pr 192 g192 a192
+pr 193 g193 a193
+pr 194 g194 a194
+for n in 190 191 192 193 194; do fake label $n queue; done
+fake label 193 queue-alone
+want=("190 " "191 " "192 " "193 " "194 ")
+for w in "${want[@]}"; do
+  q
+  [ "$(branches)" = "$w" ] || fail "expected the group $w, got $(branches)"
+  [ "$(git -C "$FAKE_ORIGIN" rev-parse "queue/${w% }^1")" = "$(ref main)" ] || fail "$w not alone"
+  fake ci
+  q
+done
+[ "$(state 190)$(state 191)$(state 192)$(state 193)$(state 194)" = mergedmergedmergedmergedmerged ] || fail "not all merged"
+ok "a change to CI and a marked pull request are each tested alone, order kept"
+
+# 38. A job of a group GitHub gave no machine is not a failure: its run's
+# failed jobs are asked for again and the group merges
+four 200 a200 a201 a202 a203
+fake set no_machine '{"app.yml": 1}'
+d=$(dispatches)
+drive
+[ "$(state 200)$(state 203)" = mergedmerged ] && [ "$(runs_of "$d")" = 1 ] || fail "no machine split or failed a group"
+fake set no_machine '{}'
+ok "a group's job without a machine: asked for again, nothing split, merged"
+
+# 39. Without QUEUE_TOKEN a group's merges start nothing, and main's runs are
+# asked for once, of the tree it ends on
+(
+  unset QUEUE_TOKEN
+  four 210 a210 a211 a212 a213
+  m_runs=$(main_runs)
+  drive
+  [ "$(($(main_runs) - m_runs))" = "$caches" ] || fail "main's runs: $(($(main_runs) - m_runs))"
+  get runs | jq -e --arg s "$(ref main)" '[.[] | select(.head_branch == "main" and .head_sha == $s) | .path | ltrimstr(".github/workflows/")] | sort == ["app.yml", "proofs.yml", "storage.yml"]' >/dev/null || fail "not the three cache builds on the tree main ended on"
+)
+ok "a group without a token: main's runs once, on what landed"
+
 
 echo "$pass passed"
