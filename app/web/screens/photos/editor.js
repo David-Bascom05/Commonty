@@ -2,6 +2,8 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { ready, screenUrl, decoded, forgetMonths, nowIn, leftHidden } from "./photos.js";
 import { steps, plain, same } from "./steps.js";
@@ -47,15 +49,29 @@ export const photoEdit = {
   service: "Photos",
   render(p) {
     nowIn(p.view === "hidden");
-    photoEdit.leave = leftHidden;
-    let recipe = plain(), history = steps(recipe);
+    let recipe = plain(), history = steps(recipe), saved = plain();
+    // back to the photo; asked first only where edits would be lost
+    const out = () => go("photo", { id: p.id, view: p.view, month: p.month });
+    const leave = () => {
+      if (same(recipe, saved)) { out(); return; }
+      confirmPopup({ title: "Discard your edits?", text: "What you changed since the last save is not kept.", yes: "Discard", onyes: async () => out() });
+    };
+    // an open question takes its own Escape (kit/popup.js)
+    const keys = (k) => {
+      if (k.key !== "Escape" || k.defaultPrevented || document.querySelector(".c-veil")) return;
+      k.preventDefault();
+      if (k.target === words) words.blur(); else leave();
+    };
+    document.addEventListener("keydown", keys);
+    photoEdit.leave = () => { document.removeEventListener("keydown", keys); leftHidden(); };
     const done = () => history.push(recipe);
     const holder = el("div", { className: "ph-edit-img" });
     ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) { i.alt = ""; holder.replaceChildren(i); drawMarks(); } });
     // what was saved of its edits, to go on from or to undo
     ready().then(() => invoke("photos", { action: { do: "details", id: p.id } })).then((d) => {
-      history = steps({ ...plain(), ...(d.edits ?? {}) });
-      to(structuredClone({ ...plain(), ...(d.edits ?? {}) }));
+      saved = { ...plain(), ...(d.edits ?? {}) };
+      history = steps(saved);
+      to(structuredClone(saved));
       panel.inert = false;
     }, fail);
     // markup is drawn on a canvas over the picture, from the recipe
@@ -130,11 +146,13 @@ export const photoEdit = {
     const keep = async () => {
       const r = { ...recipe, markup: recipe.markup.map(({ start, ...m }) => m) };
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(r, plain()) ? null : r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(r, plain()) ? null : r } }); forgetMonths(); toast("Saved"); out(); } catch (e) { fail(e); }
     };
     const revert = el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: () => { to(plain()); done(); } });
     const save = el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: keep });
-    // still until the saved edits are in
+    const cancel = el("button", { type: "button", className: "ph-btn", text: "Cancel", onclick: leave });
+    const back = iconButton("Back", "back", leave, { key: "Esc", className: "ph-edit-back" });
+    // still until the saved edits are in; Back and Escape never are
     const panel = el("aside", { className: "ph-edit-panel", inert: true },
       el("h2", { text: "Crop and rotate" }),
       el("div", { className: "ph-tools" }, el("button", { type: "button", className: "ph-btn", text: "Rotate", onclick: () => { recipe.turns = (recipe.turns + 1) % 4; done(); look(); } }),
@@ -144,7 +162,7 @@ export const photoEdit = {
       el("h2", { text: "Markup" }), tools, words, colours,
       el("button", { type: "button", className: "ph-btn", text: "Undo", onclick: () => to(history.undo()) }),
       el("span", { className: "grow" }),
-      revert, save);
-    return el("div", { className: "ph-edit" }, el("div", { className: "ph-edit-left" }, canvas), panel);
+      revert, el("div", { className: "ph-edit-end" }, cancel, save));
+    return el("div", { className: "ph-edit" }, el("div", { className: "ph-edit-left" }, back, canvas), panel);
   },
 };

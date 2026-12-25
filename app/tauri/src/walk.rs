@@ -1143,6 +1143,16 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
 }
 
 // the longest a step's check waits to hold
+// For each way out: whether it asked with nothing changed, asked with an
+// edit, kept the edit when stayed, and was still there after Discard
+const EDIT_OUT: &str = "(async () => { window.__out = ''; const m = await import('./app.js'); const until = async (f) => { for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); return Boolean(f()); };\
+  await until(() => document.querySelector('.ph-edit-img img')); const id = document.querySelector('.ph-edit-img img').src.split('/').pop(); const at = { id, view: 'timeline', month: parseInt(id.slice(0, 32), 16) }; const asked = () => document.querySelector('.c-veil .danger'); const edits = () => document.querySelector('.ph-edit'); const turned = () => document.querySelector('.ph-edit-stage')?.style.transform.includes('rotate(90deg)');\
+  const enter = async () => { m.go('photoEdit', at); await until(() => document.querySelector('.ph-edit-panel:not([inert])')); };\
+  const ways = { Back: () => __w.click('.ph-edit [aria-label=Back]'), Cancel: () => __w.click('.ph-edit-panel .ph-btn', 'Cancel'), Escape: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) };\
+  const out = []; for (const [name, leave] of Object.entries(ways)) { await enter(); leave(); const free = Number(Boolean(asked())); await until(() => !edits()); const left = !edits();\
+  await enter(); __w.click('.ph-edit-panel .ph-btn', 'Rotate'); leave(); const asks = Number(Boolean(asked())); __w.click('.c-veil .c-btn', 'Cancel'); const stays = Number(!asked() && turned()); leave(); asked()?.click(); await until(() => !edits()); out.push(`${name} ${free}${asks}${stays}${Number(Boolean(edits()) || !left)}`); }\
+  await enter(); window.__out = out.join(' '); })()";
+
 const STEP_MOST: Duration = Duration::from_secs(30);
 // the step the page last reported, and a wakeup when it does
 static STEP: (Mutex<Option<String>>, std::sync::Condvar) = (Mutex::new(None), std::sync::Condvar::new());
@@ -1785,6 +1795,9 @@ fn desktop() -> Vec<Step> {
         s("VideoCannot", "import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'ffff', month: 202512, media: 1 }))", "=[...document.querySelectorAll('.ph-cannot button')].some((b) => b.textContent === 'Download') && document.querySelector('.ph-cannot p').textContent === \"This video can't play here yet.\""),
         s("VideoBack", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => __w.click('.ph-tile'), 600)", ".ph-stage img"),
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
+        // every way out of the editor: at once with nothing changed, asked
+        // first with an edit, which stays when the person stays
+        s("PhotoEditOut", EDIT_OUT, "=(window.__note = window.__out) && window.__out === 'Back 0110 Cancel 0110 Escape 0110' && document.querySelector('.ph-edit')"),
         // turned, reverted where it stands, and that undone, still in the editor
         s("PhotoRevert", "(async () => { const turned = () => document.querySelector('.ph-edit-stage').style.transform.match(/-?[\\d.]+/)?.[0] ?? '0'; const seen = [turned()]; for (const name of ['Rotate', 'Revert to original', 'Undo', 'Undo']) { __w.click('.ph-edit-panel .ph-btn', name); await new Promise((done) => setTimeout(done, 50)); seen.push(turned()); } window.__reverted = seen.join(); })()", "=(window.__note = `turned: ${window.__reverted}`) && window.__reverted === '0,90,0,90,0' && document.querySelector('.ph-edit-img img')"),
         // words placed in the editor export as the editor drew them: its own

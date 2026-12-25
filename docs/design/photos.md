@@ -374,6 +374,8 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - The editor opens on what was saved, and every step can be undone until
   Save. "Revert to original" is a step too: it undoes every edit where it
   stands, and saving then takes the recipe off the photo, on every device.
+- Back, Cancel and Escape leave the editor for the photo: at once with
+  nothing changed, after a question where edits would be lost.
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 
