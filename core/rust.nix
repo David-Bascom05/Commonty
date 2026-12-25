@@ -98,6 +98,8 @@ in
         [
           ../Cargo.toml
           ../Cargo.lock
+          # the games-fleet harness (app/package.nix, fleetE2e)
+          ../app/games/examples
         ]
         ++ lib.concatMap (m: [
           (../. + "/${m}/Cargo.toml")

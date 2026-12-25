@@ -8,7 +8,7 @@
 //! folder, so its worlds stay and can be put on another server of the game.
 //! The taking runs behind the screen, a pass at a time, whenever the app
 //! runs; rolling back puts a version on the box and rolls the server to it.
-use crate::games::{Games, Known, Source};
+use crate::games::{Games, Known, Move, Source};
 use commonty_games_core::catalogue::bundled as catalogue;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ const PIECE_WAIT: Duration = Duration::from_secs(200);
 /// no pass writes to its file for longer without a word from it
 const PART_MOST: Duration = Duration::from_secs(86_400);
 const LOOK_WAIT: Duration = Duration::from_secs(8);
+/// how long a move waits for the game to be installed and running
+const INSTALLED_WITHIN: u64 = 1800;
 /// how long a roll back waits for a server's VM to come up
 const UP_WITHIN: u64 = 600;
 
@@ -50,6 +52,25 @@ pub struct Index {
     pub game: String,
     pub worlds: Vec<World>,
 }
+
+/// A move not finished, beside the server's worlds, so no device of the
+/// owner's takes the new box's empty world meanwhile and any can finish it.
+/// Its own file: a backup taken meanwhile writes only the index
+pub fn move_path(id: &str) -> String {
+    format!("{FOLDER}{id}/moving.json")
+}
+
+/// The note, `null` once done; one that does not read is an error, never
+/// taken as none
+pub(crate) fn read_move(src: &dyn Source, id: &str) -> Result<Option<Move>, String> {
+    match src.store_read(&move_path(id))? {
+        None => Ok(None),
+        Some(b) => serde_json::from_slice(&b).map_err(|e| format!("the note of its move does not read: {e}")),
+    }
+}
+
+/// a move asked this lately may still be on its way to the controller
+const ASKED_WITHIN: u64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct World {
@@ -102,6 +123,19 @@ fn node_ask(node: &str, req: Value) -> Value {
 
 fn box_ask(node: &str, verb: Value) -> Value {
     json!({ "node": node, "box": verb })
+}
+
+/// The box's `settings` answer as the ask that configures another box: its
+/// values, and its auto-stop, backup interval and update on start
+pub fn asked_again(game: &str, shown: &Value) -> Value {
+    json!({
+        "game": { "catalogue": game },
+        "settings": if shown["settings"].is_object() { shown["settings"].clone() } else { json!({}) },
+        "update_on_start": shown["update_on_start"] == true,
+        "auto_stop": shown["auto_stop"]["enabled"].as_bool(),
+        "auto_stop_after_secs": shown["auto_stop"]["after_secs"].as_u64(),
+        "backup_every_secs": shown["backup_every_secs"].as_u64(),
+    })
 }
 
 /// The list as stored: none yet, or one that reads, or one that does not,
@@ -177,6 +211,20 @@ impl Games {
         if only.is_none() && stale {
             let r = src.controller("games", &Value::Null);
             self.list_heard(&**src, r);
+            self.save(&**src);
+        }
+        // a move the app did not finish (it was closed) is finished first
+        let mut moving = self.moving(&**src);
+        for id in self.owned(&**src).into_iter().take(PASS_MOST) {
+            if !moving.contains(&id) && !matches!(read_move(&**src, &id), Ok(None)) {
+                moving.push(id);
+            }
+        }
+        for id in &moving {
+            if self.roll_start(&**src, id) {
+                let r = self.finish_move(&**src, id);
+                self.roll_end(&**src, id, r.err());
+            }
         }
         let ids: Vec<String> = match only {
             Some(id) => vec![id.to_string()],
@@ -186,6 +234,10 @@ impl Games {
             // locked: the pass is over, and what it had is dropped with it
             if src.here().is_none() {
                 return;
+            }
+            // a moving server's new box holds no world of its own yet
+            if moving.contains(&id) || self.move_of(&**src, &id).is_some() {
+                continue;
             }
             let r = self.known(&**src, &id).and_then(|k| self.take(&**src, &k));
             if let Err(e) = &r {
@@ -199,6 +251,10 @@ impl Games {
     fn take(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
+        // while a move's world is not yet put, the box's is not the server's
+        if read_move(src, &k.id)?.is_some_and(|m| !self.move_put(src, &k.id, m.at)) {
+            return Ok(());
+        }
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
         // a file of this pass alone, gone with it whatever becomes of it
@@ -276,6 +332,24 @@ impl Games {
         Ok(r)
     }
 
+    /// A server just stopped: once its box has copied the stop's world, it
+    /// is taken into storage, so it is safe there before the next pass
+    pub(crate) fn take_after_stop(&'static self, src: &Arc<dyn Source>, id: &str) {
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let since = s.now();
+            while s.now() <= since + UP_WITHIN {
+                s.sleep(Duration::from_secs(5));
+                let Ok(k) = self.known(&*s, &id) else { return };
+                let Some(carrier) = k.carrier else { return };
+                let down = s.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT).is_ok_and(|v| v["vm"] == false && v["busy"] != true);
+                if down {
+                    return self.worlds_pass(&s, Some(&id));
+                }
+            }
+        }));
+    }
+
     /// Roll back to a world: one the box holds (`save`), or a version kept in
     /// storage (`version`, of server `from`, this one's by default), put on
     /// the box first. The server's VM is started for it if it is off; the
@@ -293,7 +367,9 @@ impl Games {
         }
         let (s, id) = (src.clone(), id.to_string());
         src.later(Box::new(move || {
-            let r = self.rolled(&*s, &k, what);
+            // a world the person picked stands for the one a move would
+            // put back, once it is there
+            let r = self.rolled(&*s, &k, what).and_then(|()| self.set_move(&*s, &id, None));
             self.roll_end(&*s, &id, r.err());
         }));
         Ok(json!({ "rolling": true }))
@@ -347,6 +423,168 @@ impl Games {
         };
         src.ask(&carrier, &node_ask(&k.node, json!({ "do": "rollback", "save": save })), PIECE_WAIT)?;
         Ok(())
+    }
+
+    /// The newest version of server `id`'s world in storage, and when its
+    /// game left it so
+    fn newest_kept(&self, src: &dyn Source, id: &str) -> Result<Option<(String, u64)>, String> {
+        let Some(index) = read_index(src, id)? else { return Ok(None) };
+        let live = src.store_versions(&world_path(id))?;
+        Ok(index.worlds.iter().filter(|w| live.contains(&w.version)).max_by_key(|w| (w.at, w.save)).map(|w| (w.version.clone(), w.at)))
+    }
+
+    /// What the page asks before a server whose box cannot run it is moved:
+    /// why, the age of the world it would start with, and its mods, which
+    /// stay on the old box
+    pub fn move_offer(&self, src: &dyn Source, id: &str, why: &str) -> Value {
+        // the newest the move would take: storage's, or the box's own, which
+        // it copies first
+        let kept = self.newest_kept(src, id).ok().flatten().map(|(_, at)| at);
+        let boxed = self.known(src, id).ok().and_then(|k| {
+            let list = src.ask(&k.carrier?, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).ok()?;
+            list["backups"].as_array()?.iter().filter_map(|b| b["at"].as_u64()).max()
+        });
+        let at = kept.max(boxed);
+        // no copy on the box: play after the newest kept one is not carried
+        json!({ "move": true, "why": why, "at": at, "unsure": boxed.is_none(), "mods": self.mods_heard(src, id) })
+    }
+
+    /// Move a stopped server to a box with room: its latest world taken into
+    /// storage, the server placed again, given its settings and that world.
+    /// Behind the screen; the page shows how it goes
+    pub fn move_server(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String> {
+        let k = self.known(&**src, id)?;
+        if k.entry.is_none() {
+            return Err("only the server's owner may".into());
+        }
+        if !self.roll_start(&**src, id) {
+            return Err("a roll back or move of it is under way".into());
+        }
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let r = self.moved(&*s, &k).and_then(|()| self.finish_move(&*s, &id));
+            self.roll_end(&*s, &id, r.err());
+        }));
+        Ok(json!({ "moving": true }))
+    }
+
+    // up to the controller's move: nothing is changed unless the world to
+    // carry is safe in storage
+    fn moved(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
+        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let from = k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string();
+        let pending = read_move(src, &k.id)?.filter(|m| !self.move_put(src, &k.id, m.at));
+        if pending.as_ref().is_some_and(|m| m.from == from && src.now() < m.at + ASKED_WITHIN) {
+            return Err("a move of it is under way".into());
+        }
+        // a note of a move from this box that never happened would have the
+        // copy below skipped
+        if pending.as_ref().is_some_and(|m| m.from == from) {
+            if self.fresh_box(src, &k.id)? != from {
+                return Err("it has moved already".into());
+            }
+            self.set_move(src, &k.id, None)?;
+        }
+        // moved before and its world not yet put there: this box holds none
+        // of it, so what was to be put is what moves on
+        let carried = pending.clone().filter(|m| m.from != from);
+        let (version, settings) = match carried {
+            Some(m) => (m.version, m.settings),
+            None => {
+                let answers = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).is_ok();
+                let shown = if answers {
+                    self.take(src, k).map_err(|e| format!("its latest world could not be copied, so it stays where it is: {e}"))?;
+                    src.ask(&carrier, &box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null)
+                } else {
+                    self.settings_heard(src, &k.id)
+                };
+                let version = self.newest_kept(src, &k.id)?.map(|(v, _)| v);
+                if !answers && version.is_none() {
+                    return Err("no copy of its world has been made yet: it can move once its box is back".into());
+                }
+                (version, asked_again(&k.game, &shown))
+            }
+        };
+        // a note left of a move never made stays none; one still owed stays
+        let before = pending.filter(|m| m.from != from);
+        self.set_move(src, &k.id, Some(Move { from: from.clone(), version, settings, at: src.now() }))?;
+        match src.controller("game-change", &json!({ "id": k.id, "do": "move" })) {
+            // what it answered is the server's box now, asked again or not
+            Ok(moved) => self.heard_change(src, &moved),
+            // refused, or the answer lost on its way: the list says which
+            Err(e) => {
+                if self.fresh_box(src, &k.id)? == from {
+                    self.set_move(src, &k.id, before)?;
+                    return Err(crate::games::plain(e));
+                }
+            }
+        }
+        self.refresh_list(src);
+        Ok(())
+    }
+
+    // the box the controller has it on, asked now; an error when it cannot
+    // be asked, so nothing is decided on an old list
+    fn fresh_box(&self, src: &dyn Source, id: &str) -> Result<String, String> {
+        let list = src.controller("games", &Value::Null).map_err(crate::games::plain)?;
+        self.list_heard(src, Ok(list));
+        self.save(src);
+        let k = self.known(src, id)?;
+        Ok(k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string())
+    }
+
+    // the new box given the settings, then, once the game runs there, the world
+    pub(crate) fn finish_move(&self, src: &dyn Source, id: &str) -> Result<(), String> {
+        // storage's word on it: another device may have finished it
+        let Some(m) = read_move(src, id)? else {
+            return self.set_move(src, id, None);
+        };
+        // its world is there already, only the note was not cleared
+        if self.move_put(src, id, m.at) {
+            return self.set_move(src, id, None);
+        }
+        let mut k = self.known(src, id)?;
+        // never onto the box it was to leave
+        if k.entry.as_ref().and_then(|c| c["boxKey"].as_str()) == Some(m.from.as_str()) {
+            if self.fresh_box(src, id)? == m.from {
+                // asked a moment ago: it may still be on its way
+                if src.now() < m.at + ASKED_WITHIN {
+                    return Ok(());
+                }
+                return self.set_move(src, id, None);
+            }
+            k = self.known(src, id)?;
+        }
+        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let since = src.now();
+        while let Err(e) = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "configure", "settings": m.settings })), LOOK_WAIT) {
+            if src.now() > since + UP_WITHIN {
+                return Err(format!("its new box has not taken it yet: {e}"));
+            }
+            src.sleep(Duration::from_secs(5));
+        }
+        if let Some(version) = m.version.clone() {
+            // installed and running first, so the install never writes over it
+            let since = src.now();
+            loop {
+                let st = src.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT).unwrap_or(Value::Null);
+                if st["status"]["status"] == "running" {
+                    break;
+                }
+                if src.now() > since + INSTALLED_WITHIN {
+                    return Err("the game has not started on its new box; its world is put there once it has".into());
+                }
+                src.sleep(Duration::from_secs(5));
+            }
+            // the waits above are long: another device may have finished or
+            // the owner picked a world meanwhile
+            if read_move(src, id)?.as_ref() != Some(&m) {
+                return Ok(());
+            }
+            self.rolled(src, &k, Ok((id.to_string(), version)))?;
+            self.note_put(src, id, m.at);
+        }
+        self.set_move(src, id, None)
     }
 
     /// A kept world written to `to` on this device (desktop: Android has no
@@ -789,8 +1027,8 @@ mod tests {
         let odd = br#"{"name":"Ours","game":"terraria","worlds":17}"#;
         store.put(&index_path(id), odd);
         let games = Games::default();
-        let listed = || read_index(&store, id).unwrap().unwrap().worlds.last().map(|w| w.version.clone());
-        assert_eq!(listed().as_deref(), Some("1:2"), "what storage has is listed");
+        let listed = |games: &Games| games.newest_kept(&store, id).unwrap().map(|(v, _)| v);
+        assert_eq!(listed(&games).as_deref(), Some("1:2"), "what storage has is listed");
         assert_eq!(store.store_read(&index_path(id)).unwrap().unwrap(), odd, "looking writes nothing");
 
         let k = Known {
