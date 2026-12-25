@@ -120,6 +120,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Revise { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunLog { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSave { repo: String, run: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSummary { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Runs { repo: String }
@@ -904,6 +905,7 @@ crate::siteapp: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] p
 crate::siteapp: impl Change
 crate::siteapp: impl Change :: pub fn check(&self) -> Result<(), String>
 crate::siteapp: pub const FILE: &str
+crate::siteapp: pub const REFUSED: &str
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64, doubted: &dyn Fn(&str) -> Vec<String>) -> Result<Option<sites::Wrong>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>

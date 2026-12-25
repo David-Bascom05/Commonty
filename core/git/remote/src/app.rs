@@ -113,6 +113,8 @@ pub enum Action {
     RunSave { repo: String, run: String, name: String },
     // a run's summary.md, to show
     RunSummary { repo: String, run: String },
+    // the end of a run's log, to show
+    RunLog { repo: String, run: String },
     // the repository's CI secrets (values are set, never read back) and what
     // a failed job does to the others (ci.md, Failing at once)
     Secrets { repo: String },
@@ -538,6 +540,7 @@ pub struct Local {
 // "name", then "name (2)", ... Only the last part of `name` is used.
 /// The most of a run's summary shown
 const MOST_SUMMARY: u64 = 256 << 10;
+const MOST_LOG: u64 = 256 << 10;
 
 fn downloads(name: &str) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
@@ -1392,6 +1395,27 @@ impl Local {
                 });
                 let _ = std::fs::remove_file(&dest);
                 Ok(serde_json::json!({ "text": text? }))
+            }
+            Action::RunLog { repo, run } => {
+                use std::io::{Read as _, Seek as _};
+                // each read has a file of its own: two logs may be open at once
+                static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let nth = READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+                let dest = self.dir.join(format!("log-{}-{nth}.tmp", std::process::id()));
+                let text = crate::ci::read(c, &repo, &run, "log", &dest).and_then(|size| {
+                    let from = size.saturating_sub(MOST_LOG);
+                    let mut end = Vec::new();
+                    let mut file = std::fs::File::open(&dest).map_err(|e| e.to_string())?;
+                    file.seek(std::io::SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+                    file.take(MOST_LOG).read_to_end(&mut end).map_err(|e| e.to_string())?;
+                    // cut in the middle of a line: from the next one on
+                    let whole = if from == 0 { 0 } else { end.iter().position(|b| *b == b'\n').map_or(0, |n| n + 1) };
+                    Ok((String::from_utf8_lossy(&end[whole..]).into_owned(), from > 0))
+                });
+                let _ = std::fs::remove_file(&dest);
+                let (text, cut) = text?;
+                Ok(serde_json::json!({ "text": text, "cut": cut }))
             }
             Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
             Action::SecretSet { repo, name, value, branches, workflows } => {

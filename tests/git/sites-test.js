@@ -87,6 +87,22 @@ try {
   await press(".c-popup-foot button", "Let back in");
   is(asked.at(-1), "letBack", "and can let it back");
 
+  answers.runLog = async (r, run) => { asked.push(`log ${run}`); return { text: "\x1b[32mline one\x1b[0m\nline two\n", cut: run === "f1" }; };
+  now = { ...base, site: { ...site, deployments: [deployment("b", "Second", { live: true, run: "r2" }), deployment("a", "First")], failed: { run: "f1", commit: "f".repeat(40), at: 1, summary: "Broken", passed: false } } };
+  await page(to.site("david", "garden"));
+  is($(".site-failed h2")?.textContent, "The last build failed", "a failed build is told");
+  is([...work.querySelectorAll(".site-row")].map((r) => r.querySelectorAll(".outs button").length).join(), "1,0", "a log only where one is kept");
+  await press(".site-row button", "Build log");
+  is($(".site-row pre")?.textContent, "line one\nline two", "the log, without its colours");
+  await press(".site-row button", "Build log");
+  is($(".site-row .run-log").hidden, true, "and hidden again");
+  await press(".site-failed button", "Build log");
+  is($(".site-failed pre")?.textContent.startsWith("The start is left out"), true, "a long log says it is cut");
+  is(asked.slice(-2).join(), "log r2,log f1", "each log read once");
+  now.site.failed.passed = true;
+  await page(to.site("david", "garden"));
+  is($(".site-failed h2")?.textContent, "The last build was not deployed", "a build that passed and was refused");
+
   now = failure("no box answered");
   await page(to.site("david", "garden"));
   is($("c-empty .said")?.firstChild.textContent, "no box answered", "a site that cannot be read");

@@ -102,6 +102,7 @@ pub enum Git {
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
+    RunLog { repo: String, run: String },
     /// the repository's CI secrets and what a failed job does to the others
     Secrets { repo: String },
     SecretSet {
@@ -509,7 +510,7 @@ impl Git {
             Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
                 if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },
             ),
-            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } | Git::RunLog { repo: r, run } => repo(r).and(run_ok(run)),
             Git::Secrets { repo: r } => repo(r),
             Git::SecretDelete { repo: r, name } => repo(r).and(secret_name(name)),
             Git::SecretSet { repo: r, name, value, branches, workflows } => repo(r).and(secret_name(name)).and(
@@ -663,6 +664,8 @@ mod tests {
         assert!(!ok(r#"{"do":"onFailure","repo":"a","choice":"maybe"}"#));
         assert!(ok(r#"{"do":"runSummary","repo":"a","run":"1f"}"#));
         assert!(!ok(r#"{"do":"runSummary","repo":"a","run":"../x"}"#));
+        assert!(ok(r#"{"do":"runLog","repo":"a","run":"1f"}"#));
+        assert!(!ok(r#"{"do":"runLog","repo":"a","run":"../x"}"#));
     }
 
     #[test]

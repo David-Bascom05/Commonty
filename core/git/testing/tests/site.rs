@@ -98,9 +98,77 @@ fn a_site_is_set_up_from_what_the_repository_is_and_taken_down_again() {
     assert_eq!(site("My_Blog", Some(json!({ "to": "mineOnly", "on": true }))).unwrap()["site"]["mineOnly"], true);
     assert!(site("My_Blog", Some(json!({ "to": "live", "id": "a".repeat(64), "hold": false }))).is_err());
 
+    builds_and_their_logs(&w);
     assert_eq!(site("My_Blog", Some(json!({ "to": "remove" }))).unwrap()["site"], Value::Null);
     let mut c = open(&w.p("laptop")).unwrap();
     assert_eq!(sites::gone(&mut c, "My_Blog").as_deref(), Some("blog--ann"));
     // the address is free again
     assert_eq!(site("notes", set_up("blog")).unwrap()["site"]["label"], "blog--ann");
+}
+
+// each deployment has the log of the build it came from; the last build says
+// so when it left nothing to show; a long log is given from a whole line on
+fn builds_and_their_logs(w: &World) {
+    use commonty_git::{ci, record::OutputKind, repo::Fresh, siteapp};
+    w.git("built", &["init", "-q", "-b", "main"]);
+    std::fs::write(w.p("built/index.html"), "hi").unwrap();
+    w.git("built", &["add", "-A"]);
+    w.git("built", &["commit", "-q", "-m", "built"]);
+    let prefix = format!("--prefix={}/", commonty_sites::build::ARTIFACT);
+    w.git("built", &["archive", "--format=tar", &prefix, "--output=../built.tar", "HEAD"]);
+    let archive = std::fs::read(w.p("built.tar")).unwrap();
+    // opened for each: the agent opens the folder too, and only the last
+    // opening writes
+    let fresh_client = || {
+        let mut c = open(&w.p("laptop")).unwrap();
+        c.sync().unwrap();
+        c
+    };
+    let kept = |run: &str, commit: &str, workflow: &str, conclusion: &str, finished: u64, more: &[&str], log: &str| {
+        let at = w.p("run.log");
+        std::fs::write(&at, log).unwrap();
+        let file = |name: &str, kind| ci::File { name: name.into(), kind, path: at.clone() };
+        let files: Vec<_> = std::iter::once(file("log", OutputKind::Log)).chain(more.iter().map(|n| file(n, OutputKind::Artifact))).collect();
+        let run = ci::Run { run: run.into(), commit: commit.repeat(40), workflow: workflow.into(), job: "build".into(), conclusion: conclusion.into(), started: finished - 5, finished };
+        let mut c = fresh_client();
+        let fresh = Fresh::sync(&mut c, 0);
+        ci::store(&mut c, "My_Blog", run, &files, &[], &fresh).unwrap();
+    };
+    let sent = |commit: &str, turn: u64| {
+        let mut c = fresh_client();
+        let fresh = Fresh::sync(&mut c, 0);
+        let commit = commit.repeat(40);
+        let built = sites::Built { commit: &commit, branch: "main", pull: None, turn, now: turn };
+        sites::deploy(&mut c, "My_Blog", &built, &mut &archive[..], commonty_sites::way::TUNNEL, &fresh).unwrap().unwrap();
+    };
+    kept("early", "a", siteapp::FILE, "success", 900, &[], "before it");
+    sent("a", 1_000);
+    kept("first", "a", siteapp::FILE, "success", 1_001, &[], "one");
+    kept("tests", "b", ".commonty/workflows/ci.yml", "success", 2_000, &[], "another workflow's");
+    sent("b", 2_000);
+    let seen = |w: &World| w.site("My_Blog", None).unwrap()["site"].clone();
+    let runs = |v: &Value| v["deployments"].as_array().unwrap().iter().map(|d| d["run"].clone()).collect::<Vec<_>>();
+    let v = seen(w);
+    assert_eq!(runs(&v), [Value::Null, json!("first")], "no log kept, and its own");
+    assert_eq!(v["failed"], Value::Null);
+
+    kept("bad", "c", siteapp::FILE, "failure", 3_000, &[], "it broke");
+    let v = seen(w);
+    assert_eq!((&v["failed"]["run"], &v["failed"]["passed"]), (&json!("bad"), &json!(false)));
+    kept("refused", "d", siteapp::FILE, "success", 4_000, &[siteapp::REFUSED], "no index.html");
+    let v = seen(w);
+    assert_eq!((&v["failed"]["run"], &v["failed"]["passed"]), (&json!("refused"), &json!(true)));
+    sent("e", 5_000);
+    kept("good", "e", siteapp::FILE, "success", 5_001, &[], &"a line of it\n".repeat(40_000));
+    let v = seen(w);
+    assert_eq!((&v["failed"], &runs(&v)[0]), (&Value::Null, &json!("good")), "a later build that worked ends it");
+
+    let mut c = fresh_client();
+    let local = commonty_git::app::Local::new(&w.p("appgit"), "ann");
+    let mut log = |run: &str| local.run(&mut c, serde_json::from_value(json!({ "do": "runLog", "repo": "My_Blog", "run": run })).unwrap());
+    assert_eq!(log("first").unwrap(), json!({ "text": "one", "cut": false }));
+    let long = log("good").unwrap();
+    let text = long["text"].as_str().unwrap();
+    assert!(long["cut"] == true && text.len() <= 256 << 10 && text.lines().all(|l| l == "a line of it"));
+    assert!(log("none").is_err());
 }

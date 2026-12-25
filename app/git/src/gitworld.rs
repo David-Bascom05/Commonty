@@ -252,6 +252,19 @@ impl World {
         let mut left = std::fs::File::open(&left).map_err(|e| e.to_string())?;
         let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
         commonty_git::sites::deploy(&mut c, repo, &built, &mut left, commonty_sites::way::TUNNEL, &fresh)?.ok_or("nothing for the site")?;
+        let log = self.root.join("site.log");
+        std::fs::write(&log, format!("built: {text}\n")).map_err(|e| e.to_string())?;
+        let run = commonty_git::ci::Run {
+            run: format!("site-{turn}"),
+            commit: commit.trim().into(),
+            workflow: commonty_git::siteapp::FILE.into(),
+            job: "build".into(),
+            conclusion: "success".into(),
+            started: built.now,
+            finished: commonty_app_device::device::now(),
+        };
+        let log = commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log };
+        commonty_git::ci::store(&mut c, repo, run, &[log], &[], &fresh)?;
         self.run(Action::Refresh { repo: Some(repo.into()) }).map(|_| ())
     }
 }
