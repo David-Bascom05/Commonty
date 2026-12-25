@@ -100,6 +100,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             let name = file_path(action["page"].as_str().unwrap_or_default(), action["name"].as_str().unwrap_or_default())?;
             return Ok(json!({ "name": name, "size": action["base64"].as_str().unwrap_or_default().len() / 4 * 3 }));
         }
+        "emoji_use" => {
+            let id = action["id"].as_str().unwrap_or_default();
+            let (name, _) = crate::walk_emoji::picture(id).ok_or("no such emoji")?;
+            return Ok(json!({ "name": name, "file": file_path(action["page"].as_str().unwrap_or_default(), &format!("{id}.png"))? }));
+        }
         "files" => {
             let of = p.files_of(action["page"].as_str().unwrap_or_default())?;
             return Ok(json!({ "files": of.into_iter().map(|n| json!({ "name": n, "state": "here" })).collect::<Vec<_>>() }));

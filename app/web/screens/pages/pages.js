@@ -16,7 +16,8 @@ import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { files, isOwn } from "./files.js";
-import { emojiFor, iconButton, pickEmoji } from "../../shared/emoji/picker.js";
+import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
+import { ownImage, picture } from "../../shared/emoji/own.js";
 import { KINDS, LINES, found, shortcut } from "./kinds.js";
 import { carried, marked, runsOf, toTell, turned, typed } from "./marks.js";
 import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
@@ -164,7 +165,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
   const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, b.tone, b.depth, b.inline, b.kind, CARDS.includes(b.type) && Boolean(b.text),
     b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
-  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.page, x.title, x.icon, x.gone])]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.emoji, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
   const on = document.activeElement?.closest(".pages-screen .blocks [data-id]")?.dataset.id;
@@ -1124,7 +1125,7 @@ const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "
 function painted(b) {
   if (!b.spans) return [document.createTextNode(b.text ?? "")];
   return b.spans.map((sp) => {
-    let node = document.createTextNode(sp.text);
+    let node = sp.emoji ? el("span", {}, ...emojiEls(sp)) : document.createTextNode(sp.text);
     if (sp.page) node = linkEl(sp, node);
     for (const m of sp.marks) node = el(MARK_TAGS[m] ?? "span", {}, node);
     const tones = [sp.color && `t-${sp.color}`, sp.highlight && `bg-${sp.highlight}`].filter(Boolean).join(" ");
@@ -1143,6 +1144,36 @@ function asPainted(text, b) {
   const has = text.cloneNode(true), want = el("div", {}, ...painted(b));
   has.normalize();
   return has.childNodes.length === want.childNodes.length && [...has.childNodes].every((n, i) => n.isEqualNode(want.childNodes[i]));
+}
+
+// The person's own emoji (shared/emoji): the text is the name, `:cat:`, and what is
+// seen is the picture once it is there. Its address by the page's copy of it
+const drawnEmoji = new Map();
+function emojiEls({ text, emoji }) {
+  // (two beside each other are one run; what an older app left of a name is words)
+  return text.split(/(:[^:\s]+:)/).filter(Boolean).map((t) => {
+    if (!/^:[^:\s]+:$/.test(t)) return document.createTextNode(t);
+    const e = el("span", { className: "pemo", contentEditable: "false", role: "img", ariaLabel: t, title: t, dataset: { now: t, of: emoji } }, el("span", { text: t }));
+    if (drawnEmoji.has(emoji)) drawEmoji(e, drawnEmoji.get(emoji)); else readEmoji(emoji);
+    return e;
+  });
+}
+function drawEmoji(e, src) {
+  if (!src) return;
+  e.classList.add("seen");
+  e.style.backgroundImage = `url("${src}")`;
+}
+const readingEmoji = new Set();
+async function readEmoji(file) {
+  if (readingEmoji.has(file)) return;
+  readingEmoji.add(file);
+  try {
+    // the person's own is here already; the page's copy, where it is another's or gone from the list
+    const src = await picture(file.split("/").at(-1).replace(".png", "")).catch(() => null) // the page's is asked for next
+      ?? await ask({ do: "file_show", name: file }).then((r) => `data:${r.mime};base64,${r.base64}`);
+    drawnEmoji.set(file, src);
+    for (const e of document.querySelectorAll(`.pemo[data-of="${CSS.escape(file)}"]`)) drawEmoji(e, src);
+  } catch { /* the name is shown, and it is asked for again when the line is drawn next */ } finally { readingEmoji.delete(file); }
 }
 
 // Its text is the one the page has, so that every position counts the same; what
@@ -1167,8 +1198,8 @@ function selection(text) {
 }
 
 function select(t, where) {
-  // beside a link to a page, never in it: nothing can be typed there
-  const beside = (x, left) => { const a = x.parentElement.closest(".plink"); return a ? [a.parentNode, [...a.parentNode.childNodes].indexOf(a) + (left ? 1 : 0)] : [x, left]; };
+  // beside a link to a page or an emoji, never in it: nothing can be typed there
+  const beside = (x, left) => { const a = x.parentElement.closest(".plink, .pemo"); return a ? [a.parentNode, [...a.parentNode.childNodes].indexOf(a) + (left ? 1 : 0)] : [x, left]; };
   const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return beside(x, left); left -= x.length; } return [t, t.childNodes.length]; };
   const r = document.createRange();
   r.setStart(...find(where.start));
@@ -1393,20 +1424,34 @@ function onInput(b, text, mirror) {
 
 // an emoji by its name, behind ":"; the list is read the first time
 async function offerEmoji(text, b, mirror, { from, to, query }) {
-  const list = await emojiFor(query);
+  const [list, mine] = await Promise.all([emojiFor(query), ownFor(query)]);
   if (!text.isConnected || caret(text) !== to || b.text.slice(from, to).slice(1).replace(/[_-]/g, " ") !== query) return;
-  offer(text, b, mirror, list.map(([emoji, name]) => ({ emoji, label: `${emoji} ${name}`, hint: "", from, to })));
+  offer(text, b, mirror, [...mine.map((own) => ({ own, label: own.name, hint: "", from, to })), ...list.map(([emoji, name]) => ({ emoji, label: `${emoji} ${name}`, hint: "", from, to }))].slice(0, 8));
 }
 function putEmoji(b, from, to, emoji) {
   used(emoji);
   putWords(b, from, to, emoji);
 }
-function putWords(b, from, to, words) {
+// one of the person's own: its name, with the page's copy of the picture
+async function putOwn(b, from, to, { id }) {
+  const page = view.mirror.id, runs = lines(view.mirror.blocks).flatMap((x) => x.spans ?? []);
+  try {
+    // this page has it already
+    const has = runs.find((r) => r.emoji?.endsWith(`/${id}.png`) && /^:[^:\s]+:/.test(r.text));
+    const { name, file } = has ? { name: has.text.split(":")[1], file: has.emoji } : await ask({ do: "emoji_use", page, id });
+    if (view?.mirror.id !== page) return;
+    const end = Math.min(to, (b.text ?? "").length);
+    putWords(b, Math.min(from, end), end, `:${name}:`, file);
+  } catch (e) { fail(e); }
+}
+// `emoji`: the words are the name of this picture
+function putWords(b, from, to, words, emoji = "") {
   const text = rowOf(b.id), was = b.text ?? "", value = was.slice(0, from) + words + was.slice(to), at = from + words.length;
   // behind the word first, so that it looks as the word does, not as what is before it
   const both = was.slice(0, to) + words + was.slice(to), { spans } = typed(runsOf(b), was, both, to + words.length);
   step.cut();
-  sendText(b, value, typed(runsOf({ ...b, text: both, spans }), both, value, from).spans);
+  const all = typed(runsOf({ ...b, text: both, spans }), both, value, from).spans;
+  sendText(b, value, emoji ? marked(all ?? runsOf({ text: value }), from, at, "emoji", emoji) : all);
   step.cut();
   if (!text) return;
   paintText(text, b);
@@ -1621,7 +1666,7 @@ function offer(text, b, mirror, hits) {
   menu?.remove();
   menu = el("div", { className: "slash", role: "listbox", ariaLabel: "Block types" },
     ...hits.map((k, i) => el("button", { type: "button", role: "option", ariaSelected: String(i === menuAt),
-      onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", { text: k.label }), el("kbd", { text: k.hint }))));
+      onmousedown: (e) => { e.preventDefault(); pick(k); } }, el("span", {}, k.own ? ownImage(k.own) : null, k.own ? " " : null, k.label), el("kbd", { text: k.hint }))));
   text.closest(".blk").append(menu);
 }
 function menuKey(e) {
@@ -1649,7 +1694,7 @@ function command({ part: { from, to }, ...k }, b, mirror) {
   pick(k);
 }
 function askEmoji(b, at) {
-  pickEmoji({ anchor: rowOf(b.id), used: () => recent, choose: (v) => putEmoji(b, at, at, v) }).catch(fail);
+  pickEmoji({ anchor: rowOf(b.id), used: () => recent, choose: (v) => putEmoji(b, at, at, v), own: (e) => putOwn(b, at, at, e) }).catch(fail);
 }
 function pick(k) {
   const { b, mirror } = menuState;
@@ -1657,6 +1702,7 @@ function pick(k) {
   menuAt = 0;
   if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
   if (k.part) { command(k, b, mirror); return; }
+  if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
   if (k.emoji) { putEmoji(b, k.from, k.to, k.emoji); return; }
   if (k.type === "attach") { own.add(mirror, b); return; }
   if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return; }

@@ -706,6 +706,13 @@ the document model in JavaScript).
 - ":" and a word in a text offers the emoji of that name; `/emoji` opens the
   picker where the cursor is. One chosen is a letter of the text, so every
   version of the app shows it, and it stands first in the picker next time.
+- A person's own (app.md, Emoji) is the text `:its_name:` under the mark `emoji`,
+  whose value is the page's copy of the picture, `.commonty/pages/<page>/f/<random>/<id>.png`.
+  The app checks that form where the mark is written, read, opened and exported;
+  a second use in a page names the same copy. The text goes into every export as it is.
+  The page also keeps which picture each name is (the map `emoji` of its document):
+  where only the name came through (an app that does not know the mark, a text
+  pasted), it finds its picture again when the page is read here.
 
 ## Links to pages
 

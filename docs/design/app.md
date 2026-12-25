@@ -148,6 +148,28 @@ Decided 2026-12-08 (David): most people will not want every app.
   places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
   a drag to 50 ms).
 
+## Emoji
+
+- The letters every device has are a list in the window, with one search and one
+  picker for every app (`app/web/shared/emoji`).
+- **A person's own**: any picture with a name, made once and used in every app.
+  The list is one sealed record of the account, `.commonty/emoji`: for each, its
+  name, who added it and when (rules: `app/core/src/emoji.rs`). Two devices'
+  changes are joined name by name, and what a later version keeps in it stays.
+  A record that cannot be read is never written over.
+- Each picture is an ordinary file, `.commonty/emoji-pictures/<id>.png`: made at
+  most 128 pixels wide by the window, and refused by the app unless it is a
+  small PNG.
+- **In a text** it is its name between colons, `:party_cat:`, with a mark that
+  names the picture. What cannot draw the picture shows the name: an older
+  version, an export, another program. A page keeps a copy of each picture it
+  uses with its own files, so it has it wherever the page goes, and also when
+  the person takes the emoji out of the list.
+- A version from before this shows the name and keeps the mark when it saves the
+  page; the record and the pictures are not its files, and it leaves them alone.
+- Not yet: a family's or an organisation's own; in the icon of a page, in
+  Projects and in Mail (the picker is there for them: `pickEmoji` with `own`).
+
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app

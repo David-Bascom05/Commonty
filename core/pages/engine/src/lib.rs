@@ -38,7 +38,7 @@ fn corrupt<E: std::fmt::Debug>(e: E) -> Error {
 
 // marks that grow when typing at their end; the rest stay put
 pub const GROWING: &[&str] = &["bold", "italic", "underline", "strike", "color", "highlight"];
-pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment"];
+pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment", "emoji"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Span {
@@ -917,7 +917,7 @@ impl Doc {
     // ----- comments and the inbox: plain maps and lists of entries -----
 
     pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error> {
-        if !["threads", "entries", "meta"].contains(&map) {
+        if !["threads", "entries", "meta", "emoji"].contains(&map) {
             return Err(Error::Refused(map.into()));
         }
         self.doc.get_map(map).insert(key, json_to_loro(v)).map_err(corrupt)?;

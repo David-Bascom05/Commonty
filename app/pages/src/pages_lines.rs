@@ -51,6 +51,7 @@ impl Pages {
             }
         }
         out.extend(node.children.iter().zip(stands).filter(|(_, s)| !s).map(|(n, _)| line_json(n)));
+        own::found(self.page_doc(page)?, &mut out);
         self.name_links(&mut out);
         Ok(out)
     }

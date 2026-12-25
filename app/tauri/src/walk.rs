@@ -409,6 +409,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "git" => what == "repos",
         "agent" => what == "state",
         "apps" => what == "read",
+        "emoji" => true,
         "control" => what == "adminBoxesKept",
         _ => false,
     }
@@ -479,6 +480,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "computers" => crate::walk_computers::computers(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
+        "emoji" => crate::walk_emoji::emoji(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
@@ -2134,6 +2136,9 @@ fn desktop() -> Vec<Step> {
         s("PagesEmoji", "window.__em.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))", "=window.__em.textContent === 'to the 🚀' && getSelection().anchorOffset === 9 && !document.querySelector('.pages-screen .slash')"),
         s("PagesEmojiPicker", "(window.__pick = () => { const t = window.__em; t.textContent = '/emoji'; getSelection().collapse(t.firstChild, 6); t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()", "=(() => { const m = document.querySelector('.icopick.c-layer'), r = m?.getBoundingClientRect(); return m?.querySelector('.ico')?.textContent === '🚀' && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()"),
         s("PagesEmojiPicked", "(() => { if (!document.querySelector('.icopick')) window.__pick(); setTimeout(() => document.querySelector('.icopick .ico').click(), 400); })()", "=!document.querySelector('.icopick') && document.activeElement?.textContent === '🚀'"),
+        // one of the person's own: made from a picture in the window the picker opens, then put in a line and seen
+        s("PagesOwnEmoji", "(async () => { const f = (q) => new Promise((o, no) => { const t = Date.now(), i = setInterval(() => { const e = document.querySelector(q); if (e) { clearInterval(i); o(e); } else if (Date.now() - t > 4000) { clearInterval(i); no(new Error(q)); } }, 40); }); window.__pick(); (await f('.icopick section[aria-label=Yours] c-button button')).click(); const c = document.createElement('canvas'); c.width = 300; c.height = 200; c.getContext('2d').fillRect(20, 20, 200, 100); const blob = await new Promise((o) => c.toBlob(o)), d = new DataTransfer(), i = await f('.emonew input[type=file]'); d.items.add(new File([blob], 'Party Cat.png', { type: 'image/png' })); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })); await f('.emonew img'); __w.click('.emonew c-button button', 'Add'); })()", "=document.querySelector('.emorow img')?.naturalWidth === 128 && document.querySelector('.emorow input').value === 'party_cat'"),
+        s("PagesOwnEmojiUsed", "(() => { document.querySelector('.c-popup-x').click(); const go = (n) => { const b = document.querySelector('.icopick section[aria-label=Yours] .ico'); if (b) b.click(); else if (n) setTimeout(() => go(n - 1), 60); }; if (!document.querySelector('.icopick')) setTimeout(() => { if (!document.querySelector('.icopick')) window.__pick(); go(60); }, 600); else go(60); })()", "=(() => { const e = document.querySelector('.pages-screen .pemo.seen'), r = e?.getBoundingClientRect(); return e?.textContent === ':party_cat:' && r.width > 14 && Math.abs(r.width - r.height) < 1; })()"),
         // "/database": its table stands in the page, with a title and a cell to write in; then as a line, and gone
         s("PagesTableHere", "(() => { __w.click('.pages-screen .tail'); const t = [...document.querySelectorAll('.pages-screen .blk .txt')].at(-1); t.focus(); t.textContent = '/database'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()", "=document.querySelector('.ptitle')?.textContent === 'Welcome' && document.querySelectorAll('.pinset .dbtable').length === 1 && document.activeElement?.matches('.pititle') && document.querySelectorAll('.pghead .ptadd[aria-label^=\"New \"]').length === document.querySelectorAll('.pghead .pgacts').length"),
         s("PagesTableHereNamed", "(() => { const t = document.querySelector('.pititle'); t.textContent = 'Budget'; t.dispatchEvent(new Event('input', { bubbles: true })); __w.click('.pinset button', 'New row'); })()", "=document.querySelectorAll('.pinset .dbtable tbody tr').length === 1 && [...document.querySelectorAll('.pages-side .pt .label')].some((l) => l.textContent === 'Budget')"),

@@ -260,6 +260,11 @@
 .pages-screen .plink::before { content: attr(data-now); }
 .pages-screen .plink > span { font-size: 0; }
 .pages-screen .plink.gone { color: var(--ink-4); cursor: default; text-decoration: line-through; }
+/* one of the person's own emoji: the name is its text, the picture what is seen */
+.pemo::before { content: attr(data-now); color: var(--ink-3); }
+.pemo > span { font-size: 0; }
+.pemo.seen { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -.3em; background: center / contain no-repeat; }
+.pemo.seen::before { content: ""; }
 .pages-screen .pfrom { margin-top: 32px; }
 .pages-screen .pfrom h2 { margin: 0 0 6px; font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
 .pages-screen .filecard { align-items: center; gap: 6px; }

@@ -5,6 +5,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { adopt } from "../../kit/style.js";
 import { search } from "./search.js";
+import { manage, ownEmoji, ownImage } from "./own.js";
 
 adopt("emoji", `
 .picon-wrap { position: relative; z-index: 3; width: max-content; margin: 0 0 4px -6px; }
@@ -26,6 +27,9 @@ input.icofind { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1p
 /* a group out of sight is not laid out, and keeps the height it will have */
 .icolist section { content-visibility: auto; contain-intrinsic-size: auto calc(var(--rows) * 36px + 32px); }
 .icolist h3 { height: 32px; margin: 0; font: 600 12px/36px var(--sans); color: var(--ink-3); }
+.icoown { display: flex; align-items: center; justify-content: space-between; }
+.ico .ownemoji { width: 24px; height: 24px; }
+.ico span { overflow: hidden; font: 600 12px/36px var(--sans); }
 .icogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
 button.ico { min-width: 0; height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 22px; line-height: 1; cursor: pointer; }
 button.ico:hover,
@@ -70,9 +74,13 @@ export function iconButton({ current, used, choose, what = "Page icon" }) {
 
 // the picker beside `anchor`, an element, and with it when the window changes (a
 // phone's keyboard comes up); Esc or a press elsewhere closes it
-export async function pickEmoji({ anchor, used, choose, what = "Emoji" }) {
-  const [{ GROUPS }, { open }] = await Promise.all([import("./list.js"), import("../../kit/layer.js")]);
-  const panel = picker(what, GROUPS, used(), (v) => { shut(); choose(v); }, false);
+// `own(e)`: one of the person's own, { id, name }, was chosen; without it only
+// letters are offered
+export async function pickEmoji({ anchor, used, choose, own = null, what = "Emoji" }) {
+  // (the others can be picked where the person's own cannot be read)
+  const [{ GROUPS }, { open }, mine] = await Promise.all([import("./list.js"), import("../../kit/layer.js"), own && ownEmoji().catch(() => null /* the keyboard's are offered without them */), own && import("../../kit/late.js")]);
+  const more = own && { mine, pick: (e) => { shut(); own(e); }, manage: () => { shut(); manage().then(() => pickEmoji({ anchor, used, choose, own, what })); } };
+  const panel = picker(what, GROUPS, used(), (v) => { shut(); choose(v); }, false, more);
   const shut = open(panel, { anchor });
   if (matchMedia("(pointer: fine)").matches) panel.querySelector("input").focus(); else panel.focus();
 }
@@ -87,23 +95,39 @@ export async function emojiFor(word, most = 8) {
 const FIRST = ["📄", "📝", "📌", "✅", "📅", "📚", "🏠", "💡", "🎯", "✈️", "🍽️", "💰", "🎁", "🌱", "❤️", "⭐", "🎵", "🔧"];
 const ROW = 9;
 
-function picker(what, groups, used, pick, has) {
-  const one = ([emoji, words]) => el("button", { type: "button", className: "ico", tabIndex: -1, text: emoji, title: words.split(",")[0], ariaLabel: words.split(",")[0] });
+// the person's own whose name begins as the word does, or has it
+export async function ownFor(word, most = 4) {
+  const q = word.toLowerCase().replace(/[ -]/g, "_"), all = await ownEmoji().catch(() => []); // the others are offered all the same
+  return [...all.filter((e) => e.name.startsWith(q)), ...all.filter((e) => !e.name.startsWith(q) && e.name.includes(q))].slice(0, most);
+}
+
+function picker(what, groups, used, pick, has, own = null) {
+  // what a button of the person's own does; the others are their letters
+  const chosen = new Map(), press = (b) => (chosen.get(b) ?? (() => pick(b.textContent)))();
+  const ico = (name, shown) => el("button", { type: "button", className: "ico", tabIndex: -1, title: name, ariaLabel: name }, shown);
+  const one = ([emoji, words]) => ico(words.split(",")[0], emoji);
   const part = (name, list) => {
     const s = el("section", { ariaLabel: name || "Found" }, name ? el("h3", { text: name }) : null, el("div", { className: "icogrid" }, ...list.map(one)));
     s.style.setProperty("--rows", Math.ceil(list.length / 9));
     return s;
   };
+  // a function: made after what it uses
+  const ownOne = (e) => { const b = ico(e.name, ownImage(e)); chosen.set(b, () => own.pick(e)); return b; };
+  function ownPart() {
+    return el("section", { ariaLabel: "Yours" }, el("div", { className: "icoown" }, el("h3", { text: "Yours" }), el("c-button", { variant: "quiet", size: "tiny", label: own.mine?.length ? "Edit" : "Add a picture", onclick: own.manage })),
+      own.mine?.length ? el("div", { className: "icogrid" }, ...own.mine.map(ownOne)) : null);
+  }
   const words = new Map(groups.flatMap(([, list]) => list));
   const named = (list) => list.map((e) => [e, words.get(e) ?? e]);
   const mine = used.slice(0, 2 * ROW), more = FIRST.filter((e) => !mine.includes(e)).slice(0, mine.length ? ROW : 2 * ROW);
-  const every = [...(mine.length ? [["Recent", named(mine)]] : []), ...(mine.length < ROW ? [["Suggested", named(more)]] : []), ...groups].map(([name, list]) => part(name, list));
+  const every = [...(own ? [ownPart()] : []), ...[...(mine.length ? [["Recent", named(mine)]] : []), ...(mine.length < ROW ? [["Suggested", named(more)]] : []), ...groups].map(([name, list]) => part(name, list))];
   const parts = every.slice(-groups.length);
-  const list = el("div", { className: "icolist", onscroll: () => { if (!looked) looked = requestAnimationFrame(at); }, onclick: (e) => { const b = e.target.closest(".ico"); if (b) pick(b.textContent); } }, ...every);
+  const list = el("div", { className: "icolist", onscroll: () => { if (!looked) looked = requestAnimationFrame(at); }, onclick: (e) => { const b = e.target.closest(".ico"); if (b) press(b); } }, ...every);
   const find = el("input", { type: "search", className: "icofind", placeholder: "Search", ariaLabel: "Search icons", autocomplete: "off", spellcheck: false, oninput: () => {
     const q = find.value.trim();
-    const hits = q && search(groups, q);
-    list.replaceChildren(...(!q ? every : hits.length ? [part("", hits)] : [el("p", { className: "iconone", text: "No icon found" })]));
+    const hits = q && search(groups, q), its = q && own?.mine?.filter((e) => e.name.includes(q.toLowerCase().replace(/\s+/g, "_")));
+    const found = its?.length ? [el("section", { ariaLabel: "Yours" }, el("div", { className: "icogrid" }, ...its.map(ownOne)))] : [];
+    list.replaceChildren(...(!q ? every : hits.length || found.length ? [...found, ...(hits.length ? [part("", hits)] : [])] : [el("p", { className: "iconone", text: "No icon found" })]));
     list.scrollTop = 0;
     tabs.hidden = Boolean(q);
   } });
@@ -121,7 +145,7 @@ function picker(what, groups, used, pick, has) {
     const all = [...list.querySelectorAll(".ico")], at = all.indexOf(document.activeElement);
     if (at < 0) {
       if (e.target !== find) return;
-      if (e.key === "ArrowDown") { e.preventDefault(); all[0]?.focus(); } else if (e.key === "Enter" && find.value.trim() && all[0]) { e.preventDefault(); pick(all[0].textContent); }
+      if (e.key === "ArrowDown") { e.preventDefault(); all[0]?.focus(); } else if (e.key === "Enter" && find.value.trim() && all[0]) { e.preventDefault(); press(all[0]); }
       return;
     }
     // the next line's emoji under this one, over a group's end too

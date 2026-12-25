@@ -78,6 +78,7 @@ impl Pages {
             let mut d = Doc::new(*id, &self.device).map_err(err)?;
             let from = self.page_doc(&n.page)?;
             if n.kind == "database" { database(from, &mut d, &to)?; } else { write(&mut d, &from.blocks(), None, |p| to.get(p).cloned())?; }
+            own::with(from, &mut d)?;
             if n.kind != "database" && d.blocks().is_empty() { d.add_block(None, 0, "text").map_err(err)?; }
             docs.push((*id, d));
         }

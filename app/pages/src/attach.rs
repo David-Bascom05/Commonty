@@ -271,6 +271,13 @@ pub(crate) fn action(d: &Device, a: &Value) -> Option<Result<Value, String>> {
             let bytes = base64::engine::general_purpose::STANDARD.decode(text).map_err(say)?;
             d.page_file_add(s("page")?, s("name")?, &mut bytes.as_slice())
         })(),
+        // one of the person's own emoji for this page: a copy of its picture, so that the
+        // page has it wherever it goes, and when it is taken out of the person's list
+        Some("emoji_use") => (|| {
+            let id = s("id")?;
+            let (name, bytes) = d.emoji_picture(id)?;
+            Ok(json!({ "name": name, "file": d.page_file_add(s("page")?, &format!("{id}.png"), &mut bytes.as_slice())?["name"] }))
+        })(),
         Some("files") => s("page").map(String::from).and_then(|page| files(d, &page)),
         // a picture for the page itself, by its name alone; anything else is only opened or saved
         Some("file_show") => (|| {

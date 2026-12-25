@@ -955,6 +955,13 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 })}
 
+/// The person's own emoji, for every app (docs/design/app.md, Emoji)
+#[tauri::command(async)]
+pub fn emoji(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    device.emoji(&action)
+})}
+
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]

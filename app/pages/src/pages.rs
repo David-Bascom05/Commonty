@@ -970,6 +970,11 @@ impl Pages {
                 let d = self.page_doc(page)?;
                 let lead = d.blocks().iter().find(|x| x.id == b).map_or(0, table::lead);
                 d.mark(&b, start + lead, end + lead, key, &value).map_err(err)?;
+                if let (own::EMOJI, Some(path)) = (key, value.as_str()) {
+                    let text = table::find(&d.blocks(), &b).map(plain).unwrap_or_default();
+                    let words: Vec<u16> = text.encode_utf16().skip(start + lead).take(end - start).collect();
+                    own::named(d, &String::from_utf16_lossy(&words), path)?;
+                }
             }
             Some("link") => {
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
@@ -1129,6 +1134,8 @@ mod copy;
 mod files;
 #[path = "pages_links.rs"]
 mod links;
+#[path = "pages_emoji.rs"]
+mod own;
 #[path = "pages_words.rs"]
 mod words;
 #[path = "pages_rows.rs"]
@@ -1153,7 +1160,8 @@ fn plain(b: &Block) -> String {
 pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
 
 /// Those that say more than that they are there: an address, or a colour's name
-pub const VALUED: &[&str] = &["color", "highlight", "link"];
+/// or, on a name like `:cat:`, the page's own copy of that picture (docs/design/app.md, Emoji)
+pub const VALUED: &[&str] = &["color", "highlight", "link", "emoji"];
 /// The colours of words and of what is behind them, each its own tone in the window
 pub const TONES: &[&str] = &["grey", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
 
@@ -1180,7 +1188,7 @@ fn an_icon(i: &str) -> bool {
 }
 
 fn fits(key: &str, v: &str) -> bool {
-    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), _ => false }
+    match key { "link" => web_address(v), "color" | "highlight" => TONES.contains(&v), "emoji" => files::a_picture(v), _ => false }
 }
 
 /// How deep a line stands at most
@@ -4038,6 +4046,34 @@ pub(crate) mod tests {
         for format in ["markdown", "html"] {
             let t = a.handle(&json!({ "do": "export", "page": page, "format": format })).unwrap()["text"].as_str().unwrap().to_string();
             assert!(t.contains("plan.pdf") && !t.contains(".commonty"), "{t}");
+        }
+    }
+
+    // A person's own emoji: a name under the page's copy of its picture. Where
+    // only the name came through, the name is enough
+    #[test]
+    fn an_emoji_of_ones_own_keeps_its_picture_when_its_mark_is_gone() {
+        let mut p = Pages::new([7; 32]);
+        let (page, b) = first(&mut p);
+        let pic = format!(".commonty/pages/{page}/f/0123456789abcdef/{}.png", "a".repeat(32));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "Hi :cat: there" }, { "do": "mark", "block": b, "start": 3, "end": 8, "key": "emoji", "value": pic }]));
+        let runs = |p: &mut Pages, page: &str, i: usize| -> Vec<(String, bool)> {
+            p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][i]["spans"].as_array().into_iter().flatten().map(|r| (r["text"].as_str().unwrap().into(), r["emoji"] == json!(pic))).collect()
+        };
+        let want = |l: &[(&str, bool)]| l.iter().map(|(t, e)| (t.to_string(), *e)).collect::<Vec<_>>();
+        assert_eq!(runs(&mut p, &page, 0), want(&[("Hi ", false), (":cat:", true), (" there", false)]));
+        // the words alone in another line, twice, and one that is no emoji of this page
+        edit(&mut p, &page, json!([{ "do": "add_block", "after": b, "new": "n", "type": "text" }, { "do": "set_text", "block": "n", "text": "a :cat::cat: :dog:" }]));
+        assert_eq!(runs(&mut p, &page, 1), want(&[("a ", false), (":cat:", true), (":cat:", true), (" :dog:", false)]));
+        // in code it is words
+        edit(&mut p, &page, json!([{ "do": "add_block", "after": "n", "new": "c", "type": "text" }, { "do": "set_text", "block": "c", "text": ":cat:" }, { "do": "mark", "block": "c", "start": 0, "end": 5, "key": "code" }]));
+        assert_eq!(runs(&mut p, &page, 2), want(&[(":cat:", false)]));
+        // a copy of the page knows it too
+        let copy = p.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(runs(&mut p, &copy, 1)[1], (":cat:".into(), true));
+        // only a small picture of a page's files is one
+        for bad in ["https://a.example/x.png", ".commonty/pages/../x.png", &pic.replace(".png", ".svg"), &pic.replace("aaaa", "zzzz")] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "mark", "block": b, "start": 0, "end": 2, "key": "emoji", "value": bad }] })).is_err(), "{bad}");
         }
     }
 

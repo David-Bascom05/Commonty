@@ -14,6 +14,12 @@ test("a mark goes on a part, over what is there, and off again", () => {
   assert.deepEqual(marked(a, 6, 11, "link", "https://a.example/")[2], { ...run("world"), link: "https://a.example/" });
 });
 
+test("an emoji of one's own is its name under its picture, and typing goes on behind it", () => {
+  const cat = marked(plain("Hi :cat:"), 3, 8, "emoji", "a/cat.png");
+  assert.deepEqual(cat, [run("Hi "), { ...run(":cat:"), emoji: "a/cat.png" }]);
+  assert.deepEqual(typed(cat, "Hi :cat:", "Hi :cat:!").spans, [run("Hi "), { ...run(":cat:"), emoji: "a/cat.png" }, run("!")]);
+});
+
 test("what is chosen carries a mark only when all of it does", () => {
   const a = marked(plain("hello world"), 0, 5, "color", "red");
   assert.equal(carried(a, 1, 4, "color"), "red");
