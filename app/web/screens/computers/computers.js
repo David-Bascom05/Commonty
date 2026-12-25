@@ -6,14 +6,16 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { menuButton } from "../../kit/menu.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
-import "../../kit/iconbutton.js";
-import "../../kit/slider.js";
 import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 
 const ask = (action) => invoke("computers", { action });
+// the menu's own file is read when a computer is first opened, after its button's
+const withMenu = (button, ...menu) => {
+  import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
+  return button;
+};
 // the last answer, so the page draws at once
 let known = null;
 let room = null;
@@ -401,7 +403,7 @@ export const computer = {
       const actions = gone(c) ? [] : [
         on ? act("Restart", "restart") : null,
         on ? act("Stop", "stop") : act("Start", "start", "primary"),
-        menuButton(el("c-iconbutton", { className: "cp-more", icon: "more", label: "More" }), [
+        withMenu(el("c-iconbutton", { className: "cp-more", icon: "more", label: "More" }), [
           { label: "Reset system, keep my files", onpick: () => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
             text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
             onyes: () => ask({ do: "rebuild", id: c.id }).then(refresh, (e) => { fail(e); throw e; }) }) },

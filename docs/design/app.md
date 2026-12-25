@@ -220,6 +220,10 @@ colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
 
+Every script read before login makes the start slower. The parts no first
+screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
+drawn; an element drawn before its part is there is built when it comes.
+
 ## Crash reports
 
 Decided 2026-12-19 (David), for the privacy policy too: no usage data or
