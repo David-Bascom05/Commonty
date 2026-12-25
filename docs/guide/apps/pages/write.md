@@ -6,7 +6,7 @@ description: Headings, lists, to-dos, code, photos and files in a page.
 ## Add a block
 
 1. On an empty line, type `/`.
-2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Bulleted list**, **Numbered list**, **To-do**, **Quote**, **Code**, **Divider**, **File from Files** or **Photo from Photos**.
+2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Heading 2**, **Heading 3**, **Bulleted list**, **Numbered list**, **Checkbox**, **Quote**, **Code**, **Divider**, **File from Files** or **Photo from Photos**.
 
 For a photo, click **Choose photo** on the block and pick one of yours.
 
@@ -16,7 +16,7 @@ Select them, then use the [keys](shortcuts.md) for bold, italic, underline, code
 
 ## Typing shortcuts
 
-At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, to-do or quote. Turn this off in **Settings**, then **Pages**, with **Markdown shortcuts**.
+At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, checkbox or quote. Turn this off in **Settings**, then **Pages**, with **Markdown shortcuts**.
 
 ## Related
 

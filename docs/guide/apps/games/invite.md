@@ -12,6 +12,10 @@ description: Connect from the game, and let friends in.
 
 If the server is asleep, click **Join** to wake it.
 
+## Invite a member
+
+On the server's page, under **Who can join**, pick the member and click **Invite**.
+
 ## Invite a friend
 
 1. On the server's page, find **Who can join**.

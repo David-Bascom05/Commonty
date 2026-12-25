@@ -5,15 +5,16 @@ description: Bring in Markdown, Notion or Evernote, and save a page as a file.
 
 ## Bring pages in
 
-The buttons are under your pages on the left.
-
-- **Import Markdown**: one `.md` or text file.
-- **Import a folder**: a folder of Markdown or HTML files, such as from Obsidian, Logseq or an unzipped Notion export.
-- **Import Evernote**: an `.enex` file.
+1. Click **Import** under your private pages, or in a page's menu.
+2. Choose one:
+   - **Markdown**: one `.md` or text file.
+   - **A folder**: a folder of Markdown or HTML files, such as from Obsidian, Logseq or an unzipped Notion export.
+   - **Evernote**: an `.enex` file.
 
 ## Save a page
 
-Open it and click **Export** for Markdown, or **PDF** or **HTML**. On a phone these are under **Page actions**.
+1. Open it and open its menu (the button in the corner).
+2. Beside **Export**, choose **PDF**, **HTML** or **Markdown**.
 
 ## If something goes wrong
 

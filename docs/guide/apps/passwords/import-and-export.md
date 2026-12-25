@@ -7,7 +7,7 @@ First open **Passwords** and unlock it.
 
 ## Import
 
-1. Open **Settings**, then **Passwords**, then **Open** beside **Import and export**.
+1. In Passwords, click **Passwords settings**, then **Open** beside **Import and export**.
 2. Pick the file from your old browser or manager (Chrome, Firefox, Bitwarden, 1Password, KeePass and others).
 3. If it has a password, type it. You can name a folder to put everything in.
 4. Click **Show what would be added** and check the count.

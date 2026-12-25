@@ -15,7 +15,7 @@ Your original is never changed, so you can always go back to it.
 4. Under **Markup**, pick the pen, highlighter, arrow, rectangle, ellipse or text, pick a colour and draw on the picture. For text, type it first, then click where it goes. **Undo** takes back the last mark.
 5. Click **Save**.
 
-To go back, open the editor and click **Revert to original**.
+To go back, open the editor, click **Revert to original**, then **Save**.
 
 Saving replaces an edit you made before.
 

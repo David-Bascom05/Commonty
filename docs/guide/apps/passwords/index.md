@@ -5,16 +5,16 @@ description: Logins, cards and notes, in the app and in Bitwarden's apps and bro
 
 ![A login open in Passwords](item.png)
 
-Passwords is off until you turn it on, on each device where you want it.
+Passwords is on Home. You set it up on each device where you want it.
 
-## Turn it on
+## Set it up
 
-1. Open **Settings**, then **Passwords**.
-2. Switch on **Passwords on this device**. Passwords appears on Home.
+1. Open **Passwords**.
+2. Type your PIN and click **Set up**.
 
 ## Your first login
 
-1. Open **Passwords** and unlock it with your PIN.
+1. Open **Passwords**, and unlock it with your PIN if it asks.
 2. [Add a login](add-a-login.md).
 
 ## Tasks

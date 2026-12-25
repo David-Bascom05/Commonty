@@ -8,9 +8,10 @@ description: Open a picture, read its details, mark favourites and add a caption
 ## See one
 
 1. Click a picture. The arrow keys move to the one before or after.
-2. **Details** shows when it was taken and, if the file says so, the camera, size and place.
-3. Type in **Caption** to describe it. It is saved when you leave the box.
-4. Click **Back** to return to where you were.
+2. Zoom with **Zoom in** and **Zoom out**, or the `+` and `-` keys. `0` fits it to the window again.
+3. The details are under the photo: scroll down, click **Details** or press `i`. They show when it was taken and, if the file says so, the camera and place.
+4. Type in **Caption** to describe it. It is saved when you leave the box.
+5. Click **Back** to return to where you were.
 
 A video plays when you open it.
 

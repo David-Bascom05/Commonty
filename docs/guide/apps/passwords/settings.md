@@ -1,14 +1,14 @@
 ---
 title: Passwords settings
-description: How long Passwords stays open, website icons, fingerprint and turning it off.
+description: How long Passwords stays open, website icons, fingerprint, and turning it off.
 ---
 
-![Settings, Passwords](settings.png)
+![Passwords settings](settings.png)
 
-Open **Settings**, then **Passwords**.
+Open **Passwords**, then click **Passwords settings** at the bottom of the list.
 
 - **Stay open after unlock**: how long before it asks for your PIN again.
-- **Show website icons**: each site's icon, fetched by this device.
-- **Unlock with fingerprint**: your fingerprint first, then your PIN. Shown where the device can.
-- **Open now**, **Close**: shut it at once.
-- Switch off **Passwords on this device** to stop using it here.
+- **Website icons**: each site's icon, fetched by this device.
+- **Fingerprint, then PIN**: shown where the device can.
+- **Close now**: shut it at once. Shown while it is open.
+- **Turn off on this device**, then confirm: Passwords stops here. Your passwords stay in your account.
