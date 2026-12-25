@@ -167,7 +167,7 @@ def linked_test(unit):
     executable; what clippy leaves of a test is a few bytes, and stays"""
     out = os.path.join(unit, "out")
     return os.path.isdir(out) and any(f.startswith("test-") for f in os.listdir(os.path.join(unit, "fingerprint"))) \
-        and any(e.stat().st_size > 100_000 for e in os.scandir(out))
+        and any(os.path.getsize(os.path.join(out, f)) > 100_000 for f in os.listdir(out))
 
 
 def prune(target):
