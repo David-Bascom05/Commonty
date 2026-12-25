@@ -35,9 +35,40 @@ use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+// The same fixed sequence of cases on every run, a few at a time: each thread
+// draws all of them and tests its share, and once one failed, all it is given
+// (the smaller cases proptest looks for the fault in)
+fn each_case<S: Strategy>(cases: u32, strategy: impl Fn() -> S + Sync, test: impl Fn(S::Value) -> Result<(), TestCaseError> + Sync) {
+    const AT_ONCE: usize = 4;
+    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(cases);
+    std::thread::scope(|s| {
+        for mine in 0..AT_ONCE {
+            let (strategy, test) = (&strategy, &test);
+            s.spawn(move || {
+                let config = Config { cases, failure_persistence: None, ..Config::default() };
+                let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+                let (drawn, failed) = (Cell::new(0), Cell::new(false));
+                let result = TestRunner::new_with_rng(config, rng).run(&strategy(), |case| {
+                    if !failed.get() && drawn.replace(drawn.get() + 1) % AT_ONCE != mine {
+                        return Ok(());
+                    }
+                    let before = failed.replace(true);
+                    test(case)?;
+                    failed.set(before);
+                    Ok(())
+                });
+                if let Err(e) = result {
+                    panic!("{e}");
+                }
+            });
+        }
+    });
+}
 
 // ---- the Worker as the Durable Object runs it ----
 
@@ -703,13 +734,8 @@ fn root_of(st: &commonty_accounts_worker::service::State, account: &Key) -> Opti
 
 #[test]
 fn whatever_people_do_the_promises_hold() {
-    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
-    // fixed generator, and nothing written beside the sources
-    let config = Config { cases, failure_persistence: None, ..Config::default() };
-    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
-    let mut runner = TestRunner::new_with_rng(config, rng);
     let taken: [AtomicUsize; 17] = Default::default();
-    let result = runner.run(&prop::collection::vec(op(), 1..40), |ops| {
+    each_case(150, || prop::collection::vec(op(), 1..40), |ops| {
         let mut w = World::new();
         w.check();
         for op in &ops {
@@ -726,14 +752,11 @@ fn whatever_people_do_the_promises_hold() {
         }
         Ok(())
     });
-    if let Err(e) = result {
-        panic!("{e}");
-    }
     // a world where a kind of step is never accepted tests nothing of it
     let never: Vec<usize> = (0..taken.len()).filter(|i| taken[*i].load(Ordering::Relaxed) == 0).collect();
     let counts: Vec<usize> = taken.iter().map(|t| t.load(Ordering::Relaxed)).collect();
     eprintln!("steps accepted, by kind: {counts:?}");
-    assert!(never.is_empty(), "kinds of step never accepted in {cases} sequences: {never:?}");
+    assert!(never.is_empty(), "kinds of step never accepted: {never:?}");
 }
 
 // `alter` 0: as it was; else one thing about its first entry changed
@@ -967,15 +990,11 @@ impl World {
 // answered truly
 #[test]
 fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written() {
-    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
-    let config = Config { cases, failure_persistence: None, ..Config::default() };
-    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
-    let mut runner = TestRunner::new_with_rng(config, rng);
     // sequences in which the device was shown two histories and saw it
     let caught = AtomicUsize::new(0);
     // damaged logs that held less until they were read again
     let mended = AtomicUsize::new(0);
-    let result = runner.run(&prop::collection::vec(watched(), 1..40), |ops| {
+    each_case(150, || prop::collection::vec(watched(), 1..40), |ops| {
         let mut w = World::new();
         let liar = Liar { object: w.object.clone(), lie: Arc::new(Mutex::new(Lie::Honest)), second: Default::default(), served: Default::default() };
         let dir = tempfile::tempdir().unwrap();
@@ -1092,9 +1111,6 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
         caught.fetch_add(usize::from(device.forked().is_some()), Ordering::Relaxed);
         Ok(())
     });
-    if let Err(e) = result {
-        panic!("{e}");
-    }
     let caught = caught.into_inner();
     assert!(caught >= 5, "two histories were seen in only {caught} sequences");
     let mended = mended.into_inner();
@@ -1205,14 +1221,10 @@ impl World {
 
 #[test]
 fn organisations_give_keys_to_those_granted_and_the_mailbox_holds_one_message() {
-    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
-    let config = Config { cases, failure_persistence: None, ..Config::default() };
-    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
-    let mut runner = TestRunner::new_with_rng(config, rng);
     // founded, granted, taken back, read from the mailbox
     let done: [AtomicUsize; 4] = Default::default();
     let did = |n: usize| done[n].fetch_add(1, Ordering::Relaxed);
-    let result = runner.run(&prop::collection::vec(shared(), 1..40), |ops| {
+    each_case(150, || prop::collection::vec(shared(), 1..40), |ops| {
         let mut w = World::new();
         assert!(w.run(&Op::Join) && w.run(&Op::Join), "two more people");
         let mut orgs: Vec<Org> = Vec::new();
@@ -1311,9 +1323,6 @@ fn organisations_give_keys_to_those_granted_and_the_mailbox_holds_one_message() 
         }
         Ok(())
     });
-    if let Err(e) = result {
-        panic!("{e}");
-    }
     let done: Vec<usize> = done.iter().map(|d| d.load(Ordering::Relaxed)).collect();
     eprintln!("founded, granted, taken back, read from the mailbox: {done:?}");
     assert!(done.iter().all(|d| *d >= 10), "a world where these hardly happen tests little of them: {done:?}");
@@ -1554,21 +1563,17 @@ fn one_day(day: &Worst, days: &mut Days) -> Result<(), String> {
 
 #[test]
 fn on_the_worst_day_the_person_gets_back_in_and_nobody_else_does() {
-    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
-    let config = Config { cases, failure_persistence: None, ..Config::default() };
-    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
-    let mut runner = TestRunner::new_with_rng(config, rng);
     let days = Mutex::new(Days::default());
-    let result = runner.run(&worst(), |day| {
-        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one_day(&day, &mut days.lock().unwrap_or_else(|e| e.into_inner()))));
+    each_case(200, worst, |day| {
+        let mut this = Days::default();
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one_day(&day, &mut this)));
+        let mut all = days.lock().unwrap();
+        all.by.iter_mut().zip(this.by).for_each(|(all, this)| *all += this);
         checked
             .unwrap_or_else(|p| Err(p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()))
             .map_err(TestCaseError::fail)
     });
-    if let Err(e) = result {
-        panic!("{e}");
-    }
-    let days = days.into_inner().unwrap_or_else(|e| e.into_inner()).by;
+    let days = days.into_inner().unwrap().by;
     eprintln!("recovered by the key, by a device, with a removal, a hand-over, an organisation: {days:?}");
     assert!(days.iter().all(|d| *d >= 20), "a kind of day that hardly happens is hardly tested: {days:?}");
 }

@@ -20,7 +20,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use tempfile::TempDir;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -537,12 +537,13 @@ pub fn drive<S>(steps: usize, open: impl Fn(&Path) -> std::io::Result<S>, step: 
 
 /// `strace` counts the calls to break in each thread by itself. The store's
 /// thread makes more of each kind first than the test runner's own thread ever
-/// does, so a fault lands in the store and nowhere else
+/// does (`elsewhere`), so a fault lands in the store and nowhere else
 fn pad(marks: &Path) {
     use std::io::Write;
     let dir = marks.parent().unwrap().join("pad");
     fs::create_dir_all(&dir).unwrap();
-    for i in 0..60u64 {
+    let more: u64 = std::env::var("POWERCUT_PAD").unwrap().parse().unwrap();
+    for i in 0..more {
         let (a, b, d) = (dir.join("a"), dir.join("b"), dir.join("d"));
         let mut f = fs::File::create(&a).unwrap();
         f.write_all(b"pad").unwrap();
@@ -556,6 +557,26 @@ fn pad(marks: &Path) {
         fs::remove_dir(&d).unwrap();
         fs::remove_file(&a).unwrap();
     }
+}
+
+/// The most calls of one kind any thread of the child makes when it has nothing
+/// to do: most are the search for its libraries, one for each directory of a
+/// long `LD_LIBRARY_PATH`, before the store is even begun
+fn elsewhere() -> usize {
+    static MOST: OnceLock<usize> = OnceLock::new();
+    *MOST.get_or_init(|| {
+        let dir = scratch();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "driver", "--test-threads=1", "--nocapture"]);
+        let log = strace(&child, &[], &dir.path().join("strace"));
+        let mut counts: HashMap<(&str, &str), usize> = HashMap::new();
+        for (pid, rest) in log.lines().filter_map(|l| l.split_once(' ')) {
+            if let Some((name, _)) = rest.trim_start().split_once('(').filter(|(name, _)| !name.contains(' ')) {
+                *counts.entry((pid, name)).or_default() += 1;
+            }
+        }
+        counts.into_values().max().expect("the child opens its own libraries")
+    })
 }
 
 /// What one test file holds a store to
@@ -598,6 +619,7 @@ impl Bench {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child.args(["--exact", "driver", "--test-threads=1", "--nocapture"]);
         child.env("POWERCUT_STORE", &self.store).env("POWERCUT_MARKS", &self.marks).env("POWERCUT_FROM", from.to_string());
+        child.env("POWERCUT_PAD", (elsewhere() + 20).to_string());
         child.envs(self.env.iter().map(|(k, v)| (*k, v.as_str())));
         strace(&child, faults, &self.dir.path().join("strace"))
     }
