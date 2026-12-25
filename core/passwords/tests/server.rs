@@ -700,6 +700,63 @@ fn a_browser_keeps_a_login_and_never_loses_a_password() {
     assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
 }
 
+// A password changed on the screen: the one before stays with the entry, on
+// top of its older ones, whatever the page sends of them; no other change does that
+#[test]
+fn the_password_before_stays_with_the_entry() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let save = |item: &Value| api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    let older = |r: &Value| r["passwordHistory"].as_array().map(|l| l.iter().map(|h| h["password"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut r = save(&json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "one" } }));
+    assert!(older(&r).is_empty());
+    r["login"]["password"] = "two".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["one"]);
+    assert!(r["passwordHistory"][0]["lastUsedDate"].is_string() && r["login"]["passwordRevisionDate"].is_string());
+    r["name"] = "Bank 2".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["one"], "another change adds none");
+    r["login"]["password"] = "three".into();
+    r["passwordHistory"] = Value::Null;
+    r = save(&r);
+    assert_eq!(older(&r), ["two", "one"]);
+    r["login"]["password"] = "".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["three", "two", "one"], "taken out is a change too");
+    // in a shared folder the same
+    let fam = "11111111-aaaa-4aaa-8aaa-111111111111";
+    let share = |item: &Value| api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": item })).unwrap();
+    let mut s = share(&json!({ "type": 1, "name": "Hulu", "login": { "password": "h" } }));
+    s["login"]["password"] = "i".into();
+    assert_eq!(older(&share(&s)), ["h"]);
+}
+
+// What was moved to Trash more than 30 days ago goes,
+// its files with it; what is there for less, and what is not in Trash, stays
+#[test]
+fn trash_is_emptied_of_what_is_older_than_thirty_days() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let ago = |days: i64| json!(commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * 86_400_000));
+    for (n, when) in [("1", ago(31)), ("2", ago(29)), ("3", Value::Null)] {
+        let id = format!("0000000{n}-0000-4000-8000-000000000000");
+        let r = json!({ "id": id, "type": 1, "name": n, "login": { "password": n }, "revisionDate": ago(60), "creationDate": ago(60), "deletedDate": when,
+            "commontyAttachments": [{ "id": "ab".repeat(16), "fileName": "f", "size": 1 }] });
+        store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+        store.put(&format!("files/{id}/{}", "ab".repeat(16)), b"x").unwrap();
+    }
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    let names = || { let l = api.screen(&json!({ "do": "items" })).unwrap(); let mut n: Vec<String> = l["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect(); n.sort(); n };
+    api.empty_trash();
+    assert_eq!(names(), ["2", "3"]);
+    let files = store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count();
+    assert_eq!(files, 2);
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for

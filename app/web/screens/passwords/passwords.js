@@ -21,6 +21,7 @@ import "../../kit/copyfield.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
 import { reconcile, toKeep, newName, inOrder } from "./draft.js";
+import { totp, halves } from "./codes.js";
 import { within } from "../../kit/within.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -89,46 +90,6 @@ const TYPE_WORD = { 1: "Login", 2: "Note", 3: "Card", 4: "Identity", 5: "SSH key
 const TILES = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
 const tileColour = (name) => TILES[[...(name || "?")].reduce((a, c) => a + c.charCodeAt(0), 0) % TILES.length];
 const tile = (r, big) => el("span", { className: `pw-tile${big ? " big" : ""}`, style: `background:${tileColour(r.name)}`, text: (r.name || "?").slice(0, 1).toUpperCase(), ariaHidden: "true" });
-
-// ---- TOTP (RFC 6238), shown live: the key never leaves the page's memory ----
-function base32(s) {
-  const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const clean = s.replace(/[\s=-]/g, "").toUpperCase();
-  let bits = 0, value = 0;
-  const out = [];
-  for (const c of clean) {
-    const v = a.indexOf(c);
-    if (v < 0) return null;
-    value = (value << 5) | v;
-    bits += 5;
-    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
-  }
-  return new Uint8Array(out);
-}
-
-function totpParams(t) {
-  if (!t) return null;
-  if (t.startsWith("otpauth://")) {
-    const u = new URL(t);
-    return { secret: u.searchParams.get("secret") ?? "", digits: Number(u.searchParams.get("digits") ?? 6), period: Number(u.searchParams.get("period") ?? 30) };
-  }
-  return { secret: t, digits: 6, period: 30 };
-}
-
-async function totp(t, now = Date.now()) {
-  const p = totpParams(t);
-  const key = p && base32(p.secret);
-  if (!key?.length) return null;
-  const counter = Math.floor(now / 1000 / p.period);
-  const msg = new ArrayBuffer(8);
-  new DataView(msg).setUint32(4, counter);
-  new DataView(msg).setUint32(0, Math.floor(counter / 2 ** 32));
-  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
-  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, msg));
-  const o = h[h.length - 1] & 15;
-  const n = ((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 10 ** p.digits;
-  return { code: String(n).padStart(p.digits, "0"), left: p.period - (Math.floor(now / 1000) % p.period), period: p.period };
-}
 
 function generate(length = 20, symbols = true) {
   const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" + (symbols ? "!@#$%^&*-_=+" : "");
@@ -418,7 +379,7 @@ function detail(page, r) {
       if (!code.isConnected) return;
       const t = await totp(login.totp).catch(() => null);
       if (!t) { code.textContent = "Not a valid key"; return; }
-      code.textContent = `${t.code.slice(0, 3)} ${t.code.slice(3)}`;
+      code.textContent = halves(t.code);
       ring.update({ left: t.left, period: t.period });
       setTimeout(tick, 1000);
     };
@@ -443,7 +404,7 @@ function detail(page, r) {
     row.onaction2 = async () => { try { await ask({ do: "attachmentDelete", id: r.id, attachment: att.id }); await load(page); toast("Removed"); } catch (e) { fail(e); } };
     rows.push(row);
   }
-  const attach = r.editable && !r._shared ? el("label", { className: "pw-attach" }, el("c-button", { label: "Attach a file", variant: "secondary", size: "small", onclick: (e) => e.currentTarget.parentElement.querySelector("input").click() }),
+  const trashed = Boolean(r.deletedDate), attach = r.editable && !r._shared && !trashed ? el("label", { className: "pw-attach" }, el("c-button", { label: "Attach a file", variant: "secondary", size: "small", onclick: (e) => e.currentTarget.parentElement.querySelector("input").click() }),
     el("input", { type: "file", hidden: true, onchange: async (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
@@ -458,9 +419,26 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r, true),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
+      r.editable && !trashed ? el("c-button", { label: "Edit", variant: "secondary", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
-    history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null);
+    history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null,
+    leaving(page, r));
+}
+
+// an entry in Trash: back out of it, or gone for good (by itself 30 days after). A second version of an entry, which
+// another device wrote meanwhile: deleted once what is wanted of it is taken over
+function leaving(page, r) {
+  if (r._shared || (r.editable && !r.deletedDate)) return null;
+  const does = (action, said) => async () => {
+    // refused as it changed elsewhere meanwhile: said, and shown as it is now
+    try { await ask(action); picked = null; toast(said); } catch (e) { fail(e); }
+    try { await load(page); } catch (e) { fail(e); }
+  };
+  const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does({ do: "purge", id: r.id }, "Deleted"); return row; };
+  if (!r.editable) return el("div", { className: "rows" }, gone("Two devices changed this entry", "Copy what you need into the other one first", "Delete this version", "Delete this version? The other one stays."));
+  const back = el("c-row", { icon: "clock", title: "In Trash", meta: `Deleted for good on ${new Date(Date.parse(r.deletedDate) + 30 * 86_400_000).toLocaleDateString()}`, action: "Restore" });
+  back.onaction = does({ do: "trash", id: r.id, on: false }, "Restored");
+  return el("div", { className: "rows" }, back, gone("Delete now", "", "Delete forever", "It cannot be brought back."));
 }
 
 // ---- new and edit, in place: the same fields as inputs, the generator beside the password ----
@@ -478,7 +456,17 @@ function editor(page, r) {
   const rate = (v) => { const s = strength(v); meter.hidden = !s; if (s) meter.update({ percent: s.percent, tone: s.tone, text: s.word }); };
   const pw = text("Password", login.password, (v) => { login.password = v; rate(v); }, { mono: true });
   rate(login.password);
-  const uri = (login.uris ??= [])[0]?.uri ?? "";
+  // every website has a field of its own, and what else is kept with one stays; one emptied goes. A checksum is of
+  // the address it was made for, so it goes with a change
+  const sites = (login.uris ??= []).filter((u) => u.uri);
+  const siteFields = el("div", { className: "pw-sites" });
+  const site = (i) => siteFields.appendChild(text("Website", sites[i]?.uri, (v) => {
+    const { uriChecksum, ...kept } = sites[i] ?? { match: null };
+    sites[i] = { ...kept, uri: v };
+    login.uris = sites.filter((u) => u?.uri);
+  }, { placeholder: "https://" }));
+  for (let i = 0; i < Math.max(1, sites.length); i++) site(i);
+  const moreSites = el("c-button", { label: "Add a website", variant: "quiet", size: "small", onclick: () => site(siteFields.children.length).focus() });
   // the generator opens under the password, in the form: a length, symbols, the password it would make
   const panel = el("div", { className: "pw-genslot" });
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
@@ -503,7 +491,7 @@ function editor(page, r) {
     text("Username", login.username, (v) => { login.username = v; }),
     el("div", { className: "pw-pwrow" }, pw, generator), panel, meter,
     text("One-time code key", login.totp, (v) => { login.totp = v || null; }, { mono: true }),
-    text("Website", uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" }),
+    siteFields, el("div", {}, moreSites),
     folderChoice,
     text("Notes", r.notes, (v) => { r.notes = v || null; }, { lines: 4 }));
   const save = () => saveEntry(page, r);
