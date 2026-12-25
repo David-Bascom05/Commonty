@@ -130,6 +130,7 @@ impl Source for Stand {
         let mut w = world();
         match op {
             "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "game-create" if p["game"] == "satisfactory" => Err("refused no-box: this server needs 12 GB of memory and 4 cores; the most free on one of your boxes is 3 GB and 2 cores. Nothing else runs there: it gives no more than that.".into()),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();
                 let name = p["name"].as_str().unwrap_or_default();
@@ -350,6 +351,10 @@ impl Source for Stand {
         Ok(world().store.get(path).map(|l| l.iter().rev().map(|(v, _)| v.clone()).collect()).unwrap_or_default())
     }
 
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+        Ok(self.store_versions(path)?.into_iter().map(|v| (v, 0, 0)).collect())
+    }
+
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
         let w = world();
         let b = w.store.get(path).and_then(|l| l.iter().find(|(v, _)| v == version)).map(|(_, b)| b).ok_or("no such version")?;
@@ -382,7 +387,9 @@ impl Source for Stand {
 /// for every store id, so the covers fade in over the games' name tiles.
 pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let id = crate::games_covers::store_id(path).ok_or("no such cover")?;
-    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='60' fill='#fff'>{id}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
+    // the game's name on it, as a real cover has
+    let name = commonty_games_core::catalogue::bundled().games.iter().find(|g| g.steam.game == Some(id)).map(|g| g.name.replace('&', "&amp;").replace('<', "&lt;")).unwrap_or_default();
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='44' fill='#fff'>{name}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
     Ok((svg.into_bytes(), "image/svg+xml", true))
 }
 
