@@ -1732,6 +1732,7 @@ fn desktop() -> Vec<Step> {
         s("GitGoToFile", "__w.type('c-tree .find input', 'notes')", "=[...document.querySelectorAll('c-tree .tr')].some((t) => t.textContent === 'docs/notes.md')"),
         s("GitCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelectorAll('.crow').length === 2 && document.querySelector('.crow .cmsg').textContent === 'Beans, and watering'"),
         s("GitCommit", "__w.click('.crow .cmsg', 'Beans, and watering')", "=[...document.querySelectorAll('c-diff .row.add .t')].some((t) => t.textContent === '    println!(\"water\");') && [...document.querySelectorAll('c-diff .row.del .t')].some((t) => t.textContent === '    println!(\"plant\");') && document.querySelector('.commit-card .body')?.textContent === 'The second season.'"),
+        s("GitTags", "__w.click('c-repohead .tabs a', 'Tags')", "=document.querySelector('.git main h1')?.textContent === 'Tags' && document.querySelector('.git main .loading') === null && document.querySelector('c-repohead .tabs a[aria-current=page]')?.textContent.startsWith('Tags')"),
         s("GitBranches", "__w.click('c-repohead .tabs a', 'Branches')", "=document.querySelectorAll('.brow').length === 1 && document.querySelector('.brow c-badge')?.textContent === 'Default'"),
         s("GitNewBranch", "__w.click('.tools .gbtn', 'New branch'); __w.type('.new-branch input', 'winter'); __w.click('.new-branch button[type=submit]')", "=document.querySelectorAll('.brow').length === 2"),
         s("GitDeleteBranch", "__w.click('.brow .del')", ".brow .ask"),
