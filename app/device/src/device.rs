@@ -3498,6 +3498,26 @@ pub(crate) mod tests {
         all_there(d, tmp.path(), &["synced", ".commonty/home-order"]);
     }
 
+    // a talk saved by the translator while a sync has the client: there at
+    // once, and still there when the sync is over
+    #[test]
+    fn a_saved_talk_waits_for_no_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked_device(tmp.path());
+        let name = "Translations/2026-12-25 14.05.txt";
+        let sync = old_sync(&d, |c| save_in(c, "synced"));
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        // on this thread: were it to wait for the client, it would never end
+        d.save_file(name, name.as_bytes()).unwrap();
+        assert!(d.inner().away, "the client is still out");
+        assert_eq!(d.get_file(name).unwrap(), name.as_bytes());
+        sync().unwrap();
+        all_there(d, tmp.path(), &["synced", name]);
+        for other in ["Translations/", "Translations/a/b", "Translations", "notes.txt"] {
+            assert!(!crate::reads::deferrable(other), "{other}");
+        }
+    }
+
     // the client's leave to write, kept by a call after the client went
     #[test]
     fn leave_to_write_ends_with_its_sitting() {

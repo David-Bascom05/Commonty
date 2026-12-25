@@ -21,6 +21,9 @@ more; a computer has none until the translator works there.
   Save and Close.
 - **Save** writes the text, never sound, to `Translations/<time>.txt` in the
   person's own files, only when pressed.
+  It waits for no sync: while one has the storage, the text is kept sealed on
+  the phone and taken in when it ends
+  (`a_saved_talk_waits_for_no_sync` in `app/device/src/device.rs`).
 - **The files.** Before the first download the screen says how much it is. A
   phone with under 11 GB of reported memory is told before it. Wi-Fi only unless mobile
   data is chosen; a cut download goes on from where it stopped; each file is
