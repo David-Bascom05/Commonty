@@ -221,7 +221,7 @@ WRITES = {
     "app/git/src/beside.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
     "app/tauri/src/projects.rs": (1, 0, "no: a file saved where the person picked"),
     "app/games/src/games.rs": (1, 2, "no: the controller's list, and backups the game's box has"),
-    "app/games/src/games_worlds.rs": (2, 0, "no: a backup on its way, and a world saved where the person picked"),
+    "app/games/src/games_worlds.rs": (3, 0, "no: a backup on its way, a world packed from the file the person picked, and one saved where they picked"),
     "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
     "app/mail/src/fetchers.rs": (1, 0, "no: what the mail service was told"),
     "app/games/src/games_covers.rs": (2, 0, "no: pictures"),
