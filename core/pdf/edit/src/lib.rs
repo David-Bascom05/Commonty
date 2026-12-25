@@ -12,12 +12,14 @@
 
 mod append;
 mod arrange;
+mod forms;
 pub mod lines;
 mod marks;
 mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
+pub use forms::{fields, fill, has_form, has_sums, Field, Kind};
 pub use marks::{laid, mark, marks, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Word};
 pub use rewrite::may_delete;
 

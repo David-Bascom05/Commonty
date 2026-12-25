@@ -206,6 +206,28 @@ mod tests {
     }
 
     #[test]
+    fn a_form_filled_in_is_saved_and_the_version_before_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let first = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+        let id = open_file(&d, N.into()).unwrap();
+        assert_eq!(handle(&d, &json!({ "do": "info", "session": id })).unwrap()["form"], json!(true));
+        let of = |session: &Value| handle(&d, &json!({ "do": "fields", "session": session })).unwrap()["pages"][2][0].clone();
+        let field = of(&json!(id));
+        assert_eq!((&field["name"], &field["value"]), (&json!("Full name"), &json!("")));
+        let fill = |session: &Value, of: &Value, v: &str| handle(&d, &json!({ "do": "save", "session": session, "fields": [[of, v]] }));
+        assert!(fill(&json!(id), &field["of"], "Łucja").unwrap_err().contains('Ł'));
+        assert!(fill(&json!(id), &json!("x"), "Zoë").is_err() && fill(&json!(id), &json!(1), "Zoë").is_err());
+        assert_eq!(heads(&d), 1);
+        let out = fill(&json!(id), &field["of"], "Zoë").unwrap();
+        assert_eq!(of(&out["session"])["value"], json!("Zoë"));
+        d.with_client(|c| {
+            assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
     fn what_another_device_saved_meanwhile_is_kept_beside_it() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, _) = device(tmp.path());
