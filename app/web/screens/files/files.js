@@ -84,7 +84,7 @@ export const files = {
     const foot = el("div", { className: "fs-foot", role: "status", hidden: true });
     const main = el("div", { className: "fs-main" }, top, body, foot);
     const pane = el("aside", { className: "fs-pane", ariaLabel: "Details", hidden: true });
-    const page = el("div", { className: "fs" }, bar, main, pane);
+    const page = el("div", { className: `fs${view === "trash" ? " trash" : ""}` }, bar, main, pane);
     const list = el("div", { className: "fs-list", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } });
 
     const appsOn = () => Boolean(status?.settings?.filesApps);
