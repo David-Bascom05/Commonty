@@ -15,6 +15,12 @@ pub trait RangeSource: Send + Sync {
     /// for a read that failed (a box unreachable, a chunk that does not
     /// open), never for the end.
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize>;
+    /// Whether each read is a wait on something elsewhere (a server, a box).
+    /// A jump in such a file goes near its place at once, rather than read
+    /// everything before it to land on it exactly.
+    fn far(&self) -> bool {
+        false
+    }
 }
 
 impl RangeSource for [u8] {

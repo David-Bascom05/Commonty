@@ -64,6 +64,7 @@ struct Bytes {
 }
 impl RangeSource for Bytes {
     fn size(&self) -> u64 { self.size }
+    fn far(&self) -> bool { true }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut done = 0;
         while done < buf.len() && at + (done as u64) < self.size {
@@ -932,6 +933,13 @@ impl MusicExt for Device {
                 };
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
+                Ok(json!({ "ok": true }))
+            }
+            // asked ahead, before a press: what the record holds, and unless `page` the start of the song
+            // that would play. Nothing is queued by it and nothing counts as played
+            Some("catalogueWarm") => {
+                let (page, songs) = shelf(self, &sitting)?.streams(word(action, "source")?, word(action, "id")?)?;
+                if action["page"] != true { crate::catalogue::warm(&page, &songs, action["song"].as_str(), &sitting)?; }
                 Ok(json!({ "ok": true }))
             }
             // the album from the song pressed, or from its first

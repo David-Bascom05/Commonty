@@ -56,12 +56,19 @@ pub(crate) struct Song {
 
 /// An album opened: what it is and its songs in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Page { pub found: Found, pub songs: Vec<Song> }
+pub(crate) struct Page {
+    pub found: Found,
+    pub songs: Vec<Song>,
+    /// the folder its files are in on the source's own server, when it said so with the record
+    #[serde(default)]
+    pub near: Option<String>,
+}
 
 /// Where a song is read from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Stream {
-    File { url: String, bytes: u64 },
+    /// `near`: the same file on the server the source names for it, a hop less than `url`
+    File { url: String, near: Option<String>, bytes: u64 },
     /// no end and no size: a station
     Live { url: String },
 }
@@ -122,11 +129,16 @@ pub(crate) fn ready(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, r
     use commonty_music_core::entry::TrackRef;
     use std::sync::Arc;
     let start = match song { Some(id) => songs.iter().position(|(s, _)| s.id == id).ok_or("that song is not there any more")?, None => 0 };
+    let agent = crate::music_remote::new_agent(true);
     let refs = songs.iter().map(|(s, stream)| {
-        let Stream::File { url, bytes } = stream else { return Err("a station does not play here yet".to_string()) };
-        let remote = Arc::new(crate::music_remote::Remote::listed(url, *bytes).map_err(|e| e.to_string())?);
+        let Stream::File { url, near, bytes } = stream else { return Err("a station does not play here yet".to_string()) };
         let by = if s.by.is_empty() { &page.found.title } else { &s.by };
         let id = music_podcast::id_of("catalogue", &format!("{}\n{}\n{}", page.found.source, page.found.id, s.id));
+        // asked for ahead, or played before: what is here of it is used
+        let remote = match ready.get(&id) {
+            Some((_, r)) => r,
+            None => Arc::new(crate::music_remote::Remote::listed(url, near.as_deref(), *bytes, &agent).map_err(|e| e.to_string())?),
+        };
         ready.put(&id, Arc::new(Playing {
             feed: String::new(), episode: String::new(), key: String::new(), art: shelf::art(&page.found), title: s.title.clone(), show: by.clone(), seconds: s.seconds, mime: Some(s.mime.clone()),
             record: Some(Record { source: page.found.source.clone(), id: page.found.id.clone(), song: s.id.clone() }),
@@ -135,6 +147,13 @@ pub(crate) fn ready(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, r
     }).collect::<Result<Vec<_>, String>>()?;
     if refs.is_empty() { return Err("nothing in it plays here".into()); }
     Ok((refs, start))
+}
+
+/// The start of the song that would play, fetched before it is pressed.
+pub(crate) fn warm(page: &Page, songs: &[(Song, Stream)], song: Option<&str>, made: &dyn crate::music_podcast::Ready) -> Result<(), String> {
+    let (refs, at) = ready(page, songs, song, made)?;
+    let (_, remote) = made.get(&refs[at].id).ok_or("not ready")?;
+    remote.warm().map_err(|e| e.to_string())
 }
 
 /// The app's way of asking: one agent for a sitting, so its connections are used again.
@@ -217,8 +236,8 @@ pub(crate) mod tests {
         use crate::music_podcast::Ready;
         let song = |id: &str| Song { id: id.into(), title: format!("T{id}"), by: String::new(), seconds: Some(61), bytes: 9, mime: "audio/ogg".into() };
         let found = Found { source: "archive".into(), kind: Kind::Album, id: "a1".into(), title: "One".into(), by: "Anna".into(), cover: false, licence: String::new(), link: String::new() };
-        let page = Page { found, songs: vec![song("1"), song("2")] };
-        let at = |id: &str| Stream::File { url: format!("https://archive.org/download/a1/{id}"), bytes: 9 };
+        let page = Page { found, songs: vec![song("1"), song("2")], near: None };
+        let at = |id: &str| Stream::File { url: format!("https://archive.org/download/a1/{id}"), near: None, bytes: 9 };
         let songs: Vec<_> = page.songs.iter().map(|s| (s.clone(), at(&s.id))).collect();
         let kept = crate::music_podcast::tests::Kept::default();
         let (refs, start) = ready(&page, &songs, Some("2"), &kept).unwrap();
@@ -248,15 +267,56 @@ pub(crate) mod tests {
         let popular = archive.row(&https, "popular", now).unwrap();
         let p = archive.album(&https, &popular[0].id).unwrap();
         eprintln!("== {} in {:?}: {:?}", p.found.title, t.elapsed(), p.songs.iter().take(4).collect::<Vec<_>>());
-        let Some(Stream::File { url, bytes }) = archive.stream(&p, &p.songs[0]) else { panic!("no file") };
+        let Some(Stream::File { url, near, bytes }) = archive.stream(&p, &p.songs[0]) else { panic!("no file") };
         assert_eq!(commonty_music_core::source::RangeSource::size(&crate::music_remote::Remote::open(&url).unwrap()), bytes, "the size listed is the file's");
         // as it plays: over https alone, wherever the Archive sends it on to
         let mut start = [0u8; 4096];
-        let song = crate::music_remote::Remote::listed(&url, bytes).unwrap();
+        let song = crate::music_remote::Remote::listed(&url, near.as_deref(), bytes, &crate::music_remote::new_agent(true)).unwrap();
         assert!(commonty_music_core::source::RangeSource::read_at(&song, 0, &mut start).unwrap() > 0 && start.iter().any(|b| *b != 0));
         assert!(picture(&https.get(&archive.cover(&popular[0].id).unwrap(), MOST_COVER).unwrap().bytes));
         assert!(matches!(https.get("https://archive.org/services/img/commonty-no-such-item-0", MOST_COVER), Ok(Answer { url, .. }) if url.contains("notfound")));
         let t = std::time::Instant::now();
         show("stations", t, &radio::Radio.row(&https, "stations", now).unwrap());
+    }
+
+    // by hand, with the network: from the press on a record's play button to the first sound, and from a
+    // jump to the sound there, through the player itself:
+    // cargo test -p commonty-app-music --lib live_press -- --ignored --nocapture
+    #[test]
+    #[ignore = "plays from the Internet Archive"]
+    fn live_press_and_jump_to_sound() {
+        use commonty_music_play::{Error, Item, Library as Items, LockedQueue, NullOutput, OutFormat, Player};
+        struct From(std::sync::Arc<crate::music_podcast::tests::Kept>);
+        impl Items for From {
+            fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<Item, Error> { crate::music_podcast::item(r, &*self.0).ok_or_else(|| Error::Broken("not ready".into())) }
+        }
+        use std::time::{Duration, Instant};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let archive = archive::Archive { noncommercial: false };
+        let https = Https::default();
+        for f in archive.row(&https, "popular", now).unwrap().iter().take(8) {
+            let Ok(p) = archive.album(&https, &f.id) else { continue };
+            let songs: Vec<_> = p.songs.iter().filter_map(|x| Some((x.clone(), archive.stream(&p, x)?))).collect();
+            let kept = std::sync::Arc::new(crate::music_podcast::tests::Kept::default());
+            let (out, clock) = NullOutput::new(OutFormat { rate: 44_100, channels: 2 });
+            let player = Player::new(Box::new(out), 7).unwrap();
+            let sound = |t: Instant| loop {
+                if clock.take(441).iter().any(|s| s.abs() > 0.0) { break t.elapsed().as_millis(); }
+                if t.elapsed() > Duration::from_secs(20) { break 99_999; }
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            let play = |song: Option<&str>| {
+                let t = Instant::now();
+                let (refs, at) = ready(&p, &songs, song, &*kept).unwrap();
+                player.set_queue(LockedQueue::build(&From(kept.clone()), &refs).unwrap(), at).unwrap();
+                sound(t)
+            };
+            let cold = play(None);
+            let long = p.songs[0].seconds.unwrap_or(200) * 1000;
+            let jumps: Vec<u128> = [long * 7 / 10, long / 5, long * 9 / 10].iter().map(|ms| { let t = Instant::now(); player.seek(*ms).unwrap(); sound(t) }).collect();
+            // another song of it, the pointer over its row first
+            let ahead = p.songs.get(1).map(|s| { warm(&p, &songs, Some(&s.id), &*kept).unwrap(); play(Some(&s.id)) });
+            eprintln!("{} ({} s, {} KB, {}): cold press {cold} ms, jumps {jumps:?} ms, press asked ahead {ahead:?} ms", p.found.title, long / 1000, p.songs[0].bytes / 1024, p.songs[0].mime);
+        }
     }
 }

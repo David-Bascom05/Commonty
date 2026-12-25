@@ -218,8 +218,10 @@ crate::resample: impl Resampler :: pub fn process(&mut self, input: &[f32], out:
 crate::resample: pub fn channels(input: &[f32], from: usize, to: usize, out: &mut Vec<f32>)
 crate::resample: pub struct Resampler
 crate::source: impl Cursor
+crate::source: impl RangeSource for Past
 crate::source: impl Read for Cursor
 crate::source: impl Seek for Cursor
 crate::source: impl symphonia::core::io::MediaSource for Cursor
 crate::source: pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut[u8]) -> io::Result<usize>
+crate::source: pub fn tag_len(head: &[u8]) -> u64
 crate::source: pub use commonty_music_core::source::RangeSource

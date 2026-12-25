@@ -403,10 +403,10 @@ mod tests {
         fn search(&self, ask: &dyn Ask, words: &str) -> Result<Vec<Found>, Trouble> { self.titles(ask, &format!("search/{words}")) }
         fn album(&self, ask: &dyn Ask, id: &str) -> Result<Page, Trouble> {
             let found = self.titles(ask, &format!("album/{id}"))?.remove(0);
-            Ok(Page { songs: vec![Song { id: "1".into(), title: "S".into(), by: "Anna".into(), seconds: Some(9), bytes: 5, mime: "audio/mpeg".into() }], found })
+            Ok(Page { songs: vec![Song { id: "1".into(), title: "S".into(), by: "Anna".into(), seconds: Some(9), bytes: 5, mime: "audio/mpeg".into() }], found, near: None })
         }
         fn artist(&self, ask: &dyn Ask, name: &str) -> Result<Vec<Found>, Trouble> { self.titles(ask, &format!("by/{name}")) }
-        fn stream(&self, p: &Page, s: &Song) -> Option<Stream> { Some(Stream::File { url: format!("https://{}.test/{}/{}", self.0, p.found.id, s.id), bytes: s.bytes }) }
+        fn stream(&self, p: &Page, s: &Song) -> Option<Stream> { Some(Stream::File { url: format!("https://{}.test/{}/{}", self.0, p.found.id, s.id), near: None, bytes: s.bytes }) }
         fn cover(&self, id: &str) -> Option<String> { Some(format!("https://{}.test/cover/{id}", self.0)) }
     }
 
@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(s.shelf.album("a", "one", false).unwrap()["songs"][0]["seconds"], 9);
         s.table.set("a.test/album/one", Err(Trouble::Down("off".into())));
         s.clock.fetch_add(PAGE_OLD + 1, SeqCst);
-        assert_eq!(s.shelf.streams("a", "one").unwrap().1[0].1, Stream::File { url: "https://a.test/one/1".into(), bytes: 5 }, "off the network: what is kept");
+        assert_eq!(s.shelf.streams("a", "one").unwrap().1[0].1, Stream::File { url: "https://a.test/one/1".into(), near: None, bytes: 5 }, "off the network: what is kept");
         s.table.set("a.test/album/one", Err(Trouble::Missing));
         s.clock.fetch_add(REST + 1, SeqCst);
         assert!(s.shelf.album("a", "one", false).is_err());

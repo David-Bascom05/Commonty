@@ -16,6 +16,33 @@ pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut [u8]) -> io::Result<u
     Ok(got)
 }
 
+/// How long the ID3v2 tag at a file's start is, by its first ten bytes: 0 without one.
+pub fn tag_len(head: &[u8]) -> u64 {
+    match head {
+        [b'I', b'D', b'3', _, _, flags, a, b, c, d, ..] if (a | b | c | d) & 0x80 == 0 => {
+            let size = [a, b, c, d].iter().fold(0, |n, x| n << 7 | u64::from(**x));
+            size + if flags & 0x10 != 0 { 20 } else { 10 }
+        }
+        _ => 0,
+    }
+}
+
+/// A file without its first bytes: the tag before the sound, often a whole
+/// cover picture, which the player would else read to get past it.
+pub(crate) struct Past(pub(crate) Arc<dyn RangeSource>, pub(crate) u64);
+
+impl RangeSource for Past {
+    fn size(&self) -> u64 {
+        self.0.size().saturating_sub(self.1)
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read_at(at.saturating_add(self.1), buf)
+    }
+    fn far(&self) -> bool {
+        self.0.far()
+    }
+}
+
 /// A range source as a reader with a cursor, for Symphonia.
 pub(crate) struct Cursor {
     src: Arc<dyn RangeSource>,
