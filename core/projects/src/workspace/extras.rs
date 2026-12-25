@@ -54,14 +54,18 @@ impl Workspace {
         self.extras.money.contains_key(team)
     }
 
-    fn money_write(&mut self, team: &str, now: i64, w: Vec<(Key, Value)>) -> Result<(), String> {
+    pub(crate) fn money_write(&mut self, team: &str, now: i64, w: Vec<(Key, Value)>) -> Result<(), String> {
         let (me, dev) = (self.me.clone(), self.device.clone());
         let m = self.extras.money.get_mut(team).ok_or("this needs the team's Money grant")?;
         let before = m.version;
         let n = w.len();
+        let was = self.undo.now.is_some().then(|| w.iter().map(|(k, _)| m.reg(k).map(|r| (r.value.clone(), r.stamp))).collect::<Vec<_>>());
         let made = m.write(&dev, &me, 0, now, w);
         if made.len() == n && m.version == before + n as u64 {
             // judged on this device as everywhere: refused writes say so
+        }
+        if let (Some(b), Some(held)) = (was, self.undo.now.as_mut()) {
+            held.extend(made.iter().zip(b).map(|(c, before)| crate::undo::Wrote { team: team.into(), money: true, key: c.key.clone(), was: before.as_ref().map(|b| b.1), before: before.map(|b| b.0), value: c.value.clone(), stamp: c.stamp }));
         }
         Ok(())
     }
