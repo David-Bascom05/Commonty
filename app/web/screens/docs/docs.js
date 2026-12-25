@@ -116,7 +116,7 @@ export function show(box, params, files) {
         anchor(`#${f.page.id}`, { className: "doc-found", role: "option", tabIndex: -1, dataset: { page: f.page.id }, ongo: () => { stand(i); pick(f); } },
           el("span", { className: "title" }, ...pieces(f.title)),
           el("span", { className: "place", text: f.page.place }),
-          el("span", { className: "text" }, ...pieces(f.text)))))
+          el("span", { className: "text", title: f.text.map((p) => p.text).join("") }, ...pieces(f.text)))))
         : el("p", { className: "empty", text: "Nothing found" }));
       list.scrollTop = 0;
       stand(-1);
