@@ -1006,7 +1006,7 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
   - **Only English and Chinese, and any other language is told apart.** A language set in Settings that is another, or a computer without
     the library or the four files (0.17 GB, an optional download, "words while you speak"): Qwen3-ASR hears the sentence after the end. With
     **no language set** ("Detect") Qwen3-ASR also hears 3.5 seconds of the recording once, behind, and names the language. If it is another,
-    the streamed words go away and the sentence is Qwen3-ASR's. What it last heard is remembered in memory only: the next dictation starts
+    the streamed words go away, Qwen3-ASR shows the words from then on where it is fast enough, and the sentence is its own. What it last heard is remembered in memory only: the next dictation starts
     as that language, so a short sentence is right too. Before anything was heard since the unlock, a sentence too short to tell is Qwen3-ASR's.
     A short sentence in another language straight after an English one is still written by the streaming recogniser: the second look puts
     history right, and the sentence after it is right from the start.
@@ -1020,8 +1020,8 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     | **3.5 s** | 0 of 60 | 0 of 40 | 5 of 100 | 0.79 s |
 
     Through the recorder in real time with no language set, the published 8-bit files and Qwen3-ASR (the same 4 virtual CPUs): 20 German, French and
-    Spanish sentences of 5 to 17 s all came out in their own language, 2.66 s after the end (worst 4.10); 20 English ones 0.14 s after the
-    end (worst 0.61, the first since the unlock, too short to tell): asking for the language costs English nothing.
+    Spanish sentences of 5 to 17 s all came out in their own language, 3.09 s after the end (worst 4.27; a pass for the words shown may be on its
+    way when the person stops, and is waited for); 20 English ones 0.14 s after the end (worst 0.66, the first since the unlock, too short to tell): asking for the language costs English nothing.
   - **Where the files come from.** The four are the sherpa-onnx project's published 8-bit conversion, by a fixed revision and our own SHA-256
     (`core/voice/src/models.rs`), the same files as the live translator's pack (docs/design/listen.md): nothing of it is hosted by us.
   - **Where the library comes from.** `libcommonty_listen` (core/listen). It is looked for beside the app first (`lib/commonty` on Linux,
