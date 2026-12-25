@@ -50,6 +50,10 @@
 .flow .two { display: flex; gap: 10px; }
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }
+/* a name too long for its row goes on to a second line */
+.settings c-row .title .text { white-space: normal; overflow-wrap: anywhere; }
+.monty-note { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; padding: 12px 20px; }
+.monty-note c-field { flex: 1 0 240px; }
 .developer c-row.program .meta { overflow-wrap: anywhere; }
 .developer .levels { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0 16px 12px 52px; }
 .developer .levels:empty { display: none; }
@@ -70,7 +74,11 @@
 
 /* Network: the networks side by side, a forward's fields on one line */
 .network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
-.network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.network-tab .fwd { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; padding: 16px 20px; }
+.network-tab .rows + .fwd { margin-top: 8px; }
+.network-tab .fwd c-field { flex: 3; min-width: 200px; }
+.network-tab .fwd c-field + c-field { flex: 1; min-width: 100px; }
+.network-tab c-row .meta { overflow-wrap: anywhere; }
 .network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
 .link-back:hover { text-decoration: underline; }

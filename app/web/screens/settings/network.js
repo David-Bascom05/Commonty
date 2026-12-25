@@ -62,7 +62,7 @@ function systemRow(s, done) {
 export function networkTab() {
   const body = el("div", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
   const draw = () => ask({ do: "status" }).then((s) => {
-    const nets = s.networks.length ? s.networks.map(networkCard) : [el("div", { className: "empty", text: "No networks yet" })];
+    const nets = s.networks.length ? s.networks.map(networkCard) : [el("div", { className: "card empty", text: "No networks yet" })];
     const fwds = el("div", { className: "card rows" }, ...s.forwards.map((f) => {
       const state = f.state?.down ? `Down: ${f.state.down}` : f.state === "up" ? "" : " · Waiting for the name";
       const r = el("c-row", { icon: f.state?.down ? "warn" : "globe", title: `localhost:${f.local}`, meta: `${f.name}:${f.port}${f.state?.down ? ` · ${state}` : state}`, action: "Remove", danger: true, confirm: "Stop this forward?" });
@@ -71,7 +71,7 @@ export function networkTab() {
     }));
     body.replaceChildren(
       section("Networks", el("div", { className: "nets" }, ...nets)),
-      section("Forwards", s.forwards.length ? fwds : el("div", { className: "empty", text: "None" }), forwardForm(draw)),
+      section("Forwards", s.forwards.length ? fwds : null, forwardForm(draw)),
       section("This device", el("div", { className: "card rows" }, systemRow(s, draw))));
   }).catch((e) => { body.replaceChildren(el("div", { className: "empty", text: "Networks could not be read" })); fail(e); });
   draw();

@@ -126,6 +126,7 @@ jobs:
           .#checks.x86_64-linux.photos-window
           .#checks.x86_64-linux.projects
           .#checks.x86_64-linux.monty-window
+          .#checks.x86_64-linux.settings-window
           .#checks.x86_64-linux.monty-w9-ui
           .#checks.x86_64-linux.ci-windows-lean-capability
       - name: Each box's toplevel, instantiated
