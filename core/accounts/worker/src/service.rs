@@ -2576,3 +2576,161 @@ mod closing_tests {
         assert!(s.records.is_empty());
     }
 }
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    use crate::held::{read_token, token, Ask, Held};
+    use crate::mailside::MailSide;
+    use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn an_outside_address_has_an_at_sign_and_nothing_a_header_could_be_broken_with() {
+        let longest = format!("a@{}", "b".repeat(EMAIL_MAX - 2));
+        assert!(good_email("a@b") && good_email(&longest));
+        for bad in [format!("{longest}b"), "ab".into(), "a @b".into(), "a@b\n".into(), "a@b\u{1}".into(),
+            "a\"@b".into(), "<a@b".into(), "a@b>".into()] {
+            assert!(!good_email(&bad), "{bad:?}");
+        }
+    }
+
+    // an address is somebody's in any case, and one left only while it hears
+    #[test]
+    fn an_address_left_is_in_use_only_until_its_week_is_over() {
+        let mut s = Service::new([6; 32], vec![]);
+        s.prev_emails.insert([1; 32], vec![Prev { address: "Old@x".into(), until: 10, by: None, set_at: None }]);
+        assert!(s.address_in_use("old@X", 9));
+        assert!(!s.address_in_use("old@x", 10));
+        s.emails.insert([1; 32], "now@x".into());
+        s.signup_email.insert([2; 32], "first@x".into());
+        assert!(s.address_in_use("NOW@x", 10) && s.address_in_use("First@x", 10));
+        assert!(!s.address_in_use("other@x", 10));
+    }
+
+    // an address is the asker's own when the asker set it, or a way the asker
+    // added (through any number of them) set it lately
+    #[test]
+    fn whose_address_hears_of_a_removal() {
+        let mut s = Service::new([6; 32], vec![]);
+        let (asker, mid, last, stranger) = ([1; 32], [2; 32], [3; 32], [4; 32]);
+        let since = 10 * signin::WAIT;
+        let lately = since - signin::WAIT;
+        assert!(s.askers_own(&asker, &asker, since, None));
+        s.added_by.insert(mid, (asker, lately));
+        s.added_by.insert(last, (mid, lately));
+        assert!(s.askers_own(&mid, &asker, since, None) && s.askers_own(&last, &asker, since, None));
+        assert!(!s.askers_own(&stranger, &asker, since, Some(since)));
+        // neither added nor set lately
+        s.added_by.insert(mid, (asker, lately - 1));
+        assert!(!s.askers_own(&mid, &asker, since, None));
+        assert!(!s.askers_own(&mid, &asker, since, Some(lately - 1)));
+        assert!(s.askers_own(&mid, &asker, since, Some(lately)));
+    }
+
+    #[test]
+    fn each_kind_of_way_is_named() {
+        let names = [signin::DEVICE, signin::SECURITY_KEY, signin::PASSKEY, signin::PASSWORD].map(way_name);
+        assert_eq!(names, ["device", "security key", "passkey", "password"]);
+    }
+
+    // an erased account's waiting notices go, and nobody else's
+    #[test]
+    fn forgetting_an_account_leaves_the_others_their_notices() {
+        let mut s = Service::new([6; 32], vec![]);
+        let (gone, stays) = ([1; 32], [2; 32]);
+        let event = |n, account: Option<Key>, removal: Option<Key>| Event {
+            n, event: "verify".into(), to: format!("{n}@x"), username: None, by: None, step: 0, next_at: 0, code: None, way: None,
+            index: 0, at: 0, account: account.map(hex::encode), forget: false,
+            removal: removal.map(|a| Removal { account: hex::encode(a), key: String::new(), by: String::new(), since: 0, until: 0,
+                asker: String::new(), hold: false, contestable: false }),
+        };
+        for (n, account, removal) in [(1, Some(gone), None), (2, None, Some(gone)), (3, Some(stays), None), (4, None, Some(stays)), (5, None, None)] {
+            s.outbox.insert(n, event(n, account, removal));
+        }
+        s.next_event = 6;
+        let mut w = Writes::default();
+        s.forget_account(&gone, &[], None, 0, 0, &mut w);
+        assert_eq!(s.outbox.keys().copied().collect::<Vec<_>>(), [3, 4, 5]);
+        assert!(w.delete.contains(&event_key(1)) && w.delete.contains(&event_key(2)) && !w.delete.contains(&event_key(3)));
+    }
+
+    // a link is spent once its time is up, its ask is gone or it was called off
+    #[test]
+    fn a_spent_link_shows_and_holds_nothing() {
+        let users = SigningKey::from_bytes(&[5; 32]);
+        const ACCOUNT: Key = [1; 32];
+        let (key, by) = ([2; 32], [3; 32]);
+        let mut s = Service::new([6; 32], vec![]);
+        let pending = signin::Pending { key, since: 100, by, wait: signin::DAY, contestable: false, disputed: false };
+        s.state.signin.accounts.push(signin::Ways { account: ACCOUNT, root: [4; 32], storage: [4; 32], ways: vec![], removed: vec![], last: 0,
+            vouched: vec![], pending: vec![pending], vouched_adds: 0, other_adds: 0, rotations: 0, asked_at: 0, endorsed: vec![],
+            contested: vec![], asks: vec![], root_ask: None });
+        let ask = Ask { account: ACCOUNT, key, by, since: 100, expires: 1000 };
+        s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[7; 32]), users: users.clone(), link_origin: String::new() }));
+        let t = token(&users, &ask);
+        assert_eq!(read_token(&users.verifying_key(), &t).map(|a| (a.account, a.expires)), Some((ACCOUNT, 1000)));
+        let status = |s: &mut Service, t: &str, now| {
+            let q = format!("t={t}");
+            let (get, post) = (s.hold_page(Some(&q), now).status, s.hold_removal(q.as_bytes(), now).status);
+            assert_eq!(get, post);
+            get
+        };
+        let gone = token(&users, &Ask { since: 99, ..ask });
+        assert_eq!(status(&mut s, &gone, 999), 410);
+        assert_eq!(status(&mut s, &t, 1000), 410);
+        let dead = Held { account: ACCOUNT, key, by, since: 100, expires: 1000, dead: true };
+        // another ask's dead hold says nothing about this one
+        s.held.insert(1, Held { since: 99, ..dead.clone() });
+        assert_eq!(s.hold_page(Some(&format!("t={t}")), 999).status, 200);
+        s.held.insert(2, dead);
+        assert_eq!(status(&mut s, &t, 999), 410);
+    }
+
+    // every ask held is kept, whatever else was held or is spent
+    #[test]
+    fn each_removal_asked_is_held_beside_the_others() {
+        let users = SigningKey::from_bytes(&[5; 32]);
+        const ACCOUNT: Key = [1; 32];
+        let by = [3; 32];
+        let mut s = Service::new([6; 32], vec![]);
+        let pending = |key| signin::Pending { key, since: 100, by, wait: signin::DAY, contestable: false, disputed: false };
+        s.state.signin.accounts.push(signin::Ways { account: ACCOUNT, root: [4; 32], storage: [4; 32], ways: vec![], removed: vec![], last: 0,
+            vouched: vec![], pending: vec![pending([2; 32]), pending([8; 32])], vouched_adds: 0, other_adds: 0, rotations: 0, asked_at: 0,
+            endorsed: vec![], contested: vec![], asks: vec![], root_ask: None });
+        s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[7; 32]), users: users.clone(), link_origin: String::new() }));
+        let ask = |key| Ask { account: ACCOUNT, key, by, since: 100, expires: 1000 };
+        s.held.insert(50, Held { account: ACCOUNT, key: [9; 32], by, since: 100, expires: 1000, dead: true });
+        for key in [[2; 32], [8; 32]] {
+            let reply = s.hold_removal(format!("t={}", token(&users, &ask(key))).as_bytes(), 200);
+            assert_eq!((reply.status, reply.writes.put.len()), (200, 1));
+        }
+        let mut held: Vec<Key> = s.held.values().filter(|h| !h.dead).map(|h| h.key).collect();
+        held.sort();
+        assert_eq!(held, [[2; 32], [8; 32]]);
+    }
+
+    // more mail than one batch: what asks "Is this you?" goes first
+    #[test]
+    fn a_batch_of_mail_takes_removals_and_key_asks_first() {
+        use crate::mailside::MAIL_BATCH;
+        let mut s = Service::new([6; 32], vec![]);
+        s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[7; 32]), users: SigningKey::from_bytes(&[5; 32]), link_origin: String::new() }));
+        let ask = Removal { account: String::new(), key: String::new(), by: String::new(), since: 0, until: 0, asker: String::new(),
+            hold: false, contestable: false };
+        let event = |n, kind: &str| Event {
+            n, event: kind.into(), to: format!("{n}@x"), username: None, by: None, step: 0, next_at: 0, code: None, way: None,
+            index: 0, at: 5, account: None, forget: false, removal: Some(ask.clone()),
+        };
+        for n in 0..MAIL_BATCH as u64 {
+            s.outbox.insert(n, event(n, "account-closed"));
+        }
+        s.outbox.insert(900, event(900, "root-asked"));
+        s.outbox.insert(901, event(901, "removal-asked"));
+        let sent: Vec<String> = s.mail_due(10, 10, &mut rand_core::OsRng).iter()
+            .filter_map(|d| serde_json::from_str::<Value>(&d.body).ok()?["message"].as_str().map(str::to_string))
+            .map(|m| serde_json::from_str::<Value>(&m).unwrap()["op"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(sent.len(), MAIL_BATCH);
+        assert_eq!(&sent[..3], ["root-ask", "removal", "account-closed"]);
+    }
+}

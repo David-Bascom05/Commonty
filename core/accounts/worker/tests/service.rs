@@ -2865,6 +2865,11 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     refused(issue(&mut w, &short, 50, t0), "fixed number");
     refused(issue(&mut w, &p2, 77, t0), "NotSpeaker");
     refused(issue(&mut w, &p2, 50, t0 - 1000), "clock");
+    // five minutes off either way is still this time
+    for t in [t0 - 300, t0 + 300] {
+        refused(issue(&mut w, &p2, 50, t), "given already");
+    }
+    refused(issue(&mut w, &p2, 50, t0 + 301), "clock");
 
     // a box of the storage Worker's list checks a padded batch
     let boxk = SigningKey::from_bytes(&[94; 32]);
@@ -2935,6 +2940,26 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
         "sig": hex::encode(storage.sign(al::box_message("home1", &dk, 7).as_bytes()).to_bytes()) },
         "time": now, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
     refused(go(&mut w, "/v1/allowance/check", &body), "too many");
+    // the count is by the hour, under the box's key and under its name: another
+    // box's check clears neither
+    let named = |w: &mut World, name: &str, k: &SigningKey, time: u64| {
+        let key = k.verifying_key().to_bytes();
+        let entries = pad(&[]);
+        let sig = k.sign(&al::check_bytes(&key, time, &entries));
+        let body = json!({ "box": { "name": name, "key": hex::encode(key), "at": 7,
+            "sig": hex::encode(storage.sign(al::box_message(name, &key, 7).as_bytes()).to_bytes()) },
+            "time": time, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
+        go(w, "/v1/allowance/check", &body)
+    };
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home2", &other), ("home3", &boxk)]), now);
+    let later = now / 3600 * 3600 + 3599;
+    assert!(later > now && later - now < 3600);
+    w.now = later;
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home2", &other), ("home3", &boxk)]), later);
+    named(&mut w, "home2", &other, later).unwrap();
+    refused(named(&mut w, "home1", &boxk, later), "too many");
+    refused(named(&mut w, "home3", &boxk, later), "too many");
+    w.now = now;
     // the canary: what the Worker keeps is per-account months and token
     // hashes, never a token's input or output, the box or a copy
     for (k, v) in &w.store.0 {
@@ -4323,4 +4348,147 @@ fn lists_are_ordered_and_read_fresh() {
     }
     assert_eq!(order(&mut w, [6; 32], 1, 1, false, 50, [6; 32]), Err(429));
     order(&mut w, id, 3, 12, false, 50, id).unwrap();
+}
+
+// who is marked as belonging to a record is exactly who `mine` lists it for,
+// through adds and take-backs, and a restart reads every kind of record back
+#[test]
+fn a_record_is_listed_for_exactly_who_belongs_to_it_and_every_kind_restarts() {
+    let (mut w, acme) = org_world();
+    let (rec, own) = (org_rec(&acme), org_rec(&public(1)));
+    let marked = |w: &World, rec: &Key| -> Vec<String> {
+        let mut who: Vec<String> = w.store.0.keys().filter_map(|k| k.strip_prefix("~m:"))
+            .filter(|k| k.ends_with(&hex::encode(rec))).map(|k| k[..64].to_string()).collect();
+        who.sort();
+        who
+    };
+    let sorted = |keys: &[Key]| {
+        let mut h: Vec<String> = keys.iter().map(hex::encode).collect();
+        h.sort();
+        h
+    };
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    assert_eq!(marked(&w, &rec), sorted(&[acme, public(OWNER)]));
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "add", "key": hex::encode(public(1)), "role": "member"}))).unwrap();
+    assert_eq!(marked(&w, &rec), sorted(&[acme, public(OWNER), public(1)]));
+    assert_eq!(mine(&mut w, 1, 51).as_array().unwrap().len(), 1);
+    w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, json!({"do": "remove", "key": hex::encode(public(1))}))).unwrap();
+    assert_eq!(marked(&w, &rec), sorted(&[acme, public(OWNER)]));
+    assert_eq!(mine(&mut w, 1, 51), json!([]));
+
+    w.post("/v1/access", change(&w, &own, 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(1))}))).unwrap();
+    let family = {
+        let (s, k) = found(4, "home");
+        w.one(s).unwrap();
+        (org_rec(&k), k)
+    };
+    w.post("/v1/access", change(&w, &family.0, 0, OWNER, 50, json!({"do": "create", "kind": "family", "whose": hex::encode(family.1)}))).unwrap();
+    let mut back = World { s: w.restarted(), store: Store(w.store.0.clone()), now: w.now };
+    for (record, account, by, kind) in [(own, 1, 51, "personal"), (family.0, OWNER, 50, "family"), (rec, OWNER, 50, "work")] {
+        assert!(read_as(&mut back, &record, account, by).is_ok(), "{kind}");
+        assert!(mine(&mut back, account, by).as_array().unwrap().iter().any(|r| r["record"] == hex::encode(record) && r["kind"] == kind), "{kind}");
+    }
+}
+
+// a change is taken up to its size, age and place limits and no further
+#[test]
+fn a_change_is_taken_only_within_its_size_time_and_place() {
+    use commonty_accounts_worker::orgs::{check_chain, Stored, AT_SLACK, NAMES_BEHIND, OP_MAX};
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    // enough names records to stand more than NAMES_BEHIND back
+    for i in 0..NAMES_BEHIND as u8 + 1 {
+        w.one(signed(&names_act(OWNER, 10 + i as u64, Action::Invite(public(60 + i))), OWNER)).unwrap();
+    }
+    let team = |n: &str| json!({"do": "addTeam", "name": n});
+    let recs = w.records();
+    let len = recs.len() as u64;
+    let head = |n: u64| recs[n as usize - 1].hash.clone();
+    let behind = |n: u64, at| change_at(&rec, 1, OWNER, 50, team("a"), len - n, &head(len - n), at);
+    refused(w.post("/v1/access", behind(NAMES_BEHIND + 1, w.now)), "Names");
+
+    // as long as the longest request, and one byte longer
+    let longest = |v: Value, extra: usize| {
+        let text = v.to_string();
+        format!("{}{text}", " ".repeat(OP_MAX * 2 + 1024 + extra - text.len()))
+    };
+    let ok = behind(NAMES_BEHIND, w.now);
+    assert_ne!(w.call("POST", "/v1/access", None, longest(ok.clone(), 1).as_bytes()).status, 200);
+    assert_eq!(w.call("POST", "/v1/access", None, longest(ok, 0).as_bytes()).status, 200);
+
+    let last = recs.last().unwrap().at;
+    let at = |index, n: &str, at| change_at(&rec, index, OWNER, 50, team(n), len, &head(len), at);
+    w.now = last + 10 * AT_SLACK;
+    refused(w.post("/v1/access", at(2, "b", w.now + 1)), "Time");
+    refused(w.post("/v1/access", at(2, "b", w.now - AT_SLACK - 1)), "Time");
+    w.post("/v1/access", at(2, "b", w.now - AT_SLACK)).unwrap();
+    w.post("/v1/access", at(3, "c", w.now)).unwrap();
+    // never dated before the record's last change
+    refused(w.post("/v1/access", at(4, "d", w.now - 1)), "Time");
+
+    // what a device checks: the same order and times
+    let v = read_as(&mut w, &rec, OWNER, 50).unwrap();
+    let changes: Vec<Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    let check = |c: &[Stored], now| check_chain(&fleet(), Some(&admins()), &recs, &rec, c, now).map(|_| ()).map_err(|e| format!("{e:?}"));
+    assert!(check(&changes, w.now).is_ok());
+    assert!(check(&changes, w.now - AT_SLACK).is_ok());
+    assert!(check(&changes, w.now - AT_SLACK - 1).unwrap_err().contains("Time"));
+    for spoil in [
+        |c: &mut Stored| c.change.record = hex::encode([9; 32]),
+        |c: &mut Stored| c.change.at = 0,
+    ] {
+        let mut bad = changes.clone();
+        spoil(&mut bad[3]);
+        assert!(check(&bad, w.now).unwrap_err().contains("Corrupt(3)"), "{:?}", check(&bad, w.now));
+    }
+}
+
+// each route answers its own method only
+#[test]
+fn a_route_is_reached_by_its_own_method_only() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    for path in ["batch", "hold", "password/register", "password/login", "email", "invites", "tmdb", "password/finish", "mail-key",
+        "git/number", "ordered", "ordered/read", "allowance/issue", "allowance/check", "git/visibility", "guests", "guests/read",
+        "git/visibility/read", "git/visibility/migrated", "access", "access/mine", "access/read", "content/list"] {
+        let r = w.call("GET", &format!("/v1/{path}"), None, b"");
+        assert_eq!(r.status, 404, "GET {path}: {}", r.body);
+    }
+    for path in ["info", "removed", "roots", "policies", "allowance/key"] {
+        let r = w.call("POST", &format!("/v1/{path}"), None, b"");
+        assert_eq!(r.status, 404, "POST {path}: {}", r.body);
+    }
+    // one record's path takes it sent, not asked for
+    assert_eq!(w.call("GET", "/v1/claim", None, b"").status, 405);
+}
+
+#[test]
+fn the_mailbox_takes_a_message_up_to_its_size_and_so_many() {
+    use commonty_accounts_worker::service::{MAILBOX_BYTES, MAILBOX_MAX};
+    let mut w = World::new();
+    let path = |i: usize| format!("/v1/mailbox/{i:032x}");
+    assert_eq!(w.call("PUT", &path(0), None, &vec![1; MAILBOX_BYTES + 1]).status, 413);
+    assert_eq!(w.call("PUT", &path(0), None, &vec![1; MAILBOX_BYTES]).status, 200);
+    for i in 1..MAILBOX_MAX {
+        assert_eq!(w.call("PUT", &path(i), None, b"x").status, 200, "{i}");
+    }
+    assert_ne!(w.call("PUT", &path(MAILBOX_MAX), None, b"x").status, 200);
+    // room comes back when the messages' time is up
+    w.now += MAILBOX_SECS;
+    assert_eq!(w.call("PUT", &path(MAILBOX_MAX), None, b"x").status, 200);
+}
+
+// an account that claimed a name but never registered a way has no sign-in to
+// ask with, though its own key speaks for it
+#[test]
+fn the_tmdb_token_goes_to_nobody_who_has_not_registered() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.s.set_tmdb(Some("token".into()));
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER)).unwrap();
+    w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1)).unwrap();
+    let now = w.now;
+    assert!(tmdb(&mut w, OWNER, 50, now).is_ok());
+    refused(tmdb(&mut w, 1, 1, now), "NotSpeaker");
 }

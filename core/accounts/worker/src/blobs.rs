@@ -124,4 +124,36 @@ mod tests {
         let mut other = blob; other.path = "y".into();
         assert!(Tree::new(vec![huge, other]).is_err());
     }
+
+    #[test]
+    fn only_a_plain_relative_path_and_a_real_hash_are_admitted() {
+        let admitted = |path: String| Tree::new(vec![Blob::of(path, b"x")]).is_ok();
+        assert!(admitted("a/b.c".into()) && admitted("a".repeat(4096)));
+        for bad in ["".into(), "a".repeat(4097), "a\\b".into(), "a\0".into(), "/a".into(), "a//b".into(),
+            "a/./b".into(), "a/../b".into()] {
+            assert!(!admitted(bad.clone()), "{bad:?}");
+        }
+        let mut blob = Blob::of("x".into(), b"x");
+        blob.hash = "no hash".into();
+        assert!(Tree::new(vec![blob]).is_err());
+        // the root binds the content, not only the name and size
+        let root = |bytes: &[u8]| Tree::new(vec![Blob::of("x".into(), bytes)]).unwrap().root();
+        assert_ne!(root(b"a"), root(b"b"));
+    }
+
+    #[test]
+    fn a_witness_is_bounded_and_joins_no_empty_subtree() {
+        let tree = Tree::new(vec![Blob::of("x".into(), b"x")]).unwrap();
+        let mut proof = tree.proof("x").unwrap();
+        let empty = Root { hash: tree.root().hash, bytes: 0, count: 0 };
+        for left in [true, false] {
+            proof.siblings = vec![Step { left, root: empty.clone() }];
+            assert_eq!(proof.verify_membership(&tree.root()), Err("empty admission subtree".into()));
+        }
+        let one = Step { left: true, root: tree.root() };
+        proof.siblings = vec![one.clone(); 64];
+        assert_eq!(proof.verify_membership(&tree.root()), Err("blob is not in the admitted root".into()));
+        proof.siblings.push(one);
+        assert_eq!(proof.verify_membership(&tree.root()), Err("admission witness too long".into()));
+    }
 }

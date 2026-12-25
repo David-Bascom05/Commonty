@@ -198,3 +198,55 @@ pub fn plan(book: &Book, names: &log::Names, owner: &Key, f: &File, taken: impl 
     let ended = book.current.iter().filter(|c| !f.accounts.iter().any(|d| d.key == c.key)).map(|c| c.key).collect();
     Ok(Change { added, ended })
 }
+
+#[cfg(test)]
+mod planned {
+    use super::*;
+
+    const FLEET: Key = [9; 32];
+
+    fn declared(name: &str, key: u8) -> Declared {
+        Declared { kind: Kind::Test, name: Name::new(name.as_bytes()).unwrap(), key: [key; 32], storage: 1 }
+    }
+
+    fn file(serial: u64, accounts: &[(&str, u8)]) -> File {
+        File { fleet: FLEET, serial, accounts: accounts.iter().map(|(n, k)| declared(n, *k)).collect() }
+    }
+
+    fn text(accounts: &[(String, usize)]) -> String {
+        let one = |(name, key): &(String, usize)| format!(r#"{{"kind":"test","name":"{name}","account":"{key:064x}","storage":1}}"#);
+        format!(r#"{{"fleet":"{}","serial":1,"accounts":[{}]}}"#, hex::encode(FLEET), accounts.iter().map(one).collect::<Vec<_>>().join(","))
+    }
+
+    #[test]
+    fn a_file_declares_each_key_and_name_once_and_so_many() {
+        let pair = |a: (&str, usize), b: (&str, usize)| File::parse(&text(&[(a.0.into(), a.1), (b.0.into(), b.1)]));
+        assert!(pair(("anna", 1), ("bert", 2)).is_ok());
+        assert!(pair(("anna", 1), ("bert", 1)).is_err(), "one key twice");
+        assert!(pair(("anna", 1), ("anna", 2)).is_err(), "one name twice");
+        let many = |n: usize| File::parse(&text(&(0..n).map(|i| (format!("user{i:05}"), i + 1)).collect::<Vec<_>>()));
+        assert!(many(MOST).is_ok() && many(MOST + 1).is_err());
+    }
+
+    // a declared key or name is nobody else's: whichever way the log knows it
+    #[test]
+    fn a_key_or_name_somebody_has_is_not_declared() {
+        let mut names = log::new_names(FLEET);
+        names.accounts.push(log::Account { key: [1; 32], kind: log::Kind::Person, name: Name::new(b"anna").unwrap(),
+            old: vec![], admin: false, renamed_at: 0, seen: 0 });
+        names.invited.push([2; 32]);
+        let plan = |book: &Book, f: &File| super::plan(book, &names, &FLEET, f, |k| *k == [3; 32]).map(|c| c.added);
+        let empty = Book::default();
+        assert_eq!(plan(&empty, &file(1, &[("bert", 4)])), Ok(vec![[4; 32]]));
+        for key in [1, 2, 3] {
+            assert_eq!(plan(&empty, &file(1, &[("bert", key)])), Err("DeclaredKeyInUse".into()), "{key}");
+        }
+        assert_eq!(plan(&empty, &file(1, &[("anna", 4)])), Err("DeclaredNameTaken".into()));
+        // once declared together they stay together
+        let mut book = Book::default();
+        book.take(&file(1, &[("bert", 4)]), &Change { added: vec![[4; 32]], ended: vec![] });
+        assert_eq!(plan(&book, &file(2, &[("bert", 4)])), Ok(vec![]));
+        assert_eq!(plan(&book, &file(2, &[("carl", 4)])), Err("DeclaredRenamed".into()));
+        assert_eq!(plan(&book, &file(2, &[("bert", 5)])), Err("DeclaredNameTaken".into()));
+    }
+}
