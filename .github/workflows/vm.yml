@@ -33,7 +33,8 @@ jobs:
       - id: plan
         env:
           TESTS: ${{ inputs.tests }}
-        run: jq -cnr --arg t "$TESTS" '"vm=" + ([$t | splits(" +") | select(. != "") | {check: ., base: ""}] | tojson)' >> "$GITHUB_OUTPUT"
+        run: |
+          jq -cnr --arg t "$TESTS" '"vm=" + ([$t | splits(" +") | select(. != "") | {check: ., base: ""}] | tojson)' >> "$GITHUB_OUTPUT"
 
   # everything the tests need that nixpkgs' cache has not, built once
   build:
