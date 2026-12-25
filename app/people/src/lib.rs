@@ -1,0 +1,337 @@
+//! Friends on this device (docs/design/people.md): the window's `people`
+//! command. The rules are commonty-people's; here are the list in the person's
+//! own storage (kept.rs) and what goes between their devices, their boxes and
+//! other people's inboxes (post.rs), behind the window.
+//!
+//! Nobody is listed who is not in the person's own list: a name is looked up
+//! whole, in the names log this device holds, and either is somebody's or is not
+#[cfg(all(test, unix))]
+mod e2e;
+pub mod kept;
+mod post;
+
+use commonty_accounts_core::log;
+use commonty_accounts_worker::allowance::month_of;
+use commonty_accounts_worker::service::State as Names;
+pub use commonty_app_device::device::now;
+use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use commonty_people::item::Say;
+use commonty_people::link::{Code, Link, LIFE, MOST_OPEN};
+use commonty_people::list::{passes, Change, Pair, Record, Settings, State, Who};
+use commonty_people::Key;
+use kept::{Kept, Out, Read};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+pub const APP: &str = "people";
+
+/// What the window asks
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Ask {
+    /// everything the screen shows
+    List,
+    /// how many asks wait, for the account button
+    Count,
+    /// who has exactly this username
+    Find { name: String },
+    Ask { person: String },
+    Accept { person: String },
+    Decline { person: String },
+    Withdraw { person: String },
+    Remove { person: String },
+    Block { person: String },
+    Unblock { person: String },
+    /// who may ask
+    Who { who: Who },
+    /// a link for one person, and its QR code
+    Link,
+    /// a link not answered yet, taken back
+    Unlink { address: String },
+    /// whose link this is, before anything is done with it
+    Look { link: String },
+    Open { link: String },
+    /// a friend's link read with this phone's camera, as if pasted
+    Scan,
+}
+
+/// This sitting's: the line changes stand in, and what the boxes were given
+#[derive(Default)]
+pub(crate) struct Held {
+    line: Arc<Mutex<()>>,
+    pub(crate) post: post::Memory,
+}
+impl OfSitting for Held {
+    const APP: &'static str = APP;
+}
+
+/// What this crate adds to the device
+pub trait PeopleExt {
+    fn people(&self, ask: &Ask) -> Result<Value, String>;
+    /// Reads the inbox and sends what waits, behind the caller
+    fn people_post(&self);
+}
+
+fn person(s: &str) -> Result<Key, String> {
+    commonty_accounts::users::hex32(s).map_err(|_| "Which person?".to_string())
+}
+
+// a member with this username, its earlier ones too; never a guest
+fn named(st: &Names, name: &str) -> Option<Key> {
+    st.member_named(name)
+}
+
+pub(crate) fn name_of(st: &Names, k: &Key) -> Option<String> {
+    st.names.accounts.iter().find(|a| &a.key == k).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
+}
+
+/// What the person's devices keep, read in the line of changes: a file read
+/// while it is written over is gone from under the reader
+pub(crate) fn reading(sitting: &Sitting) -> Result<Read, String> {
+    let line = sitting.memory(|h: &mut Held| h.line.clone()).ok_or("locked")?;
+    let _one = line.lock().unwrap_or_else(|e| e.into_inner());
+    kept::read(sitting.device())
+}
+
+/// `change` to what this device keeps, in the line of all such changes: what
+/// it gives is saved before it is answered
+pub(crate) fn changing<T>(sitting: &Sitting, change: impl FnOnce(&mut Read) -> Result<T, String>) -> Result<T, String> {
+    let line = sitting.memory(|h: &mut Held| h.line.clone()).ok_or("locked")?;
+    let _one = line.lock().unwrap_or_else(|e| e.into_inner());
+    let device = sitting.device();
+    let mut r = kept::read(device)?;
+    if r.all.settings.is_none() {
+        let new = Settings::new()?;
+        (r.mine.settings, r.all.settings) = (Some(new), Some(new));
+    }
+    let out = change(&mut r)?;
+    kept::write(device, &mut r.mine, now())?;
+    Ok(out)
+}
+
+impl Read {
+    pub(crate) fn settings(&self) -> Settings {
+        // `changing` made them
+        self.all.settings.expect("settings were made")
+    }
+
+    pub(crate) fn pair(&self, me: Key, them: Key) -> Pair {
+        Pair { me, them, secret: self.settings().secret }
+    }
+
+    /// A changed record kept, and what it sends put last in the line of what
+    /// this device sends. Refused when the list of passes would not hold it
+    pub(crate) fn keep(&mut self, them: &Key, c: Change, link: Option<String>) -> Result<(), String> {
+        let k = hex::encode(them);
+        self.all.people.insert(k.clone(), c.record.clone());
+        passes(self.all.people.values(), &self.settings().secret, now())?;
+        self.mine.people.insert(k, c.record);
+        if let Some(send) = c.send {
+            self.mine.out.push(Out { send, link, stamp: None, sealed: None });
+        }
+        Ok(())
+    }
+}
+
+fn card(st: &Names, k: &str, r: &Record) -> Value {
+    let name = person(k).ok().and_then(|k| name_of(st, &k));
+    json!({ "id": k, "name": name, "at": r.at })
+}
+
+// what the screen shows. A name is None for an account the log no longer has
+fn shown(device: &Device, me: &Key, all: &Kept, st: &Names, unsent: usize, used_up: bool) -> Value {
+    let t = now();
+    let of = |s: State| {
+        let mut v: Vec<Value> = all.people.iter().filter(|(_, r)| r.state_at(t) == s).map(|(k, r)| card(st, k, r)).collect();
+        v.sort_by_key(|c| c["name"].as_str().unwrap_or_default().to_lowercase());
+        v
+    };
+    let links: Vec<Value> = all.links.iter().filter(|l| l.open(t)).map(|l| json!({ "address": l.address, "until": l.made + LIFE })).collect();
+    json!({
+        "me": name_of(st, me).or_else(|| device.username().ok()),
+        "friends": of(State::Friend),
+        "asks": of(State::Wants),
+        "asked": of(State::Asked),
+        "blocked": of(State::Blocked),
+        "links": links,
+        "who": all.settings.map(|s| s.who).unwrap_or_default(),
+        "unsent": unsent,
+        "usedUp": used_up,
+    })
+}
+
+impl PeopleExt for Device {
+    fn people(&self, ask: &Ask) -> Result<Value, String> {
+        if self.bound().is_some_and(|b| b.guest) {
+            return Err("Friends are for members. Guests cannot have them yet.".into());
+        }
+        let me = self.account_key()?;
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let st = self.users()?.display_state().0;
+        let t = now();
+        let list = || {
+            let r = reading(&sitting)?;
+            let used_up = sitting.memory(|h: &mut Held| h.post.used_up) == Some(Some(month_of(t)));
+            Ok(shown(self, &me, &r.all, &st, r.mine.out.len(), used_up))
+        };
+        // a choice about one person, by `rule`
+        let choose = |them: Key, link: Option<String>, rule: &dyn Fn(&Record, Pair) -> Result<Change, String>| {
+            changing(&sitting, |r| {
+                let c = rule(&r.all.of(&them), r.pair(me, them))?;
+                r.keep(&them, c, link)
+            })?;
+            self.people_post();
+            list()
+        };
+        match ask {
+            Ask::Scan => scan(),
+            Ask::List => {
+                self.people_post();
+                list()
+            }
+            Ask::Count => {
+                let r = reading(&sitting)?;
+                Ok(json!({ "count": r.all.people.values().filter(|r| r.state_at(t) == State::Wants).count() }))
+            }
+            Ask::Find { name } => {
+                let name = name.trim().trim_start_matches('@').to_lowercase();
+                if name.is_empty() {
+                    return Err("Type a username.".into());
+                }
+                // one who signed up since the log was last read
+                let (st, k) = match named(&st, &name) {
+                    Some(k) => (st.clone(), Some(k)),
+                    None => {
+                        let fresh = self.fresh_state()?;
+                        let k = named(&fresh, &name);
+                        (fresh, k)
+                    }
+                };
+                let k = k.ok_or("Nobody has that username.")?;
+                let r = reading(&sitting)?.all.of(&k);
+                Ok(json!({ "id": hex::encode(k), "name": name_of(&st, &k), "state": r.state_at(t), "me": k == me }))
+            }
+            Ask::Ask { person: p } => {
+                let them = person(p)?;
+                if !log::is_member(&st.names, &them) && !log::is_member(&self.fresh_state()?.names, &them) {
+                    return Err("That person has no account here.".into());
+                }
+                choose(them, None, &|r, pair| r.ask(pair, t))
+            }
+            Ask::Accept { person: p } => choose(person(p)?, None, &|r, pair| r.accept(pair, t)),
+            Ask::Decline { person: p } => choose(person(p)?, None, &|r, _| r.decline(t)),
+            Ask::Withdraw { person: p } => choose(person(p)?, None, &|r, pair| r.withdraw(pair, t)),
+            Ask::Remove { person: p } => choose(person(p)?, None, &|r, pair| r.remove(pair, t)),
+            Ask::Block { person: p } => choose(person(p)?, None, &|r, pair| r.block(pair, t)),
+            Ask::Unblock { person: p } => choose(person(p)?, None, &|r, _| r.unblock(t)),
+            Ask::Who { who } => {
+                changing(&sitting, |r| {
+                    let s = r.settings();
+                    r.mine.settings = Some(Settings { who: *who, at: t.max(s.at + 1), ..s });
+                    Ok(())
+                })?;
+                list()
+            }
+            Ask::Link => {
+                let l = changing(&sitting, |r| {
+                    if r.settings().who == Who::Nobody {
+                        return Err("You let nobody ask to be your friend. Change that first.".into());
+                    }
+                    if r.all.links.iter().filter(|l| l.open(t)).count() >= MOST_OPEN {
+                        return Err("Too many links are open. Take one back first.".into());
+                    }
+                    let l = Link::new(me, t)?;
+                    r.mine.link(l.clone());
+                    Ok(l)
+                })?;
+                self.people_post();
+                let mut v = list()?;
+                v["made"] = json!({ "address": l.address, "until": l.made + LIFE, "qr": commonty_app_device::signin::qr(&l.address) });
+                Ok(v)
+            }
+            Ask::Unlink { address } => {
+                changing(&sitting, |r| {
+                    let l = r.all.links.iter().find(|l| &l.address == address).ok_or("That link is gone already.")?;
+                    r.mine.link(Link { closed: true, ..l.clone() });
+                    Ok(())
+                })?;
+                self.people_post();
+                list()
+            }
+            Ask::Look { link } => {
+                let (_, maker, name) = self.maker(link, &st)?;
+                let r = reading(&sitting)?.all.of(&maker);
+                Ok(json!({ "id": hex::encode(maker), "name": name, "state": r.state_at(t), "me": maker == me }))
+            }
+            Ask::Open { link } => {
+                let (code, maker, _) = self.maker(link, &st)?;
+                choose(maker, Some(code.address()), &|r, pair| r.open_link(pair, &code, t))
+            }
+        }
+    }
+
+    fn people_post(&self) {
+        self.behind(APP, post::run);
+    }
+}
+
+fn scan() -> Result<Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        let link = commonty_app_device::android::scan("Point the camera at your friend's code")?;
+        Code::parse(&link).ok_or("That is not a friend's code.")?;
+        Ok(json!({ "link": link }))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Err("no camera to read the code with here".into())
+    }
+}
+
+trait Maker {
+    fn maker(&self, link: &str, st: &Names) -> Result<(Code, Key, String), String>;
+}
+
+impl Maker for Device {
+    // a link, and the member it says made it
+    fn maker(&self, link: &str, st: &Names) -> Result<(Code, Key, String), String> {
+        let code = Code::parse(link).ok_or("That is not a friend link. Paste the whole link.")?;
+        let find = |st: &Names| name_of(st, &code.maker).filter(|_| log::is_member(&st.names, &code.maker));
+        let name = match find(st) {
+            Some(n) => n,
+            None => find(&self.fresh_state()?).ok_or("Whoever made this link has no account here.")?,
+        };
+        Ok((code.clone(), code.maker, name))
+    }
+}
+
+/// Whether what this change says was heard before it is sent: an ask nobody
+/// has yet is told apart from one that waits for an answer
+pub(crate) fn is_ask(o: &Out) -> bool {
+    matches!(o.send.item.say, Say::Ask(_))
+}
+
+struct People;
+
+impl Service for People {
+    // all it holds is in the device's memory (sitting.rs)
+    fn forget(&self, _: &Device, _: u64) {}
+    fn after_sync(&self, device: &Device) {
+        if !device.bound().is_some_and(|b| b.guest) {
+            device.people_post();
+        }
+    }
+}
+
+/// Friends, told what the device does (commonty_app_device::hooks)
+pub fn register() {
+    hooks::register(APP, &People);
+}
+
+/// What this crate adds to the device
+pub mod prelude {
+    pub use crate::PeopleExt;
+}

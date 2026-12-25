@@ -1,0 +1,308 @@
+//! What goes between this device, the person's inbox on the boxes and other
+//! people's: the lists the boxes let writers in by, what came, and what is
+//! still to send, in the order it was made. All of it behind the window, one
+//! round at a time.
+use crate::kept::Out;
+use crate::{changing, is_ask, Held};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use commonty_accounts::tokens::Wallet;
+use commonty_accounts_core::{log, signin};
+use commonty_accounts_worker::allowance::{self as al, STAMP};
+use commonty_accounts_worker::service::State as Names;
+use commonty_app_device::device::now;
+use commonty_app_device::signin::Speak;
+use commonty_app_device::sitting::Sitting;
+use commonty_people::item::{Item, Refused};
+use commonty_people::link::{Code, Link, LIFE};
+use commonty_people::list::{passes, Door, With};
+use commonty_people::{Facts, Key};
+use commonty_storage::boxes::PieceStore;
+use commonty_storage_net::people::{body, Door as By, Left, Named, INBOX, LINKS, PASSES};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// This sitting's
+#[derive(Default)]
+pub(crate) struct Memory {
+    // a round is under way, and another was asked for meanwhile
+    busy: bool,
+    again: bool,
+    // what each box was given: the hash of the passes, the open links
+    given: BTreeMap<u64, ([u8; 32], BTreeSet<String>)>,
+    // what was read and changes nothing more, by box
+    seen: BTreeSet<(u64, String)>,
+    // the month whose asks are used up, as the users service said
+    pub(crate) used_up: Option<u32>,
+}
+
+/// The names log this device holds, asked whether a signature is a member's
+struct Log<'a>(&'a Names);
+
+impl Facts for Log<'_> {
+    fn is_person(&self, account: &Key) -> bool {
+        log::is_member(&self.0.names, account)
+    }
+    fn has_device(&self, account: &Key, device: &Key) -> bool {
+        signin::find(&self.0.signin, account)
+            .is_some_and(|i| self.0.signin.accounts[i].ways.iter().any(|w| w.kind == signin::DEVICE && &w.key == device))
+    }
+}
+
+/// One round after another for as long as one was asked for
+pub(crate) fn run(sitting: &Sitting) {
+    let first = sitting.memory(|h: &mut Held| {
+        h.post.again = true;
+        !std::mem::replace(&mut h.post.busy, true)
+    });
+    if first != Some(true) {
+        return;
+    }
+    while sitting.memory(|h: &mut Held| {
+        h.post.busy = h.post.again;
+        std::mem::take(&mut h.post.again)
+    }) == Some(true)
+    {
+        if let Err(e) = round(sitting) {
+            eprintln!("people: {e}");
+        }
+    }
+}
+
+fn round(sitting: &Sitting) -> Result<(), String> {
+    let r = crate::reading(sitting)?;
+    let boxes = sitting.device().net.stores();
+    // asked for nothing yet and nothing asked: the boxes are not told that
+    // this person has no friends, and their inbox is still read
+    if r.all.settings.is_some() {
+        give(sitting, &boxes)?;
+    }
+    look(sitting, &boxes)?;
+    // what came may have made a pass for somebody: known before they are told
+    if crate::reading(sitting)?.all.settings.is_some() {
+        give(sitting, &boxes)?;
+    }
+    send(sitting)
+}
+
+type Boxes = [(u64, std::sync::Arc<commonty_app_device::net::Reach>)];
+
+// The passes and links that may write, on every box reached that does not
+// have them yet. True to its name only while the person's list says so
+fn give(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
+    let t = now();
+    let r = crate::reading(sitting)?;
+    let list = passes(r.all.people.values(), &r.settings().secret, t)?.concat();
+    let hash = *blake3::hash(&list).as_bytes();
+    let slot = |l: &Link| l.code().map(|c| (format!("{LINKS}{}", hex::encode(c.slot().verifying_key().to_bytes())), l.made + LIFE));
+    let open: BTreeMap<String, u64> = r.all.links.iter().filter(|l| l.open(t)).filter_map(slot).collect();
+    let shut: BTreeSet<String> = r.all.links.iter().filter(|l| l.closed).filter_map(slot).map(|s| s.0).collect();
+    for (place, store) in boxes {
+        let (had, links) = sitting.memory(|h: &mut Held| h.post.given.get(place).cloned().unwrap_or_default()).ok_or("locked")?;
+        let given = (|| -> std::io::Result<()> {
+            if had != hash {
+                store.put(PASSES, &list)?;
+            }
+            for (name, until) in open.iter().filter(|(n, _)| !links.contains(*n)) {
+                store.put(name, &until.to_be_bytes())?;
+            }
+            // also one another device gave, or this one before it was locked
+            for name in shut.iter().filter(|n| links.contains(*n) || had == [0; 32]) {
+                store.delete(name)?;
+            }
+            Ok(())
+        })();
+        match given {
+            Ok(()) => {
+                sitting.memory(|h: &mut Held| h.post.given.insert(*place, (hash, open.keys().cloned().collect())));
+            }
+            Err(e) => eprintln!("people: a box does not have who may write yet: {e}"),
+        }
+    }
+    Ok(())
+}
+
+// What waits in the inbox, box by box
+fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
+    let device = sitting.device();
+    let me = device.account_key()?;
+    let secrets: Vec<[u8; 32]> = device.with_client(|c| Ok(c.ring().gens.values().rev().map(|g| g.mail_secret()).collect()))?;
+    let mut names = device.users()?.display_state().0;
+    let mut fresh = false;
+    for (place, store) in boxes {
+        let mut there = match store.list(&format!("{INBOX}/")) {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("people: an inbox was not read: {e}");
+                continue;
+            }
+        };
+        // the oldest first: they were sent in an order
+        there.sort_by_key(|n| Named::parse(n).map(|n| n.at));
+        for name in there {
+            let key = (*place, name.clone());
+            if sitting.memory(|h: &mut Held| h.post.seen.contains(&key)).ok_or("locked")? {
+                continue;
+            }
+            let Some(n) = Named::parse(&name) else { continue };
+            let Ok(sealed) = store.get(&name) else { continue };
+            let mut opened = Item::open(&sealed, &secrets, &me, &Log(&names), now());
+            // by somebody, or by a device, newer than the log held here
+            if matches!(opened, Err(Refused::NotPerson | Refused::BadSignature)) && !fresh {
+                fresh = true;
+                if let Ok(st) = device.fresh_state() {
+                    names = st;
+                    opened = Item::open(&sealed, &secrets, &me, &Log(&names), now());
+                }
+            }
+            match opened {
+                Ok(item) => {
+                    if take(sitting, &me, &n, &item)? {
+                        device.tell_page(crate::APP);
+                    }
+                }
+                // dated ahead of this clock: looked at again later
+                Err(Refused::Ahead) => continue,
+                Err(e) => eprintln!("people: something in the inbox was left out: {e:?}"),
+            }
+            // An answer is done with, and makes room for the next one from
+            // them. An ask stays until its time: one that went when it was
+            // declined would tell the box, and whoever sent it, that it was
+            if n.door == By::Pass {
+                let _ = store.delete(&name);
+            }
+            sitting.memory(|h: &mut Held| h.post.seen.insert(key));
+        }
+    }
+    Ok(())
+}
+
+// one item, by the rules. Whether something changed
+fn take(sitting: &Sitting, me: &Key, n: &Named, item: &Item) -> Result<bool, String> {
+    let t = now();
+    changing(sitting, |r| {
+        let (pair, who) = (r.pair(*me, item.from), r.settings().who);
+        let record = r.all.of(&item.from);
+        let change = match n.door {
+            By::Link => {
+                let slot = |l: &Link| l.code().is_some_and(|c| hex::encode(c.slot().verifying_key().to_bytes()) == n.from);
+                let Some(link) = r.all.links.iter().find(|l| slot(l)).cloned() else { return Ok(false) };
+                // answered, whoever by
+                r.mine.link(Link { closed: true, ..link.clone() });
+                r.all.link(Link { closed: true, ..link.clone() });
+                record.link_answered(pair, item, &link, who, t)
+            }
+            By::Stamp => record.receive(pair, item, Door::Stamp, who, t),
+            By::Pass => record.receive(pair, item, Door::Pass, who, t),
+        };
+        let Some(c) = change else { return Ok(false) };
+        let shows = c.record.state != record.state;
+        r.keep(&item.from, c, None)?;
+        Ok(shows)
+    })
+}
+
+// What waits to be sent. To one person in the order it was made: what comes
+// after something not taken yet waits with it
+fn send(sitting: &Sitting) -> Result<(), String> {
+    let mut held: BTreeSet<Key> = BTreeSet::new();
+    for o in crate::reading(sitting)?.mine.out {
+        let to = o.send.item.to;
+        if held.contains(&to) {
+            continue;
+        }
+        if !sitting.now() {
+            return Err("locked".into());
+        }
+        match deliver(sitting, &o) {
+            Ok(Left::Taken) => done(sitting, &o, false)?,
+            Ok(Left::Gone) => done(sitting, &o, true)?,
+            Ok(Left::Later(why)) | Err(why) => {
+                eprintln!("people: something waits to be sent: {why}");
+                held.insert(to);
+            }
+        }
+    }
+    Ok(())
+}
+
+// the same thing to send, whatever was noted beside it since
+fn same(a: &Out, b: &Out) -> bool {
+    a.send == b.send
+}
+
+fn done(sitting: &Sitting, o: &Out, refused: bool) -> Result<(), String> {
+    let shows = changing(sitting, |r| {
+        r.mine.out.retain(|x| !same(x, o));
+        let them = &o.send.item.to;
+        let after = refused.then(|| r.all.of(them).refused(&o.send)).flatten();
+        if let Some(record) = &after {
+            r.mine.people.insert(hex::encode(them), record.clone());
+        }
+        Ok(after.is_some() || r.mine.out.is_empty())
+    })?;
+    if shows {
+        sitting.device().tell_page(crate::APP);
+    }
+    Ok(())
+}
+
+fn deliver(sitting: &Sitting, o: &Out) -> Result<Left, String> {
+    let device = sitting.device();
+    let to = o.send.item.to;
+    let by = match o.send.with {
+        With::Stamp(p) | With::Sent(p) | With::Pass(p) => p.key(),
+        With::Link => o.link.as_deref().and_then(Code::parse).ok_or("a link that cannot be read")?.slot(),
+    };
+    // their space on the boxes goes by another key than the account
+    let names = device.users()?.display_state().0;
+    let space = |st: &Names| signin::find(&st.signin, &to).map(|i| st.signin.accounts[i].storage);
+    let owner = match space(&names) {
+        Some(s) => s,
+        None => space(&device.fresh_state()?).ok_or("that person has no space on the boxes")?,
+    };
+    let mut o = o.clone();
+    if o.sealed.is_none() {
+        let users = device.users()?;
+        let (_, key) = users.verified_mail_key(&device.fresh_state()?, &to)?;
+        let signer = device.with_client(|c| Ok(c.device_key()))?;
+        o.sealed = Some(STANDARD.encode(o.send.item.seal(&key, &signer.public(), &|m| signer.sign(m))?));
+    }
+    // a stamp of a month that is over buys nothing: another
+    if is_ask(&o) {
+        let good = o.stamp.as_deref().and_then(al::Token::parse).is_some_and(|k| al::accepted(k.month, now()));
+        if !good {
+            o.stamp = Some(stamp(sitting, &by, &owner)?);
+        }
+    }
+    // noted before it goes: sent again, it is the very same
+    changing(sitting, |r| {
+        if let Some(x) = r.mine.out.iter_mut().find(|x| same(x, &o)) {
+            *x = o.clone();
+        }
+        Ok(())
+    })?;
+    let sealed = STANDARD.decode(o.sealed.as_deref().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let door = match o.send.with {
+        With::Stamp(_) | With::Sent(_) => By::Stamp,
+        With::Pass(_) => By::Pass,
+        With::Link => By::Link,
+    };
+    device.with_client(|c| Ok(device.net.leave(c, &by, &owner, &body(door, o.stamp.as_deref(), &sealed))))
+}
+
+// One stamp, a few more asked for when this device has none
+fn stamp(sitting: &Sitting, by: &ed25519_dalek::SigningKey, owner: &Key) -> Result<String, String> {
+    let device = sitting.device();
+    let month = al::month_of(now());
+    let wallet = Wallet::at(device.dir.join("stamps.json"), &STAMP)?;
+    if wallet.left() == 0 {
+        let witness = device.with_client(|c| device.net.stamp_key(c, by, owner).ok_or_else(|| "no box has this month's stamp key".to_string()))?;
+        let me = device.with_client(|c| Ok(c.device_key()))?;
+        wallet.refill(&*device.users()?, &device.account_key()?, &Speak(me.as_ref()), &witness).inspect_err(|e| {
+            if e.contains("given already") {
+                sitting.memory(|h: &mut Held| h.post.used_up = Some(month));
+            }
+        })?;
+    }
+    wallet.take_tokens(1).pop().ok_or_else(|| "this month's asks are used up".into())
+}

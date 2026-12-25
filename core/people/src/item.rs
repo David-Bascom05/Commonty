@@ -5,6 +5,7 @@
 
 use crate::{Facts, Id, Key};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
 
 /// The length of every sealed item
 pub const SEALED: usize = 4096;
@@ -18,7 +19,7 @@ const FULL: usize = HEAD + 32 + 64;
 
 /// A key that may write to one inbox and do nothing else. Its public half is
 /// what the box knows; who holds the seed may write
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pass(pub [u8; 32]);
 
 impl Pass {
@@ -40,7 +41,7 @@ impl std::fmt::Debug for Pass {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Say {
     /// may we be friends; the pass answers it
     Ask(Pass),
@@ -72,7 +73,7 @@ impl Say {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub from: Key,
     pub to: Key,

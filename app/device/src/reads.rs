@@ -61,6 +61,8 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["git"]
     } else if name.starts_with(".commonty/pages") {
         vec!["pages"]
+    } else if name.starts_with(".commonty/people/") {
+        vec!["people"]
     } else if name.starts_with(".commonty/passwords/") {
         vec!["passwords"]
     } else if commonty_app_core::apps::own_file(name) {

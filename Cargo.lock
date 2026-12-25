@@ -1499,6 +1499,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
+ "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
  "commonty-app-updater",
@@ -1889,6 +1890,30 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-app-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-people",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]

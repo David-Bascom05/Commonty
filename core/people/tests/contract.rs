@@ -281,3 +281,17 @@ fn what_cannot_be_chosen_is_said() {
     assert!(Record::default().withdraw(p, T).is_err());
     assert!(Record::default().remove(p, T).is_err());
 }
+
+// two clocks are never one: who was removed by somebody whose clock is ahead,
+// or in this very second, and asks again, is heard
+#[test]
+fn an_ask_after_an_end_is_heard_whatever_the_clocks() {
+    for ahead in [0, 200] {
+        let (a, b) = friends();
+        let end = b.remove(pair(2, 1), T + 10 + ahead).unwrap();
+        let a = a.receive(pair(1, 2), &end.send.unwrap().item, Door::Pass, Who::Anyone, T + 10).unwrap().record;
+        let again = a.ask(pair(1, 2), T + 10).unwrap().send.unwrap().item;
+        let b = end.record.receive(pair(2, 1), &again, Door::Stamp, Who::Anyone, T + 10 + ahead).unwrap().record;
+        assert_eq!(b.state, State::Wants, "{ahead} s");
+    }
+}

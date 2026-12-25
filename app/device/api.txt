@@ -470,14 +470,17 @@ crate::net: impl Net :: pub fn connect(&self, c: &mut Client) -> usize
 crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr>
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
+crate::net: impl Net :: pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8]) -> commonty_storage_net::people::Left
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
 crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn say_spent(&self, say: bool)
+crate::net: impl Net :: pub fn stamp_key(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> Option<Key>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
+crate::net: impl Net :: pub fn stores(&self) -> Vec<(u64, Arc<Reach>)>
 crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
 crate::net: impl Pass
 crate::net: impl PieceStore for Reach

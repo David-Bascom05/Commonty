@@ -42,6 +42,7 @@
     "allow-crash",
     "allow-buckets",
     "allow-projects",
-    "allow-passwords"
+    "allow-passwords",
+    "allow-people"
   ]
 }

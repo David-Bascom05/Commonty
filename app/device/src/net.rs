@@ -1077,25 +1077,52 @@ impl Net {
         held: &[Key],
         tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
     ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
-        use commonty_storage_net::copies::{place_member, Reached};
+        use commonty_storage_net::copies::place_member;
         let base = relay(c).ok_or("no storage service known to this device")?;
         let book = {
             let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
             held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
         };
-        let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
+        let (reached, link) = self.ways(c);
         let keys: Vec<Key> = reached.iter().map(|r| r.key).collect();
         let mine: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
-        let link = self.link().map(|(link, boxes)| {
-            for k in &keys {
-                boxes.set(NodeKey(*k), Peer { kind: Kind::Box, name: hex::encode(&k[..8]), owner: String::new() });
-            }
-            link
-        });
         let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, &mine, held, link, tokens)?;
         let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
         let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
         Ok((p, used))
+    }
+
+    // each box's key and routes, for what is asked of it in another way than
+    // as the member's store, and the transport that knows them as boxes
+    fn ways(&self, c: &Client) -> (Vec<commonty_storage_net::copies::Reached>, Option<Arc<Link>>) {
+        use commonty_storage_net::copies::Reached;
+        let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
+        let link = self.link().map(|(link, boxes)| {
+            for r in &reached {
+                boxes.set(NodeKey(r.key), Peer { kind: Kind::Box, name: hex::encode(&r.key[..8]), owner: String::new() });
+            }
+            link
+        });
+        (reached, link)
+    }
+
+    /// The member's space on each box connected, by place: for what is kept
+    /// there beside the catalog (an inbox, docs/design/people.md)
+    pub fn stores(&self) -> Vec<(u64, Arc<Reach>)> {
+        self.reached().1.iter().map(|(p, r)| (*p, r.clone())).collect()
+    }
+
+    /// Something left in another person's inbox, at the first box that takes
+    /// it (commonty_storage_net::people). `by` is never this device's key
+    pub fn leave(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key, body: &[u8]) -> commonty_storage_net::people::Left {
+        let (reached, link) = self.ways(c);
+        commonty_storage_net::people::leave(&reached, link.as_ref(), by, owner, body)
+    }
+
+    /// This month's key for stamps, as a box read it
+    pub fn stamp_key(&self, c: &Client, by: &ed25519_dalek::SigningKey, owner: &Key) -> Option<Key> {
+        let (reached, link) = self.ways(c);
+        commonty_storage_net::people::stamp_key(&reached, link.as_ref(), by, owner)
     }
 
     /// What asking each box cost since this was last asked, in the log when

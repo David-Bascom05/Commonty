@@ -35,6 +35,7 @@ WALKED = {
     "commonty-app-pages": ["pages"],
     "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
+    "commonty-app-people": ["shell"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -59,6 +60,7 @@ SCREENS = {
     "app/web/screens/settings/music.js": ["settings", "music"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
+    "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
     "app/web/screens/home.css": ["shell"],
@@ -75,6 +77,7 @@ WALK_FILES = {
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
+    "app/tauri/src/walk_people.rs": ["shell"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]

@@ -8,7 +8,10 @@ import { Kit, el, icon, prop } from "./dom.js";
 // switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
 // its menu the person's own space, then families, then organisations;
 // without it the bar is as before.
-// Fires: home, search (detail: the text), settings, lock, space (detail: an id)
+// `friends`: how many asks to be friends wait (docs/design/people.md): the
+// menu's Friends with that count, and a dot on the initial; without it (a
+// guest, no account) the menu has no Friends.
+// Fires: friends, home, search (detail: the text), settings, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -34,10 +37,15 @@ class Header extends Kit {
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
-    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Lock", "lock"));
-    this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
+    const asks = this._friends;
+    const has = typeof asks === "number";
+    const friends = has ? item("Friends", "friends") : null;
+    if (asks) friends.append(el("span", { className: "count", text: String(asks), ariaLabel: `${asks} waiting` }));
+    this.menu = el("div", { role: "menu", hidden: true }, friends, item("Settings", "settings"), item("Lock", "lock"));
+    this.meButton = el("button", { type: "button", className: "me", ariaLabel: `${this.opt("name", "Account")}${asks ? `, ${asks} waiting in Friends` : ""}`, ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
+    if (asks) this.meButton.append(el("span", { className: "dot", ariaHidden: "true" }));
     const me = this.opt("me", true) !== false && this.opt("me") !== "false";
     this.meButton.hidden = !me;
     this.append(left, mid, el("span", { className: "end" }, searchOpen, pill, me ? this.meButton : null, me ? this.menu : null));
@@ -97,5 +105,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me", "spaces");
+prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me", "spaces", "friends");
 customElements.define("c-header", Header);

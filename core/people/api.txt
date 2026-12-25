@@ -17,18 +17,18 @@ crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Ma
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotOurs
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotPerson
 crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: ToAnother
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Ask(Pass)
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Ended
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Withdrawn
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Say :: Yes(Pass)
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub at: u64
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub from: Key
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub id: Id
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub say: Say
-crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Item :: pub to: Key
-crate::item: #[derive(Clone, Copy, PartialEq, Eq)] pub struct Pass(pub[u8; 32])
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Ask(Pass)
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Ended
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Withdrawn
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Say :: Yes(Pass)
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Item
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Item :: pub at: u64
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Item :: pub from: Key
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Item :: pub id: Id
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Item :: pub say: Say
+crate::item: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Item :: pub to: Key
+crate::item: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Pass(pub[u8; 32])
 crate::item: impl Item
 crate::item: impl Item :: pub fn open(sealed: &[u8], secrets: &[[u8; 32]], me: &Key, facts: &dyn Facts, now: u64) -> Result<Item, Refused>
 crate::item: impl Item :: pub fn seal(&self, mail_key: &Key, device: &Key, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Vec<u8>, String>
@@ -79,14 +79,6 @@ crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: Blocke
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: NotFriends
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: NothingWaiting
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Not :: Yourself
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Link
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Pass(Pass)
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Sent(Pass)
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum With :: Stamp(Pass)
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Send
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Send :: pub item: Item
-crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Send :: pub with: With
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Asked
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Blocked
@@ -95,6 +87,14 @@ crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Nothing
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Removed
 crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum State :: Wants
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum With
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum With :: Link
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum With :: Pass(Pass)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum With :: Sent(Pass)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum With :: Stamp(Pass)
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Send
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Send :: pub item: Item
+crate::list: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Send :: pub with: With
 crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
 crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub at: u64
 crate::list: #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub secret: [u8; 32]

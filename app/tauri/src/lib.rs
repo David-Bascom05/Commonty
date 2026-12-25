@@ -23,6 +23,7 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod walk_people;
 mod walk_projects;
 mod walk_computers;
 mod walk_passwords;
@@ -110,6 +111,7 @@ fn handler() -> Handler {
         commands::buckets,
         commands::projects,
         commands::passwords,
+        commands::people,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)

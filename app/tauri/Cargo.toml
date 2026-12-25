@@ -33,6 +33,7 @@ commonty-app-music = { path = "../music" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-people = { path = "../people" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }

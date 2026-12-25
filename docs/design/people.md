@@ -2,7 +2,9 @@
 
 Status: decided 2026-12-25, being built. The list and what travels between two
 people: `core/people`; the inbox on the boxes: `core/storage/net/src/people.rs`; the
-stamps: `core/accounts/worker/src/allowance.rs`. The screen and the picker follow.
+stamps: `core/accounts/worker/src/allowance.rs`; on the device: `app/people`; the
+screen: `app/web/screens/people`. The picker follows. Asking works once the users
+Worker and the boxes run what this branch holds; until then it waits on the device.
 
 ## What it is
 
@@ -22,15 +24,15 @@ no access**: no file, server or album opens by it; that takes a grant, as always
   "Asked" until it is answered or 30 days pass, whether it was declined, dropped or
   never seen. After a decline that person's asks are dropped for 90 days.
 - **Remove** takes each off the other's list, with no message. **Block** looks the
-  same to them, and drops their asks and invitations unseen.
+  same to them, and drops their asks unseen.
 - Limits: 30 asks a month a person, 200 waiting in one inbox, 1000 friends.
 - It lives in the account menu, with a count while an ask waits; no Home tile. No
   ages are asked, so the safe defaults are everyone's.
 
 ## How it works
 
-The list is one sealed file a person in the owner's own storage, and syncs like
-any file. A later choice wins between two devices; nothing received ever counts as
+The list is in the owner's own storage, one sealed file for each of their devices,
+read together, and syncs like any file. A later choice wins between two devices; nothing received ever counts as
 a choice, so a block is never undone by an answer that came at the same time.
 
 An ask is sealed to the other account's published mail key, 4 KiB whatever it
@@ -45,7 +47,8 @@ link opens one slot in its maker's inbox for one answer.
 What can still be inferred: a box sees where an item came from. On a shared network
 that is an address; over the internet it is the device that connected, so a box that
 keeps notes could work out pairs (never what was said). The direct way is tried
-first, and the Cloudflare relay never carries an item. Usernames are public (accounts.md,
+first, and the Cloudflare relay never carries an item. The users Worker is asked for
+the other's published key, as when a mail is written, and could note that. Usernames are public (accounts.md,
 Names); the app only refuses to be a directory.
 
 ## Threats, each with a test
@@ -62,5 +65,6 @@ Names); the app only refuses to be a directory.
 | The app turns into a directory | the picker names people already known, or an exact match |
 
 Later: who is on and what they play (a box carrying it could see which devices
-listen to each other), introductions, guests as friends (they have no storage for
+listen to each other), introductions, a block
+dropping invitations too, guests as friends (they have no storage for
 a list), names and pictures of friends.

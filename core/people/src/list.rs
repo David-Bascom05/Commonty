@@ -145,7 +145,7 @@ impl Default for Record {
 
 /// Which key an item is written with. Items for one person are sent in the
 /// order they were made, the next once the box answered the one before
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum With {
     /// a new one-off key, paid for with a stamp
     Stamp(Pass),
@@ -156,7 +156,7 @@ pub enum With {
     Link,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Send {
     pub item: Item,
     pub with: With,
@@ -241,9 +241,11 @@ impl Record {
         r
     }
 
-    // the person chose, now: never earlier than what they chose before
+    // the person chose, now: never earlier than what they chose before, nor
+    // than what the other said last (`floor`). Their clock may be ahead of
+    // this one, and they take nothing dated before their own end
     fn choose(&self, state: State, now: u64) -> Record {
-        let t = now.max(self.chosen + 1);
+        let t = now.max(self.chosen + 1).max(self.floor + 1);
         Record { state, chosen: t, at: t.max(self.at), ..Record { floor: self.floor, id: self.id, ..Record::default() } }
     }
 
