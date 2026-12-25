@@ -196,7 +196,13 @@ function liftToast(on = selected.size > 0) {
 const issueActions = (ids) => [
   ["Status", () => pickStatus(ids), "S"], ["Priority", () => pickPriority(ids), "P"], ["Assignee", () => pickAssignee(ids), "A"],
   ["Labels", () => pickLabels(ids), "L"], ["Estimate", () => pickEstimate(ids), "E"], ["Due date", () => pickDue(ids), "Shift D"],
-  ["Cycle", () => pickCycle(ids)], ["Project", () => pickProject(ids)]];
+  ["Cycle", () => pickCycle(ids)], ["Project", () => pickProject(ids)], ...(milestonesOf(ids).length ? [["Milestone", () => pickMilestone(ids)]] : [])];
+
+// the milestones these issues can take: their project's, when it is one
+function milestonesOf(ids) {
+  const own = new Set(ids.map((id) => rowOf(id)?.project ?? ""));
+  return own.size === 1 ? (meta(teamOf(ids))?.milestones ?? []).filter((x) => own.has(x.project)) : [];
+}
 
 function pickedBar() {
   const ids = [...selected];
@@ -291,7 +297,7 @@ function select(label, value, options, onchange, cls = "") {
       ...options.map(([v, t]) => el("option", { value: v, text: t, selected: v === value }))));
 }
 
-const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["label", "Label"], ["project", "Project"], ["cycle", "Cycle"], ["none", "None"]];
+const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["label", "Label"], ["project", "Project"], ["milestone", "Milestone"], ["cycle", "Cycle"], ["none", "None"]];
 const ORDERS = [["manual", "Manual"], ["priority", "Priority"], ["updated", "Updated"], ["created", "Created"], ["due", "Due date"], ["number", "Number"], ["title", "Title"]];
 
 const filterTerms = (s) => filters.terms(s.filter, fieldsHere().map((f) => f.name));
@@ -535,7 +541,7 @@ function drawRows(ans, triage) {
 function groupDefaults(g) {
   const s = shape();
   if (!g.key || s.group.startsWith("field:")) return {};
-  return { status: "status", assignee: "assignee", priority: "priority", project: "project", cycle: "cycle" }[s.group]
+  return { status: "status", assignee: "assignee", priority: "priority", project: "project", milestone: "milestone", cycle: "cycle" }[s.group]
     ? { [s.group]: s.group === "priority" ? Number(g.key) : g.key } : {};
 }
 
@@ -656,7 +662,7 @@ function dropCard(e, col, s, cell) {
   const field = s.group === "none" ? "status" : s.group;
   // a select field's column: the option set beside the move
   if (field.startsWith("field:")) ask({ do: "setCustom", ids: [id], field: field.slice(6), value: col.key || null }).then(refresh, fail);
-  if (["status", "assignee", "priority", "project", "cycle"].includes(field)) a[field] = field === "priority" ? Number(col.key) : col.key;
+  if (["status", "assignee", "priority", "project", "milestone", "cycle"].includes(field)) a[field] = field === "priority" ? Number(col.key) : col.key;
   const ans = listNow();
   if (ans?.board) {
     for (const lane of ans.board.lanes) for (const c of lane[2]) { const i = c.indexOf(id); if (i >= 0) c.splice(i, 1); }
@@ -863,7 +869,8 @@ function paintNew(r) {
 
 async function setField(ids, field, value) {
   if (!ids.length) return;
-  paint(ids, { [field]: value });
+  // another project: the milestone was the last one's
+  paint(ids, field === "project" ? { project: value, milestone: null } : { [field]: value });
   try {
     await ask({ do: "set", ids, field, value });
   } catch (e) { fail(e); }
@@ -919,6 +926,8 @@ function picker(title, options, { multi = false, current = [], none = "", onpick
   return p;
 }
 
+const rowOf = (id) => issues.get(id)?.issue ?? [...lists.values()].map((a) => a.rows?.[id]).find(Boolean);
+
 function pickStatus(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
@@ -940,7 +949,7 @@ function pickAssignee(ids) {
 function pickLabels(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
-  const first = issues.get(ids[0])?.issue ?? [...lists.values()].map((a) => a.rows?.[ids[0]]).find(Boolean);
+  const first = rowOf(ids[0]);
   picker("Labels", m.labels.map((l) => ({ value: l.id, label: l.name, mark: el("span", { className: "pj-swatch", style: `--c:${l.color}` }) })),
     { multi: true, current: first?.labels ?? [], onpick: async (label, on) => {
       paintRows(ids, (r) => { r.labels = on ? [...new Set([...(r.labels ?? []), label])] : (r.labels ?? []).filter((x) => x !== label); });
@@ -975,6 +984,10 @@ function pickProject(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   picker("Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name }))], { onpick: (v) => setField(ids, "project", v || null) });
+}
+
+function pickMilestone(ids) {
+  picker("Milestone", [{ value: "", label: "No milestone" }, ...milestonesOf(ids).map((x) => ({ value: x.id, label: x.name }))], { onpick: (v) => setField(ids, "milestone", v || null) });
 }
 
 async function copyBranch(id = targets()[0]) {
@@ -1042,7 +1055,7 @@ function createIssue(given = {}) {
     };
     return { sel, box, fill };
   };
-  const [team, status, prio, who, project, cycle, estimate, parent] = ["Team", "Status", "Priority", "Assignee", "Project", "Cycle", "Estimate", "Parent"].map(drop);
+  const [team, status, prio, who, project, milestone, cycle, estimate, parent] = ["Team", "Status", "Priority", "Assignee", "Project", "Milestone", "Cycle", "Estimate", "Parent"].map(drop);
   const due = el("input", { type: "date", ariaLabel: "Due date", value: defaults.due ?? "" });
   const labelBox = el("div", { className: "pj-create-labels", role: "group", ariaLabel: "Labels" });
   const labelField = el("div", { className: "pj-create-field" }, el("span", { text: "Labels" }), labelBox);
@@ -1055,6 +1068,8 @@ function createIssue(given = {}) {
       return b;
     }));
   };
+  const offerMiles = (now) => milestone.fill([["", "No milestone"], ...(meta(team.sel.value)?.milestones ?? []).filter((x) => x.project === project.sel.value).map((x) => [x.id, x.name])], now);
+  project.sel.addEventListener("change", () => offerMiles());
   // everything a team decides, offered anew for the one picked: a value the
   // new team has too (a status or label of that name, a person) is kept
   const offer = (id, now, before) => {
@@ -1062,7 +1077,8 @@ function createIssue(given = {}) {
     const same = (list, was) => list.find((x) => x.id === was) ?? list.find((x) => x.name === before?.[list === m.statuses ? "statuses" : "labels"].find((y) => y.id === was)?.name);
     status.fill(m.statuses.map((x) => [x.id, x.name]), (same(m.statuses, now.status) ?? m.statuses.find((x) => x.kind === "unstarted"))?.id);
     who.fill([["", "No assignee"], ...m.people.filter((p) => p.kind !== "guest").map((p) => [p.account, p.name])], now.assignee);
-    project.fill([["", "No project"], ...m.projects.map((p) => [p.id, p.name])], now.project);
+    project.fill([["", "No project"], ...m.projects.map((p) => [p.id, p.name])], now.project ?? m.milestones.find((x) => x.id === now.milestone)?.project);
+    offerMiles(now.milestone);
     cycle.fill([["", "No cycle"], ...m.cycles.map((c) => [c.id, `Cycle ${c.number} · ${shortDate(c.start)} to ${shortDate(c.end)}`])], now.cycle);
     estimate.fill([["", "No estimate"], ...m.scale.map((x) => [x.value, x.word])], now.estimate);
     labels = new Set([...labels].map((l) => same(m.labels, l)?.id).filter(Boolean));
@@ -1083,12 +1099,12 @@ function createIssue(given = {}) {
     const t = titleIn.value.trim();
     if (!t) { titleIn.focus(); return; }
     const a = { do: "create", team: team.sel.value, title: t, description: desc.value, status: status.sel.value, priority: Number(prio.sel.value), assignee: who.sel.value || undefined,
-      project: project.sel.value || undefined, cycle: cycle.sel.value || undefined, parent: parent.sel.value || undefined, due: due.value || undefined,
+      project: project.sel.value || undefined, milestone: milestone.sel.value || undefined, cycle: cycle.sel.value || undefined, parent: parent.sel.value || undefined, due: due.value || undefined,
       estimate: estimate.sel.value ? Number(estimate.sel.value) : undefined, labels: [...labels] };
     // in the list at once and the popup away, saved behind; refused: what
     // they wrote is in a popup again
     if (again) { titleIn.value = ""; desc.value = ""; titleIn.focus(); } else p.close();
-    paintNew({ id: `new-${++made}`, key: "", title: t, team: a.team, status: a.status, priority: a.priority, assignee: a.assignee ?? null, project: a.project ?? null, cycle: a.cycle ?? null, due: a.due ?? null, estimate: a.estimate ?? null, labels: a.labels });
+    paintNew({ id: `new-${++made}`, key: "", title: t, team: a.team, status: a.status, priority: a.priority, assignee: a.assignee ?? null, project: a.project ?? null, milestone: a.milestone ?? null, cycle: a.cycle ?? null, due: a.due ?? null, estimate: a.estimate ?? null, labels: a.labels });
     try { toast(`${(await ask(a)).key} made`); } catch (e) {
       fail(e);
       p.close();
@@ -1098,7 +1114,7 @@ function createIssue(given = {}) {
   };
   const p = popup({ title: given.parent ? "New sub-issue" : "New issue", className: "pj-create",
     body: el("div", { className: "pj-create-body", onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); make(false); } } },
-      titleIn, desc, el("div", { className: "pj-create-fields" }, team.box, status.box, prio.box, who.box, project.box, cycle.box, estimate.box,
+      titleIn, desc, el("div", { className: "pj-create-fields" }, team.box, status.box, prio.box, who.box, project.box, milestone.box, cycle.box, estimate.box,
         el("label", { className: "pj-create-field" }, el("span", { text: "Due date" }), due), parent.box), labelField),
     foot: [el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })] });
   titleIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); make(false); } });
@@ -1214,6 +1230,7 @@ function drawIssue() {
     m.scale.length ? prop("Estimate", r.estimate ? (m.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)) : "None", () => pickEstimate(ids), "E") : null,
     prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : "None", () => pickCycle(ids)),
     prop("Project", proj?.name ?? "None", () => pickProject(ids)),
+    milestonesOf(ids).length ? prop("Milestone", m.milestones.find((x) => x.id === r.milestone)?.name ?? "None", () => pickMilestone(ids)) : null,
     prop("Due", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
@@ -1445,7 +1462,7 @@ function drawProject() {
     el("h1", { className: "pj-title", text: p.name }), stateSel, dateIn("start", "Start"), dateIn("target", "Target"), progress(p.done, p.issues),
     el("c-button", { label: "New issue", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
   const miles = el("section", { className: "pj-miles" }, el("h3", { text: "Milestones" }),
-    ...v.milestones.map((x) => el("div", { className: "pj-mile" }, el("span", { className: "name", text: x.name }), el("span", { className: "date", text: x.date ? shortDate(x.date) : "" }), progress(x.done, x.issues))),
+    ...v.milestones.map((x) => el("button", { type: "button", className: "pj-mile", title: "Change milestone", onclick: () => { if (x.id !== "new") addMilestone(v, x); } }, el("span", { className: "name", text: x.name }), el("span", { className: "date", text: x.date ? shortDate(x.date) : "" }), progress(x.done, x.issues))), // the whole line is the button
     addLine("Add milestone", () => addMilestone(v)));
   const ups = el("section", { className: "pj-updates" }, el("h3", { text: "Updates" }),
     addLine("Write an update", () => postUpdate(v)),
@@ -1453,10 +1470,9 @@ function drawProject() {
       el("strong", { text: u.name }), el("time", { text: when(u.at) }), el("p", { text: u.text }))));
   const s = shape();
   const ans = listNow();
-  const issuesBox = el("section", { className: "pj-project-issues" }, el("h3", { text: "Issues" }), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
+  const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h3", { text: "Issues" }), select("Group", s.group, GROUPS.filter((g) => g[0] !== "project"), (g) => { s.group = g; draw(); refresh(); })), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
   box.append(head, el("div", { className: "pj-project-cols" }, el("div", { className: "pj-project-main" }, desc, issuesBox), el("div", { className: "pj-project-side" }, who, miles, ups, links.projectSection(p.id, m.id))));
-  void s;
   return box;
 }
 
@@ -1478,18 +1494,24 @@ async function setProject(field_, value) {
   refresh();
 }
 
+// `was`: one to change, or what was typed when a new one could not be saved
 function addMilestone(v, was = {}) {
   const name = field("Name", { value: was.name ?? "", autofocus: true });
   const date = field("Date", { type: "date", value: was.date ?? "" });
-  const pp = popup({ title: "New milestone", className: "small", body: el("div", { className: "pj-form" }, name, date),
-    foot: el("c-button", { label: "Add", onclick: () => {
+  const send = (m) => {
+    pp.close();
+    const kept = v.milestones;
+    v.milestones = m.deleted ? kept.filter((x) => x.id !== was.id) : was.id ? kept.map((x) => (x.id === was.id ? { ...x, ...m } : x)) : [...kept, { id: "new", done: 0, issues: 0, ...m }];
+    draw();
+    ask({ do: "milestone", project: v.project.id, id: was.id, ...m }).then(() => { if (m.deleted) toast(`${was.name} deleted`, "", () => undoLast()); },
+      (e) => { v.milestones = kept; draw(); fail(e); if (!m.deleted) addMilestone(v, { ...was, ...m }); }).then(refresh);
+  };
+  const pp = popup({ title: was.id ? "Milestone" : "New milestone", className: "small", body: el("div", { className: "pj-form" }, name, date),
+    foot: [was.id ? el("c-button", { label: "Delete", variant: "danger", onclick: () => send({ deleted: true }) }) : null, el("c-button", { label: was.id ? "Save" : "Add", onclick: () => {
       const m = { name: name.value.trim(), date: date.value };
       if (!m.name) { name.focus(); return; }
-      pp.close();
-      v.milestones.push({ id: "new", done: 0, issues: 0, ...m });
-      draw();
-      ask({ do: "milestone", project: v.project.id, ...m }).catch((e) => { fail(e); addMilestone(v, m); }).then(refresh);
-    } }) });
+      send(m);
+    } })].filter(Boolean) });
 }
 
 function postUpdate(v, was = {}) {

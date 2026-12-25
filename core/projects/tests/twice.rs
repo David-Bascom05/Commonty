@@ -284,3 +284,28 @@ fn people_added_to_a_project_on_two_devices_at_once_all_stay() {
     member(&mut desk, "bo", false).unwrap();
     assert_eq!(members(&mut desk), json!(["cy"]));
 }
+
+// one device puts an issue in a milestone the other deletes or has not heard
+// of yet: whatever comes first, both end the same
+#[test]
+fn an_issues_milestone_ends_the_same_whichever_change_comes_first() {
+    let (mut all, team) = devices(&["desk", "phone"]);
+    let mut phone = all.pop().unwrap();
+    let mut desk = all.pop().unwrap();
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let project = id(ask(&mut desk, json!({ "do": "newProject", "team": team, "name": "Move" })));
+    let mile = id(ask(&mut desk, json!({ "do": "milestone", "project": project, "name": "Packed" })));
+    let issue = id(ask(&mut desk, json!({ "do": "create", "team": team, "title": "Boxes", "project": project, "milestone": mile })));
+    let of = |w: &mut Workspace| ask(w, json!({ "do": "issue", "id": issue }))["issue"]["milestone"].clone();
+    // the last change first: the issue is there before its milestone
+    let mut late = changes(&desk);
+    late.reverse();
+    for c in late {
+        hears(&mut phone, &team, vec![c], NOW);
+    }
+    assert_eq!((of(&mut desk), of(&mut phone)), (json!(mile), json!(mile)));
+    ask(&mut desk, json!({ "do": "milestone", "project": project, "id": mile, "deleted": true }));
+    let gone = changes(&desk);
+    hears(&mut phone, &team, gone, NOW);
+    assert_eq!((of(&mut desk), of(&mut phone)), (Value::Null, Value::Null));
+}

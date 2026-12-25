@@ -643,13 +643,13 @@ impl Workspace {
             let team = &self.teams[t].team;
             let all = team.issues();
             let subs = Self::sub_counts(team, &all);
-            let (statuses, labels, projects, _, cycles, people, _) = self.ctx_parts(t);
+            let (statuses, labels, projects, miles, cycles, people, _) = self.ctx_parts(t);
             let fields = team.field_defs();
             for i in &picked {
                 rows.insert(i.id.clone(), self.row(t, i, &cycles, day, &subs));
             }
             let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
-            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
+            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, milestones: &miles, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
             let refs: Vec<&Issue> = picked.iter().collect();
             if board && teams.len() == 1 {
                 let cols = if group == Group::None { &Group::Status } else { &group };
@@ -778,6 +778,9 @@ impl Workspace {
             if field == "status" && self.teams[t].team.status_kind(value.as_str().unwrap_or("")).is_none() {
                 return Err("not a status of this team".into());
             }
+            if field == "milestone" {
+                self.milestone_fits(t, id, &value)?;
+            }
             if field == "parent" && value.as_str() == Some(id) {
                 return Err("an issue cannot be its own sub-issue".into());
             }
@@ -832,8 +835,11 @@ impl Workspace {
             }
             w.push((Key::new(Entity::Issue, &id, "status"), json!(st)));
         }
-        for f in ["assignee", "priority", "project", "cycle"] {
+        for f in ["assignee", "priority", "project", "milestone", "cycle"] {
             if let Some(v) = a.get(f) {
+                if f == "milestone" {
+                    self.milestone_fits(t, &id, v)?;
+                }
                 w.push((Key::new(Entity::Issue, &id, f), v.clone()));
             }
         }
@@ -993,16 +999,34 @@ impl Workspace {
         Ok(json!({}))
     }
 
+    // an issue takes a milestone of its own project's, or none
+    fn milestone_fits(&self, t: usize, issue: &str, m: &Value) -> Result<(), String> {
+        let team = &self.teams[t].team;
+        let Some(m) = m.as_str().filter(|m| !m.is_empty()) else { return Ok(()) };
+        let project = team.issue(issue).and_then(|i| i.project);
+        if team.milestones().iter().any(|x| x.id == m && Some(&x.project) == project.as_ref()) {
+            return Ok(());
+        }
+        Err("That milestone is another project's".into())
+    }
+
     fn milestone(&mut self, a: &Value, now: i64) -> Result<Value, String> {
         let project = s(a, "project");
         let t = self.project_team(&project)?;
         let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let deleted = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
         let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
-        let mut w = vec![(Key::new(Entity::Milestone, &id, "project"), json!(project)), (Key::new(Entity::Milestone, &id, "name"), json!(name))];
-        if let Some(d) = opt(a, "date").and_then(|d| Date::parse(&d)) {
-            w.push((Key::new(Entity::Milestone, &id, "date"), json!(d)));
+        if name.is_empty() && !deleted {
+            return Err("A milestone needs a name".into());
         }
-        if a.get("deleted").and_then(|d| d.as_bool()) == Some(true) {
+        let mut w = vec![(Key::new(Entity::Milestone, &id, "project"), json!(project)), (Key::new(Entity::Milestone, &id, "name"), json!(name))];
+        match opt(a, "date").and_then(|d| Date::parse(&d)) {
+            Some(d) => w.push((Key::new(Entity::Milestone, &id, "date"), json!(d))),
+            // one that had a date, taken off
+            None if opt(a, "id").is_some() => w.push((Key::new(Entity::Milestone, &id, "date"), Value::Null)),
+            None => {}
+        }
+        if deleted {
             w = vec![(Key::new(Entity::Milestone, &id, "deleted"), json!(true))];
         }
         self.write(t, now, w);

@@ -214,7 +214,9 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-project-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: var(--s6); padding: var(--s3) var(--s6); }
 .pj-project-issues .pj-row, .pj-project-issues .pj-group { padding: 0 var(--s2); } .pj-project-issues .pj-row { padding-left: 26px; }
 .pj-project-issues .pj-group { position: static; padding: 6px var(--s2); }
-.pj-mile { display: grid; grid-template-columns: 1fr auto auto; gap: var(--s3); align-items: center; padding: 6px 0; font-size: 14px; border-bottom: 1px solid var(--line-soft); }
+.pj-project-issues-head { display: flex; align-items: center; justify-content: space-between; }
+.pj-mile:hover { background: var(--panel); }
+.pj-mile { display: grid; width: 100%; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; grid-template-columns: 1fr auto auto; gap: var(--s3); align-items: center; padding: 6px 0; font-size: var(--t-sm); border-bottom: 1px solid var(--line-soft); }
 .pj-mile .date { color: var(--ink-4); font-size: 13px; }
 .pj-update { padding: var(--s2) 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .pj-update time { color: var(--ink-off); font-size: 12px; }
