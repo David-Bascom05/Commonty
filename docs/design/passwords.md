@@ -682,16 +682,24 @@ would reach the account's other devices and the boxes, with the password in
 it. A draft here is sealed the way the entries are.
 
 The screen sends the entry as it stands at most once a second while it is
-typed (`draftKeep`); it is sealed with `cipher::seal` under the same user key
-as the entries, one file for each entry changed and one for a new entry, in a
-folder of this device's own data folder (`passwords-unfinished/`). Sealing
-needs the key, so it happens on every change while Passwords is open, never at
-the lock. It is not a record in the member's storage: it never syncs, and the
-Bitwarden apps and `SyncVault` do not see it. Nothing readable is on disk, in a
-log or in the page's storage (a test reads the app's whole folder for the typed
-password). A write is made beside and put in place, so a stop in the middle
-leaves the earlier draft whole; a file cut short or left half written is
-removed when read.
+typed (`draftKeep`, with the draft's name: the entry's id, or one of its own
+for each new entry). The draft is sealed as a whole: its JSON (the entry as
+typed, with its id, type, folder, dates and any field the code does not know,
+the draft's name and its time) is one value encrypted under a key made for
+drafts from the entries' own user key, padded to a multiple of 1 KiB, in a file
+whose name is a keyed hash of the draft's name (never the entry's id), mode
+0600, made whole on disk before it is put in place. On disk nothing shows but
+that a draft exists and its size to the next KiB. Sealing needs the key, so it
+happens on every change while Passwords is open, never at the lock. It is not
+a record in the member's storage: it never syncs, and the Bitwarden apps and
+`SyncVault` do not see it. Nothing readable is on disk, in a log or in the
+page's storage (a test reads the app's whole folder and every file name for a
+made-up entry, an unknown field included). A file cut short or left half
+written is removed when read; one sealed under another key is left alone.
+
+A draft is lost only by Save or Discard of that draft: a form drops only the
+draft it wrote or opened, so a blank New item and Cancel leave an older draft
+alone, and after Passwords closes by itself the form opens again by itself.
 
 It goes when the entry is saved, discarded or trashed, when Passwords is turned
 off on this device, when its key no longer opens it, and after thirty days. A
