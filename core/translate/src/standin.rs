@@ -61,7 +61,7 @@ const BLOCK: usize = RATE * 480 / 1000;
 const BREAK: usize = 4;
 
 #[derive(Default)]
-struct Script {
+pub(crate) struct Script {
     samples: usize,
     blocks: usize,
 }
@@ -107,7 +107,7 @@ struct Phrasebook {
 }
 
 impl Translator for Phrasebook {
-    fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, Error> {
+    fn translate(&mut self, _: Lang, to: Lang, source: &str, committed: &str, last: bool, made: &mut dyn FnMut(&str)) -> Result<String, Error> {
         if self.break_after.is_some_and(|n| self.made >= n) {
             return Err(Error::Broke { detail: "as planned".into() });
         }
@@ -124,6 +124,8 @@ impl Translator for Phrasebook {
         if !last && upto < units.len() {
             out += if to == Lang::En { " well" } else { "吧" };
         }
-        Ok(if out.starts_with(committed) { out } else { committed.to_string() })
+        let out = if out.starts_with(committed) { out } else { committed.to_string() };
+        made(&out);
+        Ok(out)
     }
 }

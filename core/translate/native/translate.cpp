@@ -20,6 +20,9 @@
 
 using tokens = std::vector<llama_token>;
 
+// told the translation as far as it is made, while more is still made
+using Made = void (*)(void * whom, const char * text, size_t size);
+
 // room for each batch's choices is kept beside the model: 0.5 MB a token
 static constexpr int BATCH = 64;
 static constexpr int CONTEXT = 1024;
@@ -96,7 +99,7 @@ struct Translator {
         return choices;
     }
 
-    std::string translate(const std::string & source, bool to_english, const std::string & committed, bool last) {
+    std::string translate(const std::string & source, bool to_english, const std::string & committed, bool last, Made made_so_far, void * whom) {
         // Hy-MT2's template and its model card's request
         const char * ask = to_english ? "将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释：\n\n"
                                       : "将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\n";
@@ -120,12 +123,22 @@ struct Translator {
         all.resize(given + ok);
         llama_token next = choices[ok];
         const size_t most = 32 + 3 * source.size();
+        // the draft is checked and the choice after it known: nearly all that
+        // becomes final is in there, and need not wait for the tokens after it
+        const auto tell = [&] {
+            if (llama_vocab_is_eog(vocab, next)) return;
+            const std::string now = text + piece(next);
+            made_so_far(whom, now.data(), whole(now));
+        };
+        tell();
         for (int made = 1; !llama_vocab_is_eog(vocab, next) && all.size() - given < most && all.size() + 1 < CONTEXT; made++) {
             text += piece(next);
             all.push_back(next);
             // the choice after the last one would be thrown away
             if (!last && made >= AHEAD) break;
             next = eval(all, all.size() - 1).back();
+            // the line is over: each word is final as it is made
+            if (last) tell();
         }
         text.resize(whole(text));
         before = last ? "" : text;
@@ -191,10 +204,12 @@ EXPORT Translator * commonty_translate_open(const char * path, const char * cach
 }
 
 // A translation of `source` that starts with `committed`, into `out`: its
-// length, or -1 and `out` says why. Not from two threads at once.
-EXPORT int commonty_translate_line(Translator * t, const char * source, size_t source_size, int to_english, const char * committed, size_t committed_size, int last, char * out, size_t room) {
+// length, or -1 and `out` says why. Before it returns, `made` is told how far
+// it is: each time a beginning of the translation, whose last word may still
+// grow. Not from two threads at once.
+EXPORT int commonty_translate_line(Translator * t, const char * source, size_t source_size, int to_english, const char * committed, size_t committed_size, int last, Made made, void * whom, char * out, size_t room) {
     try {
-        return give(t->translate({source, source_size}, to_english, {committed, committed_size}, last), out, room);
+        return give(t->translate({source, source_size}, to_english, {committed, committed_size}, last, made, whom), out, room);
     } catch (const std::exception & x) {
         t->before.clear();
         t->held.clear();
