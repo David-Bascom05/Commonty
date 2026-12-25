@@ -234,3 +234,26 @@ fn what_the_general_settings_save_is_what_the_repository_says() {
     assert_eq!((card["description"].as_str(), card["defaultBranch"].as_str()), (Some("Beds"), Some("beans")), "{card}");
     assert_eq!(card["topics"], json!(["garden", "sensors"]));
 }
+
+#[test]
+fn rules_the_owner_saves_are_the_rules_a_push_meets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    let set = json!({ "name": "names", "enforcement": "active", "include": ["~ALL"], "rules": [{ "type": "refName", "op": "startsWith", "text": "fix/" }] });
+    let saved = ask(&w, json!({ "do": "rulesetSave", "repo": "garden", "set": set }));
+    assert_eq!(saved["sets"][0]["rules"][0]["type"], "refName");
+    assert_eq!(ask(&w, json!({ "do": "rulesets", "repo": "garden" })), saved);
+    assert!(w.push_branch("garden", "beans").is_err(), "a name the rules refuse");
+    // the same commit under a name they allow
+    let work = tmp.path().join("work-garden");
+    let push = |branch: &str| w.stock_git(&work, &["push", "--quiet", "commonty://david/garden", &format!("beans:{branch}")]);
+    push("fix/beans").unwrap();
+    assert!(push("peas").is_err());
+
+    let gone = ask(&w, json!({ "do": "rulesetDelete", "repo": "garden", "name": "names" }));
+    assert_eq!(gone["sets"], json!([]));
+    push("peas").unwrap();
+    let why = refused(&w, json!({ "do": "rulesetDelete", "repo": "garden", "name": "names" }));
+    assert!(why.contains("no rule set"), "{why}");
+}

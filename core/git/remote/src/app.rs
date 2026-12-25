@@ -286,6 +286,10 @@ pub enum Action {
         #[serde(default)]
         checks: Vec<String>,
     },
+    // the branch and tag rules (rulesets.rs)
+    Rulesets { repo: String },
+    RulesetSave { repo: String, set: crate::rulesets::Set },
+    RulesetDelete { repo: String, name: String },
     // a pull request from this fork's `head` into its original's `base`
     // (git.md, Pull requests: from a branch, or from a fork)
     NewForkPull {
@@ -1318,6 +1322,9 @@ impl Local {
             Action::Queue { repo, number, on } => crate::queue::set_queued(c, self, &repo, number, on),
             Action::QueuePass { repo } => crate::queue::run(c, self, &repo),
             Action::QueueSetting { repo, depth, checks } => crate::queue::set_depth(c, self, &repo, depth, &checks),
+            Action::Rulesets { repo } => crate::rulesets::list(c, self, &repo),
+            Action::RulesetSave { repo, set } => crate::rulesets::save(c, self, &repo, &set),
+            Action::RulesetDelete { repo, name } => crate::rulesets::delete(c, self, &repo, &name),
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),

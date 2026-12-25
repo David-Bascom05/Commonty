@@ -980,6 +980,10 @@ and in the app's command:
 talks only to the app, and the app reads the site for it. `path` must be one
 of the GETs above.
 
+The app reads and writes the rule sets by name (`rulesets`, `rulesetSave`,
+`rulesetDelete`), every rule a record can hold; a set that a reader would not
+read back is refused. A key and a program on this computer cannot.
+
 ## Pages
 
 A repository's settings are a section each, listed beside them: General (name,

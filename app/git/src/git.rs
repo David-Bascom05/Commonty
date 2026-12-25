@@ -87,6 +87,10 @@ pub fn changes(a: &Action) -> bool {
         | Action::LineComment { .. }
         | Action::SetIssue { .. }
         | Action::Review { .. }
+        // rules are records: written without git
+        | Action::Rulesets { .. }
+        | Action::RulesetSave { .. }
+        | Action::RulesetDelete { .. }
         // a saved image and an entry's settings need no git
         | Action::LibrarySave { .. }
         | Action::LibraryChange { .. } => false,

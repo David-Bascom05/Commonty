@@ -391,6 +391,9 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("merge", r#","number":1,"method":"merge""#),
         repo("revise", r#","number":1"#),
         repo("watch", ""),
+        repo("rulesets", ""),
+        repo("rulesetSave", r#","set":{"name":"main","tags":false,"enforcement":"active","include":[],"exclude":[],"rules":[],"bypass":[]}"#),
+        repo("rulesetDelete", r#","name":"main""#),
         repo("fork", r#","owner":"bo""#),
     ]);
     git.extend([
