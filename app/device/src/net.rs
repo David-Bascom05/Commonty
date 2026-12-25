@@ -1319,7 +1319,7 @@ mod tests {
         let mut old = Client::create(&app_dir, "phone", keys).unwrap();
         add(&mut old, &spec);
         drop(old);
-        let store = FileStore::new(tmp.path().join("keys"));
+        let store = FileStore::with_cost(tmp.path().join("keys"), 8 * 1024, 1);
         let device: Arc<dyn DeviceKey> = Arc::new(HeldKey::load(&store, Some("123456")).unwrap());
         let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
@@ -1380,7 +1380,7 @@ mod tests {
         let mut old = Client::create(&app_dir, "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
         add(&mut old, &spec);
         drop(old);
-        let store = FileStore::new(tmp.path().join("keys"));
+        let store = FileStore::with_cost(tmp.path().join("keys"), 8 * 1024, 1);
         let held = HeldKey::load(&store, Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
@@ -1451,7 +1451,7 @@ mod tests {
         let mut old = Client::create(&app_dir, "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
         add(&mut old, &spec);
         drop(old);
-        let held = HeldKey::load(&FileStore::new(tmp.path().join("keys")), Some("123456")).unwrap();
+        let held = HeldKey::load(&FileStore::with_cost(tmp.path().join("keys"), 8 * 1024, 1), Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
         let mut phone = Client::open_with(&app_dir, device, commonty_storage::FleetConfig::app(None)).unwrap();
