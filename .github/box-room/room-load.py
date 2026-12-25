@@ -69,6 +69,9 @@ def load(what, seconds, during=None):
             took.setdefault(op, []).append(float(seconds_))
             if code != "0":
                 bad.append(line)
+    print(f"{what}: {cloud.succeed('cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max').split()} connections at the relay")
+    # a relay that drops packets makes every time here meaningless
+    cloud.fail("journalctl -k | grep 'table full'")
     for op, t in took.items():
         t.sort()
         print(f"{what}: {op} {len(t)} times, middle {t[len(t) // 2]:.2f} s, longest {t[-1]:.2f} s")

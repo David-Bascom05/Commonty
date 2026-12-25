@@ -80,7 +80,12 @@ in
                   ];
                   environment.etc."computer.py".source = ./computer.py;
                 };
-              cloud.virtualisation.memorySize = lib.mkForce 1024;
+              cloud = {
+                virtualisation.memorySize = lib.mkForce 1024;
+                # it stands in for a Worker, which has no such table to fill
+                boot.kernelModules = [ "nf_conntrack" ];
+                boot.kernel.sysctl."net.netfilter.nf_conntrack_max" = 262144;
+              };
               laptop = {
                 virtualisation.memorySize = lib.mkForce 1536;
                 virtualisation.cores = 2;
