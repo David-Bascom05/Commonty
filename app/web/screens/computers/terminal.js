@@ -98,10 +98,11 @@ function base64(bytes) {
 
 window.addEventListener("commonty-changed", (e) => { if (e.detail?.services?.includes("computers-terminal")) for (const s of open.values()) s.take(); });
 // the app has ended them itself: what they showed goes too
-window.addEventListener("commonty-locked", () => {
+export function forgetSession() {
   for (const s of open.values()) { s.over = "locked"; s.view?.close(); s.place.replaceChildren(); }
   open.clear();
-});
+}
+window.addEventListener("commonty-locked", forgetSession);
 
 export const computerTerminal = {
   frame: "app",

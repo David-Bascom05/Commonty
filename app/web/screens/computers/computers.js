@@ -11,7 +11,13 @@ import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, status, toast, when } from "../../app.js";
 import { computerTerminal } from "./terminal.js";
 
-const ask = (action) => invoke("computers", { action });
+// an answer is for the sitting it was asked in: none comes after a lock
+let sitting = 0;
+const ask = (action) => new Promise((ok, no) => {
+  const asked = sitting;
+  const here = (f) => (v) => { if (asked === sitting) f(v); };
+  invoke("computers", { action }).then(here(ok), here(no));
+});
 // the menu's own file is read when a computer is first opened, after its button's
 const withMenu = (button, ...menu) => {
   import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
@@ -20,7 +26,8 @@ const withMenu = (button, ...menu) => {
 // the last answer, so the page draws at once
 let known = null;
 let room = null;
-let images = [{ id: "nixos", name: "NixOS", base: "nixos" }];
+const IMAGES = [{ id: "nixos", name: "NixOS", base: "nixos" }];
+let images = IMAGES;
 // what each computer was doing at the last look, by id, each with when
 // (`at`); the ones this device kept stand until its box answers
 const nows = new Map();
@@ -152,6 +159,21 @@ function settle(c) {
 
 // why the last list did not come, said on the page over the last one kept
 let listError = null;
+
+/** Locked, or no account here: the page starts empty */
+export function forgetSession() {
+  sitting += 1;
+  clearInterval(ticker);
+  ticker = 0;
+  known = null;
+  room = null;
+  images = IMAGES;
+  nows.clear();
+  looking.clear();
+  doing.clear();
+  failed.clear();
+  listError = null;
+}
 
 function adopt(r) {
   known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
