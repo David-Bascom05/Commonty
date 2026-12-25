@@ -160,7 +160,7 @@ fn with_every_service_silent_each_way_in_is_told_within_one_limit() {
         transport_relays: Vec::new(),
         domain: "commonty.org".into(),
     };
-    let store = commonty_app_keystore::FileStore::new(tmp.path().join("keys"));
+    let store = commonty_app_keystore::FileStore::with_cost(tmp.path().join("keys"), 8 * 1024, 1);
     let security = Box::new(Fake::new("securityKey", [9; 32]).with_pin("2468"));
     let passkey = Box::new(Fake::new("nativePasskey", [8; 32]).with_builtin_uv());
     // each holds a sign-in, so that it gets as far as asking for the account

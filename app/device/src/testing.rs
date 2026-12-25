@@ -65,7 +65,7 @@ impl World {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
                 transport,
                 owner: Some(self.owner),
