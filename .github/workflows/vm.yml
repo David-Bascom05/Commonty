@@ -1,20 +1,20 @@
 # One box release's tests, by hand: the trees under test are the commits
 # .github/box-room/checks.nix names, never this branch
 name: vm
-run-name: vm by hand the small box release
+run-name: vm by hand the box release, rehearsed
 on:
   workflow_dispatch:
     inputs:
       tests:
         description: the tests, a space between them
-        default: memory-vm compute-boot compute-over compute-egress compute-storage games-vm releases-restart releases-switch room-load
+        default: rehearsal
 permissions:
   contents: read
 jobs:
   # the crates it changed, the checks of a box's settings, and the live
   # controller's own code with what these boxes say of themselves
   crates:
-    if: inputs.tests != 'room-load'
+    if: inputs.tests != 'room-load' && inputs.tests != 'rehearsal'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -51,7 +51,7 @@ jobs:
         working-directory: new
         run: cargo test --locked --no-fail-fast -p commonty-storage-net -p commonty-compute-box -p commonty-ci-executor
   settings:
-    if: inputs.tests != 'room-load'
+    if: inputs.tests != 'room-load' && inputs.tests != 'rehearsal'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

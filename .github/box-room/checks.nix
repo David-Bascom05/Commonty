@@ -2,7 +2,7 @@
 # the update to it, the released one's (`old`)
 let
   at = rev: builtins.getFlake "git+file://${toString ../..}?shallow=1&rev=${rev}";
-  new = at "bff5fbd3c35b10f266e98bc06af886c18f97d6ca";
+  new = at "6c1e67d3d80e3b1a2447f986cd5353030c35afb0";
   old = at "302794400baac32168fbb350642fe3d4c8d29245";
   system = "x86_64-linux";
   inherit (old.inputs.nixpkgs) lib;
@@ -84,6 +84,37 @@ in
     compute-storage
     games-vm
     ;
+  # 0.47 to the new release and back, each by a restart, the pools read again.
+  # Of the releases those tests build, only these two are looked at
+  rehearsal =
+    let
+      theirs = old.checks.${system}.releases-restart;
+      systems = {
+        inherit (new.checks.${system}.releases-restart.config.passthru.systems) good;
+        released = theirs.config.passthru.systems.good;
+      };
+      two = theirs.extend {
+        modules = [
+          {
+            passthru.scriptEnv = lib.mkForce (
+              theirs.config.passthru.scriptEnv // { releases = builtins.toJSON systems; }
+            );
+            nodes.worker.virtualisation.additionalPaths = lib.mkForce (lib.attrValues systems);
+            globalTimeout = lib.mkForce 3600;
+          }
+        ];
+      };
+      parts = lib.splitString ''with subtest("no restart while the disks could not be opened again"):'' two.config.testScript;
+    in
+    assert builtins.length parts == 2;
+    two.extend {
+      modules = [
+        {
+          name = lib.mkForce "rehearsal";
+          testScript = lib.mkForce (builtins.head parts + builtins.readFile ./rehearsal.py);
+        }
+      ];
+    };
   releases-restart = updated "releases-restart";
   releases-switch = updated "releases-switch";
   room-load = new.checks.${system}.storage-boxes.extend {
