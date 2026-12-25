@@ -7,7 +7,6 @@
 import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { says } from "../../kit/failure.js";
-import "../../kit/select.js";
 
 export function ciData(call, wrote) {
   return {
