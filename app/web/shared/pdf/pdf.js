@@ -13,7 +13,7 @@
 // - title: the file's name, shown where the viewer has a Close of its own (else the app's screen shows it);
 //   the file's own title is used when none
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
-//   in the bar (download, save a copy, put in a page...): the app's, not the viewer's
+//   in the bar (put it in a page...): the app's, not the viewer's. Save a copy and Print are the viewer's own
 // - arrange: true where the app can save the PDF changed (the shell's `save`
 //   action knows the file); the bar then has Mark (marks.js), Pages (arrange.js)
 //   and, for a PDF with a form, Fill in (fill.js)
@@ -29,11 +29,13 @@ import { confirmPopup } from "../../kit/popup.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
 import { pdfMarks } from "./marks.js";
+import { printPages } from "./print.js";
 
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
 const MOST = 16e6;       // pixels of one page's picture, at most
 const INCH = 96 / 72;    // a point at 100 %, in the screen's pixels
+const PHONE = /Android/.test(navigator.userAgent);
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const percent = (z) => ({ value: String(z), label: `${Math.round(z * 100)} %` });
 const FITS = [{ value: "wide", label: "Fit width" }, { value: "page", label: "Whole page" }];
@@ -54,6 +56,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const fills = el("c-button", { label: "Fill in", variant: "secondary", size: "small", hidden: true, onclick: openForm });
   const lists = el("c-iconbutton", { label: "Contents", icon: "menu", size: "small", hidden: true, onclick: () => listTo(side.hidden) });
   const back = el("c-iconbutton", { label: "Back to where you were", icon: "back", size: "small", hidden: true, onclick: goBack });
+  const also = el("c-iconbutton", { label: "More", icon: "more", size: "small" });
+  import("../../kit/menu.js").then((m) => m.menuButton(also, () => [
+    { label: "Save a copy", onpick: saveCopy },
+    // a phone's window has no printing
+    ...(PHONE ? [] : [{ label: "Print", disabled: !sizes.length || !tileUrl, onpick: print }]),
+  ], { label: "More", align: "end" })).catch(() => { also.hidden = true; }); // the rest works without it
   const side = el("nav", { className: "pdfv-side", ariaLabel: "Contents", hidden: true });
   const searchbar = el("div", { className: "pdfv-search" }, find, found, hops);
   const bar = el("div", { className: "pdfv-bar" }, onClose ? name : null,
@@ -67,6 +75,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       ...(arrange ? [el("c-button", { label: "Mark", variant: "quiet", size: "small", onclick: openMarks })] : []),
       ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
       ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
+      also,
       ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
   const why = el("div", { className: "pdfv-wrong" });
   const root = el("section", { className: "pdfv", ariaLabel: title || "PDF" }, bar, why, el("div", { className: "pdfv-desk" }, side, pages));
@@ -251,7 +260,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   function keys(e) {
     if (root.isConnected && !pages.hidden && !bar.hidden && e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); goBack(); return; }
     if (!root.isConnected || pages.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector(".c-popup")) return;
-    const does = { "f": bar.hidden ? null : () => { find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide") }[e.key.toLowerCase()];
+    const does = { "f": bar.hidden ? null : () => { find.focus(); find.input.select(); }, "+": () => step(1), "=": () => step(1), "-": () => step(-1), "0": () => zoomTo("wide"),
+      "s": bar.hidden ? null : saveCopy, "p": bar.hidden || PHONE || !sizes.length || !tileUrl ? null : print }[e.key.toLowerCase()];
     if (!does) return;
     e.preventDefault();
     does();
@@ -501,6 +511,22 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     });
   }
 
+  // the PDF as it was last saved, where the person picks in the system's dialog
+  let copying = false;
+  async function saveCopy() {
+    if (copying) return;
+    copying = true;
+    why.replaceChildren();
+    try { await ask({ do: "copy" }); }
+    catch (e) { if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: `No copy was saved: ${String(e)}` })); }
+    copying = false;
+  }
+  let printing = null;
+  function print() {
+    printing?.done();
+    printing = printPages({ sizes, now: read?.i ?? 0, picture: (page, scale) => tileUrl(session, page, scale.toFixed(3)) });
+  }
+
   ask({ do: "info" }).then((info) => {
     if (closed || !root.isConnected) return;
     if (!title && info.title) { name.textContent = info.title; name.title = info.title; }
@@ -521,6 +547,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     clearTimeout(still);
     document.removeEventListener("keydown", keys);
     going?.close();
+    printing?.done();
     arranging?.close();
     marks.close();
     form.close();
