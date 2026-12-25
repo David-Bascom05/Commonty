@@ -62,6 +62,12 @@ opened on any router.
   invited to it, and the people the owner shares it with through an
   organisation's grants. The network refuses everyone else; nobody else
   on Commonty sees that it exists.
+- A member is invited by their exact username, typed, or with one tap if
+  they are on another server of the owner's: no screen lists the members
+  (test: `the_page_is_never_given_the_list_of_members`).
+- A new server starts with its owner alone: it takes no name that still has people
+  in the records (test:
+  `a_new_server_takes_no_name_an_earlier_one_left_people_on`).
 - An organisation's servers use the organisation's grants (decided
   2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
   to join, as an invited member's; Manage is a manager's place: settings,
@@ -203,6 +209,9 @@ Decided 2026-12-08 (David).
   sign-in) are never made up and start empty. All of them show as
   passwords, to the owner only. Settings change from the server page; a running
   server restarts for them, its world kept.
+- The owner changes a server's size there too: cores, memory and disk. The
+  disk only grows, and a running server restarts at the new size. The
+  choices start at what the game needs.
 - The catalogue is bundled in the app, so the library never waits on the
   network (The Games screen). A new catalogue arrives with an app update.
   Covers are not bundled (decided 2026-12-19, David): the app fetches them
@@ -640,5 +649,5 @@ Not yet:
 - Uploading a world from another host, a custom server from an egg or a
   Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
   MB a file from the app), dropped or linked mod files, the players'
-  modpack code, resizing from the page, scheduled restarts, logs kept in
+  modpack code, scheduled restarts, logs kept in
   storage, and everything else.

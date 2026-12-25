@@ -11,6 +11,7 @@ pub mod git;
 pub mod lock;
 pub mod message;
 pub mod org;
+pub mod phrases;
 pub mod release;
 pub mod recovery_schedule;
 pub mod settings;

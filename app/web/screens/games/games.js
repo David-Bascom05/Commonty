@@ -18,7 +18,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); came.clear(); drawnAt = 0; asked = null;
+  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); came.clear(); drawnAt = 0; asked = null;
 }
 
 export function loadLibrary() {
@@ -31,6 +31,8 @@ export function loadLibrary() {
   return loading;
 }
 
+const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
+const main = (label, onclick, more) => btn(label, onclick, { variant: "primary", ...more });
 const ask = (action) => invoke("games", { action });
 const guests = (action) => invoke("guests", { action });
 
@@ -83,30 +85,21 @@ function serverCard(s) {
 // one setting, by the egg's rules: a choice list, yes and no, a number, a password
 function field(f, value) {
   const v = value ?? f.default;
-  const id = `set-${f.var}`;
-  let input;
-  if (f.choices) {
-    input = el("select", { id, name: f.var }, ...f.choices.map((c) => el("option", { value: c, text: c, selected: c === v })));
-  } else if (f.kind === "bool") {
-    input = el("select", { id, name: f.var }, el("option", { value: "1", text: "yes", selected: v === "1" || v === "true" }),
-      el("option", { value: "0", text: "no", selected: !(v === "1" || v === "true") }));
-  } else {
-    const secret = f.kind === "password";
-    input = el("input", { id, name: f.var, type: secret ? "password" : f.kind === "number" ? "number" : "text",
-      value: secret ? "" : v, autocomplete: secret ? "new-password" : "off",
-      placeholder: secret ? (f.required ? "required" : "left empty: one is made for you") : "" });
-    if (f.max_len) input.maxLength = f.max_len;
-  }
-  return el("label", { className: "gfield", htmlFor: id }, el("span", { className: "lab", text: f.label }),
-    f.help ? el("small", { text: f.help }) : null, input);
+  const same = { label: f.label, line: f.help, dataset: { set: f.var } };
+  if (f.choices) return el("c-select", { ...same, value: v, options: f.choices.map((c) => ({ value: c })) });
+  if (f.kind === "bool") return el("c-select", { ...same, value: v === "1" || v === "true" ? "1" : "0", options: [{ value: "1", label: "yes" }, { value: "0", label: "no" }] });
+  const secret = f.kind === "password";
+  return el("c-field", { ...same, type: secret ? "password" : f.kind === "number" ? "number" : "text", value: secret ? "" : v,
+    autocomplete: secret ? "new-password" : "off", maxlength: f.max_len,
+    placeholder: secret ? (f.required ? "required" : "left empty: one is made for you") : "" });
 }
 
 function formValues(root) {
   const out = {};
-  for (const i of root.querySelectorAll("input[name], select[name]")) {
+  for (const i of root.querySelectorAll("[data-set]")) {
     // an untouched password stays as it is; the rest go as shown
     if (i.type === "password" && !i.value) continue;
-    out[i.name] = i.value;
+    out[i.dataset.set] = i.value;
   }
   return out;
 }
@@ -127,9 +120,9 @@ function settingsFields(g, values) {
 // Start at the far right
 function ribbon(g, close) {
   const fields = el("div", { className: "fields" }, ...settingsFields(g));
-  const where = el("select", { className: "where", ariaLabel: "Where it runs" },
-    el("option", { value: "any", text: "Any box" }), el("option", { value: "mine", text: "My hardware only" }));
-  const start = el("button", { type: "submit", className: "start", text: "Start a server" });
+  const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
+    options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
   const form = el("form", { className: "open", onsubmit: async (e) => {
     e.preventDefault();
     start.disabled = true;
@@ -165,14 +158,14 @@ function guestGames() {
   const draw = (l) => {
     guestList = l;
     list.replaceChildren(...l.map(card));
-    if (!l.length) list.replaceChildren(el("p", { className: "empty", text: "No servers yet." }));
+    if (!l.length) list.replaceChildren(el("c-empty", { icon: "game", title: "No servers yet" }));
   };
-  const link = el("input", { type: "text", placeholder: "Paste an invite link", ariaLabel: "Invite link", autocomplete: "off" });
+  const link = el("c-field", { bare: true, label: "Invite link", placeholder: "Paste an invite link" });
   const add = el("form", { className: "row", onsubmit: async (e) => {
     e.preventDefault();
     if (!link.value.trim()) return;
     try { draw((await guests({ do: "open", link: link.value.trim() })).servers); link.value = ""; } catch (err) { fail(err); }
-  } }, link, el("button", { type: "submit", text: "Add" }));
+  } }, link, el("c-button", { type: "submit", label: "Add" }));
   if (guestList) draw(guestList);
   guests({ do: "servers" }).then((r) => { if (page.isConnected || !guestList) draw(r.servers); }).catch(() => {});
   page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add);
@@ -187,9 +180,9 @@ export const games = {
     if (status?.guest) return guestGames();
     drawnAt = performance.now();
     const page = el("div", { className: "games-page" });
-    const q = el("input", { type: "search", className: "gsearch", placeholder: "Search games", ariaLabel: "Search games", autocomplete: "off", autofocus: true });
+    const q = el("c-search", { className: "gsearch", label: library ? `Search ${library.length} games` : "Search games", autofocus: true });
     const grid = el("ul", { className: "ggrid" });
-    const none = el("p", { className: "empty", text: "No game by that name here.", hidden: true });
+    const none = el("c-empty", { quiet: true, title: "No game by that name here", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
     let open = null;
     const close = () => { open?.forEach((n) => n.remove()); open = null; page.classList.remove("veiled"); document.removeEventListener("keydown", onKey); q.focus(); };
@@ -211,7 +204,6 @@ export const games = {
         tiles.push(t);
       }
       grid.replaceChildren(...tiles);
-      q.placeholder = `Search ${l.length} games`;
       if (p.open && byId.get(p.open)) show(byId.get(p.open));
     };
     q.addEventListener("input", () => {
@@ -241,7 +233,7 @@ export const games = {
       }).catch(() => {}).finally(() => { if (page.isConnected) setTimeout(again, 5000); });
     };
     again();
-    page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), el("label", { className: "gsearch-wrap" }, icon("search"), q)),
+    page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), q),
       mine, el("section", {}, grid, none));
     return page;
   },
@@ -254,13 +246,15 @@ const SECTIONS = [
   ["mods", "Mods"], ["console", "Console"],
 ];
 
-function copyable(value, secret = false) {
-  const input = el("input", { type: secret ? "password" : "text", readOnly: true, value, size: Math.min(40, Math.max(12, value.length)) });
-  return el("span", { className: "copy" }, input, el("button", { type: "button", className: "quiet", text: "Copy", onclick: async (e) => {
-    try { await navigator.clipboard.writeText(value); } catch { input.select(); }
-    e.target.textContent = "Copied";
-    setTimeout(() => { e.target.textContent = "Copy"; }, 1200);
-  } }));
+function copyable(value, label, more) {
+  const field = el("c-field", { mono: true, readonly: true, label, value, ...more });
+  const copy = btn("Copy", async () => {
+    const said = copy.querySelector("span");
+    try { await navigator.clipboard.writeText(value); } catch { field.input.select(); return; }
+    said.textContent = "Copied";
+    setTimeout(() => { said.textContent = "Copy"; }, 1200);
+  }, { size: null });
+  return el("span", { className: "copy" }, field, copy);
 }
 
 const when = (at) => at ? new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
@@ -268,11 +262,10 @@ const size = (b) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.
 
 // an action whose button waits for it; `done` after it went through
 function doing(label, action, done, quiet = true) {
-  const b = el("button", { type: "button", className: quiet ? "quiet" : "", text: label });
-  b.onclick = async () => {
+  const b = (quiet ? btn : main)(label, async () => {
     b.disabled = true;
     try { const r = await ask(typeof action === "function" ? action() : action); done?.(r); } catch (e) { fail(e); } finally { b.disabled = false; }
-  };
+  });
   return b;
 }
 
@@ -282,12 +275,15 @@ let asked = null;
 // a destructive action confirmed in place
 function confirmed(key, label, sure, action, done) {
   const wrap = el("span", { className: "row confirm" });
-  const first = el("button", { type: "button", className: "quiet", text: label, onclick: () => { asked = key; open(); } });
-  const open = () => wrap.replaceChildren(
-    typeof action === "function"
-      ? el("button", { type: "button", text: sure, onclick: () => { asked = null; action(); } })
-      : doing(sure, () => { asked = null; return action; }, done, false),
-    el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => { asked = null; wrap.replaceChildren(first); } }));
+  const shut = () => { asked = null; wrap.replaceChildren(first); };
+  const keep = btn("Keep it", () => { shut(); first.focus(); });
+  const go = btn(sure, async () => {
+    if (typeof action === "function") { asked = null; action(); return; }
+    go.disabled = true;
+    try { const r = await ask(action); asked = null; done?.(r); } catch (err) { fail(err); } finally { go.disabled = false; }
+  }, { variant: "danger" });
+  const open = () => wrap.replaceChildren(go, keep);
+  const first = btn(label, () => { asked = key; open(); keep.focus(); });
   if (asked === key) open(); else wrap.append(first);
   return wrap;
 }
@@ -301,7 +297,7 @@ const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
 // a server on its way to end, by server id: the game waited for to say it
 // saved, or the person asked, as it has not (docs/design/games.md)
 const ending = new Map();
-const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"] };
+const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"], resize: ["Resize", "Resize anyway"] };
 
 function redrawHead(id, again) {
   const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
@@ -309,19 +305,20 @@ function redrawHead(id, again) {
   if (at && s) at.replaceWith(head(s, again));
 }
 
-async function end(s, what, again, anyway = false) {
-  const mine = { what, waits: true, anyway };
+// `more`: the size a resize is to
+async function end(s, what, again, anyway = false, more = {}) {
+  const mine = { what, more, waits: true, anyway };
   ending.set(s.id, mine);
   redrawHead(s.id, again);
   try {
-    const r = await ask({ do: what, id: s.id, anyway });
+    const r = await ask({ ...more, do: what, id: s.id, anyway });
     const now = ending.get(s.id);
     // let go of meanwhile: the question stands, with what the game now says
     if (now !== mine) {
       if (now?.of === mine && r.late) { now.late = true; redrawHead(s.id, again); }
       return;
     }
-    if (r.unsaved) ending.set(s.id, { what, may: r.anyway, late: r.late }); else ending.delete(s.id);
+    if (r.unsaved) ending.set(s.id, { what, more, may: r.anyway, late: r.late }); else ending.delete(s.id);
   } catch (e) {
     if (ending.get(s.id) !== mine) return;
     ending.delete(s.id);
@@ -336,24 +333,24 @@ function endingRow(s, again) {
   const e = ending.get(s.id);
   if (e.waits) {
     return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Saving the world…" }),
-      el("div", { className: "row" }, el("button", { type: "button", className: "quiet", disabled: true, text: HOW[e.what][0] }),
-        e.anyway ? null : el("button", { type: "button", className: "quiet", text: "Don't wait", onclick: async () => {
+      el("div", { className: "row" }, btn(HOW[e.what][0], undefined, { disabled: true }),
+        e.anyway ? null : btn("Don't wait", async () => {
           try {
             const r = await ask({ do: "dont-wait", id: s.id });
-            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, may: s.can.delete, of: e }); redrawHead(s.id, again); }
+            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, more: e.more, may: s.can.delete, of: e }); redrawHead(s.id, again); }
           } catch (x) { fail(x); }
-        } })));
+        })));
   }
   return el("div", { className: "ending", role: "alert" },
     el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
     e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
     el("div", { className: "row" },
-      e.may ? el("button", { type: "button", className: "quiet", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true) }) : null,
-      el("button", { type: "button", text: "Keep it running", onclick: () => {
+      e.may ? btn(HOW[e.what][e.late ? 0 : 1], () => end(s, e.what, again, true, e.more)) : null,
+      main("Keep it running", () => {
         ending.delete(s.id);
         redrawHead(s.id, again);
         ask({ do: "keep", id: s.id }).catch(fail);
-      } })));
+      })));
 }
 
 function playersSection(s, again) {
@@ -361,7 +358,7 @@ function playersSection(s, again) {
   const list = el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n }),
     can.kick ? doing("Kick", { do: "kick", id: s.id, name: n }, again) : null,
     can.ban ? doing("Ban", { do: "ban", id: s.id, name: n }, again) : null)));
-  const say = el("input", { type: "text", placeholder: "Say something in the game", ariaLabel: "Say" });
+  const say = el("c-field", { bare: true, label: "Say", placeholder: "Say something in the game" });
   say.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !say.value.trim()) return;
     const text = say.value; say.value = "";
@@ -370,8 +367,8 @@ function playersSection(s, again) {
   const members = s.invited.filter((p) => !p.guest);
   const row = (p, remove) => el("li", {},
     el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
-    can.invite && !p.guest && p.manager !== undefined ? el("button", { type: "button", className: "quiet", text: p.manager ? "Make member" : "Make manager", onclick: () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail) }) : null,
-    can.invite ? el("button", { type: "button", className: "quiet", text: "Remove", onclick: remove }) : null);
+    can.invite && !p.guest && p.manager !== undefined ? btn(p.manager ? "Make member" : "Make manager", () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail)) : null,
+    can.invite ? btn("Remove", remove) : null);
   const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
   const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });
   const drawGuests = (list) => {
@@ -387,29 +384,58 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
-  const who = can.invite && s.members?.length ? el("select", { ariaLabel: "Member" }, ...s.members.map((m) => el("option", { value: m.id, text: m.name }))) : null;
+  const invite = (name) => ask({ do: "invite", id: s.id, who: name }).then(() => { typed.delete(s.id); again(); }, fail);
+  // by exact username, typed: no screen lists the members
+  const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
+  name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
     el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
-    can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
+    can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
-    who ? el("div", { className: "addmember" }, who,
-      el("button", { type: "button", text: "Invite", onclick: () => ask({ do: "invite", id: s.id, who: who.value }).then(again, fail) })) : null,
-    can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
-      try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
-    } }) : null, link);
+    name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
+      name, main("Invite", undefined, { type: "submit" })) : null,
+    can.invite && s.known?.length ? el("div", { className: "row known" }, ...s.known.map((m) => btn(`Invite ${m.name}`, () => invite(m.name)))) : null,
+    can.invite ? main("Invite a guest", async () => {
+      try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link, "Invite link", { bare: true })); } catch (e) { fail(e); }
+    }) : null, link);
+}
+
+// cores, memory and disk, the owner's to change; the disk only grows
+function sizeForm(s, g, again) {
+  const now = s.size;
+  const pick = (label, all, value, word) => el("c-select", { bare: true, size: "small", label, value: String(value),
+    options: [...new Set([...all, value])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: word(n) })) });
+  const cores = pick("Cores", [1, 2, 4, 6, 8].filter((n) => n >= g.cores), now.cores, (n) => (n === 1 ? "1 core" : `${n} cores`));
+  const mem = pick("Memory", [2048, 4096, 6144, 8192, 12288, 16384].filter((n) => n >= g.memory_mib), now.memory_mib, gb);
+  const disk = el("c-field", { bare: true, type: "number", min: now.disk_gib, max: 16384, value: now.disk_gib, className: "mins", label: "Disk in GB" });
+  const running = s.state.state === "running";
+  return el("form", { className: "panel-form size-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const to = { cores: Number(cores.value), memoryMib: Number(mem.value), diskGib: Number(disk.value) };
+    // one that runs ends first, as at a restart
+    if (running) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "resize", again, false, to); return; }
+    try {
+      await ask({ ...to, do: "resize", id: s.id });
+      toast("Resized: it starts at this size");
+      again();
+    } catch (err) { fail(err); }
+  } }, el("h3", { text: "Size" }),
+  el("div", { className: "row" }, cores, mem, el("div", { className: "check" }, el("span", { text: "Disk" }), disk, el("span", { text: "GB" }))),
+  el("p", { className: "spec", text: "The disk can grow, never shrink." }),
+  main(running ? "Resize and restart" : "Resize", undefined, { type: "submit" }));
 }
 
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
   const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings));
-  const auto = el("input", { type: "checkbox", checked: s.autoStop });
-  const after = el("input", { type: "number", min: 1, max: 1440, value: s.autoStopMins, className: "mins", ariaLabel: "Minutes" });
-  const every = el("input", { type: "number", min: 5, max: 1440, value: s.backupMins, className: "mins", ariaLabel: "Minutes between backups" });
-  const update = el("input", { type: "checkbox", checked: s.updateOnStart });
+  const auto = el("c-check", { label: "Stop when nobody has played for", checked: s.autoStop });
+  const after = el("c-field", { bare: true, type: "number", min: 1, max: 1440, value: s.autoStopMins, className: "mins", label: "Minutes" });
+  const every = el("c-field", { bare: true, type: "number", min: 5, max: 1440, value: s.backupMins, className: "mins", label: "Minutes between backups" });
+  const update = el("c-check", { label: "Update the game on each start", checked: s.updateOnStart });
   const running = s.state.state === "running";
-  const secrets = (s.secrets ?? []).map((x) => el("label", { className: "gfield" }, el("span", { className: "lab", text: x.label }), copyable(x.value, true)));
-  return el("form", { className: "panel-form", onsubmit: async (e) => {
+  const secrets = (s.secrets ?? []).map((x) => copyable(x.value, x.label, { type: "password" }));
+  const form = el("form", { className: "panel-form", onsubmit: async (e) => {
     e.preventDefault();
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
@@ -418,18 +444,19 @@ function settingsSection(s, again) {
       if (r.restart) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "restart", again); } else again();
     } catch (err) { fail(err); }
   } }, box,
-  el("label", { className: "check" }, auto, el("span", { text: "Stop when nobody has played for" }), after, el("span", { text: "minutes" })),
-  el("label", { className: "check" }, el("span", { text: "Back the world up every" }), every, el("span", { text: "minutes" })),
-  el("label", { className: "check" }, update, el("span", { text: "Update the game on each start" })),
+  el("div", { className: "check" }, auto, after, el("span", { text: "minutes" })),
+  el("div", { className: "check" }, el("span", { text: "Back the world up every" }), every, el("span", { text: "minutes" })),
+  update,
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
-  el("button", { type: "submit", text: running ? "Save and restart" : "Save" }));
+  main(running ? "Save and restart" : "Save", undefined, { type: "submit" }));
+  return s.size ? el("div", {}, form, sizeForm(s, g, again)) : form;
 }
 
 function chipSection(s, again) {
   const c = s.chips;
   const head = c.total ? `${gb(s.needs.memory_mib)} needed · ${gb(c.total.memory_mib)} chipped in${s.fits ? "" : " · short"}` : `${gb(s.needs.memory_mib)} needed`;
-  const mem = el("select", { ariaLabel: "Memory to give" }, ...[1024, 2048, 4096].map((m) => el("option", { value: m, text: gb(m) })));
-  const cores = el("select", { ariaLabel: "Cores to give" }, ...[0, 1, 2].map((n) => el("option", { value: n, text: n === 1 ? "1 core" : `${n} cores` })));
+  const mem = el("c-select", { bare: true, size: "small", label: "Memory to give", options: [1024, 2048, 4096].map((m) => ({ value: String(m), label: gb(m) })) });
+  const cores = el("c-select", { bare: true, size: "small", label: "Cores to give", options: [0, 1, 2].map((n) => ({ value: String(n), label: n === 1 ? "1 core" : `${n} cores` })) });
   return el("div", {},
     el("p", { text: head }),
     c.list ? (c.list.length ? el("ul", { className: "plist" }, ...c.list.map((x) => el("li", {}, el("span", { text: x.name }),
@@ -464,6 +491,8 @@ function worldsSection(s, again) {
 // what was searched, found and is to be restarted for on a server's Mods, by
 // server id: the section is drawn again whenever its box says something new
 const modded = new Map();
+// a username being typed, by server id: the page is drawn again under it
+const typed = new Map();
 
 function modsSection(s, again) {
   const g = byId.get(s.game);
@@ -473,22 +502,22 @@ function modsSection(s, again) {
   const results = el("ul", { className: "plist" });
   const restart = el("div", { className: "row restart", hidden: !kept.restart },
     el("span", { text: "Restart the server to use the change." }),
-    el("button", { type: "button", text: "Restart", onclick: () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); } }));
+    main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
   const changed = () => { if (s.state.state === "running") { kept.restart = true; restart.hidden = false; } again(); };
-  const q = el("input", { type: "search", placeholder: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, ariaLabel: "Search mods", value: kept.q, oninput: () => { kept.q = q.value; } });
+  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, value: kept.q });
+  q.addEventListener("input", () => { kept.q = q.value; });
   const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
     doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
   kept.show = showFound;
   showFound();
-  q.addEventListener("keydown", async (e) => {
-    if (e.key !== "Enter") return;
+  q.addEventListener("enter", async () => {
     try {
       kept.found = await ask({ do: "modSearch", id: s.id, q: q.value });
       kept.show();
     } catch (err) { fail(err); }
   });
   return el("div", {},
-    s.can.mods && g.mods !== "files" ? el("label", { className: "gsearch-wrap" }, icon("search"), q) : null, results, restart,
+    s.can.mods && g.mods !== "files" ? q : null, results, restart,
     el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
     s.unheard ? el("p", { className: "spec", text: "Not known: its box has not answered." }) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
@@ -511,14 +540,14 @@ function consoleSection(s) {
     } catch { /* the next tick tries again */ }
     setTimeout(tick, 1000);
   };
-  const line = el("input", { type: "text", placeholder: "A command for the game", ariaLabel: "Command" });
+  const line = el("c-field", { bare: true, mono: true, label: "Command", placeholder: "A command for the game" });
   line.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !line.value.trim()) return;
     const c = line.value; line.value = "";
     ask({ do: "command", id: s.id, line: c }).catch(fail);
   });
   queueMicrotask(tick);
-  const box = el("div", {}, pre, el("label", { className: "cmdline" }, el("span", { text: ">" }), line));
+  const box = el("div", {}, pre, el("div", { className: "cmdline" }, el("span", { text: ">" }), line));
   box.stop = () => { alive = false; };
   return box;
 }
@@ -535,8 +564,8 @@ function head(s, again) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? el("button", { type: "button", className: "quiet", text: "Stop", onclick: () => end(s, "stop", again) }) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
-      s.can.startStop && st === "running" ? el("button", { type: "button", className: "quiet", text: "Restart", onclick: () => end(s, "restart", again) }) : null,
+      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
       join,
       owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
     ];
@@ -546,7 +575,7 @@ function head(s, again) {
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
       s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
-      el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(addr))),
+      copyable(addr, "Address"),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
       ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
@@ -559,7 +588,7 @@ function serverPage(s, again, tab, pick) {
   const body = el("div", { className: "gsection", dataset: { tab } }, bodies[tab](s, again));
   tabs.addEventListener("change", (e) => { body.firstChild?.stop?.(); pick(e.detail); body.dataset.tab = e.detail; body.replaceChildren(bodies[e.detail](pages.get(s.id) ?? s, again)); });
   const page = el("div", { className: "server-page" },
-    el("button", { type: "button", className: "back quiet", onclick: () => go("games") }, icon("back"), "Games"),
+    btn("Games", () => go("games"), { className: "back", icon: "back" }),
     head(s, again), tabs, body);
   // a newer word: the panel at once, the section unless it is being typed in
   page.update = (n) => {
@@ -624,20 +653,20 @@ export const guestServer = {
   render(p) {
     const root = el("div", { className: "games-page" });
     const draw = (s) => {
-      const join = el("button", { type: "button", text: "Join", onclick: async () => {
+      const join = main("Join", async () => {
         try { await guests({ do: "join", thing: p.thing }); toast(`Start the game and join ${s.address}`, "long"); } catch (e) { fail(e); }
-      } });
+      });
       root.replaceChildren(el("div", { className: "server-page" },
-        el("button", { type: "button", className: "back quiet", onclick: () => go("games") }, icon("back"), "Games"),
+        btn("Games", () => go("games"), { className: "back", icon: "back" }),
         el("div", { className: "spanel" }, cover(null),
           el("div", { className: "body" },
             el("h2", { text: s.name }),
             el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
-            el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(s.address))),
+            copyable(s.address, "Address"),
             el("div", { className: "row" }, join,
-              el("button", { type: "button", className: "quiet", text: "Leave", onclick: async () => {
+              btn("Leave", async () => {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
-              } })))),
+              })))),
         el("div", { className: "gsection" },
           el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),

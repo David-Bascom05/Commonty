@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
 import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
@@ -42,6 +43,8 @@ const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
 const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {});
 
+const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
+
 function cmd(label, name, onclick, extra = {}) {
   return el("button", { type: "button", className: "cmd", onclick, ...extra }, icon(name), label ? el("span", { text: label }) : null);
 }
@@ -66,29 +69,28 @@ export const mail = {
     const toggle = cmd("", "menu", () => { view.pane = !view.pane; drawFolders(); toggle.ariaExpanded = String(view.pane); },
       { ariaLabel: "Show or hide folders", ariaExpanded: String(view.pane) });
     toggle.classList.add("square");
-    const write = el("button", { type: "button", className: "cmd new", dataset: { monty: "mail.compose-button" }, onclick: () => go("compose") }, icon("plus"), el("span", { text: "New email" }));
+    const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
     screen.spam = cmd("Spam", "spam", () => mark({ spam: !screen.message.entry.spam }), { disabled: true });
     screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
-    screen.labelField = el("input", { className: "label-field", placeholder: "Label", ariaLabel: "Label", hidden: true,
+    screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label", hidden: true,
       onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") screen.labelField.hidden = true; } });
     screen.label = cmd("Label", "label", () => { screen.labelField.hidden = !screen.labelField.hidden; screen.labelField.focus(); }, { disabled: true });
     screen.reply = cmd("Reply", "reply", reply, { disabled: true });
-    screen.replyTip = el("span", { className: "tip", tabIndex: -1 }, screen.reply);
+    screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
       toggle, write, el("span", { className: "rule" }), screen.spam, screen.read, screen.label, screen.labelField,
       el("span", { className: "grow" }), screen.replyTip);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
     screen.title = el("h1");
-    const show = el("select", { ariaLabel: "Show", onchange: () => { view.show = show.value; load(); } },
-      el("option", { value: "all", text: "All" }), el("option", { value: "unread", text: "Unread" }), el("option", { value: "members", text: "From members" }));
-    show.value = view.show;
+    const show = el("c-select", { bare: true, size: "small", label: "Show", value: view.show, dataset: { monty: "mail.filters" }, onchange: () => { view.show = show.value; load(); },
+      options: [{ value: "all", label: "All" }, { value: "unread", label: "Unread" }, { value: "members", label: "From members" }] });
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.items = el("div", { className: "items" });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
-      el("div", { className: "list-head" }, screen.title, el("label", { className: "show", dataset: { monty: "mail.filters" } }, icon("filter", 16), show, icon("down", 14))),
+      el("div", { className: "list-head" }, screen.title, show),
       el("div", { className: "phone-tabs" }, screen.tabs),
       screen.protection, screen.items);
     screen.reader = el("article", { className: "reader" });
@@ -118,7 +120,7 @@ export const mail = {
 
 // a draft left open by a lock, a restart or another screen: back to it
 async function resume(mine) {
-  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null);
+  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null); // then Mail opens on its list
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
@@ -167,7 +169,7 @@ async function read() {
   if (!screen) return;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
-  screen.protection.textContent = l.protectionWarning || "";
+  screen.protection.text = l.protectionWarning || "";
   screen.unread = l.unread;
   screen.addresses = l.addresses;
   for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
@@ -176,7 +178,7 @@ async function read() {
 }
 
 async function readDrafts(mine) {
-  const drafts = await mailDo({ do: "drafts" }).catch(() => []);
+  const drafts = await mailDo({ do: "drafts" }).catch(() => []); // read again at the next change
   if (screen !== mine) return;
   mine.drafts = Array.isArray(drafts) ? drafts : [];
   drawFolders();
@@ -193,7 +195,7 @@ async function takeIn() {
     const t = await invoke("mail", { action: { do: "takeIn" } });
     if (!screen) return;
     if (t.changed) await read();
-    if (screen && t.warning) { screen.protection.hidden = false; screen.protection.textContent = t.warning; }
+    if (screen && t.warning) { screen.protection.hidden = false; screen.protection.text = t.warning; }
   } catch {
     // offline or away: the list stands, and the next look takes it in
   } finally {
@@ -207,9 +209,8 @@ function drawList() {
   if (!screen.entries.length) {
     rows(items, []);
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
-    items.replaceChildren(el("div", { className: "nothing" }, icon(view.folder === "sent" ? "sent" : "inbox", 40),
-      el("b", { text: empty ? "Inbox is empty" : "Nothing here" }),
-      empty ? el("span", {}, "Mail to ", el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), " lands here.") : null));
+    items.replaceChildren(el("c-empty", { className: "nothing", icon: view.folder === "sent" ? "sent" : "inbox", title: empty ? "Inbox is empty" : "Nothing here",
+      line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
     return;
   }
   const list = [];
@@ -233,7 +234,7 @@ function drawList() {
 function drawDrafts() {
   // (also ends the drawing of a longer list shown before)
   rows(screen.items, screen.drafts, (d) => {
-    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) },
+    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) }, // a row of the list, as a message is
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
@@ -243,7 +244,7 @@ function drawDrafts() {
     return row;
   });
   if (!screen.drafts.length) {
-    screen.items.replaceChildren(el("div", { className: "nothing" }, icon("file", 40), el("b", { text: "No drafts" })));
+    screen.items.replaceChildren(el("c-empty", { className: "nothing", icon: "file", title: "No drafts" }));
   }
 }
 
@@ -290,12 +291,12 @@ function askOpen(index) {
   const bar = el("div", { className: "ask-open", role: "alertdialog", ariaLabel: `Open ${host}?` },
     el("span", {}, "Open ", el("span", { className: "host", text: host }), "?"),
     el("span", { className: "grow" }),
-    el("button", { type: "button", text: "Cancel", onclick: () => bar.remove() }),
-    el("button", { type: "button", className: "go", text: "Open", autofocus: true, onclick: async () => {
+    btn("Cancel", () => bar.remove()),
+    btn("Open", async () => {
       bar.remove();
       try { await invoke("mail", { action: { do: "openLink", id, index } }); }
       catch (e) { fail(e); }
-    } }));
+    }, { className: "go", variant: "primary" }));
   screen.asking = bar;
   screen.reader.prepend(bar);
   bar.querySelector(".go").focus();
@@ -326,7 +327,7 @@ function drawReader() {
   park();
   for (const b of [screen.spam, screen.read, screen.label, screen.reply]) b.disabled = !m;
   screen.labelField.hidden = true;
-  screen.replyTip.dataset.tip = "";
+  delete screen.replyTip.dataset.tip;
   if (!m) {
     r.replaceChildren(el("div", { className: "none" }, icon("mail")));
     return;
@@ -335,8 +336,7 @@ function drawReader() {
   screen.spam.lastChild.textContent = e.spam ? "Not spam" : "Spam";
   screen.read.lastChild.textContent = e.read ? "Mark unread" : "Mark read";
   screen.reply.disabled = !e.canReply;
-  screen.replyTip.dataset.tip = e.canReply ? "" : (m.noReply ?? "");
-  screen.replyTip.classList.toggle("tip", !e.canReply);
+  if (!e.canReply && m.noReply) screen.replyTip.dataset.tip = m.noReply;
 
   const name = e.sent ? e.to : (e.member ? e.from : (e.from || e.fromAddress));
   const badges = [];
@@ -366,12 +366,12 @@ function drawReader() {
       el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
       el("span", { className: "fname", text: a.name, title: `${a.name} (${a.mime})` }),
       el("span", { className: "fsize", text: size(a.size) }),
-      el("button", { type: "button", text: "Save", onclick: async () => {
+      btn("Save", async () => {
         try {
           const done = await invoke("mail", { action: { do: "save", id: e.id, index: a.index } });
           if (done?.ok) toast(`Saved ${a.name}`);
         } catch (err) { fail(err); }
-      } })))));
+      })))));
   }
   // HTML only in the mail frame, as the app cleaned it; else the text
   if (m.html !== null) {
@@ -436,13 +436,16 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =
 let writing = null;
 // the last save of the screen left, waited for before a draft is read again
 let settling = Promise.resolve();
-// what was typed and is not saved yet: said until it is
+// what was typed and is not saved yet: said until it is, but not on the lock
+// screen; it is tried again there too, and said again once unlocked
 let banner = null;
 function unsaved(why) {
   banner?.remove();
-  banner = why === null ? null : el("div", { className: "mail-unsaved", role: "alert", text: `This draft is not saved yet (${why}). Trying again…` });
+  banner = why === null || !status.unlocked || !status.setUp || status.needsLock ? null
+    : el("c-notice", { className: "mail-unsaved", failure: failure(`This draft is not saved yet. Trying again: ${why}`) });
   if (banner) document.body.append(banner);
 }
+window.addEventListener("commonty-locked", () => unsaved(null));
 // hidden, or closing: what was typed is saved at once
 const flush = () => writing?.atOnce();
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
@@ -516,9 +519,9 @@ export const compose = {
     const drawOthers = (list) => {
       others.replaceChildren(...list.map((o) => {
         const gone = () => mailDo({ do: "draftRemove", draft: { id, stamp: o.stamp } });
-        const act = (label, run) => el("c-button", { label, size: "tiny", variant: "secondary", onclick: async () => {
+        const act = (label, run) => btn(label, async () => {
           try { await run(); await reload(); } catch (e) { fail(e); }
-        } });
+        });
         return el("div", { className: "other" },
           el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
             act("Open as its own draft", async () => {
@@ -538,7 +541,7 @@ export const compose = {
     // the draft as it is now: what another device did with it
     const reload = async () => {
       if (keeper.waiting || mine.closed) return;
-      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined);
+      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined); // the text here stands, and the next change asks again
       if (d === undefined || keeper.waiting || mine.closed) return;
       if (d === null) {
         if (!stamp) return;
@@ -564,7 +567,7 @@ export const compose = {
       if (!mine.failed) await done();
     };
 
-    const send = el("button", { type: "button", className: "send", text: "Send" });
+    const send = btn("Send", undefined, { className: "send", variant: "primary" });
     const sendAs = async (confirmed) => {
       problem.hidden = true;
       confirm.hidden = true;
@@ -585,14 +588,16 @@ export const compose = {
           await done();
         }
       } catch (e) {
-        say(String(e));
+        problem.tone = "warn";
+        problem.failure = e;
+        problem.hidden = false;
       } finally { send.disabled = false; }
     };
     send.addEventListener("click", () => {
       if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
       sendAs(null);
     });
-    const attach = el("button", { type: "button", className: "ghost", onclick: async () => {
+    const attach = btn("Attach", async () => {
       try {
         const all = await mailDo({ do: "attach", files });
         if (!Array.isArray(all)) return;
@@ -601,16 +606,16 @@ export const compose = {
         changed();
         keeper.now();
       } catch (e) { fail(e); }
-    } }, icon("clip"), el("span", { text: "Attach" }));
-    const discard = el("button", { type: "button", className: "ghost", ariaLabel: "Discard", onclick: async () => {
+    }, { icon: "clip" });
+    const discard = btn("Discard", async () => {
       mine.closed = true;
       await keeper.stop();
       try {
         if (stamp) await mailDo({ do: "draftRemove", draft: { id, stamp } });
       } catch (e) { mine.closed = false; fail(e); return; }
       await done();
-    } }, icon("trash"), el("span", { text: "Discard" }));
-    const closing = el("button", { type: "button", className: "ghost", ariaLabel: "Close", onclick: close }, icon("x"), el("span", { text: "Close" }));
+    }, { icon: "trash" });
+    const closing = btn("Close", close, { icon: "x" });
 
     const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp };
     writing = mine;
@@ -652,7 +657,7 @@ export const compose = {
     const at = mine.place();
     settling = mine.atOnce().then(async () => {
       if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: at });
-    }).catch(() => {});
+    }).catch(() => {}); // the draft is saved; Mail opens on its list
   },
   // the lock button: saved before the app locks
   flush: () => writing?.atOnce(),
@@ -675,7 +680,7 @@ export const addresses = {
     const draw = async () => {
       let aliases;
       try { aliases = await invoke("mail", { action: { do: "aliases" } }); }
-      catch (e) { problem.text = String(e); problem.hidden = false; return; }
+      catch (e) { problem.failure = e; problem.hidden = false; return; }
       list.replaceChildren(
         el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), el("c-badge", { text: "Main" })),
         ...aliases.map((a) => {
@@ -699,7 +704,7 @@ export const addresses = {
         await invoke("mail", { action: { do: "makeAlias", name: `${prefix}.${suffix}` } });
         toast(`${prefix}.${suffix}@${status.mailDomain} made`);
         go("addresses");
-      } catch (err) { problem.text = String(err); problem.hidden = false; }
+      } catch (err) { problem.failure = err; problem.hidden = false; }
     });
     draw();
     return el("div", { className: "addresses" },
