@@ -4,7 +4,7 @@
 //! is drawn on a thread of the sitting, off the window's thread.
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
-use commonty_shared_pdf::{Failure, Sessions};
+use commonty_shared_pdf::{Failure, Sessions, Viewer};
 use commonty_storage::VersionId;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -35,8 +35,10 @@ fn sessions<R>(device: &Device, f: impl FnOnce(&Sessions) -> R) -> Result<R, Str
 
 /// What the window asks of a PDF an app opened with `open`
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
-    if action["do"] == "save" {
-        return save(device, action);
+    match action["do"].as_str() {
+        Some("save") => return put(device, action, |v| v.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())),
+        Some("sign") => return sign(device, action),
+        _ => {}
     }
     sessions(device, |s| s.handle(action))?
 }
@@ -74,13 +76,13 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
 /// file: made and read back first, then given to storage, which keeps the
 /// version before. `beside`: another device had changed the file meanwhile,
 /// and both are kept
-fn save(device: &Device, action: &Value) -> Result<Value, String> {
+fn put(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Viewer, String>) -> Result<Value, String> {
     let id = action["session"].as_u64().ok_or("no session")?;
     let s = device.this_sitting().ok_or("locked")?;
     let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
     let viewer = viewer.ok_or("this PDF is not open")?;
     let Kept { name, base } = kept.ok_or("This PDF cannot be saved here.")?;
-    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let new = make(&viewer)?;
     let (version, beside) = device.by("pdf").with_client_mut(|c| {
         let beside = c.heads_of(&name).first().map(|v| v.id) != base;
         let v = c.put_on(&name, new.document().data(), base).map_err(|e| device.write_failed(e))?;
@@ -90,6 +92,22 @@ fn save(device: &Device, action: &Value) -> Result<Value, String> {
     let session = s.memory(|o: &mut Open| o.0.replace(id, new)).flatten().ok_or("locked")?;
     keep(device, session, Kept { name, base: Some(version) })?;
     Ok(json!({ "session": session, "pages": pages, "beside": beside }))
+}
+
+/// The PDF signed with this device's key for that, as a new version of its
+/// file. The person proves themselves each time: `{ "pin": true }` where the
+/// key store wants the PIN and none came with it
+fn sign(device: &Device, action: &Value) -> Result<Value, String> {
+    let pin = action["pin"].as_str().filter(|p| !p.is_empty());
+    if pin.is_none() && device.store.needs_pin() {
+        return Ok(json!({ "pin": true }));
+    }
+    let me = device.with_client(|c| Ok(c.device_key().public()))?;
+    put(device, action, |v| {
+        let key = commonty_app_device::devkey::derived(device.store.as_ref(), pin, &me, "Commonty: sign this PDF", "sign a PDF")?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+        v.signed(action["name"].as_str().unwrap_or_default(), now, &key, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())
+    })
 }
 
 // pages being drawn at once: the rest wait their turn, so that scrolling a long
@@ -227,6 +245,32 @@ mod tests {
             assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
             Ok(())
         }).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_is_signed_with_the_pin_and_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let sign = |session: &Value, pin: Value, name: &str| handle(&d, &json!({ "do": "sign", "session": session, "name": name, "pin": pin }));
+        let says = |session: &Value| handle(&d, &json!({ "do": "signatures", "session": session })).unwrap()["signatures"].clone();
+        assert_eq!(sign(&json!(id), json!(null), "Zoë"), Ok(json!({ "pin": true })));
+        assert_eq!(sign(&json!(id), json!("999999"), "Zoë"), Err("wrong PIN".into()));
+        assert!(sign(&json!(id), json!(PIN), " ").is_err());
+        assert_eq!((says(&json!(id)), d.get_file(N).unwrap() == file), (json!([]), true));
+        let one = sign(&json!(id), json!(PIN), "Zoë").unwrap();
+        assert!(d.get_file(N).unwrap().starts_with(&file));
+        let s = says(&one["session"]);
+        assert_eq!((&s[0]["name"], &s[0]["state"], s[0]["day"].as_str().map(str::len)), (&json!("Zoë"), &json!("whole"), Some(10)));
+        // turned afterwards: added to, and it says so
+        let pages = json!([{ "page": 0, "turn": 1 }, { "page": 1, "turn": 0 }, { "page": 2, "turn": 0 }]);
+        let two = handle(&d, &json!({ "do": "save", "session": one["session"], "pages": pages })).unwrap();
+        assert_eq!(says(&two["session"])[0]["state"], json!("added"));
+        // a mail's has no file to go to
+        let mail = open(&d, file).unwrap();
+        assert!(sign(&json!(mail), json!(PIN), "Zoë").is_err());
+        d.lock(Why::Asked);
+        assert!(sign(&two["session"], json!(PIN), "Zoë").is_err());
     }
 
     #[test]

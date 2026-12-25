@@ -89,7 +89,24 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
   holds something not saved, or the file has a value and no look for it.
 - Making new fields, and fixing a form's answers into the page, are not built.
 
-## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs` and `forms.rs`; the last two in `app/tauri/src/pdf.rs`)
+## Signing
+
+`sign` and `signatures` (`core/pdf/edit/src/sign.rs`; `der.rs` has the little ASN.1 they need). The window's half is
+`app/web/shared/pdf/sign.js`: Sign in the viewer's bar, and what the signatures say over the pages.
+
+- The signature is the PDF's own kind (`adbe.pkcs7.detached`), over the whole file but itself, with ECDSA on P-256 and
+  SHA-256, in a field without a size on the first page. What is seen on the page is the drawn signature of Mark.
+- The key is made from the device's key for this one use (`devkey::derived`): the same on this device always, and it
+  tells nothing of the device's key. The key store asks for the person each time, with the PIN where it wants one.
+- Its certificate is signed by itself and holds the typed name and nothing else. So it shows whether the PDF changed,
+  and not who signed. The screen says so where one signs and where a signature is shown, for everyone's signatures:
+  no authority is known here, and none is asked.
+- A signature is one of: unchanged since; unchanged, with something added after it; not matching; or not checkable
+  here. RSA of 2048 bits or more, P-256 and P-384 with SHA-256, 384 or 512 are read. SHA-1 is not trusted.
+- The day is what the signer's clock said.
+- What is saved after signing is added after it, so the signature still matches what it was over.
+
+## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs`, `forms.rs` and `sign.rs`; the last two in `app/tauri/src/pdf.rs`)
 
 | What could go wrong | What holds |
 |---|---|
@@ -105,6 +122,9 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
 | A remaining page loses something with the deleted one | refused when what it draws with is among what goes; files damaged at random are saved right or refused |
 | A mark takes something else off a page | only a mark that was read can be taken off, by its place; a list of annotations not read whole is refused |
 | The window sends nonsense | places that are no number, off the page, or more than 10,000 are refused |
+| A signature leaves out what was changed | it has to be over all but its own bytes, from the first to its end, and the gap has to hold just that signature; a test changes a byte at a time |
+| Something is hidden in a later update | anything after the signed part is said to be added after signing |
+| A made-up signature harms the reader | at most 20 are read, lengths are checked, and damaged ones are tested |
 | The window is made to write another file | a save goes to the file the session was read from, or nowhere |
 | Another device's change is lost | saved on the version that was read: a newer one is kept beside it |
 

@@ -81,7 +81,23 @@ impl HeldKey {
 /// app (turning Developer settings on): the key store's own check, the PIN
 /// where it wants one, and the key it opens must be the one this device holds
 pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String> {
-    store.presence("Commonty: let programs on this computer use it").map_err(|e| format!("not confirmed: {e}"))?;
+    opened(store, pin, public, "Commonty: let programs on this computer use it").map(drop)
+}
+
+/// A key of its own for one use (`label`), made from the device's key and
+/// always the same on this device, however its PIN changes. The person proves
+/// themselves each time, as for `confirm`. Whoever has it learns nothing of
+/// the device's key
+pub fn derived(store: &dyn KeyStore, pin: Option<&str>, public: &Key, why: &str, label: &str) -> Result<Zeroizing<[u8; 32]>, String> {
+    use sha2::{Digest, Sha256};
+    let secret = opened(store, pin, public, why)?;
+    // both parts of a length that is said, so no two labels meet
+    let made = Sha256::new().chain_update(b"commonty: a key made from the device's\0").chain_update((label.len() as u64).to_be_bytes()).chain_update(label).chain_update(&secret[..]).finalize();
+    Ok(Zeroizing::new(made.into()))
+}
+
+fn opened(store: &dyn KeyStore, pin: Option<&str>, public: &Key, why: &str) -> Result<Zeroizing<[u8; 32]>, String> {
+    store.presence(why).map_err(|e| format!("not confirmed: {e}"))?;
     let secret = match store.get(DEVICE_KEY, pin) {
         Ok(Some(k)) => k,
         Ok(None) => return Err("this device has no key yet".into()),
@@ -93,7 +109,7 @@ pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<
     if FileDeviceKey::from_secret(*bytes).public() != *public {
         return Err("the key store holds another key than this device's".into());
     }
-    Ok(())
+    Ok(bytes)
 }
 
 /// The device key kept under a new PIN: opened with the current one, put
@@ -223,6 +239,21 @@ mod tests {
         assert_eq!(b.public(), me);
         assert_eq!(b.seal_public(), a.seal_public());
         assert!(HeldKey::load(&store, Some("246802")).is_err(), "the old PIN no longer opens it");
+    }
+
+    #[test]
+    fn a_key_made_from_the_devices_takes_the_pin_and_outlives_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::with_cost(dir.path().join("keys"), 8 * 1024, 1);
+        let me = HeldKey::load(&store, Some("246802")).unwrap().public();
+        let key = |pin, label| derived(&store, pin, &me, "a test", label).map(|k| *k);
+        let one = key(Some("246802"), "sign").unwrap();
+        assert_ne!(one, key(Some("246802"), "sign2").unwrap());
+        assert_ne!(one.as_slice(), store.get(DEVICE_KEY, Some("246802")).unwrap().unwrap().as_slice());
+        assert_eq!(key(Some("111111"), "sign").unwrap_err(), "wrong PIN");
+        assert!(key(None, "sign").is_err() && derived(&store, Some("246802"), &[9; 32], "a test", "sign").is_err());
+        change_pin(&store, "246802", "135790", &me).unwrap();
+        assert_eq!(key(Some("135790"), "sign").unwrap(), one);
     }
 
     #[test]
