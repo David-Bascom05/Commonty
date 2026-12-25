@@ -37,6 +37,11 @@ impl Mine {
         let m = &self.said.as_ref()?["model"];
         (m["ready"] == true).then(|| m["id"].as_str())?
     }
+
+    /// Turned on by the owner; one that did not answer is not known to be
+    fn on(&self) -> bool {
+        self.said.as_ref().is_some_and(|v| v["on"] != false)
+    }
 }
 
 /// What is known of them this sitting
@@ -145,11 +150,11 @@ pub fn state(d: &Device) -> Value {
     if old == Some(true) {
         follow(d);
     }
-    let view = |b: Mine| json!({ "id": b.id, "name": b.name, "up": b.said.is_some(), "model": b.said.as_ref().map(|v| &v["model"]), "getting": b.said.as_ref().is_some_and(|v| v["getting"] == true), "error": b.said.as_ref().map(|v| &v["error"]) });
+    let view = |b: Mine| json!({ "id": b.id, "name": b.name, "up": b.said.is_some(), "on": b.on(), "model": b.said.as_ref().map(|v| &v["model"]), "getting": b.said.as_ref().is_some_and(|v| v["getting"] == true), "error": b.said.as_ref().map(|v| &v["error"]) });
     json!(known(d).into_iter().map(view).collect::<Vec<_>>())
 }
 
-/// `get`, `stop` or `remove` of a box's model
+/// AI turned `on` or `off` on a box, and `get`, `stop` or `remove` of its model
 pub fn model(d: &Device, id: &str, what: &str) -> Result<Value, String> {
     let said = ask(d, id, &json!({ "do": what }), &mut |_| Flow::Go)?;
     if let Some(s) = d.this_sitting() {
@@ -243,8 +248,10 @@ mod tests {
                 asked.send("gone".into()).unwrap();
             }
         });
-        std::fs::write(dir.join("owner"), "07".repeat(32)).unwrap();
-        let paths = commonty_storage_net::ai::Paths { answer: dir.join("answer"), files: dir.join("files"), owner: dir.join("owner") };
+        for mine in ["owner", "on"] {
+            std::fs::write(dir.join(mine), "07".repeat(32)).unwrap();
+        }
+        let paths = commonty_storage_net::ai::Paths { answer: dir.join("answer"), files: dir.join("files"), owner: dir.join("owner"), on: dir.join("on") };
         let (hub, roster) = (Hub::new(), Roster::new());
         let (b, d) = (NodeKey([1; 32]), NodeKey([2; 32]));
         roster.set(b, Peer { kind: Kind::Box, name: String::new(), owner: String::new() });
@@ -292,6 +299,13 @@ mod tests {
         // the box is someone else's now
         std::fs::remove_file(dir.path().join("owner")).unwrap();
         assert!(talk(rt.handle(), t, to, &json!({ "do": "answer" }), &mut |_| Flow::Go).unwrap_err().contains("owner"));
+    }
+
+    #[test]
+    fn a_box_is_off_until_it_says_otherwise() {
+        let on = |said: Option<Value>| Mine { id: String::new(), name: String::new(), said }.on();
+        assert!(!on(None) && !on(Some(json!({ "type": "state", "on": false }))));
+        assert!(on(Some(json!({ "type": "state", "model": null }))));
     }
 
     #[test]

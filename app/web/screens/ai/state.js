@@ -18,10 +18,10 @@ export const ai = {
 
 export const localModels = () => ai.state?.local?.models ?? [];
 export const readyModel = () => localModels().find((m) => m.ready) ?? null;
-// the person's own boxes that can hold a model
-export const boxes = () => (ai.state?.boxes ?? []).filter((b) => b.model);
-export const readyBox = () => boxes().find((b) => b.model.ready) ?? null;
-export const modelName = (id) => [...localModels(), ...boxes().map((b) => b.model)].find((m) => m.id === id)?.name ?? id;
+// the person's own boxes that can hold a model: off until they turn it on
+export const boxes = () => (ai.state?.boxes ?? []).filter((b) => b.up && (b.model || !b.on));
+export const readyBox = () => boxes().find((b) => b.model?.ready) ?? null;
+export const modelName = (id) => [...localModels(), ...boxes().map((b) => b.model).filter(Boolean)].find((m) => m.id === id)?.name ?? id;
 export const canAnswer = () => Boolean(ai.state?.settings?.on && (readyModel() || readyBox() || ai.state.keys.length));
 
 export async function loadState() { ai.state = await ask({ do: "state" }); }

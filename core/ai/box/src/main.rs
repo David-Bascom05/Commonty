@@ -1,5 +1,6 @@
-//! `commonty-ai-box answer|files --socket <path> --models <folder>`
+//! `commonty-ai-box answer|files --socket <path> --models <folder> --on <mark>`
 //! (os/services/ai). Started with the engine's flag it is the engine.
+//! It ends when the mark is gone: the owner turned AI off.
 fn main() {
     std::process::exit(run());
 }
@@ -23,10 +24,16 @@ fn run() -> i32 {
         return worker::serve();
     }
     let path = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    let (Some(what), Some(at), Some(dir)) = (args.first(), path("--socket"), path("--models")) else {
-        eprintln!("commonty-ai-box answer|files --socket <path> --models <folder>");
+    let (Some(what), Some(at), Some(dir), Some(on)) = (args.first(), path("--socket"), path("--models"), path("--on")) else {
+        eprintln!("commonty-ai-box answer|files --socket <path> --models <folder> --on <mark>");
         return 2;
     };
+    std::thread::spawn(move || {
+        while on.exists() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        std::process::exit(0);
+    });
     let started = (|| -> std::io::Result<()> {
         let listen = || {
             let _ = std::fs::remove_file(&at);

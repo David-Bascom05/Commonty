@@ -49,6 +49,12 @@ function modelRow(m) {
   return item;
 }
 
+// AI on a box: the switch, and its model while it is on
+function boxRows(b) {
+  return [el("c-row", { icon: "box", title: b.name, meta: "Reads a chat while it answers",
+    end: toggle(`AI on ${b.name}`, b.on, (on) => act(ask({ do: on ? "boxOn" : "boxOff", box: b.id }))) }), b.on ? boxRow(b) : null];
+}
+
 // a box's model; what it got is read again while it downloads (boxes.rs)
 function boxRow(b) {
   const m = b.model;
@@ -56,7 +62,7 @@ function boxRow(b) {
   const [action, onaction] = m.ready ? ["Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on ${b.name} is freed.`, yes: "Remove", onyes: () => ask({ do: "boxRemove", box: b.id }).then(reload) })]
     : b.getting ? ["Pause", () => to("boxStop")]
     : [m.got ? "Resume" : "Download", () => to("boxGet")];
-  const row = rowOf({ icon: "box", title: m.name, action, onaction,
+  const row = rowOf({ icon: "spark", title: m.name, action, onaction,
     meta: [b.name, m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.licence].join(" · ") });
   const item = el("div", { className: "ai-model" }, row,
     b.getting || (m.got && !m.ready) ? el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` }) : null,
@@ -70,7 +76,7 @@ function boxRow(b) {
 export function start() {
   const { local, settings } = ai.state;
   const some = localModels().find((m) => m.id === local.getting || m.got);
-  const onBox = boxes().find((b) => b.getting || (b.model.got && !b.model.ready));
+  const onBox = boxes().find((b) => b.getting || (b.model?.got && !b.model.ready));
   if (settings.on && (some || onBox)) {
     const row = some ? modelRow(some) : boxRow(onBox);
     const box = el("div", { className: "ai-start" }, el("h1", { className: "ai-title", text: (some ? local.getting : onBox.getting) ? "Downloading" : "Download paused" }), el("div", { className: "card rows" }, row),
@@ -79,7 +85,7 @@ export function start() {
     return box;
   }
   const options = [
-    ...boxes().map((b) => ({ value: `box ${b.id}`, label: b.model.name, line: `On ${b.name}, which reads a chat while it answers · ${b.model.ready ? "Downloaded" : `${size(b.model.size)} download`}`, tag: "Your box", tone: "green" })),
+    ...boxes().map((b) => ({ value: `box ${b.id}`, label: b.model?.name ?? b.name, line: `${b.model ? `On ${b.name}, which reads` : "Reads"} a chat while it answers${b.model ? ` · ${b.model.ready ? "Downloaded" : `${size(b.model.size)} download`}` : ""}`, tag: "Your box", tone: "green" })),
     ...localModels().map((m) => ({ value: m.id, label: m.name, line: [m.ready ? "Downloaded" : `${size(m.size)} download`, runs(m)].filter(Boolean).join(" · "), ...(m.id === local.suits ? { tag: "Suits this computer", tone: "green" } : {}) })),
     { value: "key", label: "A provider key", line: "Your chats go to that provider" },
   ];
@@ -92,7 +98,7 @@ export function start() {
     try {
       await setOn(true);
       if (what === "key") addKey();
-      else if (what.startsWith("box ")) { const b = boxes().find((x) => x.id === what.slice(4)); if (b && !b.model.ready) await ask({ do: "boxGet", box: b.id }); }
+      else if (what.startsWith("box ")) { const b = boxes().find((x) => x.id === what.slice(4)); if (b && !b.on) await ask({ do: "boxOn", box: b.id }); if (b && !b.model?.ready) await ask({ do: "boxGet", box: b.id }); }
       else if (!localModels().find((m) => m.id === what)?.ready) await ask({ do: "get", model: what });
       await reload();
     } catch (e) { fail(e); } finally { go.disabled = false; }
@@ -161,7 +167,7 @@ function sections() {
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
-    boxes().length ? section("Models on your boxes", ...boxes().map(boxRow)) : null,
+    boxes().length ? section("Models on your boxes", ...boxes().flatMap(boxRows).filter(Boolean)) : null,
     s.local.offered ? section("Models on this device", ...localModels().map(modelRow)) : null,
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
     s.endpoint.offered ? section("Programs on this computer",

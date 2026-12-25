@@ -105,8 +105,8 @@
             commonty.buckets = lib.mkIf (facts ? buckets) ({ enable = true; } // (facts.buckets or { }));
             # converting its owners' videos (docs/design/movies.md, Playing)
             commonty.movies.enable = stores && (facts.movies or true);
-            # its owner's AI (docs/design/ai.md, A box of your own), on a box the
-            # controller knows the owner of; its model comes when they ask for it
+            # its owner may turn AI on in the app (docs/design/ai.md, A box of
+            # your own), on a box the controller knows the owner of; off until then
             commonty.ai.enable = controls && ramGiB >= 12 && (facts.ai or true);
             commonty.control = lib.mkIf controls {
               enable = true;

@@ -20,6 +20,8 @@ struct World {
     getting: bool,
     /// the person's box: none yet, and what it has of its model
     here: Option<(u64, bool)>,
+    /// whether the person turned AI on there
+    box_on: bool,
     /// the answers being written: their chat and record
     writing: Vec<(String, Value)>,
 }
@@ -63,6 +65,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             got: 0,
             getting: false,
             here: None,
+            box_on: false,
             writing: vec![],
         });
     }
@@ -144,6 +147,10 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             tell(json!({ "local": true }));
             Ok(json!({ "ok": true }))
         }
+        Some(what @ ("boxOn" | "boxOff")) => {
+            w.box_on = what == "boxOn";
+            Ok(json!({ "ok": true }))
+        }
         // half of it at first, all of it once it is asked for again
         Some("boxGet") => {
             w.here = Some(if w.here.is_some_and(|h| h.0 > 0) { (LARGE, false) } else { (LARGE / 2, true) });
@@ -169,8 +176,8 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "local": local(w),
-            "boxes": w.here.iter().map(|(got, getting)| json!({ "id": "7:home", "name": "home", "up": true, "getting": getting, "error": null,
-                "model": { "id": "gpt-oss-20b", "name": "gpt-oss 20B", "licence": "Apache-2.0", "size": LARGE, "got": got, "ready": *got == LARGE } })).collect::<Vec<_>>(),
+            "boxes": w.here.iter().map(|(got, getting)| json!({ "id": "7:home", "name": "home", "up": true, "on": w.box_on, "getting": getting, "error": null,
+                "model": if !w.box_on { Value::Null } else { json!({ "id": "gpt-oss-20b", "name": "gpt-oss 20B", "licence": "Apache-2.0", "size": LARGE, "got": got, "ready": *got == LARGE }) } })).collect::<Vec<_>>(),
         })),
         Some("set") => {
             if let Some(on) = action.get("on") {

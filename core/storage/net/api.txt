@@ -39,6 +39,7 @@ crate: pub mod wire
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub answer: PathBuf
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub files: PathBuf
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub on: PathBuf
 crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub owner: PathBuf
 crate::ai: impl Ai
 crate::ai: impl Ai :: pub async fn answer(self: Arc<Self>, conn: Conn)

@@ -8,6 +8,10 @@
 // network, the model's download to the one that is never given a chat. What
 // passes through here is not looked at beyond which of the two it is for,
 // not logged and not kept.
+//
+// Off until the owner turns it on from the app: a mark names the space that
+// did (`on`), so no release turns it on, and a box given away is off again.
+// The two services run only while the mark is there (os/services/ai).
 use crate::wire::Key;
 use commonty_transport::{Conn, Kind, Stream};
 use std::path::PathBuf;
@@ -33,6 +37,35 @@ pub struct Paths {
     pub files: PathBuf,
     /// the owner's space, 64 hex, as the control agent wrote it; none: no owner yet
     pub owner: PathBuf,
+    /// there while the owner has it turned on, and names their space
+    pub on: PathBuf,
+}
+
+/// How long the services may take to be there once it is turned on
+const STARTS: Duration = Duration::from_secs(20);
+
+enum What {
+    Answer,
+    Files,
+    State,
+    On,
+    Off,
+}
+
+fn what(ask: &[u8]) -> Result<What, &'static str> {
+    #[derive(serde::Deserialize)]
+    struct Do {
+        #[serde(rename = "do")]
+        what: String,
+    }
+    let d: Do = serde_json::from_slice(ask).map_err(|_| "not something a box is asked")?;
+    Ok(match d.what.as_str() {
+        "answer" => What::Answer,
+        "state" => What::State,
+        "on" => What::On,
+        "off" => What::Off,
+        _ => What::Files,
+    })
 }
 
 /// Whether a device may read a space (PieceServer::may_read)
@@ -51,11 +84,36 @@ impl Ai {
 
     /// Asked for each ask: a box given away, or a device taken off the
     /// account, is refused from then on
-    fn check(&self, device: &Key) -> Result<(), &'static str> {
+    fn check(&self, device: &Key) -> Result<Key, &'static str> {
         let unknown = "The box does not know its owner yet";
         let text = std::fs::read_to_string(&self.paths.owner).map_err(|_| unknown)?;
         let space: Key = hex::decode(text.trim()).ok().and_then(|k| k.try_into().ok()).ok_or(unknown)?;
-        if (self.may)(&space, device) { Ok(()) } else { Err("The box is not this account's") }
+        if (self.may)(&space, device) { Ok(space) } else { Err("The box is not this account's") }
+    }
+
+    /// Whether this owner turned it on. The mark of one before them is taken away
+    fn is_on(&self, space: &Key) -> bool {
+        let Ok(mark) = std::fs::read_to_string(&self.paths.on) else { return false };
+        let mine = mark.trim() == hex::encode(space);
+        if !mine {
+            if let Err(e) = std::fs::remove_file(&self.paths.on) {
+                eprintln!("AI: an earlier owner's mark stays: {e}");
+            }
+        }
+        mine
+    }
+
+    fn turn(&self, space: &Key, on: bool) -> std::io::Result<()> {
+        if !on {
+            return match std::fs::remove_file(&self.paths.on) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let new = self.paths.on.with_extension("new");
+        std::fs::write(&new, hex::encode(space))?;
+        std::fs::File::open(&new)?.sync_all()?;
+        std::fs::rename(&new, &self.paths.on)
     }
 
     pub async fn answer(self: Arc<Self>, conn: Conn) {
@@ -82,10 +140,10 @@ impl Ai {
         let me = self.clone();
         let may = tokio::task::spawn_blocking(move || me.check(&device)).await.unwrap_or(Err("The box could not look"));
         let failed = match may {
-            Ok(()) => {
+            Ok(space) => {
                 let mut ask = Vec::new();
                 match tokio::time::timeout(ASK_TIME, (&mut s.recv).take(ASK_MAX + 1).read_to_end(&mut ask)).await {
-                    Ok(Ok(n)) if n as u64 <= ASK_MAX => self.pass(&ask, &mut s).await.err(),
+                    Ok(Ok(n)) if n as u64 <= ASK_MAX => self.clone().turned(&ask, space, &mut s).await.err(),
                     Ok(Ok(_)) => Some("The chat is too long"),
                     _ => return,
                 }
@@ -99,24 +157,56 @@ impl Ai {
         let _ = s.send.shutdown().await;
     }
 
+    /// The switch, answered here; the rest is passed on while it is on
+    async fn turned(self: Arc<Self>, ask: &[u8], space: Key, s: &mut Stream) -> Result<(), &'static str> {
+        let what = what(ask)?;
+        let me = self.clone();
+        let turns = matches!(what, What::On);
+        let on = tokio::task::spawn_blocking(move || match what {
+            What::On => me.turn(&space, true).map(|()| (What::State, true)),
+            What::Off => me.turn(&space, false).map(|()| (What::State, false)),
+            other => Ok((other, me.is_on(&space))),
+        })
+        .await;
+        let (what, on) = on.ok().and_then(Result::ok).ok_or("The box could not keep that")?;
+        match (what, on) {
+            (What::State, false) => {
+                let _ = s.send.write_all(b"{\"type\":\"state\",\"on\":false}\n").await;
+                Ok(())
+            }
+            (_, false) => Err("AI is off on this box"),
+            (What::State, true) => {
+                // the services start at the mark
+                let until = tokio::time::Instant::now() + STARTS;
+                while turns && !self.there().await && tokio::time::Instant::now() < until {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                self.pass(&self.paths.files, br#"{"do":"state"}"#, s).await
+            }
+            (What::Answer, true) => self.pass(&self.paths.answer, ask, s).await,
+            (_, true) => self.pass(&self.paths.files, ask, s).await,
+        }
+    }
+
     #[cfg(not(unix))]
-    async fn pass(&self, _: &[u8], _: &mut Stream) -> Result<(), &'static str> {
+    async fn there(&self) -> bool {
+        true
+    }
+
+    #[cfg(unix)]
+    async fn there(&self) -> bool {
+        tokio::net::UnixStream::connect(&self.paths.files).await.is_ok() && tokio::net::UnixStream::connect(&self.paths.answer).await.is_ok()
+    }
+
+    #[cfg(not(unix))]
+    async fn pass(&self, _: &std::path::Path, _: &[u8], _: &mut Stream) -> Result<(), &'static str> {
         Err("no AI on this box")
     }
 
     // the ask to its service, and every byte it answers back as it comes; a
     // device that went away closes the service's side, which stops
     #[cfg(unix)]
-    async fn pass(&self, ask: &[u8], s: &mut Stream) -> Result<(), &'static str> {
-        #[derive(serde::Deserialize)]
-        struct What {
-            #[serde(rename = "do")]
-            what: String,
-        }
-        let to = match serde_json::from_slice::<What>(ask).map_err(|_| "not something a box is asked")?.what.as_str() {
-            "answer" => &self.paths.answer,
-            _ => &self.paths.files,
-        };
+    async fn pass(&self, to: &std::path::Path, ask: &[u8], s: &mut Stream) -> Result<(), &'static str> {
         let mut c = tokio::net::UnixStream::connect(to).await.map_err(|_| "The box's AI is not answering")?;
         c.write_all(ask).await.map_err(|_| "The box's AI is not answering")?;
         c.shutdown().await.map_err(|_| "The box's AI is not answering")?;
@@ -176,7 +266,7 @@ mod tests {
         }
         let node = |n: u8| -> Arc<dyn Transport> { hub.node(key(n), roster.clone(), vec![ALPN.to_vec()]) };
         let the_box = node(1);
-        let ai = Ai::new(Paths { answer: p("answer"), files: p("files"), owner: p("owner") }, Arc::new(|space, device| *space == MINE && *device == [2; 32]));
+        let ai = Ai::new(Paths { answer: p("answer"), files: p("files"), owner: p("owner"), on: p("on") }, Arc::new(|space, device| *space == MINE && *device == [2; 32]));
         tokio::spawn(async move {
             while let Some(c) = the_box.accept().await {
                 tokio::spawn(ai.clone().answer(c));
@@ -186,7 +276,19 @@ mod tests {
         let chat = r#"{"do":"answer","messages":[]}"#;
         assert!(ask(&mine, key(1), chat).await.contains("does not know its owner"));
         std::fs::write(p("owner"), hex::encode(MINE)).unwrap();
+        // off until its owner turns it on, and nothing reaches the services before
+        let off = r#"{"type":"state","on":false}"#;
+        assert_eq!(ask(&mine, key(1), r#"{"do":"state"}"#).await, off);
+        for what in [chat, r#"{"do":"get"}"#, r#"{"do":"remove"}"#] {
+            assert!(ask(&mine, key(1), what).await.contains("AI is off"), "{what}");
+        }
+        assert!(ask(&other, key(1), r#"{"do":"on"}"#).await.contains("not this account's"));
+        assert!(!p("on").exists());
+        assert_eq!(ask(&mine, key(1), r#"{"do":"on"}"#).await, r#"files {"do":"state"}"#);
         assert_eq!(ask(&mine, key(1), chat).await, format!("answer {chat}"));
+        assert_eq!(ask(&mine, key(1), r#"{"do":"off"}"#).await, off);
+        assert!(ask(&mine, key(1), chat).await.contains("AI is off"));
+        ask(&mine, key(1), r#"{"do":"on"}"#).await;
         for what in ["state", "get", "stop", "remove"] {
             let a = format!(r#"{{"do":"{what}"}}"#);
             assert_eq!(ask(&mine, key(1), &a).await, format!("files {a}"));
@@ -195,6 +297,10 @@ mod tests {
         assert!(ask(&mine, key(1), &" ".repeat(ASK_MAX as usize + 1)).await.contains("too long"));
         assert!(ask(&other, key(1), chat).await.contains("not this account's"), "another member's device");
         assert!(!ask(&fleet, key(1), chat).await.contains("answer {"), "another box");
+        // what the owner before turned on is off for the next one
+        std::fs::write(p("on"), hex::encode([8; 32])).unwrap();
+        assert_eq!(ask(&mine, key(1), r#"{"do":"state"}"#).await, off);
+        assert!(!p("on").exists());
         // the box is someone else's now
         std::fs::write(p("owner"), hex::encode([8; 32])).unwrap();
         assert!(ask(&mine, key(1), chat).await.contains("not this account's"));

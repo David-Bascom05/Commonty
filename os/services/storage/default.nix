@@ -456,7 +456,7 @@ in
     ai = lib.mkOption {
       type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
       default = null;
-      description = "The AI service's two sockets and the file that says whose the box is (os/services/ai): with it, the owner's devices are answered by the box's model. null: they are not.";
+      description = "The AI service's two sockets, the file that says whose the box is, and the mark that they turned AI on (os/services/ai): with it, the owner's devices are answered by the box's model. null: they are not.";
     };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

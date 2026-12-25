@@ -613,7 +613,7 @@ impl AiDevice for Device {
             Some("pause") => local::pause(),
             Some("removeModel") => local::remove(self, action["model"].as_str().unwrap_or("")),
             Some("warm") => local::warm(self),
-            Some(what @ ("boxGet" | "boxStop" | "boxRemove")) => boxes::model(self, action["box"].as_str().ok_or("which box")?, &what[3..].to_lowercase()),
+            Some(what @ ("boxOn" | "boxOff" | "boxGet" | "boxStop" | "boxRemove")) => boxes::model(self, action["box"].as_str().ok_or("which box")?, &what[3..].to_lowercase()),
             Some("open") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
                 let ch = self.ai_chat(id)?;

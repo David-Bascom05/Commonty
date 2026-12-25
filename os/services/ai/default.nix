@@ -4,12 +4,17 @@
 # dumped. `commonty-ai-files` fetches the model when the owner asks for it,
 # and is never given a chat. Only the storage service reaches their sockets;
 # it lets in only devices of the box's owner (core/storage/net/src/ai.rs).
+# Neither runs until the owner turns AI on in the app: the storage service
+# then keeps a mark, which starts them, and they end when it is gone. No
+# release makes the mark.
 # Whatever else the box does comes first: the smallest share of its
 # processor and disks, and the first to go when memory is short.
 { config, lib, pkgs, ... }:
 let
   cfg = config.commonty.ai;
   owner = "/run/commonty-ai-owner";
+  switch = "${cfg.dir}-switch";
+  mark = "${switch}/on";
   common = {
     Group = "commonty-ai";
     Slice = lib.mkForce "ai.slice";
@@ -41,7 +46,7 @@ let
 in
 {
   options.commonty.ai = {
-    enable = lib.mkEnableOption "AI for the box's owner";
+    enable = lib.mkEnableOption "the owner turning AI on for this box, from the app";
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.callPackage ../../../core/ai/package.nix { box = true; };
@@ -62,13 +67,23 @@ in
       "d ${cfg.dir} 0750 commonty-ai-files commonty-ai -"
       # the control agent says here whose the box is, to the storage service
       "d ${owner} 2750 root commonty-storage -"
+      "d ${switch} 0750 commonty-storage commonty-ai -"
     ];
     commonty.storage.ai = {
       answer = "/run/commonty-ai/answer.sock";
       files = "/run/commonty-ai-files/files.sock";
       owner = "${owner}/space";
+      on = mark;
     };
-    systemd.services.commonty-storage.serviceConfig.SupplementaryGroups = [ "commonty-ai" ];
+    systemd.services.commonty-storage.serviceConfig = {
+      SupplementaryGroups = [ "commonty-ai" ];
+      ReadWritePaths = [ switch ];
+    };
+    systemd.paths = lib.genAttrs [ "commonty-ai" "commonty-ai-files" ] (_: {
+      wantedBy = [ "multi-user.target" ];
+      unitConfig.RequiresMountsFor = [ cfg.dir ];
+      pathConfig.PathExists = mark;
+    });
     systemd.services.commonty-control.serviceConfig.ReadWritePaths = lib.mkIf (config.commonty.control.enable or false) [ owner ];
     commonty.shed = lib.genAttrs [ "commonty-ai" "commonty-ai-files" ] (_: {
       cover = "the owner's devices answer with their own model or key";
@@ -88,11 +103,13 @@ in
     };
     systemd.services.commonty-ai = {
       description = "The owner's AI: answers";
-      wantedBy = [ "multi-user.target" ];
       after = [ "systemd-tmpfiles-setup.service" ];
-      unitConfig.RequiresMountsFor = [ cfg.dir ];
+      unitConfig = {
+        RequiresMountsFor = [ cfg.dir ];
+        ConditionPathExists = mark;
+      };
       serviceConfig = common // {
-        ExecStart = "${program} answer --socket /run/commonty-ai/answer.sock --models ${cfg.dir}";
+        ExecStart = "${program} answer --socket /run/commonty-ai/answer.sock --models ${cfg.dir} --on ${mark}";
         User = "commonty-ai";
         RuntimeDirectory = "commonty-ai";
         RuntimeDirectoryMode = "0750";
@@ -106,12 +123,14 @@ in
     };
     systemd.services.commonty-ai-files = {
       description = "The owner's AI: its model";
-      wantedBy = [ "multi-user.target" ];
       after = [ "systemd-tmpfiles-setup.service" "network-online.target" ];
       wants = [ "network-online.target" ];
-      unitConfig.RequiresMountsFor = [ cfg.dir ];
+      unitConfig = {
+        RequiresMountsFor = [ cfg.dir ];
+        ConditionPathExists = mark;
+      };
       serviceConfig = common // {
-        ExecStart = "${program} files --socket /run/commonty-ai-files/files.sock --models ${cfg.dir}";
+        ExecStart = "${program} files --socket /run/commonty-ai-files/files.sock --models ${cfg.dir} --on ${mark}";
         User = "commonty-ai-files";
         RuntimeDirectory = "commonty-ai-files";
         RuntimeDirectoryMode = "0750";

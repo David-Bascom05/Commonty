@@ -920,6 +920,11 @@ the app ── transport, ALPN commonty/ai-box/1 ── commonty-storage (core/s
              the model ── files.sock ── commonty-ai-files  fetches it, never given a chat
 ```
 
+- Off until its owner turns it on, in AI's settings or where AI is first
+  turned on. No release turns it on. The storage service keeps a mark that
+  names the owner's space (`/data/ai-switch/on`); the two services start at the
+  mark and end when it is gone, and without it every ask but the switch's own
+  is refused. A box given away is off for its next owner.
 - Whose box it is: the space the owner's device sealed to the box when it was
   added, which the control agent hands on (`/run/commonty-ai-owner/space`). A
   device is answered when its proven key may read that space by the account's
@@ -1191,6 +1196,7 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | Someone else's device asking a person's own box | The box asks the account's records for each question whether the device reads its owner's space; no owner known, no answer | Another member's device, another box, a box given away and one with no owner: each refused before a word is read (`core/storage/net/src/ai.rs`) |
 | A box's model taking what storage or members' computers need | Loaded only when asked and when the memory is free; let go after five minutes and when memory runs short; the smallest share of processor and disk | Memory gone before and in the middle of an answer: refused, and let go (`core/ai/box/tests/box.rs`) |
 | A chat kept on the person's box | The answering service has a read-only root, no network, no swap and no core dump | Its folder after answers is as it was before (`core/ai/box/tests/box.rs`) |
+| A release that turns AI on for a box | The services start only at a mark the owner's own ask makes; an earlier owner's mark is taken away | Off, turned on, off, and another owner's mark (`core/storage/net/src/ai.rs`); no unit starts by itself (`ai-config`) |
 | A chat going to a box unasked | A chat with nothing chosen stays on a device that has a model | `app/ai/src/boxes.rs` |
 | A malicious box returns poisoned answers | Provenance on every answer, signed by the box key; agent tool calls from any model meet the same rules; probes with fixed-seed fingerprints catch substituted or altered models; a member's report carries the signed answer to the admins; a box with failed probes earns nothing and is listed down | A test box that rewrites answers and one that serves a smaller model than it claims: the probe flags both within an hour; a tool call it injects is refused by the rules |
 | A box altering cited pages | "Check this source" fetches from the device and compares | A search box that edits page text: the check marks the citation as not found |
