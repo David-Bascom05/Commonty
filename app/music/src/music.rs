@@ -269,7 +269,7 @@ fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>
     let snap = p.snapshot();
     // a podcast episode playing: what the bar shows of it
     let podcast = s.track.as_ref().filter(|t| t.space == crate::music_podcast::SPACE).and_then(|t| ready.and_then(|s| crate::music_podcast::who(&t.id, s)))
-        .map(|w| json!({ "title": w.title, "show": w.show, "feed": w.feed, "episode": w.episode }));
+        .map(|w| crate::music_podcast::look(&w));
     json!({
         "podcast": podcast,
         "track": s.track.map(|t| t.id), "at": s.at, "ms": s.position_ms, "length": s.length_ms, "playing": s.playing,
@@ -307,6 +307,58 @@ pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str]
     Ok(json!({ "id": id, "songs": kept }))
 }
 
+/// What the window does with playlists and their folders. Answers the id of what was made or changed.
+pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, now: i64) -> Result<Value, String> {
+    let word = |k: &str| action[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let id = word("id");
+    let named = || word("name").ok_or("give it a name".to_string());
+    let songs = |m: &Music| -> Vec<TrackRef> { action["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|id| m.track(id).is_some()).map(|id| TrackRef::new(ME, id)).collect() };
+    // a playlist changed: this change is the newest word on it
+    let change = |m: &mut Music, mine: &Mine, with: &dyn Fn(&mut commonty_music_store::mine::Playlist)| -> Result<Value, String> {
+        let mut p = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).cloned().ok_or("that playlist is not there any more")?;
+        with(&mut p);
+        p.changed = now.max(p.changed + 1);
+        m.save_playlist(mine, p)?;
+        Ok(json!({ "id": id }))
+    };
+    let folder = |m: &Music| m.folders().active().find(|(i, _)| Some(i.as_str()) == id).map(|(i, f)| (i.clone(), f.name.clone())).ok_or("that folder is not there any more".to_string());
+    match action["op"].as_str() {
+        Some("new") => {
+            // a folder removed on another device meanwhile: the playlist is made all the same, outside it
+            let folder = word("folder").filter(|f| m.folders().active().any(|(id, _)| id == f));
+            let mut p = Music::new_playlist(named()?, now)?;
+            p.tracks = songs(m);
+            let id = p.id.clone();
+            m.save_playlist(mine, p)?;
+            if let Some(f) = folder { m.place_playlist(mine, &id, Some(f), now)?; }
+            Ok(json!({ "id": id }))
+        }
+        Some("add") => { let more = songs(m); change(m, mine, &|p| p.tracks.extend(more.iter().cloned())) }
+        // the song at a place; where another device changed the list meanwhile, the same song
+        // nearest to it, and one already taken out there is out
+        Some("take") => {
+            let (at, song) = (action["at"].as_u64().ok_or("no place")? as usize, word("song").ok_or("no song")?);
+            let tracks = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).map(|p| &p.tracks).ok_or("that playlist is not there any more")?;
+            match (0..tracks.len()).filter(|i| tracks[*i].id == song).min_by_key(|i| i.abs_diff(at)) {
+                Some(at) => change(m, mine, &|p| { p.tracks.remove(at); }),
+                None => Ok(json!({ "id": id })),
+            }
+        }
+        Some("rename") => { let name = named()?; change(m, mine, &|p| p.name = name.into()) }
+        Some("remove") => change(m, mine, &|p| p.deleted = true),
+        Some("place") => { m.place_playlist(mine, id.ok_or("no playlist")?, word("folder"), now)?; Ok(json!({ "id": id })) }
+        Some("newFolder") => Ok(json!({ "id": m.add_folder(mine, named()?, now)? })),
+        Some("renameFolder") => { let (id, _) = folder(m)?; m.name_folder(mine, &id, named()?, false, now)?; Ok(json!({ "id": id })) }
+        Some("removeFolder") => { let (id, name) = folder(m)?; m.name_folder(mine, &id, &name, true, now)?; Ok(json!({ "id": id })) }
+        _ => Err("not something Music does".into()),
+    }
+}
+
+// a saved record, as a catalogue's own answer gives one
+fn saved_json(r: &commonty_music_store::mine::Record) -> Value {
+    json!({ "kind": "album", "source": r.source, "id": r.id, "title": r.title, "by": r.by, "art": r.cover.then(|| format!("mr/{}/{}", r.source, r.id)) })
+}
+
 /// What other devices wrote, read with the library free (nothing is held while storage is asked) and
 /// then taken in, also when this device changed the library meanwhile: the change is kept and what
 /// was added elsewhere shows now.
@@ -329,9 +381,12 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
     })).collect();
     let artists: Vec<Value> = g.artists.values().map(|a| json!({ "id": a.key, "name": a.name, "albums": a.albums.len(), "tracks": a.tracks })).collect();
     let playlists: Vec<Value> = lib.playlists().map(|p| json!({
-        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter(|t| t.space == lib.space()).map(|t| &t.id).collect::<Vec<_>>(),
+        "id": p.id, "name": p.name, "tracks": p.tracks.iter().filter(|t| t.space == lib.space()).map(|t| &t.id).collect::<Vec<_>>(), "folder": lib.folders().of(&p.id),
     })).collect();
-    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "loose": g.loose, "trash": lib.trash().len() })
+    let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
+    folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
+    let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
+    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
 // ---- Import --------------------------------------------------------------
@@ -431,7 +486,8 @@ pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf]
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let one = || -> Result<String, String> {
             let src = FileSource::new(path).map_err(|e| e.to_string())?;
-            let read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
+            let mut read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
+            read.tags.fill_from_name(&name);
             let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
             let small = if held().library_settings().small_copies && want.wants_small() {
                 let mut bytes = Vec::new();
@@ -483,6 +539,51 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let o = Opened { lib: Arc::new(RwLock::new(lib)), token };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
     Ok(o)
+}
+
+/// The catalogues as this sitting holds them: a lock lets them go, with their key.
+#[derive(Default)]
+struct Shelved(Option<Arc<crate::catalogue::shelf::Shelf>>);
+impl commonty_app_device::sitting::OfSitting for Shelved {
+    const APP: &'static str = "music";
+}
+fn shelf(device: &Device, sitting: &commonty_app_device::sitting::Sitting) -> Result<Arc<crate::catalogue::shelf::Shelf>, String> {
+    use crate::catalogue::{keep::Keep, shelf::Shelf, sources, Https};
+    if let Some(s) = sitting.memory(|s: &mut Shelved| s.0.clone()).ok_or("Commonty is locked")? { return Ok(s); }
+    let dir = device.dir.join("music");
+    let device_key = device.with_client(|c| Ok(c.device_key()))?;
+    let key = blake3::derive_key("commonty music catalogue v1", &*cache_key(&dir, device_key.as_ref())?);
+    let made = Arc::new(Shelf::new(Keep::new(dir.join("catalogue"), key), sources(), Box::new(Https::default()), Box::new(|| now() as u64)));
+    // two asked at once: both get the one that is kept
+    sitting.memory(|s: &mut Shelved| s.0.get_or_insert(made).clone()).ok_or_else(|| "Commonty is locked".into())
+}
+
+fn word<'a>(action: &'a Value, field: &str) -> Result<&'a str, String> { action[field].as_str().ok_or_else(|| format!("no {field}")) }
+
+/// Every name of the person's own library, for the suggestions.
+fn own_names(m: &Music) -> Vec<crate::catalogue::suggest::Name> {
+    use crate::catalogue::suggest::Name;
+    let name = |kind, id: &str, text: &str, by: &str, art: &Option<String>, weight| Name { kind, source: String::new(), id: id.into(), text: text.into(), by: by.into(), art: art.as_ref().map(|a| format!("mu/{a}")), weight };
+    let mut all: Vec<Name> = m.tracks().map(|t| { let (title, by, _) = text_of(&t.tags()); name("song", &t.id, &title, &by, &t.art, 30) }).collect();
+    let g = m.grouped();
+    all.extend(g.albums.values().map(|a| name("album", &a.key.id(), &a.title, &a.artist, &a.art, 32)));
+    all.extend(g.artists.values().map(|a| name("artist", &a.key, &a.name, "", &None, 34)));
+    all.extend(m.saved().active().into_iter().map(|r| Name { kind: "album", source: r.source.clone(), id: r.id.clone(), text: r.title.clone(), by: r.by.clone(), art: r.cover.then(|| format!("mr/{}/{}", r.source, r.id)), weight: 31 }));
+    all.extend(m.playlists().map(|p| name("playlist", &p.id, &p.name, "", &None, 34)));
+    all
+}
+/// A number that changes when a name in the library does.
+fn names_stamp(m: &Music) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for t in m.tracks() {
+        t.id.hash(&mut h);
+        for g in [&t.edited, &t.read] { (&g.title, &g.artists, &g.album, &g.album_artists).hash(&mut h); }
+        t.art.hash(&mut h);
+    }
+    for p in m.playlists() { (&p.id, &p.name).hash(&mut h); }
+    for r in m.saved().active() { (&r.source, &r.id).hash(&mut h); }
+    h.finish()
 }
 
 fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, rights: Default::default() } }
@@ -573,8 +674,14 @@ impl MusicExt for Device {
         // a Subsonic server the person turned on runs, and reads the open library
         crate::music_server::resume(self, app, &o);
         let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
+        // a record still opening does not take over from what is pressed after it
+        if matches!(action["do"].as_str(), Some("play" | "archivePlay" | "podcastPlay" | "serverPlay")) {
+            if let Ok(s) = shelf(self, &sitting) { s.press(); }
+        }
         match action["do"].as_str() {
             Some("open") => {
+                // the sound output is opened now, behind the page, so the first press does not wait for it
+                self.behind("music", |_| { let _ = player(); });
                 let mut v = library_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token);
                 v["import"] = self.music_import_state();
                 v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)));
@@ -605,6 +712,8 @@ impl MusicExt for Device {
                     Some("toggle") => p.toggle(),
                     Some("next") => p.next(),
                     Some("previous") => p.previous(),
+                    // to a place in the queue, whatever its songs are from
+                    Some("jump") => p.play_ref(p.snapshot().queue.get(action["at"].as_u64().ok_or("no place")? as usize).ok_or("that song is not in the queue")?),
                     Some("seek") => p.seek(action["ms"].as_u64().unwrap_or(0)),
                     Some("shuffle") => p.set_shuffle(action["on"].as_bool().unwrap_or(false)),
                     Some("repeat") => p.set_repeat(match action["mode"].as_str() { Some("all") => Repeat::All, Some("one") => Repeat::One, _ => Repeat::Off }),
@@ -651,6 +760,10 @@ impl MusicExt for Device {
                 let store = Store(self);
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no songs")?.iter().filter_map(Value::as_str).collect();
                 save_playlist(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action["name"].as_str().unwrap_or_default(), &ids, now() as i64)
+            }
+            Some("playlist") => {
+                let store = Store(self);
+                change_playlists(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &Mine(&store), action, now() as i64)
             }
             // podcasts: followed in the person's own storage, listed and played from the web
             // speakers on this network: asked for by the person opening the picker, never in the background
@@ -749,12 +862,95 @@ impl MusicExt for Device {
             }
             // the Internet Archive's audio: searched by the words alone, played by ranges
             Some("archiveSearch") => crate::music_archive::search(&crate::music_podcast::Web, action["words"].as_str().ok_or("no words")?),
-            Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?),
+            Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, &sitting, action["id"].as_str().ok_or("no item")?),
+            // a file asked for ahead (the pointer is over it, or it is the next one): opened, its first seconds fetched, nothing played
+            Some("archiveWarm") => {
+                let (id, file) = (action["id"].as_str().ok_or("no item")?.to_string(), action["file"].as_str().ok_or("no file")?.to_string());
+                let began = self.behind("music", move |s| { let _ = crate::music_archive::warm(&crate::music_podcast::Web, &id, &file, &crate::music_remote::Remote::open, s); });
+                Ok(json!({ "ok": began }))
+            }
+            // an item's own picture, fetched once for the sitting and then shown as `mu/ia-<item>`
+            Some("archiveCover") => {
+                let id = action["id"].as_str().ok_or("no item")?.to_string();
+                crate::music_archive::cover(&crate::music_podcast::Web, &sitting, &id)?;
+                Ok(json!({ "name": crate::music_archive::cover_name(&id) }))
+            }
             Some("archivePlay") => {
                 let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open, &sitting)?;
                 let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, 0).map_err(refused)?;
+                Ok(status_json(&p, Some(&sitting)))
+            }
+            // the names in the queue that are not the library's, by their ids there
+            Some("queued") => {
+                let queue = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot().queue).unwrap_or_default();
+                Ok(queue.iter().filter(|t| t.space == crate::music_podcast::SPACE).filter_map(|t| Some((t.id.clone(), crate::music_podcast::look(&*crate::music_podcast::who(&t.id, &sitting)?)))).collect::<serde_json::Map<_, _>>().into())
+            }
+            // the catalogues (catalogue/, docs/design/music.md): Home, search, suggestions and albums
+            // from what is kept here, a source asked behind them
+            Some("catalogueHome") => {
+                let shelf = shelf(self, &sitting)?;
+                let mut home = shelf.home();
+                home["asking"] = json!(false);
+                // `kept`: only drawn again, as after a row came
+                if home["old"] == true && action["kept"] != true {
+                    home["asking"] = json!(self.behind("music", move |s| {
+                        let device = s.device();
+                        // this sitting alone: not on into the next one after a lock
+                        shelf.refresh(&|| s.now(), &|| device.tell_page("music"));
+                        // and once at the end, whatever came: a Home with no row at all waits for no more
+                        device.tell_page("music");
+                    }));
+                }
+                Ok(home)
+            }
+            Some("catalogueRow") => shelf(self, &sitting)?.row(word(action, "source")?, word(action, "key")?, action["kept"] == true),
+            Some("catalogueSearch") => shelf(self, &sitting)?.search(word(action, "source")?, word(action, "words")?, action["turn"].as_u64().ok_or("no turn")?, action["kept"] == true,
+                &|| std::thread::sleep(crate::catalogue::shelf::PAUSE)),
+            Some("catalogueSuggest") => {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                Ok(shelf(self, &sitting)?.suggest(word(action, "words")?, names_stamp(&m), || own_names(&m)))
+            }
+            Some("catalogueRecent") => {
+                let shelf = shelf(self, &sitting)?;
+                match action["op"].as_str() {
+                    Some("add") => shelf.searched(word(action, "words")?)?,
+                    Some("remove") => shelf.forget_search(word(action, "words")?)?,
+                    Some("clear") => shelf.forget_searches()?,
+                    Some("clearPlayed") => shelf.forget_played()?,
+                    _ => return Err("not something Music does".into()),
+                }
+                Ok(json!({ "recent": shelf.recent()? }))
+            }
+            Some("catalogueAlbum") => shelf(self, &sitting)?.album(word(action, "source")?, word(action, "id")?, action["kept"] == true),
+            Some("catalogueArtist") => shelf(self, &sitting)?.artist(word(action, "source")?, word(action, "name")?, action["kept"] == true),
+            // saved or no longer: what is kept of it is what its catalogue said, never the page's words
+            Some("catalogueSave") => {
+                use commonty_music_store::mine::Record;
+                let (source, id, on) = (word(action, "source")?, word(action, "id")?, action["on"] == true);
+                let was = o.lib.read().unwrap_or_else(|e| e.into_inner()).saved().items.get(&format!("{source}/{id}")).cloned();
+                let r = match was {
+                    Some(r) => r,
+                    None if !on => return Ok(json!({ "ok": true })),
+                    None => { let f = shelf(self, &sitting)?.found(source, id)?; Record { source: f.source, id: f.id, title: f.title, by: f.by, cover: f.cover, at: 0, removed: false } }
+                };
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
+                Ok(json!({ "ok": true }))
+            }
+            // the album from the song pressed, or from its first
+            Some("cataloguePlay") => {
+                let shelf = shelf(self, &sitting)?;
+                let press = shelf.press();
+                let (page, songs) = shelf.streams(word(action, "source")?, word(action, "id")?)?;
+                let (refs, start) = crate::catalogue::ready(&page, &songs, action["song"].as_str(), &sitting)?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
+                let p = player()?;
+                if !shelf.still_pressed(press) { return Err("something else was chosen since".into()); }
+                p.set_queue(queue, start).map_err(refused)?;
+                // it plays: a list of what was played that cannot be written does not stop it
+                let _ = shelf.has_played(&page.found);
                 Ok(status_json(&p, Some(&sitting)))
             }
             Some("podcasts") => {
@@ -848,14 +1044,21 @@ impl MusicExt for Device {
     }
 
     /// A cover for the `photo:` scheme: "/<token>/mu/<picture>", this
-    /// device's copy first, else storage.
+    /// device's copy first, else storage; or "/<token>/mr/<source>/<id>", a
+    /// catalogue's record.
     fn music_art(&self, path: &str) -> Result<Vec<u8>, String> {
         self.unlocked_here()?;
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let token = parts.next().unwrap_or_default();
         let o = open().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).filter(|o| o.token == token).cloned().ok_or("not open")?;
-        if parts.next() != Some("mu") { return Err("no such picture".into()); }
+        let kind = parts.next();
         let name = parts.next().unwrap_or_default();
+        if kind == Some("mr") {
+            let (source, id) = name.split_once('/').ok_or("no such picture")?;
+            return shelf(self, &self.this_sitting().ok_or("Commonty is locked")?)?.cover(source, id);
+        }
+        if kind != Some("mu") { return Err("no such picture".into()); }
+        if let Some(a) = self.this_sitting().and_then(|s| crate::music_podcast::Ready::picture(&s, name)) { return Ok(a.to_vec()); }
         let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
         if let Some(a) = lib.art_local(name) { return Ok(a.to_vec()); }
         Ok(lib.art(&Store(self), name)?.to_vec())
@@ -931,7 +1134,7 @@ mod tests {
         let id = "0123456789abcdef0123456789abcdef";
         let mbid = "01234567-89ab-cdef-0123-456789abcdef";
         let lib = [Library::track(id), Library::lyrics(id), Library::looked_up(mbid), Library::art(&id[..24]), Library::original(id), Library::small(id), Library::gone(id), Some(Library::settings())];
-        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
+        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::folders()), Some(Personal::saved()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
         for n in lib.iter().flatten().map(|n| n.as_str()).chain(own.iter().flatten().map(|n| n.as_str())) {
             assert!(own_file(n) && own_file(&format!("{n} (conflict from desk)")), "{n}");
         }
@@ -950,9 +1153,13 @@ mod tests {
         let first = opened(&d).unwrap();
         let cover = format!("/{}/mu/{}", first.token, "0".repeat(24));
         assert_ne!(d.music_art(&cover).err().as_deref(), Some("not open"), "open, the token is this library's");
+        // a catalogue's cover: by the same token, of a source there is, with an id that is one
+        let record = format!("/{}/mr/archive/an-item", first.token);
+        for bad in ["mr/archive", "mr/nobody/x", "mr/archive/../x", "mr/archive/a/b", "mc/archive/a"] { assert!(d.music_art(&format!("/{}/{bad}", first.token)).is_err(), "{bad}"); }
         d.lock(commonty_app_core::lock::Why::Asked);
         assert!(!open().lock().unwrap().contains_key(&d.dir), "the lock let the library go");
         assert!(d.music_art(&cover).is_err() && d.unlocked_here().is_err(), "nothing of it is answered while locked");
+        assert!(d.music_art(&record).is_err());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
         assert_eq!(d.music_art(&cover).err().as_deref(), Some("not open"), "the old token opens nothing");
         let again = opened(&d).unwrap();
@@ -997,7 +1204,7 @@ mod tests {
     fn an_imported_file_is_in_the_library_and_plays_through_the_player() {
         let d = tempfile::tempdir().unwrap();
         let src = tempfile::tempdir().unwrap();
-        std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+        std::fs::write(src.path().join("03 - The Low Tide Choir - Harbour_Lights.wav"), wav(8000, 2, 0.05)).unwrap();
         std::fs::write(src.path().join("broken.mp3"), b"not music at all, not a bit of it").unwrap();
         let mem = Arc::new(Mem::default());
         let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
@@ -1009,7 +1216,9 @@ mod tests {
         assert_eq!(done.failed[0].0, "broken.mp3");
         let v = library_json(&lib.read().unwrap(), "tok");
         assert_eq!(v["songs"].as_array().unwrap().len(), 1);
-        assert_eq!(v["songs"][0]["title"], "Untitled");
+        // no tags: what its name says, wherever the song is shown or looked for
+        assert_eq!((v["songs"][0]["title"].as_str(), v["songs"][0]["artist"].as_str()), (Some("Harbour Lights"), Some("The Low Tide Choir")));
+        assert!(own_names(&lib.read().unwrap()).iter().any(|n| n.text == "Harbour Lights"), "suggested by it");
         // the player reads it by range through the same path the app uses
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
@@ -1106,7 +1315,7 @@ mod tests {
             let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
             lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap()
         };
-        let (a, _b) = (add("Harbour Lights", "The Low Tide Choir", 1), add("Rope and Rail", "The Low Tide Choir", 2));
+        let (a, b) = (add("Harbour Lights", "The Low Tide Choir", 1), add("Rope and Rail", "The Low Tide Choir", 2));
         let r = read_playlist(&lib, "The Low Tide Choir - Harbour Lights\nSomebody - A Song Nobody Has\nlow tide choir - harbour lights (remastered)\n").unwrap();
         let lines = r["lines"].as_array().unwrap();
         assert_eq!(lines.len(), 3);
@@ -1117,10 +1326,71 @@ mod tests {
         let mine = Mine(&mem);
         let saved = save_playlist(&mut lib, &mine, " Sunday ", &[a.as_str(), "nope"], 200).unwrap();
         assert_eq!(saved["songs"], 1);
-        let p = lib.playlists().next().unwrap();
+        let p = lib.playlists().next().unwrap().clone();
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
         assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
+
+        // what `+` and a playlist's own page do, each the newest word even within one second
+        let id = p.id.clone();
+        let mut does = |v: Value| change_playlists(&mut lib, &mine, &v, 200);
+        does(json!({ "op": "add", "id": id, "tracks": [b, a, "nope"] })).unwrap();
+        does(json!({ "op": "rename", "id": id, "name": " Monday " })).unwrap();
+        let quiet = does(json!({ "op": "newFolder", "name": "Quiet" })).unwrap()["id"].clone();
+        does(json!({ "op": "new", "name": "Empty", "folder": quiet })).unwrap();
+        does(json!({ "op": "place", "id": id, "folder": quiet })).unwrap();
+        // a song is taken by its place; the list changed on another device meanwhile, it is
+        // the same song that goes, not the one now there, and one already gone is no error
+        does(json!({ "op": "take", "id": id, "at": 2, "song": b })).unwrap();
+        does(json!({ "op": "take", "id": id, "at": 1, "song": b })).unwrap();
+        // and a folder removed there meanwhile: the playlist is made outside it
+        does(json!({ "op": "new", "name": "Outside", "folder": "none" })).unwrap();
+        for bad in [json!({ "op": "new", "name": " " }), json!({ "op": "add", "id": "none", "tracks": [] }), json!({ "op": "removeFolder", "id": id }), json!({ "op": "take", "id": "none", "at": 0, "song": a }), json!({ "op": "take", "id": id, "song": a }), json!({})] { assert!(does(bad.clone()).is_err(), "{bad}"); }
+        let look = |lib: &Music| { let v = library_json(lib, "t"); (v["playlists"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["tracks"].as_array().unwrap().len(), p["folder"].clone())).collect::<Vec<_>>(), v["folders"].as_array().unwrap().len()) };
+        let (lists, folders) = look(&lib);
+        assert!(lists.contains(&("Monday".into(), 2, quiet.clone())) && lists.contains(&("Empty".into(), 0, quiet.clone())) && lists.contains(&("Outside".into(), 0, Value::Null)), "{lists:?}");
+        assert_eq!(folders, 1);
+        // a folder removed leaves its playlists; a playlist removed takes no more songs
+        change_playlists(&mut lib, &mine, &json!({ "op": "removeFolder", "id": quiet }), 200).unwrap();
+        let (lists, folders) = look(&lib);
+        assert!(folders == 0 && lists.contains(&("Monday".into(), 2, Value::Null)), "{lists:?}");
+        change_playlists(&mut lib, &mine, &json!({ "op": "remove", "id": id }), 200).unwrap();
+        assert!(look(&lib).0.iter().all(|p| p.0 != "Monday"));
+        assert!(change_playlists(&mut lib, &mine, &json!({ "op": "add", "id": id, "tracks": [a] }), 200).is_err());
+        assert!(lib.track(&b).is_some(), "its songs stay in the library");
+    }
+
+    // from the press to the first sound, for a song of one's own: the queue made, the
+    // player given it, the first sample out. (The IPC call and the sound device's own
+    // start are not in it; the device is opened once, when the player is made.)
+    #[test]
+    fn a_song_of_ones_own_gives_sound_within_a_tenth_of_a_second() {
+        let d = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("long.wav"), wav(44_100, 40, 0.05)).unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&lib, &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        assert_eq!(done.added.len(), 1, "{done:?}");
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
+        let (out, clock) = NullOutput::new(OutFormat { rate: 44_100, channels: 2 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        let refs = vec![TrackRef::new(ME, &done.added[0])];
+        let mut best = u128::MAX;
+        for _ in 0..3 {
+            let t0 = std::time::Instant::now();
+            let q = LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: None }, &refs).unwrap();
+            let built = t0.elapsed();
+            p.set_queue(q, 0).unwrap();
+            let first = loop {
+                let got = clock.take(441);
+                if got.iter().any(|s| s.abs() > 0.0) { break t0.elapsed(); }
+                assert!(t0.elapsed().as_secs() < 5, "no sound");
+            };
+            eprintln!("own song: queue built in {} ms, first sound after {} ms", built.as_millis(), first.as_millis());
+            best = best.min(first.as_millis());
+        }
+        assert!(best < 100, "first sound after {best} ms");
     }
 
     // storage that does not answer a listing until it is let (or for twenty seconds)
