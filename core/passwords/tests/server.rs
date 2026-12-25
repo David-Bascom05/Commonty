@@ -646,27 +646,110 @@ fn the_password_before_stays_with_the_entry() {
     assert_eq!(older(&share(&s)), ["h"]);
 }
 
-// What was moved to Trash more than 30 days ago goes,
-// its files with it; what is there for less, and what is not in Trash, stays
+// Trash (passwords.md, Records in storage). `days` later is played by moving
+// what storage holds as far into the past
+const DAY: i64 = 86_400_000;
+
+fn trashed(store: &dyn Store, n: u32, days_ago: Option<i64>) -> String {
+    use commonty_passwords::vault::{iso, now_ms};
+    let (id, att) = (format!("{n:08}-0000-4000-8000-000000000000"), "ab".repeat(16));
+    let ago = |days: i64| iso(now_ms() - days * DAY);
+    let r = json!({ "id": id, "type": 1, "name": n.to_string(), "login": { "password": "p" }, "creationDate": ago(200), "revisionDate": ago(days_ago.unwrap_or(150)),
+        "deletedDate": days_ago.map(ago), "commontyAttachments": [{ "id": att, "fileName": "f", "size": 1 }] });
+    store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
+    store.put(&format!("files/{id}/{att}"), b"x").unwrap();
+    id
+}
+
+fn days_pass(store: &dyn Store, days: i64) {
+    for s in store.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")) {
+        let mut v: Value = serde_json::from_slice(&s.bytes).unwrap();
+        for n in v["seen"].as_array_mut().unwrap() {
+            n["at"] = (n["at"].as_i64().unwrap() - days * DAY).into();
+        }
+        store.put(&s.name, v.to_string().as_bytes()).unwrap();
+    }
+}
+
+fn there(api: &commonty_passwords::api::Api) -> Vec<String> {
+    let mut n: Vec<String> = api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect();
+    n.sort();
+    n
+}
+
+fn opened_again(api: &std::sync::Arc<commonty_passwords::api::Api>) {
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    api.empty_trash();
+}
+
+// Threat: an update erases what was long in Trash. An entry 100 days in it is
+// there after the first opening, says its day, and goes 30 days later, its
+// files with it; what is not in Trash never goes
 #[test]
-fn trash_is_emptied_of_what_is_older_than_thirty_days() {
+fn an_update_erases_nothing_and_the_thirty_days_begin_then() {
     let d = device();
     let api = d.p.api().unwrap().clone();
     let store = d.host.store.clone();
-    let ago = |days: i64| json!(commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * 86_400_000));
-    for (n, when) in [("1", ago(31)), ("2", ago(29)), ("3", Value::Null)] {
-        let id = format!("0000000{n}-0000-4000-8000-000000000000");
-        let r = json!({ "id": id, "type": 1, "name": n, "login": { "password": n }, "revisionDate": ago(60), "creationDate": ago(60), "deletedDate": when,
-            "commontyAttachments": [{ "id": "ab".repeat(16), "fileName": "f", "size": 1 }] });
-        store.put(&format!("items/{id}.json"), r.to_string().as_bytes()).unwrap();
-        store.put(&format!("files/{id}/{}", "ab".repeat(16)), b"x").unwrap();
+    for (n, days) in [(1, Some(100)), (2, Some(31)), (3, None)] {
+        trashed(store.as_ref(), n, days);
     }
-    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
-    let names = || { let l = api.screen(&json!({ "do": "items" })).unwrap(); let mut n: Vec<String> = l["items"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().into()).collect(); n.sort(); n };
-    api.empty_trash();
-    assert_eq!(names(), ["2", "3"]);
-    let files = store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count();
-    assert_eq!(files, 2);
+    let before = commonty_passwords::vault::now_ms();
+    opened_again(&api);
+    assert_eq!(there(&api), ["1", "2", "3"]);
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    let goes = |n: &str| items["items"].as_array().unwrap().iter().find(|r| r["name"] == n).unwrap()["goes"].as_i64();
+    assert!(goes("1").unwrap() >= before + 30 * DAY && goes("1").unwrap() < before + 31 * DAY);
+    assert_eq!(goes("3"), None);
+    days_pass(store.as_ref(), 29);
+    opened_again(&api);
+    assert_eq!(there(&api), ["1", "2", "3"], "29 days later");
+    days_pass(store.as_ref(), 2);
+    opened_again(&api);
+    assert_eq!(there(&api), ["3"], "31 days later");
+    assert_eq!(store.0.lock().unwrap().keys().filter(|k| k.starts_with("files/")).count(), 1);
+    // no note is left of what is gone
+    opened_again(&api);
+    assert!(!store.0.lock().unwrap().keys().any(|k| k.starts_with("trash/")));
+}
+
+// Moved to Trash after a note of it, or changed there, by a version that knows
+// nothing of notes: its days begin again. The later of the two dates counts
+#[test]
+fn what_an_older_version_does_in_trash_never_makes_it_go_sooner() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    trashed(store.as_ref(), 1, Some(100));
+    opened_again(&api);
+    days_pass(store.as_ref(), 31);
+    // out of Trash and in again, 5 days ago
+    trashed(store.as_ref(), 1, Some(5));
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"]);
+    // noted, but in Trash only since 5 days by its own date
+    days_pass(store.as_ref(), 31);
+    opened_again(&api);
+    assert_eq!(there(&api), ["1"]);
+}
+
+// A date that cannot be read, and a note that cannot be written: it stays
+#[test]
+fn trash_that_cannot_be_dated_stays() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let store = d.host.store.clone();
+    let id = trashed(store.as_ref(), 1, Some(100));
+    let name = format!("items/{id}.json");
+    let mut r: Value = serde_json::from_slice(&store.get(&name).unwrap()).unwrap();
+    r["deletedDate"] = "long ago".into();
+    store.put(&name, r.to_string().as_bytes()).unwrap();
+    for _ in 0..2 {
+        opened_again(&api);
+        days_pass(store.as_ref(), 40);
+    }
+    assert_eq!(there(&api), ["1"]);
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"][0]["goes"].is_null());
 }
 
 // Website icons (passwords.md, Website icons; threats: a site that sends the

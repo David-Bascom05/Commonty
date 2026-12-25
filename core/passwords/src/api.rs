@@ -218,10 +218,18 @@ impl Api {
         Ok(())
     }
 
-    /// What is in Trash for more than 30 days goes, one at a time, so that
-    /// nothing else waits for it; ends when Passwords closes
+    /// What is seen in Trash for the first time is noted, its 30 days begin
+    /// (`Vault::goes_at`). What was there for all of them goes, one at a time,
+    /// so that nothing else waits for it; ends when Passwords closes
     pub fn empty_trash(&self) {
-        let old = self.inner().open.as_ref().map(|o| o.vault.long_in_trash()).unwrap_or_default();
+        let old = {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return };
+            let store = o.store.clone();
+            // not noted now (no room): its days begin at the next look, later
+            let _ = o.vault.note_trash(store.as_ref());
+            o.vault.long_in_trash()
+        };
         if old.is_empty() {
             return;
         }
@@ -341,7 +349,13 @@ impl Api {
         let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
         let out = match action["do"].as_str() {
             Some("items") => {
-                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| { r["editable"] = editable.into(); r }).collect();
+                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| {
+                    r["editable"] = editable.into();
+                    if editable && r["deletedDate"].is_string() {
+                        r["goes"] = r["id"].as_str().and_then(|id| o.vault.goes_at(id)).into();
+                    }
+                    r
+                }).collect();
                 let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
                 // folders shared with the member: their items, read-only below Write
                 let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
@@ -355,6 +369,7 @@ impl Api {
                 }
                 if let Some(m) = record.as_object_mut() {
                     m.remove("editable");
+                    m.remove("goes");
                 }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
                     Some(id) => {
