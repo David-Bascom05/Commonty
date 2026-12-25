@@ -11,7 +11,7 @@ import { failure, says } from "../../shared/kit/failure.js";
 import "../../shared/kit/button.js";
 import { popup } from "../../shared/kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
+import { play as playVideo, prepare, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
@@ -111,7 +111,7 @@ function heroOf(l) {
 // beginning, so a press only starts it (photos.md, warm players)
 function warm(videos) {
   const list = videos.filter(Boolean).map((v) => ({ id: v.id, from: v.place?.started && v.place.of ? Math.floor(v.size * v.place.at / v.place.of) : 0 }));
-  if (list.length) ask({ do: "warm", videos: list }).catch(() => {});
+  if (list.length) { ask({ do: "warm", videos: list }).catch(() => {}); prepare(); }
   const fresh = videos.find((v) => v && !v.place?.started);
   if (fresh && base && window.MediaSource) holdPlayer(fresh.id);
 }
