@@ -155,6 +155,14 @@ pub struct CommitDiff {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Contributor {
+    pub name: String,
+    pub commits: usize,
+    pub last: i64,
+}
+
 // a file as text, if it is text: no NUL in its first 8000 bytes, and UTF-8
 pub fn as_text(bytes: &[u8]) -> Option<&str> {
     let head = &bytes[..bytes.len().min(8000)];
@@ -485,11 +493,19 @@ impl Repo {
 
     // a file's bytes, whole (for raw)
     pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>> {
+        self.raw_within(reference, default_branch, path, u64::MAX)
+    }
+
+    // the same for a file of at most `most` bytes
+    pub fn raw_within(&self, reference: Option<&str>, default_branch: &str, path: &str, most: u64) -> R<Vec<u8>> {
         let (_, commit) = self.resolve(reference, default_branch)?;
         let e = self
             .at(self.tree_of(commit)?, &clean_path(path)?)?
             .filter(|e| !e.mode.is_tree() && !e.mode.is_commit())
             .ok_or_else(|| Error::NotFound(format!("no file {path} here")))?;
+        if self.size(e.id).is_none_or(|n| n > most) {
+            return Err(Error::Bad("too big for this".into()));
+        }
         self.bytes(e.id)
     }
 
@@ -610,13 +626,32 @@ impl Repo {
         }
         let commit = self.commit(id)?;
         let (_, parents) = self.parents(id)?;
-        let new = self.tree_of(id)?;
-        let old = match parents.first() {
-            Some(p) => Some(self.tree_of(*p)?),
-            None => None,
+        let (files, truncated) = self.changes(parents.first().copied(), id)?;
+        Ok(CommitDiff { commit, files, truncated })
+    }
+
+    // what a pull request changes: from where it left its base to its head,
+    // which a branch or tag must reach (as for one commit)
+    pub fn diff_between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)> {
+        let id = |s: &str| -> R<ObjectId> {
+            if !hex_ok(s) {
+                return Err(Error::Bad("a commit id".into()));
+            }
+            ObjectId::from_hex(s.as_bytes()).map_err(|e| Error::Bad(e.to_string()))
         };
+        let (from, to) = (id(from)?, id(to)?);
+        if !self.reachable(to)? || !self.reachable(from)? {
+            return Err(Error::NotFound("no such commit".into()));
+        }
+        self.changes(Some(from), to)
+    }
+
+    // the files that differ between two commits, renames found; and whether
+    // there were more than are shown
+    fn changes(&self, from: Option<ObjectId>, to: ObjectId) -> R<(Vec<FileDiff>, bool)> {
+        let old = from.map(|p| self.tree_of(p)).transpose()?;
         let mut changes = Vec::new();
-        self.diff_trees(old, Some(new), "", &mut changes)?;
+        self.diff_trees(old, Some(self.tree_of(to)?), "", &mut changes)?;
         // a file deleted and one added with the same bytes: a rename
         let mut renamed = Vec::new();
         let mut i = 0;
@@ -648,11 +683,7 @@ impl Repo {
         for c in changes {
             files.push(self.file_diff(c)?);
         }
-        Ok(CommitDiff {
-            commit,
-            files,
-            truncated,
-        })
+        Ok((files, truncated))
     }
 
     fn diff_trees(&self, a: Option<ObjectId>, b: Option<ObjectId>, prefix: &str, out: &mut Vec<Change>) -> R<()> {
@@ -769,6 +800,38 @@ impl Repo {
             }
         }
         Ok(seen.len())
+    }
+
+    // Who wrote the history of `commit`, by their commits, most first: one
+    // person per address, under the name they used last. Merges count for no
+    // one, as on GitHub. The address is not in the answer.
+    pub fn contributors(&self, commit: ObjectId) -> R<Vec<Contributor>> {
+        let mut by: BTreeMap<String, (Contributor, i64)> = BTreeMap::new();
+        let mut seen = HashSet::from([commit]);
+        let mut stack = vec![commit];
+        while let Some(id) = stack.pop() {
+            let c = self.r.find_commit(id).map_err(failed)?;
+            let d = c.decode().map_err(failed)?;
+            let parents: Vec<ObjectId> = d.parents().collect();
+            if let (true, Ok(a)) = (parents.len() < 2, d.author()) {
+                let (name, email, time) = (a.name.to_string(), a.email.to_string(), a.seconds());
+                let e = by.entry(email.trim().to_lowercase()).or_insert_with(|| (Contributor { name: String::new(), commits: 0, last: time }, i64::MIN));
+                e.0.commits += 1;
+                e.0.last = e.0.last.max(time);
+                if time > e.1 {
+                    e.0.name = name.trim().to_string();
+                    e.1 = time;
+                }
+            }
+            for p in parents {
+                if seen.len() < MOST_WALK && seen.insert(p) {
+                    stack.push(p);
+                }
+            }
+        }
+        let mut out: Vec<Contributor> = by.into_values().map(|(c, _)| c).collect();
+        out.sort_by(|a, b| b.commits.cmp(&a.commits).then(b.last.cmp(&a.last)).then(a.name.cmp(&b.name)));
+        Ok(out)
     }
 
     // every file at a ref, for "Go to file"

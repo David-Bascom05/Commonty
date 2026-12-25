@@ -10,7 +10,7 @@ mkdir -p "$HOME"
 # the page's files, and the Markdown and dropdown tests beside them
 cp -r "$files" served
 chmod -R u+w served
-cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" served/
+cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" "$here/walk.js" served/
 python3 "$here/site.py" served 8771 &
 server=$!
 trap 'kill $server' EXIT
@@ -40,6 +40,9 @@ has repo.html 'README.md'
 has repo.html 'https://git.commonty.org/david/commonty.git'
 has repo.html 'document.title = "pwned"'
 hasnt repo.html '<title>pwned'
+has repo.html '/image?ref=main&amp;path=docs%2Fbox.svg'
+# a picture from elsewhere is a link to it, never fetched
+hasnt repo.html 'src="https://elsewhere.example'
 hasnt repo.html 'href="javascript:'
 hasnt repo.html 'onerror'
 hasnt repo.html 'commonty://'
@@ -48,9 +51,35 @@ hasnt repo.html 'Sign in'
 hasnt repo.html '>Settings<'
 
 show / home.html
-has home.html 'Public repositories'
+has home.html 'Find code, clone it, and help build it'
 has home.html 'ann/recipes'
+has home.html 'All 4 repositories'
+has home.html 'git clone '
 hasnt home.html 'New</span>'
+hasnt home.html 'sam/home-assistant'
+
+# the whole list, one page behind
+show /search all.html
+has all.html '4 public repositories'
+has all.html 'sam/home-assistant'
+
+# from the front page, by clicks alone
+show '/?walk' walk.html
+has walk.html 'data-walk="done"' || { grep -o 'data-walk="[^"]*"' walk.html; exit 1; }
+
+show /david/commonty/issues/1 issue.html
+has issue.html 'Here too'
+hasnt issue.html '<img src="x"'
+hasnt issue.html '<textarea'
+has issue.html 'Comments are written in the Commonty app.'
+
+show /david/commonty/blame/src/main.rs blame.html
+has blame.html 'Start &lt;here&gt;'
+hasnt blame.html '<b>not bold</b>'
+
+show /david/commonty/pulls/new new-pull.html
+has new-pull.html 'Search for <b>david/commonty</b>'
+has new-pull.html 'https://commonty.org/download/'
 
 show /david/commonty/blob/src/main.rs file.html
 has file.html '<span class="t k">fn main() {</span>'
