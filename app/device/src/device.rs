@@ -66,7 +66,7 @@ pub struct Inner {
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
     // that need it wait for it rather than finding the app locked
-    away: bool,
+    pub(crate) away: bool,
     // out for one call (`with_client_lent`), not a sync: a sync waits for it
     lent: bool,
     // changes waiting for the client to come back from a sync: its next
