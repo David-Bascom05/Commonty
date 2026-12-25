@@ -16,6 +16,7 @@ import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
+import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 
 // ---- addresses
@@ -261,6 +262,7 @@ export function render(href, host) {
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
   const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   const view = views[p.view];
+  root.append(frameRow(p, host, to, up(href)));
   // issues and pull requests are the app's: the site has no reader of their records
   const appOnly = ["threads", "thread", "newIssue", "newPull", "notifications"].includes(p.view);
   if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "keys" || p.view === "newPull")) || (host.web && appOnly)) {
@@ -291,8 +293,6 @@ function home(p, host, root) {
   const [find, input] = findField("Find a repository", () => redraw(), 240);
   const section = el("section", { className: "main-col" },
     el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
-      host.web ? null : bell(host),
-      host.web || host.readOnly ? null : linkBtn(to.keys(), "Keys", "key"),
       host.web || host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
   // the list redraws in place
@@ -515,6 +515,14 @@ function repoPage(p, host, root, active, fill) {
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
+  // how many are open, on their tabs, on every page of the repository
+  if (!host.web) {
+    for (const [kind, key] of [["issue", "issues"], ["pull", "pulls"]]) {
+      host.data.issues(p.owner, p.repo, kind, "open").then((found) => {
+        head.update({ tabs: head.tabs.map((t) => (t.key === key ? { ...t, count: found.open } : t)) });
+      }).catch(() => {});
+    }
+  }
   host.data.repo(p.owner, p.repo).then((r) => {
     // asked in another case: the address its owner gave it, as GitHub does
     if (r.name && r.name !== p.repo && r.name.toLowerCase() === p.repo.toLowerCase()) {
@@ -588,16 +596,6 @@ function watchBox(p, host) {
 }
 
 // the bell: what the person has not read yet
-function bell(host) {
-  const count = el("span", { className: "count", hidden: true });
-  const look = () => host.data.notifications().then((n) => { count.textContent = n.unread > 99 ? "99+" : String(n.unread); count.hidden = !n.unread; }).catch(() => {});
-  look();
-  // the app's live change feed rings it again (app.js, commonty-bell)
-  const again = () => (count.isConnected ? look() : window.removeEventListener("commonty-bell", again));
-  window.addEventListener("commonty-bell", again);
-  return link(to.notifications(), { className: "gbtn bell", ariaLabel: "Notifications", title: "Notifications" }, icon("bell", 16), count);
-}
-
 // What the person hears of, newest first: their repositories, the threads
 // they took part in, mentions of them, and repositories they watch
 function notifications(p, host, root) {

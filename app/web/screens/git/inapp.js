@@ -4,6 +4,7 @@
 
 import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
+import { trail } from "./trail.js";
 import { currentSpace } from "../../space.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
@@ -38,11 +39,16 @@ const host = {
   me,
   get data() { return own; },
   go: (href) => go("git", { to: href }),
+  // the same page at its canonical address, with no new step back
+  redirect: (href) => { walked.replacing(); go("git", { to: href }); },
+  canBack: () => walked.length > 0,
+  back: () => { git.back(); },
   toast,
   fail,
 };
 
 let at = "/";
+const walked = trail();
 
 export const git = {
   frame: "app",
@@ -50,13 +56,16 @@ export const git = {
   placeholder: "Search code and repositories",
   sub: (p) => (p.to ?? "/") !== "/",
   render(p) {
-    at = p.to ?? "/";
+    const next = p.to ?? "/";
+    const place = walked.arrive(at, next, shown);
+    at = next;
     shown = render(at, host);
+    if (place) walked.restore(place, () => shown);
     return shown;
   },
   onSearch(q) { go("git", { to: to.search(q), query: q }); },
   back() {
-    const parent = up(at);
+    const parent = walked.back() ?? up(at);
     if (!parent) return false;
     go("git", { to: parent });
     return true;

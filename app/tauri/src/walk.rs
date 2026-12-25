@@ -1666,7 +1666,7 @@ fn desktop() -> Vec<Step> {
         s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__homeMs >= 0 && window.__homeMs < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
         s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
         s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
-        s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
+        s("GitNotifications", "__w.click('.git-row .place.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings')", ".danger-zone"),

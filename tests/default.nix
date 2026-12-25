@@ -366,6 +366,20 @@ in
         mv log $out
       '';
 
+  # where one came from in Git, and the way back there
+  git-ui =
+    pkgs.runCommand "git-ui-test"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        mkdir -p screens/git
+        cp ${../app/web/screens/git/trail.js} screens/git/trail.js
+        cp ${../app/web/screens/git/trail.test.mjs} screens/git/trail.test.mjs
+        HOME=$TMPDIR node --test screens/git/trail.test.mjs
+        touch $out
+      '';
+
   # every page of the app's screens reached, and left to its parent, by the
   # links that show (tests/ui/crawl.js)
   ui-crawl =

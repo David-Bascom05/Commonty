@@ -6,6 +6,17 @@
 .git .mono { font-family: var(--mono); }
 .git-page { flex: 1; padding: 32px 48px 40px; width: 100%; }
 .git-page.narrow { max-width: 720px; margin: 0 auto; }
+.git-row { display: flex; align-items: center; gap: 4px; flex-shrink: 0; flex-wrap: wrap; min-height: 48px; padding: 6px 40px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.git-row .place { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: var(--r-sm); font-weight: 500; color: var(--ink-2); }
+.git-row .place:hover { background: var(--panel); }
+.git-row .place[aria-current] { background: var(--panel); color: var(--navy); font-weight: 600; }
+.git-row .count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber); color: var(--navy); font-size: var(--t-xs); line-height: 20px; text-align: center; }
+.git-row .back { margin-right: 8px; }
+.git-row kbd { font: 500 var(--t-xs) var(--mono); padding: 1px 6px; border: 1px solid var(--edge); border-radius: var(--r-sm); color: var(--ink-3); }
+.c-popup.git-jump c-search { width: 100%; }
+.c-popup.git-jump .git-hits { display: flex; flex-direction: column; margin-top: 8px; }
+.c-popup.git-jump .git-hit { padding: 8px 10px; border-radius: var(--r-sm); color: var(--ink); overflow-wrap: anywhere; text-decoration: none; }
+.c-popup.git-jump .git-hit:hover, .c-popup.git-jump .git-hit:focus { background: var(--panel); }
 .git .said { min-height: 0; font-size: 14px; color: var(--del); }
 .git .said:empty { display: none; }
 .git .label { font-size: 14px; font-weight: 600; }
@@ -65,8 +76,8 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .repo-row .meta { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--ink-2); }
 .repo-row .meta:empty { display: none; }
 
-.git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; max-width: 1280px; }
-.git-home.web { grid-template-columns: minmax(0, 1fr); max-width: 1000px; margin: 0 auto; }
+.git-home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; }
+.git-home.web { grid-template-columns: minmax(0, 1fr); }
 .side-col { display: flex; flex-direction: column; gap: 16px; }
 .side-col h2 { height: 36px; display: flex; align-items: center; font-size: 17px; font-weight: 700; }
 .member-row { display: flex; gap: 12px; padding: 14px 18px; color: var(--ink); }
@@ -372,9 +383,7 @@ c-repohead .forked a { color: var(--link); }
 .git .tside.merge c-select { flex: 1; min-width: 0; }
 
 /* notifications */
-.git .gbtn.bell { position: relative; padding: 0 10px; }
-.git .gbtn.bell .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--ink); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-.git .notif-page { display: flex; flex-direction: column; gap: 16px; max-width: 1100px; }
+.git .notif-page { display: flex; flex-direction: column; gap: 16px; }
 .git .nrows { padding: 0; }
 .git .nrow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 12px; gap: 12px; align-items: start; padding: 14px 18px; color: var(--ink); font-size: 14px; }
 .git .nrow + .nrow { border-top: 1px solid var(--line-soft); }
@@ -398,6 +407,8 @@ c-repohead .forked a { color: var(--link); }
 }
 
 @media (max-width: 720px) {
+  .git-row { padding: 4px 12px; }
+  .git-row .place span:not(.count):not(.icon), .git-row .jump span:not(.icon), .git-row kbd, .git-row .back span:not(.icon) { display: none; }
   .git-page { padding: 20px 16px 32px; }
   .git-home, .git-search, .git-profile { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .git .main-col > .head { flex-wrap: wrap; }

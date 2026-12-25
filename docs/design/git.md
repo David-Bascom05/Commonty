@@ -982,9 +982,15 @@ of the GETs above.
 
 ## Pages
 
+Under the header every page has the same row: Back, Repositories, Profile,
+Notifications, Keys and Jump to (Ctrl+K), which finds a page, a repository or a
+file. Back goes where one came from, with the scroll place and the typed filter
+(`trail.js`). A repository's tabs show how many issues and pull requests are
+open.
+
 Every kind of page is reached from Git's first page, and each has a link to its
 parent; `tests/ui/crawl.js` walks the screens with made-up data and fails
-when one does not, apart from those it lists as not yet so.
+when one does not.
 
 The pages are one set of screens (`app/web/screens/git/`), drawn in the app
 from the `git` command and on `git.commonty.org` from the HTTP API. The kit

@@ -42,8 +42,7 @@ const git = {
     to.issue("ann", "garden", 1), to.pull("ann", "garden", 2), to.newIssue("ann", "garden"), to.newPull("ann", "garden"),
   ],
   unreached: [],
-  // no link back on a desktop window: the fixed frame (git.md, Pages) mends these
-  stuck: ["search", "notifications", "keys", "profile"],
+  stuck: [],
 };
 
 export const APPS = [git];
