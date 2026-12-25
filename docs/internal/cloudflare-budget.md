@@ -226,6 +226,12 @@ checks             60 at most, spread over the day, none while a rebuild waits
                    or an emptied disk is gone through
 ```
 
+A start changes none of this: the day's count (`relay-day.json`, written before
+each frame goes) and what each box last said of its room and disks, with when it
+is asked next (`relay-told.json`), are in the box's state directory. A box that
+did not answer is asked again in the first round after a start. A file that
+cannot be read, or a count of another day, is none.
+
 A box reached any other way is asked as always, at no cost here. Which stripes
 miss a piece a box reads from its own records, so finding out costs no frame.
 
