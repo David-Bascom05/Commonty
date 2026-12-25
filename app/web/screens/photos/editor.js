@@ -292,16 +292,16 @@ export const photoEdit = {
     };
 
     // the photo and what was saved of its edits, both from this device
-    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } })])).then(([img, d]) => {
+    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } }), invoke("photos", { action: { do: "edits", id: p.id } })])).then(([img, d, was]) => {
       if (over) return;
       if (!img) { ed.waits("This photo has no picture on this device yet"); return; }
       const shape = { w: img.naturalWidth, h: img.naturalHeight };
       src = Math.abs(d.width / d.height - shape.w / shape.h) < 0.01 ? { w: d.width, h: d.height } : shape;
-      saved = { ...plain(), ...(d.edits ?? {}) };
+      saved = { ...plain(), ...(was.edits ?? {}) };
       recipe = structuredClone(saved);
-      // v0.14 saved over what was done here: that is one step back
-      history = steps(d.made ? { ...plain(), ...d.made } : recipe);
-      if (d.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
+      // another version saved over what was done here: that is one step back
+      history = steps(was.made ? { ...plain(), ...was.made } : recipe);
+      if (was.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
       img.alt = "";
       img.draggable = false;
       picture.replaceChildren(img, pieces);

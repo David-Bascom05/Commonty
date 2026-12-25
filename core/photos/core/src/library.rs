@@ -62,13 +62,9 @@ pub struct Item {
     // when it went to Trash
     #[serde(default)]
     pub trashed: Option<i64>,
-    // as v0.14 reads it, without its marks' opacities: `recipe` is the whole of it
+    // without its marks' opacities, which the store keeps beside the entry
     #[serde(default)]
     pub edits: Option<Recipe>,
-    // the whole recipe as this version or a later one saved it. v0.14 opens
-    // its editor on no edits and writes `edits` anew, and keeps this field
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub made: Option<Recipe>,
     // where it came from: a device's folder, an import
     #[serde(default)]
     pub from: Option<String>,
@@ -81,18 +77,6 @@ pub struct Item {
     // the file was copied, and a pass reads them again once (photos.md)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dated: bool,
-}
-
-impl Item {
-    /// What was done to it in the editor
-    pub fn recipe(&self) -> Option<Recipe> {
-        let r = self.edits.clone()?;
-        Some(match &self.made { Some(made) => r.as_in(made), None => r })
-    }
-    /// What was done here before v0.14 saved other edits, or none, over it
-    pub fn earlier(&self) -> Option<Recipe> {
-        self.made.clone().filter(|m| self.edits.as_ref() != Some(&m.clone().solid()))
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -205,8 +189,7 @@ impl Library {
     }
     pub fn edit(&mut self, id: &[u8; 32], recipe: Option<Recipe>) -> Result<(), String> {
         if let Some(r) = &recipe { r.check()?; }
-        let made = recipe.filter(|r| !r.is_empty());
-        self.with(id, |i| { i.edits = made.clone().map(Recipe::solid); i.made = made; })
+        self.with(id, |i| i.edits = recipe.filter(|r| !r.is_empty()).map(Recipe::solid))
     }
     pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String> { self.with(id, |i| { i.trashed.get_or_insert(now); }) }
     pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String> { self.with(id, |i| i.trashed = None) }
@@ -338,7 +321,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, made: None, from: None, changed: 0, dated: false }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false }
 }
 
 #[cfg(test)]

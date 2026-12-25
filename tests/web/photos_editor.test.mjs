@@ -41,7 +41,8 @@ globalThis.page = {
   ...frame, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
-    if (action?.do === "details") return { width: 400, height: 300, edits: null, ...kept };
+    if (action?.do === "details") return { width: 400, height: 300 };
+    if (action?.do === "edits") return { edits: null, made: null, ...kept };
     if (action?.do === "edit" && refuse) throw new Error("no");
     return {};
   },
