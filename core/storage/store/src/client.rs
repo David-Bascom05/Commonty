@@ -3,7 +3,7 @@ mod upload;
 pub use upload::{Prepared, Upload};
 #[path = "take.rs"]
 mod take;
-pub use take::{take_reader, Held, TakeStep, STEP};
+pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -33,7 +33,7 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
-use drive::is_folder_entry;
+pub(crate) use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -93,6 +93,8 @@ static REBUILD_LOCKS:[Mutex<()>;2]=[Mutex::new(()),Mutex::new(())];
 pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
+/// What a save is refused with when the account may keep no more
+pub const ALLOWANCE_FULL: &str = "this account's storage allowance is full";
 // the log is folded into a fresh catalog once it grows past this
 pub const LOG_LIMIT: u64 = 32 * 1024 * 1024;
 // Each save logs its open bundle's whole record, so a bundle takes so many
@@ -3898,12 +3900,10 @@ impl Client {
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
         self.pin(&ids);
-        let prepared = {
-            let known = |id: &Hash| self.has_chunk(id);
-            pipeline::prepare(data, &cuts, &ids, &known)?
-        };
-        let refs = self.append_chunks(prepared)?;
-        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
+        let known = |id: &Hash| self.has_chunk(id);
+        let v = pipeline::prepare(data, &cuts, &ids, &known)
+            .and_then(|prepared| self.append_chunks(prepared))
+            .and_then(|refs| self.commit_on(&path, refs, data.len() as u64, false, base));
         self.unpin(&ids);
         v
     }
@@ -4071,7 +4071,7 @@ impl Client {
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
             if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
-                return Err(Error::Refused("this account's storage allowance is full".into()));
+                return Err(Error::Refused(ALLOWANCE_FULL.into()));
             }
         }
         let refs = prepared.iter().map(|p| ChunkRef { id: p.id, len: p.len as u64 }).collect();
@@ -4186,12 +4186,17 @@ impl Client {
         chunk_id(self.ring.naming(), &w.buf)
     }
 
+    // whether nothing at hand was saved over a version, nor let it go
+    fn is_newest(&self, v: &Version) -> bool {
+        let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
+        !replaced && !self.coming.unread.contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id)
+    }
+
     // the version holding the name at `path`, deleted ones last
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
         for v in self.cat.index.versions.of_path(path.as_bytes()) {
-            let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
-            if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+            if !self.is_newest(v) {
                 continue;
             }
             best = match best {

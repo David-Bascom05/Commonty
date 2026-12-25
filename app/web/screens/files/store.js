@@ -29,10 +29,11 @@ export const pictureOf = (t) => address("fp", t);
 export const bytesOf = (t) => address("fv", t);
 let sending = null; // files on their way in, read last
 let looking = false;
+let cut = null; // how far the uploads were that a lock ended, until it is closed or more come: { done, count, whole }
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = token = null; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = token = cut = null; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -51,6 +52,8 @@ export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
 export const uploads = () => sending;
+export const cutOff = () => cut;
+export function cutSeen() { cut = null; tell("sent"); }
 export const undoable = () => undone;
 export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
 const tell = (sent) => { for (const f of watchers) f(sent); };
@@ -184,6 +187,7 @@ function sent(u) {
   const active = u.active || u.giving || u.down?.active;
   const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active) || (sending?.giving && !u.giving);
   sending = u;
+  cut = u.cut ?? (u.active ? null : cut);
   held();
   if (came && (performance.now() - readAt > 1000 || !(u.active || u.giving))) { readAt = performance.now(); read(true); }
   tell("sent");

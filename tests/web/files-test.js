@@ -254,6 +254,23 @@ const tests = {
     device.more.uploads = () => ({ active: false, paused: false, count: 301, done: 301, total: 2500, sent: 2500, left: null, asks: 0, items: [] });
     await until("all in", () => !store.holds() && document.querySelector(".fs-sending").hidden);
     check("nothing is held then", device.left.at(-1).holds === false);
+    // no room: said once, in the line, with Resume; then what a lock cut off
+    const line = document.querySelector(".fs-sending"), text = () => line.querySelector("b")?.textContent;
+    const view2 = { active: true, paused: true, full: { of: "disk", name: "Films/film.mkv", need: 100e9, free: 20e9 }, count: 3, done: 1, total: 3, sent: 1, left: null, asks: 0, items: [] };
+    device.more.uploads = () => view2;
+    device.more.pause = ({ on }) => Object.assign(view2, { paused: on, full: null });
+    await store.look();
+    await until("it says so", () => /^Paused: film\.mkv is .+, this computer has .+ left$/.test(text()));
+    check("Stop is there too", line.querySelector("[aria-label=Stop]"));
+    line.querySelector("[aria-label=Resume]").click();
+    await until("it goes on", () => text() === "1 of 3" && line.querySelector("[aria-label=Pause]"));
+    let once = { done: 12, count: 300, whole: true };
+    device.more.uploads = () => { const cut = once; once = undefined; return { active: false, paused: false, count: 0, done: 0, total: 0, sent: 0, left: null, asks: 0, items: [], cut }; };
+    await store.look();
+    await store.look();
+    await until("what the lock cut off", () => text() === "12 of 300 came in before Commonty locked");
+    line.querySelector("[aria-label=Close]").click();
+    await until("closed", () => line.hidden);
   },
   async "small pictures are asked for where the list stands, not where it was scrolled past"() {
     performance.setResourceTimingBufferSize(20_000);
