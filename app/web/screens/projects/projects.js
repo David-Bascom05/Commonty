@@ -45,8 +45,8 @@ const shapes = new Map();
 // a lock: nothing the device said stays in the page (each list's shape is
 // how the person lays it out, and stays)
 export function forgetSession() {
-  home = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
-  place = { kind: "mine" }; root = null; broken = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
+  home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
+  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
   boardMemo = null; cards = new Map(); drafts.clear();
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
