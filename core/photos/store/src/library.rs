@@ -558,7 +558,7 @@ impl Photos {
         f.entry(name.to_string()).or_default().clone()
     }
 
-    fn save(&self) -> Result<(), String> {
+    pub(crate) fn save(&self) -> Result<(), String> {
         let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
         self.disk.put(STATE, &serde_json::to_vec(&local).map_err(|e| e.to_string())?)
     }
@@ -646,6 +646,12 @@ impl Photos {
     /// read, stops nothing else: it stays as last seen, is counted in
     /// `unread`, and is tried again at the next refresh.
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
+        self.take_in(b)?;
+        self.save()
+    }
+
+    // `refresh`, in memory alone
+    pub(crate) fn take_in(&mut self, b: &dyn Blobs) -> Result<(), String> {
         // much of it not here: from one file, then only what changed since
         // (each entry is a file of its own, asked of a box one by one)
         let index = self.lacks(b)? < INDEX_FROM || self.take_index(b);
@@ -737,7 +743,7 @@ impl Photos {
         }
         self.packs = packs;
         self.unread = unread;
-        self.save()
+        Ok(())
     }
 
     // the entry ids a pack holds, read from its table

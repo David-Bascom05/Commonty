@@ -3,8 +3,11 @@
 //! slow box keeps no change waiting. A change is made on a copy of the
 //! records (the caches are shared), storage's answers and all, and put in
 //! place once it is made: until then every read has the library before it,
-//! so a refresh from a slow box keeps no picture waiting either.
-use crate::Photos;
+//! so a refresh from a slow box keeps no picture waiting either. Nor does it
+//! keep a change waiting: it reads the boxes with nothing held.
+use crate::{Blobs, Photos};
+use commonty_storage::merged;
+use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -12,6 +15,7 @@ pub struct Shared {
     // held only to copy or replace the Arc
     now: RwLock<Arc<Photos>>,
     changing: Mutex<()>,
+    refreshing: Mutex<()>,
 }
 
 /// One change under way: the only one, put in place as it is let go.
@@ -23,7 +27,7 @@ pub struct Change<'a> {
 }
 
 impl Shared {
-    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::new(()) } }
+    pub fn new(p: Photos) -> Shared { Shared { now: RwLock::new(Arc::new(p)), changing: Mutex::default(), refreshing: Mutex::default() } }
 
     pub fn read(&self) -> Arc<Photos> { self.now.read().unwrap_or_else(|e| e.into_inner()).clone() }
 
@@ -34,6 +38,56 @@ impl Shared {
         next.turn += 1;
         Change { of: self, next: Some(next), _one: one }
     }
+
+    /// `Photos::refresh` on a copy, no change kept waiting while the boxes
+    /// answer. One made meanwhile stays: the copy is made again from it, and
+    /// what was read of the boxes is not read twice.
+    pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String> {
+        let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
+        let read = Read { b, had: Mutex::default() };
+        loop {
+            let before = self.read();
+            let mut next = before.as_ref().clone();
+            next.turn += 1;
+            next.take_in(&read)?;
+            let _change = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+            if !Arc::ptr_eq(&before, &self.read()) { continue; }
+            let next = Arc::new(next);
+            *self.now.write().unwrap_or_else(|e| e.into_inner()) = next.clone();
+            return next.save();
+        }
+    }
+}
+
+// Storage, a listed file's bytes read once for as long as its stamp stays
+struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>> }
+struct Had { stamp: String, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>> }
+
+impl Read<'_> {
+    fn once(&self, name: &str, part: (u64, u64), get: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+        let had = || self.had.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(got) = had().get(name).and_then(|h| h.parts.get(&part)) { return got.clone(); }
+        let got = get();
+        if let Some(h) = had().get_mut(name) { h.parts.insert(part, got.clone()); }
+        got
+    }
+}
+
+impl Blobs for Read<'_> {
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.once(name, (0, u64::MAX), || self.b.get(name)) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.once(name, (offset, len), || self.b.get_range(name, offset, len)) }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        let listed = self.b.list(prefix)?;
+        let mut had = self.had.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, stamp) in &listed {
+            if had.get(name).is_none_or(|h| h.stamp != *stamp) { had.insert(name.clone(), Had { stamp: stamp.clone(), parts: BTreeMap::new() }); }
+        }
+        Ok(listed)
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.b.put(name, bytes) }
+    fn delete(&self, name: &str) -> Result<(), String> { self.b.delete(name) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.b.update(name, join, change) }
+    fn age(&self) -> Option<i64> { self.b.age() }
 }
 
 impl Deref for Change<'_> {

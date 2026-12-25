@@ -202,12 +202,15 @@ crate::pmtiles: pub struct PmTiles<S: Source>
 crate::pmtiles: pub struct PmTiles<S: Source> :: pub header: Header
 crate::pmtiles: pub trait Source: Send + Sync
 crate::pmtiles: pub trait Source: Send + Sync :: fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String>
+crate::shared: impl Blobs for Read<'_>
 crate::shared: impl Deref for Change<'_>
 crate::shared: impl DerefMut for Change<'_>
 crate::shared: impl Drop for Change<'_>
+crate::shared: impl Read<'_>
 crate::shared: impl Shared
 crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
 crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
+crate::shared: impl Shared :: pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String>
 crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
 crate::shared: pub struct Change<'a>
 crate::shared: pub struct Shared

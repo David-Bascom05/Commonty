@@ -67,7 +67,7 @@ fn a_refresh_from_a_slow_box_keeps_no_picture_waiting() {
     let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
     let (p, ids) = library(dir.path(), &mem);
     let lib = Shared::new(p);
-    while_waiting(&mem, |b| lib.write().refresh(b).unwrap(), || {
+    while_waiting(&mem, |b| lib.refresh(b).unwrap(), || {
         for size in [Size::Grid, Size::Screen] { assert!(!lib.read().image(&mem, size, &ids[0], false).unwrap().is_empty()); }
         assert_eq!(lib.read().library().items.len(), 2);
     });
@@ -87,4 +87,30 @@ fn a_picture_from_a_slow_box_keeps_no_change_and_no_other_picture_waiting() {
         assert!(lib.read().get(&ids[1], false).unwrap().favourite, "the change is not in place");
         assert!(!lib.read().image(&mem, Size::Screen, &ids[1], false).unwrap().is_empty());
     });
+}
+
+#[test]
+fn a_refresh_from_a_slow_box_keeps_no_change_waiting_and_loses_none() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, ids) = library(dir.path(), &mem);
+    drop(p);
+    // another device's change, for the refresh to bring
+    let there = tempfile::tempdir().unwrap();
+    let mut other = Photos::open(there.path(), [1; 32], [2; 32]).unwrap();
+    other.refresh(&mem).unwrap();
+    other.change(&mem, &ids[0], T + 1, |l| l.caption(&ids[0], Some("a longer record".into()))).unwrap();
+    let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
+    while_waiting(&mem, |b| lib.refresh(b).unwrap(), || {
+        lib.write().change(&mem, &ids[1], T + 2, |l| l.favourite(&ids[1], true)).unwrap();
+        lib.write().album(&mem, "0123456789abcdef0123456789abcdef", |l| l.album_new("0123456789abcdef0123456789abcdef", "Summer", T)).unwrap();
+        assert!(lib.read().get(&ids[1], false).unwrap().favourite, "the change is not in place");
+    });
+    let all = |p: &Photos| {
+        assert!(p.get(&ids[1], false).unwrap().favourite, "the refresh took the change back");
+        assert_eq!(p.library().albums.len(), 1, "the refresh took the album back");
+        assert_eq!(p.get(&ids[0], false).unwrap().caption.as_deref(), Some("a longer record"));
+    };
+    all(&lib.read());
+    drop(lib);
+    all(&Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
 }
