@@ -635,6 +635,17 @@ impl Runs {
         std::fs::read(self.dir.with_file_name(NOTICES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
+    /// A commit's failures are to be said again: it runs once more
+    pub fn forget(&self, repo: &str, commit: &str) -> Result<(), String> {
+        let mut all = self.notices();
+        let before = all.len();
+        all.retain(|n| !(n.repo == repo && n.commit == commit));
+        if all.len() == before {
+            return Ok(());
+        }
+        std::fs::write(self.dir.with_file_name(NOTICES), serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+
     fn noticed(&self, spec: &JobSpec) -> bool {
         self.notices().iter().any(|n| n.repo == spec.repo && n.commit == spec.commit && n.workflow == spec.workflow)
     }

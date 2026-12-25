@@ -32,6 +32,8 @@ NOT_THE_LOGO = (
     "workers/site/static/linux.svg",
     "workers/site/static/windows11.svg",
     "docs/design/",
+    # the user guide's pictures are screenshots of the app, not icons
+    "docs/guide/",
     "app/core/src/message/fixtures/",
     "core/photos/codecs/tests/",
     "core/photos/render/tests/",

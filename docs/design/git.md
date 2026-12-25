@@ -551,9 +551,25 @@ making it public keeps them, by an older app too; a deleted repository loses
 them. Without approval, anyone who may push to an allowed branch can use its
 secrets.
 
-Not yet: waiting for a change without polling (the change feed), logs and
-re-runs of a job by these commands, and use without the app unlocked (Limited
+`commonty git wait` waits instead of asking again and again. Without `--since`
+it answers at once with `{"at":N,"changed":false}`; with `--since N` it
+answers when something in Git or CI has changed since then, or after
+`--seconds` (60; at most 600). Read the state after the first answer, then wait
+on its `at`: nothing is missed between. It hears this computer's own pushes,
+comments and reviews, and what the change feed brings (feed.md) once taken in.
+It says that something changed, not what. A comment another member writes on a
+public repository sends this account no signal, so it is heard only with the
+next change or sync.
+
+`commonty git rerun <repo> <commit>` runs the commit's workflows once more, on
+the owner's device: for the branches and tags at it, and for open pull requests
+with it as head (at the next pass over them). Jobs that passed on the commit
+are not run again, unless others need them or `--all` is given; the new run's
+checks replace the old one's. Refused while a run of the commit is going.
+
+Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked (Limited
 keys). Line conversations have no screen.
+
 
 ### Limited keys: Git's side
 
