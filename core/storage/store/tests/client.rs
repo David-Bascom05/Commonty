@@ -2125,6 +2125,103 @@ fn a_file_stopped_part_way_leaves_no_file_and_is_not_sent_again() {
     drop(key);
 }
 
+// One that ends with an error keeps none of its chunks from cleanup, whether
+// it is its reader, a step or the last save that fails
+#[test]
+fn a_file_that_fails_lets_go_of_its_pins() {
+    use commonty_storage::client::{take_reader, TakeStep};
+    struct Fails<'a>(&'a [u8]);
+    impl std::io::Read for Fails<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(std::io::Error::other("the stick was pulled out"));
+            }
+            self.0.read(out)
+        }
+    }
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("a"), "a").unwrap();
+    // past one read ahead, so part of it is in when the reader fails
+    let data = film(70 << 20);
+    assert!(take_reader("film", Fails(&data), &mut |step: &mut TakeStep<'_>| step(&mut c)).is_err());
+    assert_eq!(c.cat.pins.len(), 0, "the reader failed");
+    // no room for a step, with a client lent and with one's own
+    let data = &data[..12 << 20];
+    c.limit = Some(1);
+    let other: Vec<u8> = data.iter().map(|b| b ^ 0x5a).collect();
+    assert!(take_reader("other", &other[..], &mut |step: &mut TakeStep<'_>| step(&mut c)).is_err());
+    assert_eq!(c.cat.pins.len(), 0, "a step failed");
+    assert!(c.put_reader("other", &other[..]).is_err());
+    assert!(c.put("other", b"small, and no room for it").is_err());
+    assert_eq!(c.cat.pins.len(), 0, "a save failed");
+    // the client gone too (locked): the error is still the first one
+    let mut left = 3;
+    let out = take_reader("film 2", &other[..], &mut |step: &mut TakeStep<'_>| {
+        if left == 0 {
+            return Err(commonty_storage::Error::Refused("locked".into()));
+        }
+        left -= 1;
+        step(&mut c)
+    });
+    assert!(out.is_err());
+}
+
+// Another device marks for cleanup what a file being taken in relies on:
+// before the step that enters it, it is sealed again; after, the file is
+// refused, and goes in when it is given again
+#[test]
+fn a_part_marked_for_cleanup_meanwhile_is_sealed_again_or_refused() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::client::{take_reader, TakeStep};
+    use std::sync::{atomic::Ordering, Arc};
+    for before_its_step in [true, false] {
+        let t = tempfile::TempDir::new().unwrap();
+        let store = Arc::new(MemStore::default());
+        store.capacity.store(1 << 32, Ordering::SeqCst);
+        let (mut c, _) = Client::init(&t.path().join("a"), "a").unwrap();
+        c.attach(100, "claimed", "claimed", "box0", store);
+        c.sync().unwrap();
+        let data = film(12 << 20);
+        c.put("known", &data).unwrap();
+        c.flush().unwrap();
+        // as the mark comes in with a sync between two steps
+        let mark = |c: &mut Client| {
+            let all: Vec<_> = c.cat.bundles.iter().map(|(id, _)| *id).collect();
+            for id in all {
+                c.cat.condemned.entry(id).or_default();
+            }
+        };
+        let last = |c: &mut Client| {
+            let mut n = 0;
+            take_reader("steps", &data[..], &mut |step: &mut TakeStep<'_>| { n += 1; step(c) }).unwrap();
+            n
+        };
+        let steps = last(&mut c);
+        // asked what stood there, for its key and for what is known; then the parts
+        let at = if before_its_step { 4 } else { steps };
+        let mut n = 0;
+        let out = take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| {
+            n += 1;
+            if n == at {
+                mark(&mut c);
+            }
+            step(&mut c)
+        });
+        if before_its_step {
+            out.unwrap();
+        } else {
+            assert!(out.unwrap_err().to_string().contains("cleaned up meanwhile"));
+            assert!(c.get("film").is_err(), "a file with parts that go");
+            take_reader("film", &data[..], &mut |step: &mut TakeStep<'_>| step(&mut c)).unwrap();
+        }
+        assert_eq!(c.get("film").unwrap(), data);
+        let v = c.resolve("film").unwrap().content;
+        for r in c.cat.manifests.get(&v).unwrap().iter() {
+            assert!(!c.cat.condemned.contains_key(&c.cat.chunks.get(&r.id).unwrap().bundle), "it relies on what goes");
+        }
+    }
+}
+
 // A save of the same name made while a file is taken in stays beside it
 #[test]
 fn a_save_made_while_a_file_is_taken_in_is_not_written_over() {
