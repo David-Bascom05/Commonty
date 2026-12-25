@@ -40,7 +40,7 @@ function relocate(pairs) {
 }
 const last = (n) => n.replace(/\/$/, "").split("/").pop() + (n.endsWith("/") ? "/" : "");
 const doing = {
-  list: () => ({ things: device.things.map((t) => ({ ...t })), folders: [...device.folders], apps: [], stars: [] }),
+  list: () => ({ token: "t", things: device.things.map((t) => ({ ...t })), folders: [...device.folders], apps: [], stars: [] }),
   newFolder: ({ name }) => { const made = named(`${name}/`); device.folders.push(made); return { name: made }; },
   rename: ({ name, to }) => relocate([[name, name.endsWith("/") ? `${to}/` : to]]),
   move: ({ names, to }) => relocate(names.map((n) => [n, (to ? `${to}/` : "") + last(n)])),
@@ -246,6 +246,23 @@ const tests = {
     device.more.uploads = () => ({ active: false, paused: false, count: 301, done: 301, total: 2500, sent: 2500, left: null, asks: 0, items: [] });
     await until("all in", () => !store.holds() && document.querySelector(".fs-sending").hidden);
     check("nothing is held then", device.left.at(-1).holds === false);
+  },
+  async "small pictures are asked for where the list stands, not where it was scrolled past"() {
+    performance.setResourceTimingBufferSize(20_000);
+    performance.clearResourceTimings();
+    await fresh(Array.from({ length: 10_000 }, (_, i) => `p${String(i).padStart(5, "0")}.jpg`));
+    const box = document.querySelector(".fs-body");
+    for (let i = 0; i < 40; i++) { box.scrollTop += 3000; await frame(); }
+    const view = box.getBoundingClientRect();
+    const seen = () => all(".fs-body [data-id]").filter((r) => { const q = r.getBoundingClientRect(); return q.bottom > view.top && q.top < view.bottom; });
+    const t = performance.now();
+    await until("those in view", () => seen().length > 5 && seen().every((r) => r.querySelector("img")?.naturalWidth));
+    const ms = Math.round(performance.now() - t), asked = performance.getEntriesByType("resource").filter((r) => r.name.includes("/ft/")).length;
+    said["small pictures after scrolling by 2700 rows, ms"] = ms; said["small pictures asked for"] = asked;
+    check(`no more than what stood in view: ${asked}`, asked < 150);
+    check(`there within 2.5 s: ${ms}`, ms < 2500);
+    check("and back at the top", (box.scrollTop = 0, true));
+    await until("the first ones", () => row("p00000.jpg")?.querySelector("img")?.naturalWidth && !row("p00000.jpg").querySelector(".thumb .icon"));
   },
 };
 

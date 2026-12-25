@@ -9,7 +9,7 @@
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";

@@ -40,16 +40,16 @@ pub fn files(action: &Value) -> Result<Value, String> {
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let k = kept.get_or_insert_with(first);
-    let said = |f: &[File]| f.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>();
+    let said = |f: &[File]| f.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t })).collect::<Vec<_>>();
     match act.as_str() {
         "list" => {
             let apps: Vec<Value> = if !crate::walk::files_apps() { Vec::new() } else {
                 [("photos/state", 900_000u64), ("movies/state", 84_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
-            Ok(json!({ "things": said(&k.files), "folders": k.folders, "apps": apps }))
+            Ok(json!({ "things": said(&k.files), "folders": k.folders, "token": "walk", "apps": apps }))
         }
-        "trash" => Ok(json!(said(&k.trash))),
+        "trash" => Ok(json!(k.trash.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>())),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }
         "rename" | "move" | "moveBack" => {
             let pairs: Vec<(String, Option<String>)> = match act.as_str() {

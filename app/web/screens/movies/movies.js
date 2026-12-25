@@ -8,7 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
+import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
