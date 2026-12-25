@@ -220,6 +220,113 @@ impl Servers {
     pub fn active(&self) -> impl Iterator<Item = (&String, &Source)> { self.items.iter().filter(|(_, s)| !s.removed) }
 }
 
+/// One folder of playlists; removed, its word stays, so no device brings it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub name: String,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+/// Where one playlist was last put: a folder, or none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub folder: Option<String>,
+    pub at: i64,
+}
+
+/// The folders the person's playlists are in (`music/p/folders`), beside the
+/// playlists and not in them: an app from before folders neither reads this
+/// nor drops it. The later word on each folder and each playlist stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folders {
+    pub items: BTreeMap<String, Folder>,
+    #[serde(default)]
+    pub places: BTreeMap<String, Place>,
+}
+
+pub const MOST_FOLDERS: usize = 1000;
+
+impl Folders {
+    pub fn merge(&self, other: &Folders) -> Folders {
+        let mut out = self.clone();
+        for (id, theirs) in &other.items {
+            let f = match out.items.get(id) { Some(mine) => later(mine, mine.at, theirs, theirs.at), None => theirs.clone() };
+            out.items.insert(id.clone(), f);
+        }
+        for (id, theirs) in &other.places {
+            let p = match out.places.get(id) { Some(mine) => later(mine, mine.at, theirs, theirs.at), None => theirs.clone() };
+            out.places.insert(id.clone(), p);
+        }
+        out
+    }
+
+    pub fn valid(&self) -> bool {
+        self.items.len() <= MOST_FOLDERS && self.places.len() <= MOST_TRACKS
+            && self.items.iter().all(|(id, f)| ok_id(id) && !f.name.trim().is_empty() && f.name.len() <= MOST_NAME && !f.name.chars().any(char::is_control))
+            && self.places.iter().all(|(id, p)| ok_id(id) && p.folder.as_deref().is_none_or(ok_id))
+    }
+
+    pub fn active(&self) -> impl Iterator<Item = (&String, &Folder)> { self.items.iter().filter(|(_, f)| !f.removed) }
+
+    /// The folder a playlist is in: none when it was put in none, or its folder is gone.
+    pub fn of(&self, playlist: &str) -> Option<&str> {
+        let f = self.places.get(playlist)?.folder.as_deref()?;
+        self.items.get(f).filter(|f| !f.removed).map(|_| f)
+    }
+}
+
+/// A record of a catalogue the person saved: what its cover and name are
+/// drawn from with no network. Its songs stay with the catalogue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub source: String,
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub cover: bool,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+/// The saved records (`music/p/saved`), by "<source>/<id>"; the later word
+/// on each stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    pub items: BTreeMap<String, Record>,
+}
+
+pub const MOST_SAVED: usize = 5000;
+
+impl Saved {
+    pub fn merge(&self, other: &Saved) -> Saved {
+        let mut items = self.items.clone();
+        for (key, theirs) in &other.items {
+            let r = match items.get(key) { Some(mine) => later(mine, mine.at, theirs, theirs.at), None => theirs.clone() };
+            items.insert(key.clone(), r);
+        }
+        Saved { items }
+    }
+
+    pub fn valid(&self) -> bool {
+        let line = |s: &str, most: usize| s.len() <= most && !s.chars().any(char::is_control);
+        self.items.len() <= MOST_SAVED && self.items.iter().all(|(key, r)| *key == format!("{}/{}", r.source, r.id)
+            && !r.source.is_empty() && r.source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && r.source.len() <= 32
+            && !r.id.is_empty() && line(&r.id, 300) && line(&r.title, 1000) && line(&r.by, 1000))
+    }
+
+    /// Those saved now, the newest first.
+    pub fn active(&self) -> Vec<&Record> {
+        let mut all: Vec<&Record> = self.items.values().filter(|r| !r.removed).collect();
+        all.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        all
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {

@@ -61,7 +61,6 @@ pub struct Inner {
     // whether that one ended well
     network: Option<String>,
     // files attached to the message being written, as the person picked them
-    pub draft: Vec<commonty_app_core::message::Attached>,
     // the sitting as last read (0: locked), shared with Device::session
     seen: Arc<std::sync::atomic::AtomicU64>,
     // the client is out for work on the network (`with_client_away`): calls
@@ -383,7 +382,6 @@ impl Inner {
             self.away = false;
             self.lent = false;
             self.holder = None;
-            self.draft.clear();
         }
     }
 }
@@ -463,7 +461,6 @@ impl Device {
                 heard: 0,
                 ended: 0,
                 network: None,
-                draft: Vec::new(),
                 seen: seen.clone(),
                 away: false,
                 lent: false,
@@ -2518,6 +2515,31 @@ pub(crate) mod tests {
     // What another device added, changed or deleted, in the app's folder or in
     // its hidden one: the app is told by its own name, and so is the window
     // of the first
+    // the test device is unix's (testing.rs)
+    #[cfg(unix)]
+    // Settings, Apps: what a service runs is listed by its app, and stopped there
+    #[test]
+    fn what_an_app_runs_is_listed_and_stopped_there() {
+        struct Runs(std::sync::Mutex<Vec<String>>);
+        impl crate::hooks::Service for Runs {
+            fn forget(&self, _: &Device, _: u64) {}
+            fn running(&self, _: &Device) -> Vec<serde_json::Value> {
+                self.0.lock().unwrap().iter().map(|id| serde_json::json!({ "id": id, "name": "craft" })).collect()
+            }
+            fn stop(&self, _: &Device, ids: &[String]) -> Result<(), String> {
+                self.0.lock().unwrap().retain(|id| !ids.contains(id));
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let d = device(dir.path());
+        crate::hooks::register("runs", Box::leak(Box::new(Runs(std::sync::Mutex::new(vec!["a1".into()])))));
+        assert_eq!(crate::hooks::running(&d)["runs"], serde_json::json!([{ "id": "a1", "name": "craft" }]));
+        crate::hooks::stop_running(&d, "runs", &["a1".into()]).unwrap();
+        assert!(!crate::hooks::running(&d).contains_key("runs"));
+        assert!(crate::hooks::stop_running(&d, "nothing", &[]).is_err());
+    }
+
     // the test device is unix's (testing.rs)
     #[cfg(unix)]
     #[test]
