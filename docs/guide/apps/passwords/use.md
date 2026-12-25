@@ -6,8 +6,8 @@ description: Get at a password, show a one-time code, attach a file, edit and de
 ## Find and copy
 
 1. Open **Passwords** and unlock it.
-2. Pick **All items**, **Logins**, **Cards**, **Notes**, **Identities** or **Passkeys**, then click the item.
-3. Click **Copy** beside what you need, or **Reveal** to see a password.
+2. In the sidebar pick **All**, **Logins**, **Passkeys**, **Cards**, **Notes** or **Identities**, or a folder. Type in the search above the list (press `/`), then click the item.
+3. Click **Copy** beside what you need, or **Show** to see a password (**Hide** puts the dots back).
 
 A one-time code counts down and renews by itself. **Open** beside a website opens it in your browser.
 
