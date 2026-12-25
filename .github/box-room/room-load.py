@@ -1,8 +1,8 @@
 # A box whose members' computers hold all the room it offers and use all of
 # it, while its storage serves four devices without a pause and rebuilds what
-# a lost box held. Every operation of the devices ends within the time one
-# request may take, every lost piece is back within a rebuild's lease, and
-# nothing of storage is killed or restarted.
+# a lost box held. Beside computers the storage keeps at least
+# half the speed it has without them, every lost piece is back within a
+# rebuild's lease, and nothing of storage is killed or restarted.
 import json
 import os
 import time
@@ -191,12 +191,41 @@ def computers(cpu, disk):
 
 
 print(a1.succeed("free -m; systemctl show commonty.slice commonty-storage.slice commonty-computers.slice -p Id -p MemoryMin -p MemoryMax -p CPUWeight -p IOWeight; nproc; cat /sys/block/vdb/queue/scheduler"))
+
+
+# one device's whole round, a new file to its last byte on the other device
+def a_round(took):
+    return sum(t[len(t) // 2] for t in took.values())
+
+
+def slower(what, beside, *without):
+    ratio = beside / (sum(without) / len(without))
+    print(f"{what}: {beside:.1f} s beside computers, {'/'.join(f'{w:.1f}' for w in without)} s without: {ratio:.2f} times")
+    return ratio
+
+
+def weights(storage, theirs):
+    for which, weight in [("storage", storage), ("computers", theirs)]:
+        a1.succeed(f"systemctl set-property --runtime commonty-{which}.slice CPUWeight={weight} IOWeight={weight}")
+
+
+# each load with computers between two without: the devices have more files
+# with every round, and are slower for it. The storage keeps at least half
+# its speed, whatever the machine under this test
 load("first", 30)
-for what, cpu, disk in [("none", False, False), ("their-cpu", True, False), ("their-disk", False, True), ("all-of-it", True, True), ("none-again", False, False)]:
+rounds: list[float] = []
+for what, full in [("without-1", False), ("with", True), ("without-2", False), ("computers-first", True), ("without-3", False)]:
     with subtest(f"storage beside computers: {what}"):
-        computers(cpu, disk)
+        computers(full, full)
+        # the fault this must show: computers before storage
+        if what == "computers-first":
+            weights(1, 10000)
         took, bad = load(what, 60)
+        weights(50, 20)
         assert not bad, bad
+        rounds.append(a_round(took))
+kept = slower("a round", rounds[1], rounds[0], rounds[2])
+fault = slower("a round, computers first", rounds[3], rounds[2], rounds[4])
 
 with subtest("the same load and a lost box with no computers, for comparison"):
     before, bad = load("alone", 60, lose("b1"))
@@ -222,10 +251,11 @@ with subtest("storage under full load and a repair beside them: in time, and not
     for g in earlier:
         by.remove(g)
     print("rebuilds by box:", {n: by.count(b["key"]) for n, b in boxes.items()})
-    longest, alone = (max(t for op in took.values() for t in op) for took in (after, before))
-    for what, there, here in [("slowest operation", longest, alone), ("rebuild of a lost box", rebuilt["b2"], rebuilt["b1"])]:
-        print(f"{what}: {there:.1f} s beside computers, {here:.1f} s without{': MORE THAN TWICE AS SLOW' if there > 2 * here else ''}")
+    assert slower("rebuild of a lost box", rebuilt["b2"], rebuilt["b1"]) <= 2
+    slower("a round while a box is rebuilt", a_round(after), a_round(before))
+    assert kept <= 2
     assert alive() == was, (was, alive())
     assert "oom_kill 0" in events.splitlines(), events
     assert boxes["a1"]["key"] in by, "the full box rebuilt nothing: this proves nothing of it"
     assert not bad, bad
+    assert fault > 2, "computers before storage, and nothing here noticed"
