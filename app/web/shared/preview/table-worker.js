@@ -5,13 +5,13 @@ import { serve } from "./read/given.js";
 import { MOST_ROWS, Sheet, compared, shape } from "./read/csv.js";
 
 const AROUND = 2; // rows shown round a change
-let old = null, now = null, rows = null, columns = null, said = null, changes = null;
+let old = null, now = null, rows = null, columns = null, said = null, changes = null, differs = null;
 
 serve(["csv", "tsv"], async (file) => {
   now = new Sheet(file.now, file.kind);
   if (file.old) {
     old = new Sheet(file.old, file.kind);
-    ({ columns, rows, said } = compared(old, now));
+    ({ columns, rows, said, differs } = compared(old, now));
     const count = { new: 0, gone: 0, changed: 0 }, near = new Uint8Array(rows.length);
     rows.forEach((r, i) => {
       const s = said(r);
@@ -30,7 +30,7 @@ serve(["csv", "tsv"], async (file) => {
     for (const r of rows) {
       if (said(r) !== "changed") continue;
       if (looked++ > 2000) break;
-      columns.forEach(([a, b], c) => { if (a >= 0 && b >= 0 && old.hash(r[0], a) !== now.hash(r[1], b)) wide[c] = Math.max(wide[c], Math.min(64, (old.cell(r[0], a).length || 5) + (now.cell(r[1], b).length || 5) + 2)); });
+      columns.forEach(([a, b], c) => { if (differs(r, c)) wide[c] = Math.max(wide[c], Math.min(64, (old.cell(r[0], a).length || 5) + (now.cell(r[1], b).length || 5) + 2)); });
     }
     postMessage({ is: "done", rows: rows.length - 1, shown: Math.min(MOST_ROWS, rows.length - 1), changes: Math.min(MOST_ROWS, changes.length), count, wide, number,
       columns: columns.map(([a, b]) => ({ name: b < 0 ? old.cell(0, a) : now.cell(0, b), said: a < 0 ? "new" : b < 0 ? "gone" : "" })) });
@@ -50,7 +50,7 @@ serve(["csv", "tsv"], async (file) => {
     const [a, b] = rows[r], s = said(rows[r]);
     for (let c = left; c < right; c++) {
       const [x, y] = columns[c], was = a < 0 || x < 0 ? null : old.cell(a, x), is = b < 0 || y < 0 ? null : now.cell(b, y);
-      cells.push(was !== null && is !== null && s === "changed" && old.hash(a, x) !== now.hash(b, y) ? [was, is] : is ?? was ?? "");
+      cells.push(s === "changed" && differs(rows[r], c) ? [was, is] : is ?? was ?? "");
     }
     out.push([b < 0 ? a : b, s, cells]);
   }
