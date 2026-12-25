@@ -26,7 +26,8 @@ fn kept_count(bare: &Path, kept: &Path, reference: Option<&str>, default_branch:
 /// newer commit to count (`count` does it, behind the page)
 pub(crate) fn about(bare: &Path, kept: &Path, reference: Option<&str>, default_branch: &str) -> Result<Value, String> {
     let (tip, _, before) = kept_count(bare, kept, reference, default_branch)?;
-    let counting = before.as_ref().is_none_or(|c| c.tip != tip.to_string());
+    let tip = tip.to_string();
+    let counting = before.as_ref().is_none_or(|c| c.tip != tip);
     let mut answer = serde_json::to_value(before.as_ref().map(Counted::about).unwrap_or_else(|| Counted::default().about())).map_err(|e| e.to_string())?;
     answer["commit"] = json!(before.map(|c| c.tip));
     answer["counting"] = json!(counting);
@@ -38,7 +39,8 @@ pub(crate) fn count(bare: &Path, kept: &Path, reference: Option<&str>, default_b
     // the copy stays while it is read
     let _use = crate::mirrors::using();
     let (tip, file, before) = kept_count(bare, kept, reference, default_branch)?;
-    if before.as_ref().is_some_and(|c| c.tip == tip.to_string()) {
+    let hex = tip.to_string();
+    if before.as_ref().is_some_and(|c| c.tip == hex) {
         return Ok(());
     }
     let repo = Repo::open(bare).map_err(|e| e.to_string())?;
