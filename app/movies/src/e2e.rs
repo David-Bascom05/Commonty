@@ -84,6 +84,12 @@ fn movies_add_a_silent_video_list_and_play_it() {
     }
     assert!(all == original, "the film played back is not the file added");
     assert!(laptop.movie_bytes(&format!("/{}/mv/{id}", "0".repeat(32)), 0, 16).is_err(), "another opening's token");
+
+    // every name it keeps is one it declares (names.rs): Files shows none
+    laptop.with_client(|c| Ok(c.list().into_iter().filter(|l| l.path.starts_with("movies/")).for_each(|l| {
+        assert_eq!(commonty_app_core::names::keeper(&l.path), Some("movies"), "{}", l.path);
+    }))).unwrap();
+    assert!(laptop.personal_things().unwrap().is_empty());
 }
 
 // after an unlock Movies opens, for the first time, behind a sync that
