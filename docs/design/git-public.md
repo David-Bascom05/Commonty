@@ -1,7 +1,6 @@
 # Git for the public
 
-Proposed 2026-12-24, being built. The mock-up is
-[mockups/git-public.html](mockups/git-public.html).
+The mock-up is [mockups/git-public.html](mockups/git-public.html).
 
 `git.commonty.org` for people who may have no account: what they find, how
 they take part, and what protects them and the owners. The rest of Git is
@@ -15,7 +14,9 @@ The page at `/` is a door, not a list. From top to bottom:
 2. Three ways on: clone a repository, take part, get the app. Each says how
    in one or two lines, on the page.
 3. A small choice: six repositories changed lately, the topics in use, and
-   members with public repositories. (Most starred joins when stars exist.)
+   members with public repositories. One member has at most two of the six, and
+   a repository whose time lies in the future comes last, so nobody can hold
+   the first places. (Most starred joins when stars exist.)
 4. One link to every public repository, which is the search with no words
    (`/search`), sorted and paged.
 
@@ -35,19 +36,26 @@ and has a button for the next step. Writing needs the app, so "New issue",
 with a Commonty account, how to find this repository in it, and where to get
 it.
 
-## What is there and what was missing (checked from outside, 2026-12-24)
+## What a visitor finds
 
-| A visitor expects | Before | Planned |
-| --- | --- | --- |
-| Clone, fetch, LFS downloads, stock git | works | works |
-| Code, branches, tags, commits, diffs, raw, search | works; tags had no page | tags have a page |
-| Issues, pull requests, reviews, checks | "Not found" on the site | read there |
-| Blame, contributors, zip and tar.gz, Atom feeds | none | made |
-| README pictures | shown as words | the repository's own pictures are shown |
-| Page titles, link previews | "Git" for every page | each page its own |
-| robots.txt, sitemap.xml | answered with the HTML page | made |
-| An address with nothing behind it | 200 and a page | 404 and the page |
-| A push over HTTPS | 403 and "Only cloning" | says where to push |
+| For | At |
+| --- | --- |
+| Clone, fetch, LFS, with stock git | `/<owner>/<repo>.git`; in a browser that is the repository's page |
+| Code, search, commits, branches, tags, blame, contributors, runs | pages of their own |
+| Issues and pull requests, with comments, reviews, checks and the diff | read there, written in the app |
+| zip and tar.gz of any branch, tag or served commit | `/<owner>/<repo>/archive/<ref>.zip` |
+| Atom feeds | `commits.atom` and `releases.atom` under the repository |
+| Titles and link previews | each address its own, written by the box |
+| robots.txt, sitemap.xml | made from the same list as the front page |
+| An address with nothing behind it | 404, and the page says so |
+| A push over HTTPS | refused in git's own output, which says where to push |
+
+A README's pictures are shown when they are files of the repository. A
+picture from elsewhere is a link, so opening a page tells no other site of
+the visitor. The page follows the device's light or dark setting.
+
+The shared screens are the app's (`app/web/screens/git`); what only the site
+has is `app/site/public.js`.
 
 ## How the list is made, and what a hostile box can do
 
@@ -185,9 +193,8 @@ How the first works:
 - **What the owner is told** when choosing Anyone: "People without an account
   can write here. You approve each one before others see it."
 
-Questions for David: is a patch enough to begin with? Is 30 days right?
 
-## Stars (next, its own pull request)
+## Stars (not built)
 
 - A star is one more register, per member and repository, signed by the
   member's device, as a reaction is: on or off. Two devices or ten boxes make
