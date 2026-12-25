@@ -44,6 +44,9 @@ const PAGES = {
   "/foreign": page(`<iframe id="f" src="https://library.test:PORT/" width="700" height="700"></iframe>`),
   "/go": page(form.replace(' onsubmit="return false"', ' action="/none"')),
   "/auto": page(form.replace(' onsubmit="return false"', ' action="/none"') + `<script>setTimeout(() => { document.querySelector("#u").value = "gus"; document.querySelector("#p").value = "made-up"; document.querySelector("form").requestSubmit(); }, 900)</script>`),
+  "/code": page(`<form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form>`),
+  "/boxes": page(`<form onsubmit="return false"><fieldset><legend>Enter code</legend>${'<input class="c" maxlength="1" inputmode="numeric" style="width:40px">'.repeat(6)}</fieldset><button>Verify</button></form>`),
+  "/both": page(form.replace("<button>", '<label>One-time code <input id="c" name="otp" maxlength="6" inputmode="numeric"></label><button>')),
   "/show": page(form.replace("</form>", '</form><button id="s">Show</button>')),
   "/script": page(`<div id="w"><input id="u" name="username"><input id="p" type="password"><button id="b" onclick="setTimeout(() => w.remove(), 100)">Sign in</button></div>`),
   "/one": page(`<form action="/two"><label>User name <input id="u" name="username" autocomplete="username"></label><button>Next</button></form>`),
@@ -289,6 +292,32 @@ test("covered_question_takes_no_press", async () => {
     await p.close();
   }
   assert.deepEqual(kept(), []);
+});
+
+test("a one-time code, in one field, in boxes, and beside the password", async () => {
+  const p = await visit("/code");
+  seen = [];
+  await p.click("#c");
+  const m = await menuUp(p); await wait(300);
+  assert.deepEqual(await m.locator(".name").allTextContents(), ["Library, Ana"], "only a login that has codes");
+  await m.locator(".row").click();
+  await until(() => p.locator("#c").inputValue(), "the code");
+  assert.equal(await p.locator("#c").inputValue(), "287082");
+  assert.ok(!seen.some((l) => l.startsWith("fill")), "the password was not asked for");
+  const q = await visit("/boxes");
+  await q.locator(".c").first().click();
+  const n = await menuUp(q); await wait(300);
+  await n.locator(".row").click();
+  await until(() => q.locator(".c").last().inputValue(), "the boxes");
+  assert.equal((await q.locator(".c").evaluateAll((l) => l.map((e) => e.value))).join("|"), "2|8|7|0|8|2");
+  for (const [who, want] of [["Library, Ana", ["ana.moreno", "made-up-ana", "287082"]], ["Library, family", ["family@moreno.test", "made-up-family", ""]]]) {
+    const b = await visit("/both");
+    await b.click("#u");
+    const o = await menuUp(b); await wait(300);
+    await o.locator(".row", { hasText: who }).click();
+    await until(async () => (await values(b))[1], who);
+    assert.deepEqual([...await values(b), await b.locator("#c").inputValue()], want);
+  }
 });
 
 const COVERS = {

@@ -29,6 +29,11 @@ function ask(what, person = false) {
 const rest = () => { if (!waiting.size && !sent.size) { port?.disconnect(); port = null; } };
 
 const FILES = ["find.js", "read.js", "box.js", "page.js", "sent.js"];
+// what fits a site; for a field that takes a code, the logins that have one
+const fits = async (site, code, person = false) => {
+  const v = await ask({ do: "passwords.fits", origin: site }, person);
+  return code && v.ok ? { ...v, ok: { logins: v.ok.logins.filter((l) => l.code) } } : v;
+};
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
@@ -47,8 +52,9 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (!origin(site) || site !== origin(from.tab.url)) { answer(false); return; }
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
-    const first = ask({ do: "passwords.fits", origin: site });
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, first });
+    const code = m.code === true;
+    const first = fits(site, code);
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, first });
     first.then((v) => {
       const up = v.ok ? v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed";
       if (!up) menus.delete(m.token);
@@ -75,7 +81,7 @@ function menu(p, token) {
   at.port = p;
   const page = (m) => chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
-  serve(p, () => at.site, (values) => page({ do: "fill", values }));
+  serve(p, () => at.site, at.code, page);
   p.onMessage.addListener((m) => { if (m.do === "size") page({ do: "size", height: m.height }); });
   at.first.then((v) => { if (menus.get(token) === at) p.postMessage(v); });
 }
@@ -83,25 +89,35 @@ function menu(p, token) {
 async function popup(p) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const site = origin(tab?.url);
-  serve(p, () => site, async (values, id) => {
+  let top = null;
+  serve(p, () => site, false, async (m) => {
     // the document that is there now, and only if it is still that site
-    const [top] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: FILES });
-    const now = await chrome.tabs.get(tab.id);
-    if (origin(now.url) !== site) return false;
-    return chrome.tabs.sendMessage(tab.id, { do: "fill", values, id }, { documentId: top.documentId }).catch(() => false);
+    top ??= (await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: FILES }))[0].documentId;
+    if (origin((await chrome.tabs.get(tab.id)).url) !== site) return null;
+    return chrome.tabs.sendMessage(tab.id, m, { documentId: top }).catch(() => null);
   });
   p.postMessage(site ? await ask({ do: "passwords.fits", origin: site }) : { ...(await ask({ do: "passwords.fits", origin: "https://commonty.invalid" })), site: null });
 }
 
-// what a person may do in either
-function serve(p, site, fill) {
+// what a person may do in either; `page` sends to the site's own frame
+function serve(p, site, code, page) {
   p.onMessage.addListener(async (m) => {
-    if (m.do === "unlock") p.postMessage(await ask({ do: "passwords.fits", origin: site() }, true));
+    if (m.do === "unlock") p.postMessage(await fits(site(), code, true));
     else if (m.do === "open") { await ask({ do: "passwords.open" }, true); p.disconnect(); }
     else if (m.do === "fill") {
-      const v = await ask({ do: "passwords.fill", origin: site(), id: m.id, near: m.near === true }, true);
-      if (!v.ok) p.postMessage(v);
-      else p.postMessage({ filled: await fill(v.ok) !== false });
+      // only what the form there takes: a password for a page that asks for
+      // a code never leaves the app
+      const wants = await page({ do: "wants" }).catch(() => null);
+      if (!wants) return p.postMessage({ filled: false });
+      const of = { origin: site(), id: m.id, near: m.near === true };
+      const values = {};
+      for (const what of [wants.login && "fill", wants.code && "code"].filter(Boolean)) {
+        const v = await ask({ do: `passwords.${what}`, ...of }, true);
+        // a login without codes still fills its name and password
+        if (v.ok) Object.assign(values, v.ok);
+        else if (what === "fill" || !wants.login) return p.postMessage(v);
+      }
+      p.postMessage({ filled: await page({ do: "fill", values }) === true });
     }
   });
 }

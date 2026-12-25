@@ -42,7 +42,9 @@ fn a_browsers_request_is_one_site_and_one_login() {
     assert_eq!((ok.service(), ok.name(), ok.writes()), (Service::Passwords, "passwords.fill", false));
     assert!(parse(json!({ "do": "passwords.open" })).is_ok());
     for (origin, id) in [("https://", "a"), ("null", "a"), ("https://a/b", "a"), ("https://x@a", "a"), ("chrome-extension://abc", "a"), ("https://a", ""), ("https://a", "../x")] {
-        assert!(parse(json!({ "do": "passwords.fill", "origin": origin, "id": id })).is_err(), "{origin} {id}");
+        for what in ["passwords.fill", "passwords.code"] {
+            assert!(parse(json!({ "do": what, "origin": origin, "id": id })).is_err(), "{what} {origin} {id}");
+        }
     }
     let keep = |more: serde_json::Value| {
         let mut v = json!({ "do": "passwords.keep", "origin": "https://a.example", "user": "ana", "password": "p" });

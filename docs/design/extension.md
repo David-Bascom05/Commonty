@@ -2,7 +2,8 @@
 
 Status: the first piece is built: choose a login field, press a login in the
 menu, and it is filled; the same from the popup. And a login sent is offered
-for saving, a changed password for updating. For Chrome, Chromium, Edge
+for saving, a changed password for updating; one-time codes are filled in
+fields that ask for one. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
 plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
@@ -72,7 +73,8 @@ app knows the browser, not what runs in it: such a program can start the
 allowed browser with an extension of its own under our id (the id comes from
 a public key) and gets what ours gets, without a new question. At most: the
 titles and user names for each site it names, and one login at a time for it,
-ten different ones a minute; and it can add logins, or change the password of
+with its one-time code now (never the secret behind it), ten different ones a
+minute; and it can add logins, or change the password of
 one for a site it names, ten a minute, the old one kept. Only while the
 switch is on, the app unlocked and Passwords open; never a list of
 everything, nor a login that asks for the PIN. A program that only calls itself a browser is asked about, by its path.
@@ -123,7 +125,7 @@ In `app/extension/`:
 **Shared with the app**, one Rust part under `core/passwords/`: which items
 fit a site, the generator, codes, passkey signing, later the report on weak
 ones. The Passwords screen is to use the same. Built: which items fit
-(`fit.rs`). Without the public list of domain endings (Mozilla's, a new file
+(`fit.rs`) and one-time codes (`codes.rs`). Without the public list of domain endings (Mozilla's, a new file
 to agree on) "another host of the same site" means one name inside the other.
 
 **Budgets**: a page without fields ≤ 1 ms and 4 KB of script; with fields

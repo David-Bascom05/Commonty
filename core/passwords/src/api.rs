@@ -301,11 +301,15 @@ impl Api {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 return Ok(json!({ "logins": crate::fit::list(o.vault.items.values(), &page) }));
             }
-            Some("fill") => {
+            Some(what @ ("fill" | "code")) => {
                 let page = crate::fit::Site::origin(action["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
                 let id = id()?;
                 let r = o.vault.items.get(&id).ok_or("no such login")?;
-                let values = crate::fit::values(r, &page, action["near"] == true)?;
+                let near = action["near"] == true;
+                let values = match what {
+                    "fill" => crate::fit::values(r, &page, near)?,
+                    _ => crate::fit::code(r, &page, near, (crate::vault::now_ms() / 1000) as u64)?,
+                };
                 // a browser that asks for one login after another is not a person filling forms
                 let now = Instant::now();
                 o.filled.retain(|(t, _)| now.duration_since(*t) < FILL_SPAN);

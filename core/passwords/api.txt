@@ -36,6 +36,7 @@ crate: pub const SERVICE: &str
 crate: pub const STAY_OPEN: &[u32]
 crate: pub mod api
 crate: pub mod cipher
+crate: pub mod codes
 crate: pub mod crypto
 crate: pub mod emergency
 crate: pub mod fit
@@ -91,6 +92,10 @@ crate::cipher: pub fn open(sent: &Value, user: &SymKey) -> Result<Value, Error>
 crate::cipher: pub fn seal(record: &Value, user: &SymKey) -> Result<Value, Error>
 crate::cipher: pub fn size_name(n: u64) -> String
 crate::cipher: pub fn type_ok(t: i64) -> bool
+crate::codes: impl Codes
+crate::codes: impl Codes :: pub fn at(&self, secs: u64) -> String
+crate::codes: impl Codes :: pub fn read(kept: &str) -> Option<Codes>
+crate::codes: pub struct Codes
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub enc: [u8; 32]
 crate::crypto: #[derive(Clone, PartialEq, Eq)] pub struct SymKey :: pub mac: [u8; 32]
@@ -205,6 +210,7 @@ crate::fit: impl Site :: pub fn origin(s: &str) -> Option<Site>
 crate::fit: impl Site :: pub fn saved(s: &str) -> Option<Site>
 crate::fit: pub fn asks(r: &Value) -> bool
 crate::fit: pub fn changed(r: &Value, page: &Site, user: &str, password: &str, now: &str) -> Result<Value, String>
+crate::fit: pub fn code(r: &Value, page: &Site, near: bool, secs: u64) -> Result<Value, String>
 crate::fit: pub fn fresh(page: &Site, name: &str, user: &str, password: &str) -> Value
 crate::fit: pub fn item(r: &Value, page: &Site) -> Option<Fit>
 crate::fit: pub fn known<'a>(items: impl Iterator<Item = &'a Value>, page: &Site, user: &str, password: &str) -> Value

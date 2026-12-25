@@ -54,6 +54,12 @@ impl Backend for StandIn {
                 let r = items.iter().find(|r| r["id"] == id.as_str()).ok_or("no such login")?;
                 fit::values(r, &page, near).map(Reply::Json)
             }
+            Request::PasswordsCode { origin, id, near } => {
+                println!("code {origin} {id}");
+                let page = Site::origin(&origin).ok_or("not a site")?;
+                let r = items.iter().find(|r| r["id"] == id.as_str()).ok_or("no such login")?;
+                fit::code(r, &page, near, 59).map(Reply::Json)
+            }
             Request::PasswordsKnown { origin, user, password } => {
                 println!("known {origin} {user}");
                 let page = Site::origin(&origin).ok_or("not a site")?;
@@ -88,13 +94,16 @@ fn main() -> io::Result<()> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let [socket, command] = &args[..] else { return Err(io::Error::other("passwords_stand_in <socket> <commonty-cli>")) };
     peer::init_known(Known::system().with([command.clone()]));
+    // the standard's own example secret (RFC 6238), whose code at 59 s is 287082
+    let mut ana = login("ana", "Library, Ana", "ana.moreno", "https://library.test");
+    ana["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
     let b = Arc::new(StandIn {
         unlocked: AtomicBool::new(false),
         epoch: AtomicU64::new(1),
         allow: AtomicBool::new(true),
         open: AtomicBool::new(true),
         items: Mutex::new(vec![
-            login("ana", "Library, Ana", "ana.moreno", "https://library.test"),
+            ana,
             login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
             login("bank", "Bank", "4471", "https://bank.test"),
         ]),

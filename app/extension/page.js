@@ -10,14 +10,14 @@ if (!globalThis.commonty.page) {
   // another site is not offered anything yet
   const own = (() => { try { return [...(location.ancestorOrigins ?? [])].every((o) => o === location.origin) && location.origin !== "null"; } catch { return false; } })();
 
-  /** The login form a field is in, as found now: { username, password } elements */
+  /** The login form a field is in, as found now: its elements, `code` one for each box */
   const form = (field) => {
     const { fields, at } = read(document);
     for (const g of find(fields)) {
-      if (g.kind !== "login" && g.kind !== "name") continue;
-      const of = (role) => (g.fields[role] ?? []).map(at)[0];
-      const f = { username: of("username"), password: of("password") };
-      if (!field || f.username === field || f.password === field) return f;
+      if (!["login", "name", "code"].includes(g.kind)) continue;
+      const of = (role) => (g.fields[role] ?? []).map(at);
+      const f = { username: of("username")[0], password: of("password")[0], code: of("code") };
+      if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
     }
     return null;
   };
@@ -36,7 +36,8 @@ if (!globalThis.commonty.page) {
     if (!own || open?.field === field || !form(field)) return;
     close();
     const token = crypto.randomUUID();
-    const up = chrome.runtime.sendMessage({ do: "menu", token }).catch(() => null);
+    const f = form(field);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password }).catch(() => null);
     show(field, token); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
@@ -68,11 +69,21 @@ if (!globalThis.commonty.page) {
 
   chrome.runtime.onMessage.addListener((m, from, answer) => {
     if (from.id !== chrome.runtime.id || from.tab) return;
-    if (m.do === "fill") {
+    // what there is to fill, asked before the app is
+    if (m.do === "wants") {
+      const f = own && (m.token ? (open?.token === m.token ? form(open.field) : null) : form(null));
+      answer(f ? { login: Boolean(f.username || f.password), code: f.code.length > 0 } : null);
+    } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const f = m.token ? (open?.token === m.token ? form(open.field) : null) : form(null);
       close();
-      if (f && own) { put(f.username, m.values.username); put(f.password, m.values.password); }
+      if (f && own) {
+        put(f.username, m.values.username);
+        put(f.password, m.values.password);
+        const code = m.values.code;
+        // in boxes, one to each
+        if (code) f.code.forEach((e, i) => put(e, f.code.length > 1 ? code[i] ?? "" : code));
+      }
       answer(Boolean(f && own));
     }
   });
