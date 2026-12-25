@@ -1,4 +1,11 @@
 # commonty-git-view: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Counted
+crate: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Counted :: pub tip: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub commits: usize
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub contributors: Vec<Contributor>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub cut: bool
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct About :: pub languages: Vec<Language>
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub binary: bool
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Blob :: pub commit: String
@@ -25,6 +32,10 @@ crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary ::
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub id: String
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub parents: Vec<String>
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub summary: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor :: pub commits: usize
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor :: pub last: i64
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor :: pub name: String
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub additions: u32
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub binary: bool
@@ -37,6 +48,9 @@ crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub 
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Hunk
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Hunk :: pub header: String
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Hunk :: pub lines: Vec<Line>
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Language
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Language :: pub bytes: u64
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Language :: pub name: String
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line :: pub kind: &'static str
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Line :: pub new: Option<u32>
@@ -66,12 +80,17 @@ crate: #[derive(Debug, PartialEq)] pub enum Error
 crate: #[derive(Debug, PartialEq)] pub enum Error :: Bad(String)
 crate: #[derive(Debug, PartialEq)] pub enum Error :: Failed(String)
 crate: #[derive(Debug, PartialEq)] pub enum Error :: NotFound(String)
+crate: impl Counted
+crate: impl Counted :: pub fn about(&self) -> About
 crate: impl Repo
+crate: impl Repo :: pub fn about(&self, reference: Option<&str>, default_branch: &str) -> R<About>
 crate: impl Repo :: pub fn blob(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Blob>
 crate: impl Repo :: pub fn commit(&self, id: ObjectId) -> R<Commit>
 crate: impl Repo :: pub fn commit_count(&self, commit: ObjectId) -> R<usize>
 crate: impl Repo :: pub fn commit_diff(&self, id: &str) -> R<CommitDiff>
 crate: impl Repo :: pub fn commits(&self, reference: Option<&str>, default_branch: &str, path: &str, limit: Option<usize>, after: Option<&str>) -> R<CommitList>
+crate: impl Repo :: pub fn contributors(&self, commit: ObjectId) -> R<Vec<Contributor>>
+crate: impl Repo :: pub fn count(&self, tip: ObjectId, before: Option<Counted>, most: usize) -> R<Counted>
 crate: impl Repo :: pub fn files(&self, commit: ObjectId, most: usize) -> R<Vec<(String, ObjectId, u64)>>
 crate: impl Repo :: pub fn last(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<BTreeMap<String, CommitSummary>>
 crate: impl Repo :: pub fn object(&self, id: ObjectId) -> R<Vec<u8>>
@@ -97,6 +116,7 @@ crate: pub fn language(path: &str) -> Option<&'static str>
 crate: pub fn unified(old: &str, new: &str) -> (Vec<Hunk>, u32, u32, bool)
 crate: pub mod search
 crate: pub struct Repo
+crate: pub use gix::ObjectId
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub languages: BTreeMap<String, usize>
 crate::search: #[derive(Clone, Debug, Serialize, Default, PartialEq)] pub struct Facets :: pub owners: BTreeMap<String, usize>
