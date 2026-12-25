@@ -96,6 +96,10 @@ impl std::ops::Deref for Device {
     }
 }
 
+/// run inside each step of `take_file`, given the client it holds
+#[cfg(test)]
+pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+
 pub struct Parts {
     pub dir: PathBuf,
     pub store: Box<dyn KeyStore>,
@@ -133,14 +137,14 @@ pub struct Parts {
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
     pub locking: std::sync::atomic::AtomicUsize,
-    // writes this device had no room for (`refused_for_room`)
-    no_room: std::sync::atomic::AtomicU64,
     // calls waiting for the state: a file being taken in lets them in before
     // its next step (`take_file`)
     wanting: std::sync::atomic::AtomicUsize,
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
-    pub(crate) in_step: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    pub(crate) in_step: Mutex<Option<InStep>>,
+    // writes this device had no room for (`refused_for_room`)
+    no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
     /// storage on a timer
     pub in_front: std::sync::atomic::AtomicBool,
@@ -432,10 +436,10 @@ impl Device {
             set_up_seen: std::sync::atomic::AtomicBool::new(false),
             online: Default::default(),
             locking: Default::default(),
-            no_room: Default::default(),
             wanting: Default::default(),
             #[cfg(test)]
             in_step: Mutex::new(None),
+            no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             sitting: Default::default(),
@@ -1371,14 +1375,15 @@ impl Device {
             self.client_change(None, by, |c| {
                 #[cfg(test)]
                 if let Some(f) = self.in_step.lock().unwrap().as_mut() {
-                    f();
+                    f(c);
                 }
                 step(c).map_err(|e| self.write_failed(e))
             })
             .map_err(commonty_storage::Error::Refused)
         })
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        // for lack of room outside a step (the copy it reads ahead)
+        .map_err(|e| self.write_failed(e))
     }
 
     /// The next look of the sync loop syncs

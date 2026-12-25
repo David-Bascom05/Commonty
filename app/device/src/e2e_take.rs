@@ -33,27 +33,38 @@ impl Read for Stream {
     }
 }
 
-type Call = Box<dyn FnOnce(&Device) + Send>;
+/// What a call says when it is served: the sync does it holding the client
+type Served = Arc<dyn Fn() + Send + Sync>;
+type Call = Box<dyn FnOnce(&Device, Served) + Send>;
 
 /// Takes `len` bytes in, and at each step named in `calls` makes that call
 /// from another thread while the step holds the client. For each call: the
-/// steps that ran from its asking to its answer
-fn taken_in(d: &Device, len: u64, calls: Vec<(usize, Call)>) -> (Result<(), String>, Vec<usize>) {
+/// steps that ran from its asking until it was served. A save (a name in
+/// `saves`) is served when a step sees its file
+fn taken_in(d: &Device, len: u64, calls: Vec<(usize, Call)>, saves: &'static [(usize, &str)]) -> (Result<(), String>, Vec<usize>) {
     let steps = Arc::new(AtomicUsize::new(0));
     let after: Arc<std::sync::Mutex<Vec<usize>>> = Arc::default();
     let threads: Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>> = Arc::default();
     let mut calls = calls;
+    let mut unseen: Vec<(usize, &str)> = saves.to_vec();
     let (s, a, t, device) = (steps.clone(), after.clone(), threads.clone(), d.clone());
-    *d.in_step.lock().unwrap() = Some(Box::new(move || {
+    *d.in_step.lock().unwrap() = Some(Box::new(move |c| {
         let step = s.fetch_add(1, Ordering::SeqCst);
+        unseen.retain(|&(asked, name)| {
+            let seen = step > asked && c.resolve(name).is_ok();
+            if seen {
+                a.lock().unwrap().push(step - asked);
+            }
+            !seen
+        });
         let Some(i) = calls.iter().position(|c| c.0 == step) else { return };
         let (_, call) = calls.remove(i);
         let waiting = device.waiting_for_state();
         let (s, a, d) = (s.clone(), a.clone(), device.clone());
         t.lock().unwrap().push(std::thread::spawn(move || {
-            call(&d);
             // the step it asked in is the first of those it waited for
-            a.lock().unwrap().push(s.load(Ordering::SeqCst) - step);
+            let served: Served = Arc::new(move || a.lock().unwrap().push(s.load(Ordering::SeqCst) - step));
+            call(&d, served);
         }));
         while device.waiting_for_state() <= waiting {
             std::thread::yield_now();
@@ -87,11 +98,21 @@ fn a_save_a_sync_and_a_lock_wait_for_one_step_of_a_large_file() {
     d.test_add_box(&box_dir).unwrap();
 
     let calls: Vec<(usize, Call)> = vec![
-        (3, Box::new(|d: &Device| d.save_file("during.txt", b"saved while the film comes in").unwrap())),
-        (20, Box::new(|d: &Device| d.with_client_away(|c| c.sync().map(|_| ())).expect("the client").unwrap())),
-        (60, Box::new(|d: &Device| d.save_file("later.txt", b"and after the sync").unwrap())),
+        (3, Box::new(|d: &Device, _| d.save_file("during.txt", b"saved while the film comes in").unwrap())),
+        (
+            20,
+            Box::new(|d: &Device, served: Served| {
+                d.with_client_away(|c| {
+                    served();
+                    c.sync().map(|_| ())
+                })
+                .expect("the client")
+                .unwrap()
+            }),
+        ),
+        (60, Box::new(|d: &Device, _| d.save_file("later.txt", b"and after the sync").unwrap())),
     ];
-    let (out, waited) = taken_in(&d, 4 << 30, calls);
+    let (out, waited) = taken_in(&d, 4 << 30, calls, &[(3, "during.txt"), (60, "later.txt")]);
     out.unwrap();
     assert_eq!(waited.len(), 3);
     assert!(waited.iter().all(|n| *n <= 1), "steps waited for: {waited:?}");
@@ -101,7 +122,13 @@ fn a_save_a_sync_and_a_lock_wait_for_one_step_of_a_large_file() {
 
     // a lock: the step under way ends, then no more, and no file
     d.delete_for_test("film.mkv");
-    let (out, waited) = taken_in(&d, 1 << 30, vec![(5, Box::new(|d: &Device| d.lock(Why::Asked)))]);
+    let (out, waited) = taken_in(&d, 1 << 30, vec![(
+        5,
+        Box::new(|d: &Device, served: Served| {
+            d.lock(Why::Asked);
+            served();
+        }),
+    )], &[]);
     assert!(out.unwrap_err().contains("locked"));
     assert!(waited.iter().all(|n| *n <= 1), "steps waited for: {waited:?}");
     d.unlock(Some(PIN)).unwrap();
