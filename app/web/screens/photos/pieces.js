@@ -242,3 +242,14 @@ function write(piece, trafs, later) {
   head(8 + bytes, "mdat");
   return out.buffer;
 }
+
+/// Whether what a buffer holds ends at `t`, just before it or just after. A
+/// jump there is a trap: the window takes the place as held, and its decoder
+/// gets the pictures that come next without the key picture they are made
+/// from (H.264 is smeared, AV1 waits for good, a rewrapped film's decoder
+/// stops). What it holds there is let go before such a jump, so that the place
+/// is read anew from its key picture.
+export function endsBy(b, t) {
+  for (let i = 0; i < b.length; i++) if (b.end(i) > t - 0.2 && b.end(i) < t + 0.5) return true;
+  return false;
+}

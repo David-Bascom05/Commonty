@@ -7,7 +7,7 @@
 "use strict";
 
 import { createFile, Log, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
-import { edgeAt, joined, withoutLeading } from "./pieces.js";
+import { edgeAt, endsBy, joined, withoutLeading } from "./pieces.js";
 
 // mp4box.js's errors go to the file's own onError, which says so on the
 // page; one it has no file for (its box parser on bytes that are not a
@@ -134,14 +134,10 @@ function player(video, source, url) {
     }
     try { sb.appendBuffer(sb.queue.shift()); } catch (e) { fail(String(e)); }
   };
-  const ahead = () => {
-    let end = 0;
-    for (const sb of buffers) {
-      const b = sb.buffered;
-      for (let i = 0; i < b.length; i++) if (b.start(i) <= video.currentTime + 0.5 && b.end(i) > video.currentTime) end = Math.max(end, b.end(i));
-    }
-    return end - video.currentTime;
-  };
+  // how far the reading has come. (What the buffers hold does not say: with
+  // the sound there from an earlier jump and the picture not, the reading
+  // stopped short of the hole, and the film stood at it for good)
+  let readTo = 0;
 
   // the opening range: fetched ahead from the grid, else asked for at once,
   // while the MediaSource opens
@@ -168,7 +164,7 @@ function player(video, source, url) {
     if (fetching || stopped || failed || next >= total) return;
     // held: its opening range only
     if (waiting && next > 0) return;
-    if (ready && ahead() > AHEAD && !video.seeking) return;
+    if (ready && readTo - video.currentTime > AHEAD && !video.seeking) return;
     fetching = true;
     const at = next;
     try {
@@ -279,6 +275,8 @@ function player(video, source, url) {
     if (first) jumped = false;
     sb.queue.push(first ? withoutLeading(buffer) : buffer);
     feed(sb);
+    const last = file.getTrackSamplesInfo(id)[sampleNumber - 1];
+    if (last) readTo = Math.max(readTo, last.cts / last.timescale);
     file.releaseUsedSamples(id, sampleNumber);
   };
 
@@ -293,7 +291,9 @@ function player(video, source, url) {
   });
   // a seek elsewhere reads from the keyframe before it
   const seeking = () => {
-    if (!ready || stopped || holds(video.currentTime)) return;
+    if (!ready || stopped) return;
+    if (!lost && holds(video.currentTime)) { pump(); return; }
+    lost = false;
     for (const sb of buffers) {
       sb.queue.length = 0;
       // what comes next is no continuation of what came last: without this the
@@ -304,24 +304,28 @@ function player(video, source, url) {
       else if (source.readyState === "open") sb.abort();
     }
     const { offset, time } = file.seek(video.currentTime, true);
-    from = time ?? video.currentTime;
+    readTo = from = time ?? video.currentTime;
     next = offset;
     jumped = true;
     file.start();
     pump();
   };
-  // Before a jump of an H.264 film with open groups of pictures: what the
+  // what `fresh` let go is read anew by the jump, wherever it then goes
+  let lost = false;
+  // Before a jump to where what the window holds ends (pieces.js, endsBy):
+  // that end is let go. Of an H.264 film with open groups of pictures: what the
   // window holds is let go, so the jump is read anew and begins as above. The
   // window begins a jump inside what it holds by itself, at a key picture
   // with the ones shown before it behind it, which its decoder cannot make
-  const fresh = async () => {
-    if (!openGroups || !ready || stopped) return;
+  const fresh = async (t) => {
+    if (!ready || stopped || !(openGroups || buffers.some((sb) => endsBy(sb.buffered, t)))) return;
+    lost = true;
     for (const sb of buffers) sb.queue.length = 0;
     file.stop();
     for (const sb of buffers) {
       while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true }));
       if (stopped || source.readyState !== "open") return;
-      if (sb.buffered.length) { sb.remove(0, Infinity); sb.removing = true; while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); }
+      if (sb.buffered.length) { if (openGroups) sb.remove(0, Infinity); else sb.remove(Math.max(0, t - 1), t + 1); sb.removing = true; while (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); }
     }
   };
   // what has played long ago leaves the window's memory

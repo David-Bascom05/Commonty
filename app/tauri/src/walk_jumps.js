@@ -30,7 +30,7 @@
   const count = () => { seeks++; };
   v.addEventListener("seeking", count);
   for (let i = 0; i < JUMPS; i++) {
-    const seen = [], look = () => { seen.push([Date.now(), Math.round(v.currentTime * 1000)]); };
+    const seen = [], look = () => { seen.push([Date.now(), Math.round((__mv.v()?.currentTime ?? 0) * 1000)]); };
     const len = v.duration, at = v.currentTime, s0 = seeks, t0 = Date.now();
     look();
     const every = setInterval(look, 40);

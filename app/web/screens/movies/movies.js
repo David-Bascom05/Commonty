@@ -12,7 +12,7 @@ import "../../kit/button.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
-import { edgeAt, hasLeading, joined, ready, timesOf, tracksOf } from "../photos/pieces.js";
+import { edgeAt, endsBy, hasLeading, joined, ready, timesOf, tracksOf } from "../photos/pieces.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
@@ -526,10 +526,18 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
   const seekTo = async (t) => {
     if (video.seeking || leaving !== null) { nextSeek = t; return; }
     leaving = wanted = t;
-    try { await holdPicture(); await playing?.stop?.fresh?.(); } finally { leaving = null; }
+    try {
+      await holdPicture();
+      // (moved on meanwhile: made ready for where it goes now)
+      for (;;) {
+        await playing?.stop?.fresh?.(wanted);
+        if (nextSeek === null) break;
+        wanted = nextSeek;
+        nextSeek = null;
+      }
+    } finally { leaving = null; }
     if (playing?.video !== video) return;
-    wanted = nextSeek ?? t;
-    nextSeek = null;
+    listen();
     video.currentTime = wanted;
   };
   // The picture before a jump stands until the first one after it is drawn:
@@ -554,6 +562,21 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     heldPicture.hidden = false;
     await drawn();
   };
+  // the first picture told of near the place of the jump being made: paused,
+  // the window can tell of it before it says that the jump has landed
+  let atPlace = null;
+  const listen = () => {
+    const place = wanted, mine = atPlace = { came: false };
+    mine.out = new Promise((ok) => { mine.ok = ok; });
+    const told = (_, frame) => {
+      mine.ok();
+      if (atPlace !== mine || mine.came) return;
+      mine.came = Math.abs(frame.mediaTime - place) <= 0.1;
+      if (!mine.came) video.requestVideoFrameCallback(told);
+    };
+    video.requestVideoFrameCallback?.(told);
+  };
+  const pictureOut = () => Promise.race([atPlace?.out, new Promise((ok) => setTimeout(ok, 250))]);
   const letPictureGo = () => {
     const mine = ++holding;
     const go = () => drawn().then(() => { if (mine !== holding) return; heldPicture.hidden = true; letGoAt = performance.now(); });
@@ -566,22 +589,33 @@ function play(t, v, resume, convert = false, burn = null, before = null) {
     // stands until then. None told of in ten seconds of playing: what the
     // window shows is shown
     let one = false;
+    const standIn = () => { if (video.paused && !heldPicture.hidden) copyPicture(); };
     const told = (_, frame) => {
       if (mine !== holding) return;
       if (one) { go(); return; }
       one = Math.abs(frame.mediaTime - video.currentTime) <= 1;
-      if (one && video.paused && !heldPicture.hidden) copyPicture();
+      if (one) standIn();
       video.requestVideoFrameCallback(told);
     };
+    if (atPlace?.came) { one = true; standIn(); }
     video.requestVideoFrameCallback(told);
+    // paused and none told of: the jump has landed, so its picture is there
+    setTimeout(() => { if (mine === holding && !one) standIn(); }, 500);
     setTimeout(() => { if (mine === holding && !video.paused) go(); }, 10_000);
   };
   video.addEventListener("seeked", () => {
     trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? "");
     if (nextSeek === null) { letPictureGo(); return; }
-    const t = nextSeek;
+    // the next one only once this one's picture is out: a jump begun in the
+    // moment the last had landed hung the window's player for good (AV1, the
+    // bar dragged, WebKitGTK 2.52)
+    leaving = nextSeek;
     nextSeek = null;
-    seekTo(t);
+    pictureOut().then(() => {
+      const t = nextSeek ?? leaving;
+      leaving = nextSeek = null;
+      if (playing?.video === video) seekTo(t);
+    });
   });
   const skip = (d) => {
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
@@ -1138,10 +1172,11 @@ function convertedStream(video, source, v, from, cannot, burnIn = null, whole = 
   const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
   const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); video.removeEventListener("error", failed); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); }; // an ended session has nothing to stop
-  // Before a jump of a film with open groups of pictures: what the window
-  // holds is let go, so the jump begins a stream of its own (video.js, fresh)
-  stop.fresh = async () => {
-    if (!openGroups || !sb || stopped) return;
+  // Before a jump to where what the window holds ends, and before each of a
+  // film with open groups of pictures: what the window holds is let go, so the
+  // jump begins a stream of its own (video.js, fresh)
+  stop.fresh = async (t) => {
+    if (!sb || stopped || !(openGroups || endsBy(sb.buffered, t))) return;
     const g = ++gen;
     starting = playingFrom = null;
     await idle();

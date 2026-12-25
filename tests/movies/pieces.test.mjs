@@ -4,7 +4,7 @@
 //   node --test tests/movies/pieces.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { edgeAt, hasLeading, joined, ready, timesOf, tracksOf, withoutLeading } from "../../app/web/screens/photos/pieces.js";
+import { edgeAt, hasLeading, joined, ready, timesOf, tracksOf, withoutLeading, endsBy } from "../../app/web/screens/photos/pieces.js";
 
 const LATE = { later: 0.5, early: 0 };
 
@@ -159,4 +159,14 @@ test("a piece that lacks just the picture waited for says so, until the next is 
   assert.equal(edgeAt(one, tracks, 5), false, "all of it is long before that time");
   assert.equal(edgeAt(next, tracks, 0), false, "all of it is after that time");
   assert.equal(edgeAt(joined(one, next), tracks, 0.13), false);
+});
+
+test("a jump to where the held film ends is known", () => {
+  const b = (...s) => ({ length: s.length, start: (i) => s[i][0], end: (i) => s[i][1] });
+  const held = b([10, 58.92], [80, 120]);
+  assert.ok(endsBy(held, 59));
+  assert.ok(endsBy(held, 58.6));
+  assert.ok(!endsBy(held, 40));
+  assert.ok(!endsBy(held, 70));
+  assert.ok(!endsBy(held, 80));
 });
