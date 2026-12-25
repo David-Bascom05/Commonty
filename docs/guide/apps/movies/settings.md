@@ -1,0 +1,12 @@
+---
+title: Movies settings
+description: Posters, subtitle language and size, and downloads.
+---
+
+Open **Settings**, then **Movies**.
+
+- **Look up posters and details**: asks TMDB with a title and its year only.
+- Subtitles: **Language** and **Size**.
+- **Remove once watched** and **Episodes kept ahead**, for downloads.
+
+These are the same on all your devices, except what is downloaded.
