@@ -4,6 +4,7 @@
 //! device holds; nothing here waits on the network
 use crate::date::Date;
 use crate::filter::{self, Ctx, Filter};
+use crate::links;
 use crate::model::*;
 use crate::numbers::{self, Block, Keeper};
 use crate::rules;
@@ -660,6 +661,18 @@ impl Workspace {
         None
     }
 
+    // what in Git moved an issue: by name for those who read the repository
+    fn moved_by(&self, c: &links::Cite) -> Value {
+        let mut out = json!({ "on": if c.pull.is_some() { "pull" } else { "branch" }, "event": c.event });
+        if let (Some(r), Some(n)) = (self.git.repo(&c.repo), c.pull) {
+            out["repo"] = json!(c.repo);
+            out["repoName"] = json!(r.name);
+            out["pull"] = json!(n);
+            out["title"] = json!(self.git.pull(&c.repo, n).map(|p| p.title));
+        }
+        out
+    }
+
     /// The person's favourites, by name
     fn favourites(&self) -> Vec<Value> {
         let mut out: Vec<Value> = self.personal.projects.iter().filter(|(_, f)| f.on).filter_map(|(k, _)| self.favourite_of(k.strip_prefix(Self::FAVOURITE)?)).collect();
@@ -737,8 +750,16 @@ impl Workspace {
             .filter(|x| x.field != "created" && x.field != "order" && (x.field != "number" || !x.from.is_null()))
             .map(|x| {
                 let key = |v: &Value| json!(numbers::label(&prefix, v["n"].as_u64()));
-                let (from, to) = if x.field == "number" { (key(&x.from), key(&x.to)) } else { (x.from, x.to) };
-                json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "from": from, "to": to, "at": x.at })
+                let mut out = json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "at": x.at });
+                (out["from"], out["to"]) = match x.field.as_str() {
+                    "number" => (key(&x.from), key(&x.to)),
+                    "status" => (json!(links::status_of(&x.from)), json!(links::status_of(&x.to))),
+                    _ => (x.from, x.to.clone()),
+                };
+                if let Some(c) = links::cite_of(&x.to).filter(|_| x.field == "status") {
+                    out["git"] = self.moved_by(&c);
+                }
+                out
             })
             .collect();
         let s = team.settings();

@@ -5,9 +5,10 @@
 // work (core/projects): this page only draws and sends small commands
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon, link } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, toast, when } from "../../app.js";
+import { invoke, fail, go, toast, when } from "../../app.js";
+import { to as gitTo } from "../git/git.js";
 import { timeline } from "./timeline.js";
 import { drawCalendar, forgetCalendar } from "./calendar.js";
 import * as settings from "./settings.js";
@@ -1561,12 +1562,20 @@ function activityWords(a, m) {
     const l = m.labels.find((x) => x.id === a.field.slice(6));
     return a.to === true ? `added ${l?.name ?? "a label"}` : `removed ${l?.name ?? "a label"}`;
   }
-  if (a.field === "status") return `set the status to ${statusOf(m, a.to)?.name ?? a.to}`;
+  if (a.field === "status") return `set the status to ${statusOf(m, a.to)?.name ?? a.to}${a.git ? " from " : ""}`;
   if (a.field === "assignee") return a.to ? `assigned ${personName(m, a.to)}` : "took the assignee off";
   if (a.field === "priority") return `set the priority to ${PRIORITY[a.to] ?? "none"}`;
   if (a.field === "deleted" && !a.to) return "brought it back";
   if (a.field === "number") return `gave it a new number, ${a.to}: another issue is ${a.from}`;
   return FIELD_WORD[a.field] ?? `changed ${a.field}`;
+}
+
+// what in Git moved an issue: a pull request by name and with the way to it,
+// for those who read its repository
+function movedBy(g) {
+  if (!g.pull) return g.on === "branch" ? "a pushed branch" : "a linked pull request";
+  const [owner, ...name] = g.repoName.split("/");
+  return link(gitTo.pull(owner, name.join("/"), g.pull), { title: g.title ?? "", ongo: (e) => { e.stopPropagation(); go("git", { to: e.detail }); } }, `${g.repoName}#${g.pull}`);
 }
 
 // a comment's text in a field where it stood; it stays there when it could
@@ -1604,7 +1613,7 @@ const drafts = new Map(); // issue id -> a comment not sent yet
 function drawThread(v) {
   const m = v.team;
   const items = [
-    ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("strong", { text: a.name }), ` ${activityWords(a, m)} `, el("time", { text: when(a.at) })) })),
+    ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("strong", { text: a.name }), ` ${activityWords(a, m)}`, a.git ? movedBy(a.git) : null, " ", el("time", { text: when(a.at) })) })),
     ...v.comments.map((c) => ({ at: c.at, el: el("li", { className: "pj-comment", dataset: { id: c.id } },
       el("div", { className: "who" }, el("span", { className: "pj-avatar", text: initials(c.name) }), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
         c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
