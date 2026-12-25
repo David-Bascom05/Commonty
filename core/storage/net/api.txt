@@ -1134,11 +1134,14 @@ crate::wire: pub const REQUEST_MAGIC: &[u8; 4]
 crate::wire: pub const REQUEST_MAGIC_DISK: &[u8; 4]
 crate::wire: pub fn hash(bytes: &[u8]) -> [u8; 32]
 crate::wire: pub fn hex(b: &[u8]) -> String
+crate::wire: pub fn leave()
 crate::wire: pub fn names_body(names: &[String]) -> Vec<u8>
 crate::wire: pub fn names_of(body: &[u8]) -> Vec<String>
 crate::wire: pub fn now() -> u64
+crate::wire: pub fn pause(secs: u64)
 crate::wire: pub fn request_id(frame: &[u8]) -> Result<[u8; 32], Error>
 crate::wire: pub fn skip(secs: u64)
+crate::wire: pub fn together(n: usize)
 crate::wire: pub fn unhex32(s: &str) -> Option<Key>
 crate::wire: pub fn unhex_vec(s: &str) -> Option<Vec<u8>>
 crate::wire: pub type Key = [u8; 32]

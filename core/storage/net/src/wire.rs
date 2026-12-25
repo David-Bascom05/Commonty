@@ -399,9 +399,59 @@ pub fn skip(secs: u64) {
     AHEAD.fetch_add(secs, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn pause(secs: u64) {
+// threads whose pauses overlap as they would in life (a test's): how many run
+// now, and until when each other one waits
+struct Together {
+    awake: usize,
+    ends: Vec<u64>,
+}
+static TOGETHER: std::sync::Mutex<Option<Together>> = std::sync::Mutex::new(None);
+static MOVED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// From here on `n` threads share the skipped clock: it moves on only once
+/// each of them pauses or has left, and then to the first that is to go on
+#[doc(hidden)]
+pub fn together(n: usize) {
+    *TOGETHER.lock().unwrap() = (n > 0).then(|| Together { awake: n, ends: vec![] });
+}
+
+#[doc(hidden)]
+pub fn leave() {
+    if let Some(all) = TOGETHER.lock().unwrap().as_mut() {
+        all.awake -= 1;
+        move_on(all);
+    }
+}
+
+fn move_on(all: &mut Together) {
+    let Some(first) = all.ends.iter().min().copied().filter(|_| all.awake == 0) else { return };
+    skip(first.saturating_sub(now()));
+    let t = now();
+    all.awake = all.ends.iter().filter(|e| **e <= t).count();
+    all.ends.retain(|e| *e > t);
+    MOVED.notify_all();
+}
+
+fn pause_together(secs: u64) -> bool {
+    let mut held = TOGETHER.lock().unwrap();
+    let Some(all) = held.as_mut() else { return false };
+    let end = now() + secs;
+    all.awake -= 1;
+    all.ends.push(end);
+    move_on(all);
+    // who is still on the list waits
+    while held.as_ref().is_some_and(|all| all.ends.contains(&end)) {
+        held = MOVED.wait(held).unwrap();
+    }
+    true
+}
+
+#[doc(hidden)]
+pub fn pause(secs: u64) {
     if SKIPS.load(std::sync::atomic::Ordering::Relaxed) {
-        skip(secs);
+        if !pause_together(secs) {
+            skip(secs);
+        }
     } else {
         std::thread::sleep(std::time::Duration::from_secs(secs));
     }
