@@ -3951,7 +3951,8 @@ pub(crate) mod tests {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while d.read_copy().unwrap().keeps_due().due() > 0 {
                 assert!(std::time::Instant::now() < until, "no pass ended");
-                crate::testing::until_whole(d);
+                // after the unlock no box is there, so no sync is whole
+                d.sync_whole().unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
