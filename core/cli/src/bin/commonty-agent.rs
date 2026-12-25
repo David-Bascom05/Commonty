@@ -389,6 +389,11 @@ fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
         println!("release {counter} is to be booted in the restart window");
         return Ok(());
     }
+    // one box restarts at a time: this restart takes its turn like any other
+    match newest(cli, state.newest_counter())? {
+        Some((r, _)) if r.counter == counter && r.rollback.is_none() && !may_start(cli, &r) => return Ok(()),
+        _ => {}
+    }
     if let Some(command) = &cli.before_restart {
         run("sh", &["-c", command]).context("the disks might not open again: not restarting")?;
     }
