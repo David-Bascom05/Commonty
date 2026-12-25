@@ -44,7 +44,8 @@ function inside(things, folders, folder) {
       add(cut < 0 ? f : f.slice(0, cut), 0, 0, 0);
     }
   }
-  return [...found.values(), ...files];
+  // two devices may each make one of a name, a file and a folder: told apart
+  return [...found.values(), ...files.map((t) => (found.has(t.name) ? { ...t, twin: true } : t))];
 }
 
 const COLUMNS = { name: "Name", time: "Changed", size: "Size" };
@@ -67,7 +68,7 @@ export const files = {
     // a shared space's files and the apps' own are looked at, not changed
     const mine = !key && view !== "apps";
     // two in Trash may have one name
-    const idOf = (t) => (view === "trash" ? t.version : t.name);
+    const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
     let naming = null; // { name, fresh }: a name typed in its row
