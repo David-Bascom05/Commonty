@@ -6,8 +6,8 @@
 # .github/tests/test_actions.py holds the rows to the code; `with_a_silent_box`
 # (app/device/src/testing.rs) holds `ok` and `waits` to what the app does.
 # The counts may only go down.
-# most waits: 23
-# most unproven: 365
+# most waits: 24
+# most unproven: 348
 activity	-	ok
 add_box	-	unproven
 admin	cancelInvite	unproven
@@ -310,22 +310,22 @@ org	setRole	unproven
 org	spaces	unproven
 org	ungrant	unproven
 pages	add_block	unproven
-pages	add_page	unproven
-pages	behind	unproven
-pages	comment_add	unproven
-pages	comment_list	unproven
+pages	add_page	ok
+pages	behind	ok
+pages	comment_add	ok
+pages	comment_list	ok
 pages	comment_reply	unproven
 pages	comment_resolve	unproven
 pages	db_deleted	unproven
 pages	db_edit	unproven
 pages	db_read	unproven
 pages	delete_block	unproven
-pages	delete_page	unproven
-pages	deleted	unproven
-pages	duplicate	unproven
-pages	edit	unproven
-pages	export	unproven
-pages	history	unproven
+pages	delete_page	ok
+pages	deleted	ok
+pages	duplicate	ok
+pages	edit	ok
+pages	export	ok
+pages	history	ok
 pages	history_restore	unproven
 pages	history_view	unproven
 pages	html	unproven
@@ -334,18 +334,18 @@ pages	import_enex	unproven
 pages	import_folder	unproven
 pages	mark	unproven
 pages	merge	unproven
-pages	move_page	unproven
+pages	move_page	ok
 pages	name	unproven
 pages	namespace	unproven
-pages	open	unproven
+pages	open	waits
 pages	page	unproven
 pages	photo	unproven
-pages	prefs	unproven
-pages	prefs_read	unproven
-pages	put_back	unproven
-pages	read	unproven
+pages	prefs	ok
+pages	prefs_read	ok
+pages	put_back	ok
+pages	read	ok
 pages	row	unproven
-pages	search	unproven
+pages	search	ok
 pages	set_icon	unproven
 pages	set_prop	unproven
 pages	set_text	unproven

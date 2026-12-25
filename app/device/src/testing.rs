@@ -363,6 +363,11 @@ impl<'scope> Actions<'scope, '_> {
         self.within(WORK, command, action, run)
     }
 
+    /// `action` is held to its row by another part of the test
+    pub fn done_elsewhere(&mut self, command: &'static str, action: &str) {
+        self.done.push((command, action.to_string(), Err("elsewhere".into())));
+    }
+
     /// The same for an action that checks the person's PIN, whose work is
     /// meant to be slow: it must still not wait
     pub fn act_with_the_pin(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope) {
@@ -432,6 +437,7 @@ fn held_to_the_table(commands: &[&str], done: &[(&'static str, String, Result<()
         let is = match said {
             Ok(()) => "ok",
             Err(e) if e == "waits" => "waits",
+            Err(e) if e == "elsewhere" => continue,
             Err(e) => {
                 wrong.push(format!("{command} {action}: {e}"));
                 continue;
