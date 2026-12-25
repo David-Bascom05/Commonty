@@ -24,6 +24,7 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/people",
     "core/monty/api",
     "core/monty/all",
 
