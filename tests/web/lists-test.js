@@ -8,10 +8,18 @@ const pad = (n) => String(n).padStart(5, "0");
 let files = Array.from({ length: FILES }, (_, i) => ({ namespace: null, name: `Work/Report ${pad(i)}.txt`, size: 1000 + i, time: now - i * 60 }));
 let mails = Array.from({ length: MAILS }, (_, i) => ({ id: `m${pad(i)}`, from: `Person ${i % 700}`, fromAddress: `p${i % 700}@example.com`, to: "sam", subject: `Letter ${pad(i)}`,
   received: i < TODAY ? now : now - 2 * 86400 - i * 900, member: false, read: i % 10 !== 0, spam: false, labels: [], canReply: false, sent: false, spoofed: false, attachments: 0 }));
+let paged = false;
+const asked = [];
 const mail = {
-  list: () => ({ protectionWarning: null, entries: mails.map((m) => ({ ...m })), unread: 1, addresses: ["sam"] }),
+  // by pages once `paged`, as the app answers; a search finds only the oldest
+  list: ({ filter: f }) => {
+    asked.push(f);
+    const from = paged && f.after ? Number(f.after) : 0, to = paged ? from + f.limit : mails.length;
+    const page = mails.slice(from, to).filter((m) => !f.text || m === mails.at(-1));
+    return { protectionWarning: null, entries: page.map((m) => ({ ...m })), unread: 1, addresses: ["sam"], labels: [], next: to < mails.length ? String(to) : null };
+  },
   drafts: () => [{ id: "d1", to: "ann", subject: "Half a letter", at: 1_790_000_000, files: 0, versions: 1 }],
-  open: ({ id }) => ({ entry: { ...mails.find((m) => m.id === id), read: true }, text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
+  open: ({ id, quietly }) => ({ entry: ((m) => ({ ...m, read: m.read || !quietly }))(mails.find((m) => m.id === id)), text: "Hello", html: null, links: [], parts: [{ text: "Hello" }], attachments: [], blocked: 0, note: null, noReply: null }),
   takeIn: () => ({ changed: false, warning: null }),
 };
 // one draft as the app keeps it: a save on another text than the newest is
@@ -255,6 +263,53 @@ async function typedWhileRead() {
   check("Mail: the draft's own text is gone", bodies().includes("Dear Ann, one more thing"));
 }
 
+// the app answers a page at a time: the next goes under the rows there are,
+// which stay as they are, and a change draws as many as were there
+async function pages() {
+  const { go, phone } = await import("/app.js");
+  const on = phone.matches ? " on a phone" : "";
+  go("files", { folder: "Work" });
+  await until("away from Mail", () => !document.querySelector(".items"));
+  paged = true;
+  go("mail");
+  await until(`Mail${on}: a page`, () => all(".msg").length === 100);
+  for (let i = 0; i < 5; i++) await frame();
+  check(`Mail${on}: more than a page asked for before anyone scrolled`, all(".msg").length === 100);
+  const box = document.querySelector(".items"), first = all(".msg")[0];
+  for (const n of [200, 300, 400]) {
+    box.scrollTop = box.scrollHeight;
+    const at = box.scrollTop;
+    await until(`Mail${on}: ${n} rows`, () => all(".msg").length === n);
+    check(`Mail${on}: the next page moved the view, ${at} to ${box.scrollTop}`, Math.abs(box.scrollTop - at) < 2);
+    check(`Mail${on}: the next page drew the rows above again`, first.isConnected);
+  }
+  const ids = all(".msg").map((r) => r.dataset.id);
+  check(`Mail${on}: a row twice or out of its place`, ids.join() === mails.slice(0, 400).map((m) => m.id).join());
+  check(`Mail${on}: its days`, all(".items .day").map((d) => d.textContent).join() === "Today,Earlier");
+  // in the last page, changed elsewhere: as many rows, and the view stays
+  await frame(); await frame();
+  const top = all(".msg").find((r) => inView(r, box)), stood = top.getBoundingClientRect().top;
+  changed("mail");
+  await until(`Mail${on}: drawn again`, () => !top.isConnected);
+  await until(`Mail${on}: as many rows as before`, () => all(".msg").length >= 400);
+  const moved = Math.round(document.querySelector(`[data-id="${CSS.escape(top.dataset.id)}"]`).getBoundingClientRect().top - stood);
+  check(`Mail${on}: the rows in view moved by ${moved} at a change`, Math.abs(moved) < 2);
+
+  // a search goes on by itself through pages with nothing in them, and says
+  // nothing before it has looked at all
+  let early = false;
+  const seen = new MutationObserver(() => { early ||= !!document.querySelector(".items c-empty"); });
+  seen.observe(document.body, { childList: true, subtree: true });
+  mails = mails.slice(-1000);
+  asked.length = 0;
+  go("mail", { query: "oldest" });
+  await until(`Mail${on}: what a search finds last`, () => all(".msg").length === 1);
+  check(`Mail${on}: the search asked ${asked.length} pages`, asked.filter((f) => f.text).length === 10);
+  check(`Mail${on}: a search still looking said there is nothing`, !early);
+  seen.disconnect();
+  paged = false;
+}
+
 // a list drawn before its screen's styles came (a slow start): its rows are
 // measured too low, then grow. A far row focused and the list changed: the
 // focused row and every row in view are there in the frame the change is
@@ -295,4 +350,4 @@ async function lateStyles() {
   check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
   check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
 }
-addEventListener("load", () => run().then(typedWhileRead).then(lateStyles).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+addEventListener("load", () => run().then(typedWhileRead).then(lateStyles).then(pages).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));

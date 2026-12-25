@@ -531,7 +531,7 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             Ok(Reply::Json(json!({ "entries": v["entries"].take(), "unread": v["unread"].take(), "protectionWarning": v["protectionWarning"].take() })))
         }
         Request::MailRead { id } => {
-            let v = device.mail(&Mail::Open { id })?;
+            let v = device.mail(&Mail::Open { id, quietly: false })?;
             let names: Vec<Value> = v["attachments"].as_array().into_iter().flatten().map(|a| json!({ "name": a["name"] })).collect();
             Ok(Reply::Json(json!({ "entry": v["entry"], "text": v["text"], "attachments": names })))
         }

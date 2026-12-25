@@ -7,7 +7,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
-import { rows } from "../../kit/rows.js";
+import { moreRows, rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -88,7 +88,10 @@ export const mail = {
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
-    screen.items = el("div", { className: "items" });
+    screen.items = el("div", { className: "items", onscroll: () => {
+      const i = screen?.items;
+      if (i && i.scrollTop + i.clientHeight * 2 > i.scrollHeight) more();
+    } });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
       el("div", { className: "list-head" }, screen.title, show),
       el("div", { className: "phone-tabs" }, screen.tabs),
@@ -152,6 +155,9 @@ function drawFolders() {
     item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"));
 }
 
+// the rows asked for at a time: a mailbox of any size draws a page
+const PAGE = 100;
+
 // the list from the device at once, then new mail behind it
 async function load() {
   await read();
@@ -160,26 +166,66 @@ async function load() {
 
 async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
-  const asked = filter(screen.query), of = place(), now = () => screen && place() === of;
+  const mine = screen, of = place(), turn = mine.turn = (mine.turn ?? 0) + 1;
+  // another folder was picked meanwhile, or the list asked for again: its own
+  // answer is the one to show
+  const now = () => screen === mine && mine.turn === turn && place() === of;
+  // read again after something changed: as many rows as are shown
+  mine.want = mine.shown === of ? Math.max(PAGE, mine.entries.length) : PAGE;
+  // no page of the list before goes under this one
+  mine.next = null;
+  mine.paging = false;
   // beside the list, never before it: a draft from another device may still
   // be on its way
   readDrafts(screen);
   // never another folder's messages under this name
   if (view.folder === "drafts") drawList();
   let l;
-  try { l = await invoke("mail", { action: { do: "list", filter: asked } }); }
+  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit: mine.want } } }); }
   catch (e) { if (now()) notRead(e, of); return; }
-  // another folder was picked meanwhile: its own answer is the one to show
   if (!now()) return;
   screen.shown = of;
+  screen.next = l.next ?? null;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
   screen.protection.text = l.protectionWarning || "";
   screen.unread = l.unread;
   screen.addresses = l.addresses;
-  for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
+  for (const x of l.labels ?? []) view.labels.add(x);
   drawFolders();
   drawList();
+  fill();
+}
+
+// a search that has not found a page yet goes on through older mail
+function fill() {
+  if (screen?.next && screen.query && screen.entries.length < screen.want) more();
+}
+
+// the next page, under the rows there are
+async function more() {
+  const mine = screen;
+  if (!mine?.next || mine.paging || view.folder === "drafts") return;
+  mine.paging = true;
+  const of = place(), turn = mine.turn;
+  const now = () => screen === mine && mine.turn === turn && place() === of;
+  let l;
+  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit: PAGE, after: mine.next } } }); }
+  catch (e) {
+    if (!now()) return;
+    mine.paging = false;
+    // the rows that stand stay
+    if (mine.entries.length) fail(e); else notRead(e, null);
+    return;
+  }
+  if (!now()) return;
+  mine.paging = false;
+  mine.next = l.next ?? null;
+  const from = mine.entries.length;
+  mine.entries.push(...l.entries);
+  // a page that found nothing changes nothing, unless it was the last
+  if (l.entries.length || (!from && !mine.next)) drawList(from);
+  fill();
 }
 
 // which list is looked at: Drafts asks for the inbox's beside its own
@@ -241,24 +287,30 @@ async function takeIn() {
   }
 }
 
-function drawList() {
+// `from`: the rows from there on are added, those above stay as they are
+function drawList(from = 0) {
   const items = screen.items;
   if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
     rows(items, [], () => el("span"));
+    // still looking further back: nothing is said yet
+    if (screen.next) return;
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("c-empty", { className: "nothing", icon: view.folder === "sent" ? "sent" : "inbox", title: empty ? "Inbox is empty" : "Nothing here",
       line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
     return;
   }
-  const list = [];
-  let day = null;
-  for (const e of screen.entries) {
-    const today = isToday(e.received) ? "Today" : "Earlier";
-    if (today !== day) { day = today; list.push(today); }
-    list.push(e);
-  }
-  rows(items, list, (e) => {
+  const dayOf = (e) => (isToday(e.received) ? "Today" : "Earlier");
+  const listed = (start) => {
+    const list = [];
+    let day = start ? dayOf(screen.entries[start - 1]) : null;
+    for (const e of screen.entries.slice(start)) {
+      if (dayOf(e) !== day) { day = dayOf(e); list.push(day); }
+      list.push(e);
+    }
+    return list;
+  };
+  const make = (e) => {
     if (typeof e === "string") return el("span", { className: "day", text: e });
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}`, onclick: () => open(e.id) },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
@@ -266,7 +318,8 @@ function drawList() {
       el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }));
     row.dataset.id = e.id;
     return row;
-  });
+  };
+  if (!from || !moreRows(items, listed(from), make)) rows(items, listed(0), make);
 }
 
 // the open message's row marked, and no other
@@ -303,12 +356,20 @@ async function open(id) {
   screen.open = id;
   markOpen();
   let m;
-  try { m = await invoke("mail", { action: { do: "open", id } }); }
+  try { m = await invoke("mail", { action: { do: "open", id, quietly: true } }); }
   catch (e) { fail(e); return; }
   if (!screen || screen.open !== id) return;
   screen.message = m;
   const e = screen.entries.find((x) => x.id === id);
-  if (e && !e.read) { e.read = true; screen.unread = Math.max(0, (screen.unread ?? 1) - 1); rowOf(id)?.classList.remove("unread"); drawFolders(); }
+  if (!m.entry.read) {
+    m.entry.read = true;
+    // marked behind the message shown
+    invoke("mail", { action: { do: "mark", id, read: true, spam: null } }).catch(() => {}); // it shows as unread at the next look
+    if (m.entry.spam !== true) screen.unread = Math.max(0, (screen.unread ?? 1) - 1);
+    if (e) e.read = true;
+    rowOf(id)?.classList.remove("unread");
+    drawFolders();
+  }
   screen.root.classList.add("reading");
   if (phone.matches) $("header").update({ sub: true });
   drawReader();

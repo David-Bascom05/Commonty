@@ -532,7 +532,9 @@ pub enum Mail {
     /// what the boxes hold, taken in, and the addresses asked for again: the
     /// screen calls it behind the list it has drawn
     TakeIn,
-    Open { id: String },
+    /// `quietly` writes nothing (the screen marks it read after), so it
+    /// waits for no sync
+    Open { id: String, #[serde(default)] quietly: bool },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     Label { id: String, label: String, on: bool },
     /// to a member: sealed for them on this device. To an alias, only once
@@ -611,6 +613,10 @@ pub struct MailFilter {
     pub sent: bool,
     /// searched on the device, in the summaries and the messages themselves
     pub text: Option<String>,
+    /// the most entries answered, and where to go on from (`MailList::next`);
+    /// none: all of them
+    pub limit: Option<usize>,
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -651,6 +657,10 @@ pub struct MailList {
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases
     pub addresses: Vec<String>,
+    /// every label in use
+    pub labels: Vec<String>,
+    /// set when there is more to look at: ask again with it as `after`
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
