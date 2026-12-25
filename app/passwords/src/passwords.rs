@@ -356,6 +356,8 @@ impl PasswordsExt for Device {
                     p.start_if_set_up();
                 } else {
                     p.stop();
+                    // unfinished entries are not kept for a Passwords that is off
+                    commonty_passwords::draft::drop_all(&self.dir);
                 }
                 follow(p);
                 view(p, on)
@@ -442,6 +444,7 @@ impl PasswordsExt for Device {
             }
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
+            Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
             _ => p.api().ok_or("the app is still starting")?.screen(action),
         }
     }

@@ -1444,3 +1444,60 @@ fn attachments_from_the_screen() {
     assert!(gone["commontyAttachments"].is_null());
     assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
 }
+
+// unfinished entries (draft.rs): kept as they are typed, over a lock, one for each entry and one for a
+// new entry, sealed under the entries' own key, never in the vault's storage and never in the clear
+#[test]
+fn unfinished_entries_are_kept_over_a_lock_and_found_nowhere_in_the_clear() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let dir = d.host.icons.dir.lock().unwrap().clone().unwrap();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).is_err(), "closed: nothing is read");
+    assert!(api.draft(&dir, &json!({ "do": "draftKeep", "item": { "type": 1, "name": "Bank" } })).is_err(), "closed: nothing is kept");
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    let bytes = keys.to_bytes();
+    api.open(keys, None).unwrap();
+    let mail = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Mail", "login": { "username": "ana", "password": "old" } } })).unwrap();
+    let id = mail["id"].as_str().unwrap().to_string();
+    // typing a new entry, and changing an existing one
+    api.draft(&dir, &json!({ "do": "draftKeep", "item": { "type": 1, "name": "Half done", "login": { "username": "bo", "password": "correct horse battery" } } })).unwrap();
+    api.draft(&dir, &json!({ "do": "draftKeep", "item": { "id": id, "type": 1, "name": "Mail", "login": { "username": "ana", "password": "second typed pass" } } })).unwrap();
+    // the vault holds only the saved entry; no storage file holds a draft
+    assert_eq!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().len(), 1);
+    // the app's whole folder: the typed passwords and names are nowhere in the clear
+    let mut all = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(p) = stack.pop() {
+        for e in std::fs::read_dir(&p).unwrap().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else if let Ok(b) = std::fs::read(e.path()) {
+                all.extend(b);
+            }
+        }
+    }
+    for word in ["correct horse battery", "second typed pass", "Half done"] {
+        assert!(!all.windows(word.len()).any(|w| w == word.as_bytes()), "{word} is in the clear in the app's folder");
+    }
+    // a lock in the middle of typing: Passwords closes; the next opening, with the same keys, has both
+    api.close();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).is_err(), "locked: nothing is read");
+    api.open(commonty_passwords::keys::DeviceKeys::from_bytes(&bytes).unwrap(), None).unwrap();
+    let back = api.draft(&dir, &json!({ "do": "draftRead" })).unwrap();
+    let items = back["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().any(|i| i["id"] == id && i["login"]["password"] == "second typed pass"));
+    assert!(items.iter().any(|i| i.get("id").is_none() && i["name"] == "Half done"));
+    // the entry is deleted for good elsewhere: its draft is still whole, what was typed is not lost
+    api.screen(&json!({ "do": "purge", "id": id })).unwrap();
+    assert_eq!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["items"].as_array().unwrap().len(), 2);
+    // saved or discarded: gone
+    api.draft(&dir, &json!({ "do": "draftDrop", "id": id })).unwrap();
+    api.draft(&dir, &json!({ "do": "draftDrop" })).unwrap();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["items"].as_array().unwrap().is_empty());
+    // keys of another opening open nothing
+    api.draft(&dir, &json!({ "do": "draftKeep", "item": { "type": 1, "name": "again" } })).unwrap();
+    api.close();
+    api.open(commonty_passwords::keys::DeviceKeys::new().unwrap(), None).unwrap();
+    assert!(api.draft(&dir, &json!({ "do": "draftRead" })).unwrap()["items"].as_array().unwrap().is_empty());
+}
