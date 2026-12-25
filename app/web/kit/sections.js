@@ -38,7 +38,6 @@ class Sections extends HTMLElement {
       this.sizes = new ResizeObserver(() => { cancelAnimationFrame(this.next); this.next = requestAnimationFrame(() => this.place()); });
       for (const did of ["pointerdown", "keydown"]) this.addEventListener(did, () => { this.used = true; }, true);
     }
-    this.nodes.observe(this, { childList: true });
     this.watch();
     // whoever builds the page has put it on it whole by then, and nothing is painted yet
     queueMicrotask(() => this.place());
@@ -49,9 +48,12 @@ class Sections extends HTMLElement {
     cancelAnimationFrame(this.next);
   }
   watch() {
+    this.nodes.disconnect();
     this.sizes.disconnect();
+    this.nodes.observe(this, { childList: true });
     this.sizes.observe(this);
-    for (const c of this.children) this.sizes.observe(c);
+    // one shown or hidden is placed before it is painted
+    for (const c of this.children) { this.nodes.observe(c, { attributeFilter: ["hidden"] }); this.sizes.observe(c); }
   }
   place() {
     if (!this.isConnected || !this.clientWidth) return;

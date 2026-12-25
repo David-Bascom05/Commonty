@@ -1048,6 +1048,8 @@ in
         nativeBuildInputs = [ pkgs.nodejs ];
       }
       ''
+        # Chromium ends where it finds no font for a field of the system's
+        export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
         HOME=$TMPDIR node ${./window}/widths.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
