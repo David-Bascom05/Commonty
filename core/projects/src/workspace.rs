@@ -591,6 +591,7 @@ impl Workspace {
             }
             "template" => self.template(a, now),
             "issueTemplate" => self.issue_template(a, now),
+            "initiative" => self.initiative(a, now),
             other => self.handle_more(other, a, now),
         }
     }
@@ -1032,6 +1033,13 @@ impl Workspace {
                 Some(d) => json!(Date::parse(d).ok_or("not a date")?),
                 None => Value::Null,
             },
+            "initiative" => {
+                let i = v.as_str().unwrap_or("");
+                if !i.is_empty() && !self.teams.iter().any(|t| t.team.initiatives().iter().any(|x| x.id == i)) {
+                    return Err("no such initiative".into());
+                }
+                json!(i)
+            }
             "deleted" => json!(true),
             // a register each, as labels are: two people added at once both stay
             f if f.strip_prefix("member:").is_some_and(|who| self.people().iter().any(|p| p.account == who)) => {
@@ -1111,7 +1119,7 @@ impl Workspace {
         let (n, done, est, est_done) = Self::progress(team, &issues);
         let last = team.updates(&p.id).into_iter().next();
         json!({ "id": p.id, "team": team.id, "teamName": team.settings().name, "name": p.name, "icon": p.icon, "lead": p.lead, "members": p.members, "description": p.description,
-                "leadName": p.lead.as_ref().map(|l| self.name_of(l)), "state": p.state, "start": p.start, "target": p.target,
+                "leadName": p.lead.as_ref().map(|l| self.name_of(l)), "state": p.state, "start": p.start, "target": p.target, "initiative": p.initiative,
                 "issues": n, "done": done, "estimate": est, "estimateDone": est_done, "health": last.map(|u| u.health) })
     }
 
@@ -1138,14 +1146,23 @@ impl Workspace {
     }
 
     /// Every team's projects on one time line
+    /// Every team's initiatives beside them, by name
     pub fn roadmap(&self, now: i64) -> Value {
         let mut out = vec![];
+        let mut goals: Vec<Value> = (0..self.teams.len())
+            .flat_map(|t| {
+                let rung = self.team_meta(t)["rung"].clone();
+                let team = self.teams[t].team.id.clone();
+                self.teams[t].team.initiatives().into_iter().map(move |i| json!({ "id": i.id, "team": team, "name": i.name, "description": i.description, "target": i.target, "rung": rung }))
+            })
+            .collect();
+        goals.sort_by_key(|i| i["name"].as_str().unwrap_or("").to_lowercase());
         for t in 0..self.teams.len() {
             for p in self.teams[t].team.projects() {
                 out.push(self.project_json(t, &p));
             }
         }
-        json!({ "projects": out, "today": today(now) })
+        json!({ "projects": out, "initiatives": goals, "today": today(now) })
     }
 
     fn cycles(&mut self, team: &str, now: i64) -> Result<Value, String> {
@@ -1165,6 +1182,28 @@ impl Workspace {
             })
             .collect();
         Ok(json!({ "cycles": out, "today": day }))
+    }
+
+    /// Makes an initiative of a team's, changes it or deletes it
+    fn initiative(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let t = self.at(&s(a, "team"))?;
+        let id = opt(a, "id").unwrap_or_else(|| self.new_id());
+        let gone = a.get("deleted").and_then(|d| d.as_bool()) == Some(true);
+        let w = if gone {
+            (Key::new(Entity::View, &id, "deleted"), json!(true))
+        } else {
+            let name = bounded(s(a, "name").trim().to_string(), MAX_NAME, "A name")?;
+            if name.is_empty() {
+                return Err("An initiative needs a name".into());
+            }
+            let x = Initiative { id: String::new(), name, description: bounded(s(a, "description"), MAX_TEXT, "A description")?, target: opt(a, "target").and_then(|d| Date::parse(&d)) };
+            (Key::new(Entity::View, &id, "initiative"), serde_json::to_value(x).unwrap_or(Value::Null))
+        };
+        self.write(t, now, vec![w]);
+        if self.teams[t].team.initiatives().iter().any(|x| x.id == id) == gone {
+            return Err("Your role does not allow this".into());
+        }
+        Ok(json!({ "id": id }))
     }
 
     /// Saves what new issues can start from, or deletes it

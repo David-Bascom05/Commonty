@@ -165,6 +165,38 @@ fn favourites_are_the_persons_own_and_go_with_what_they_name() {
 }
 
 #[test]
+fn an_initiative_holds_projects_of_every_team() {
+    let mut w = ws();
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let home = team(&mut w);
+    let work = id(ask(&mut w, json!({ "do": "newTeam", "name": "Work", "prefix": "wk" })));
+    let goal = id(ask(&mut w, json!({ "do": "initiative", "team": home, "name": "Settle in", "description": "By summer", "target": "2026-06-01" })));
+    let (p, q) = (id(ask(&mut w, json!({ "do": "newProject", "team": home, "name": "Move" }))), id(ask(&mut w, json!({ "do": "newProject", "team": work, "name": "New desk" }))));
+    for x in [&p, &q] {
+        ask(&mut w, json!({ "do": "setProject", "id": x, "field": "initiative", "value": goal }));
+    }
+    let at = |w: &mut Workspace| {
+        let r = ask(w, json!({ "do": "roadmap" }));
+        let l = |k: &str, f: &str| r[k].as_array().unwrap().iter().map(|x| x[f].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        (l("initiatives", "name"), l("projects", "initiative"))
+    };
+    assert_eq!(at(&mut w), (vec!["Settle in".into()], vec![goal.clone(), goal.clone()]));
+    ask(&mut w, json!({ "do": "initiative", "team": home, "id": goal, "name": "At home" }));
+    ask(&mut w, json!({ "do": "setProject", "id": q, "field": "initiative", "value": "" }));
+    assert_eq!(at(&mut w), (vec!["At home".into()], vec![goal.clone(), String::new()]));
+    assert_eq!(ask(&mut w, json!({ "do": "home" }))["teams"][0]["views"], json!([]), "never a view");
+    // deleted: the project stays, and Undo brings it back with its projects
+    ask(&mut w, json!({ "do": "initiative", "team": home, "id": goal, "deleted": true }));
+    assert_eq!(at(&mut w).0.len(), 0);
+    assert_eq!(at(&mut w).1.len(), 2);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(at(&mut w), (vec!["At home".into()], vec![goal.clone(), String::new()]));
+    for bad in [json!({ "do": "initiative", "team": home, "name": " " }), json!({ "do": "setProject", "id": p, "field": "initiative", "value": "nothing" })] {
+        assert!(w.handle(&bad, NOW).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn triage_projects_cycles_and_views() {
     let mut w = ws();
     let t = team(&mut w);

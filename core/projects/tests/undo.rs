@@ -65,6 +65,7 @@ fn seen(w: &mut Workspace, team: &str, issue: &str, other: &str, project: &str) 
         ask(w, json!({ "do": "gantt", "project": project })),
         ask(w, json!({ "do": "gitFollow", "team": team })),
         ask(w, json!({ "do": "home" })),
+        ask(w, json!({ "do": "roadmap" })),
         ask(w, json!({ "do": "issue", "id": other })),
         ask(w, json!({ "do": "issueLinks", "id": other })),
     ]);
@@ -133,6 +134,7 @@ fn every_action_is_undone_and_done_again() {
         json!({ "do": "label", "ids": both, "label": "feature", "on": true }),
         json!({ "do": "move", "id": b, "before": a, "status": "doing" }),
         json!({ "do": "delete", "ids": both }),
+        json!({ "do": "initiative", "team": team, "name": "A home", "target": "2026-06-01" }),
         json!({ "do": "issueTemplate", "team": team, "name": "Bug", "issue": { "title": "Broken: " } }),
         json!({ "do": "comment", "id": b, "text": "Done tomorrow" }),
         json!({ "do": "editComment", "issue": a, "id": comment, "text": "Which blue?" }),

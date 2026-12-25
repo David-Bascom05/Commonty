@@ -1149,6 +1149,7 @@ impl Team {
                 target: self.val(Entity::Project, &id, "target").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 description: self.text(Entity::Project, &id, "description"),
                 order: self.text(Entity::Project, &id, "order"),
+                initiative: Some(self.text(Entity::Project, &id, "initiative")).filter(|s| !s.is_empty()),
                 id,
             })
             .collect();
@@ -1243,6 +1244,17 @@ impl Team {
                 let mut v: View = serde_json::from_value(self.val(Entity::View, &id, "view")?.clone()).ok()?;
                 v.id = id;
                 Some(v)
+            })
+            .collect()
+    }
+
+    pub fn initiatives(&self) -> Vec<Initiative> {
+        self.ids(Entity::View)
+            .into_iter()
+            .filter(|id| self.val(Entity::View, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let i: Initiative = serde_json::from_value(self.val(Entity::View, &id, "initiative")?.clone()).ok()?;
+                Some(Initiative { id, ..i })
             })
             .collect()
     }
