@@ -2165,7 +2165,7 @@ fn desktop() -> Vec<Step> {
         s("PagesCommentsOpen", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'Comments')", ".cpanel textarea[aria-label='New comment']"),
         s("PagesCommentAdd", "(() => { document.querySelector(\".cpanel textarea[aria-label='New comment']\").value = 'Looks good'; __w.click('.cpanel .cnew button'); })()", "=document.querySelector('.cthread .ctext')?.textContent === 'Looks good' && document.querySelector('.cthread .cmsg b')?.textContent === 'You'"),
         s("PagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
-        s("PagesHistory", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'History')", "=document.querySelectorAll('.pages-pop .hitem').length >= 1"),
+        s("PagesHistory", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'History')", "=document.querySelectorAll('.pages-pop .hitem').length >= 1 && document.querySelector('.pages-pop .hlist h3')?.textContent === 'Today' && document.querySelector('.pages-pop .hitem').ariaPressed === 'true' && document.querySelectorAll('.pages-pop .hblock').length >= 1"),
         s("PagesHistoryView", "__w.click('.pages-pop .hitem')", "=document.querySelectorAll('.pages-pop .hblock').length >= 1 && !document.querySelector('.pages-pop .c-btn.primary')?.disabled"),
         s("PagesHistoryClose", "__w.click('.c-popup-x')", "=!document.querySelector('.c-popup')"),
         s("PagesSearch", "import('./app.js').then((m) => m.go('pages', { query: 'Welcome' }))", "=[...document.querySelectorAll('.psearch .phit b')].some((b) => b.textContent === 'Welcome')"),
