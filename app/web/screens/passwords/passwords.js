@@ -439,7 +439,8 @@ function firstView(page) {
 
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
-  if (editing) return editor(page, editing);
+  // an entry kept while another app was shown is drawn when the vault is read again
+  if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
   if (data && !live().length && !query && kind === "all") return firstView(page);
   const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
