@@ -756,6 +756,18 @@ function play(t, v, resume, convert = false, burn = null) {
   video.addEventListener("waiting", () => { if (video.currentTime > 0.5 && !video.seeking) { stats.waiting++; stats.since = performance.now(); } });
   video.addEventListener("playing", () => { if (stats.since) { stats.stalledMs += performance.now() - stats.since; stats.since = 0; } });
   window.__mvStats = stats;
+  // the pointer resting on the bar: the stream for where it is begun ahead (a
+  // click there then lands at once), and let go if the pointer leaves
+  let hoverTimer = 0, leaveTimer = 0;
+  seek.addEventListener("pointermove", (e) => {
+    clearTimeout(leaveTimer);
+    clearTimeout(hoverTimer);
+    const r = seek.getBoundingClientRect(), len = video.duration || v.ms / 1000 || 0;
+    if (!len || !r.width) return;
+    const t = Math.max(0, Math.min(len - 1, ((e.clientX - r.left) / r.width) * len));
+    hoverTimer = setTimeout(() => { if (!cast) playing?.stop?.prepare?.(t); }, 150);
+  });
+  seek.addEventListener("pointerleave", () => { clearTimeout(hoverTimer); leaveTimer = setTimeout(() => playing?.stop?.unprepare?.(), 1500); });
   seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else seekTo(Number(seek.value)); });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -855,6 +867,36 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   let starting = null, playingFrom = null, asked = 0;
   // the source buffer done with whatever it was doing, whoever asked
   const idle = async () => { while (sb?.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); };
+  // A conversion asked for ahead of a jump, while the pointer rests on the
+  // bar: the answer and the first piece are here when the click comes, and
+  // the jump pays no round trip to wherever the film is converted. One at a
+  // time, let go if no jump takes it
+  let prepared = null;
+  const dropPrepared = () => {
+    const p = prepared;
+    prepared = null;
+    if (!p) return;
+    clearTimeout(p.timer);
+    p.r.then((r) => ask({ do: "convertStop", session: r.session }).catch(() => {}), () => {});
+  };
+  const prepare = (t) => {
+    if (stopped || !sb || here(t)) return;
+    if (prepared && Math.abs(prepared.at - t) < 2) return;
+    dropPrepared();
+    const p = prepared = { at: t, timer: setTimeout(() => { if (prepared === p) dropPrepared(); }, 15000) };
+    p.r = ask({ do: "convert", video: v.id, from: t, copy: copying(v), burn: burnIn });
+    // its first piece too, as soon as it answers
+    p.piece = p.r.then((r) => fetch(`${base}mc/${r.session}/0`)).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null);
+    p.r.catch(() => { if (prepared === p) prepared = null; });
+  };
+  // the prepared one, when it is for where the jump lands
+  const takePrepared = (at) => {
+    const p = prepared;
+    if (!p || Math.abs(p.at - at) >= 2) return null;
+    prepared = null;
+    clearTimeout(p.timer);
+    return p;
+  };
   // A stream from `at`. The one playing goes on until this one has
   // answered, and gives way only if the player still wants `at`: a seek
   // back into what the playing one sent, while this one was asked for,
@@ -868,7 +910,10 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     let r;
     const t0 = performance.now(), mark = (what, piece = 0) => { if (window.__movies.stages && piece < 3) window.__movies.stages[what] = Math.round(performance.now() - t0); };
     window.__movies.stages = {};
-    try { r = await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn }); } catch (e) { if (!stopped && mine === asked) cannot(String(e)); return; }
+    // asked for ahead, while the pointer rested on the bar? Then it has answered, or soon will
+    const ahead = takePrepared(at);
+    try { r = ahead ? await ahead.r : await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn }); } catch (e) { if (!stopped && mine === asked) cannot(String(e)); return; }
+    if (ahead) trace("prepared", mine, at.toFixed(1), ahead.at.toFixed(1));
     if (stopped || mine !== asked) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
     const now = video.currentTime;
     if (!(now >= at - 0.01 && now - at < 10)) {
@@ -910,7 +955,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     // a rewrapped file keeps its own times; a converted one starts at 0
     sb.timestampOffset = r.offset ?? at;
     while (!stopped && g === gen) {
-      const res = await fetch(`${base}mc/${sess}/${k}`).catch(() => null);
+      // the first piece may be here already (asked for ahead)
+      const early = k === 0 && ahead ? await ahead.piece : null;
+      const res = early ? { ok: true, status: 200, arrayBuffer: async () => early } : await fetch(`${base}mc/${sess}/${k}`).catch(() => null);
       // a stream begun again elsewhere (a seek) or stopped: this one's end,
       // a refusal of its ended session, is not the film's end
       if (stopped || g !== gen) return;
@@ -955,7 +1002,10 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // the film's own times: the picture is at `from` (a resume), not at 0
   const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
-  return () => { stopped = true; video.removeEventListener("seeking", seeking); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
+  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); dropPrepared(); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
+  stop.prepare = prepare;
+  stop.unprepare = dropPrepared;
+  return stop;
 }
 
 // `after`: the player is closed (not begun again), and the library and the

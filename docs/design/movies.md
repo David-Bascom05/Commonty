@@ -350,6 +350,31 @@ The Import screen (M4):
 - A file already in the library (the same bytes) is added as a second
   entry for its title without storing it again.
 
+## Jumps
+
+Goals, from a key or a click to the new picture: 100 ms inside what is loaded,
+300 ms elsewhere; the bar moves at once (the window's own `currentTime` is the
+new place the moment it is set). The walk's PlayerJumpTimes measures them (the
+frame drawn after the jump has landed; three of each, the median judged; `WALK_RTT_MS`
+makes the link to wherever the film is converted a home network's (5 ms) or a
+relay's (120 ms)):
+
+- Inside what is loaded, by a key ten seconds on or back: 81 and 51 ms.
+- Far on, by the bar, where nothing is loaded: 253 ms here, about 770 over a
+  relay (the answer of the conversion and its first piece are two round trips).
+- The pointer resting on the bar for a moment (150 ms) begins the conversion
+  for where it is, and its first piece is fetched; a click within two seconds
+  of that place takes it, so the jump pays no round trip: 88 ms here, about
+  400 ms over a relay (half). One such stream at a time; it is let go if the
+  pointer leaves for 1.5 s or nothing takes it in 15 s.
+- (Measured on the walk's own window, rewrapped by ffmpeg here, no GPU; with the
+  window composited by software GL every figure is 50 to 150 ms more.)
+- Tried and not kept: keeping the ranges of what was played when a jump begins
+  another stream (a jump back is then inside what is loaded). A jump into the
+  end of an earlier stream's range stalled, and the ranges fragmented over a
+  slow link (a jump that never landed in 6 s). The conversion for a jump back
+  is begun as for any other jump.
+
 ## Subtitles
 
 M7:

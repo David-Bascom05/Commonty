@@ -52,6 +52,9 @@ static CONVERT_HOLD: AtomicBool = AtomicBool::new(false);
 // the film's subtitles answer slowly (ms) or are refused
 static SUBTITLE_LAG: AtomicU64 = AtomicU64::new(0);
 static SUBTITLE_REFUSED: AtomicBool = AtomicBool::new(false);
+// a round trip of the link to wherever the film is converted (ms), as a home
+// network (about 5) or a relay (about 120) makes it
+static RTT_MS: AtomicU64 = AtomicU64::new(0);
 static BOX_LINK: AtomicBool = AtomicBool::new(false);
 const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
@@ -71,6 +74,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertHold"].as_bool() { CONVERT_HOLD.store(on, Ordering::SeqCst); }
     if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
+    if let Some(ms) = v["moviesRtt"].as_u64() { RTT_MS.store(ms, Ordering::SeqCst); }
     if let Some(ms) = v["subtitleLag"].as_u64() { SUBTITLE_LAG.store(ms, Ordering::SeqCst); }
     if let Some(on) = v["subtitleRefused"].as_bool() { SUBTITLE_REFUSED.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
@@ -261,6 +265,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
             let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
             let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
+            std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
             let held = std::time::Instant::now();
             while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
@@ -290,6 +295,7 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
     let pieces = sessions().pieces(session)?;
     let p = commonty_app_movies::movies_convert::piece_of(&pieces, n)?;
+    std::thread::sleep(std::time::Duration::from_millis(RTT_MS.load(Ordering::SeqCst)));
     if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
     Ok(p)
 }
