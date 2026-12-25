@@ -28,6 +28,7 @@ crate::catalogue::shelf: impl Shelf :: pub fn cover(&self, source: &str, id: &st
 crate::catalogue::shelf: impl Shelf :: pub fn forget_played(&self) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn forget_search(&self, words: &str) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn forget_searches(&self) -> Result<(), String>
+crate::catalogue::shelf: impl Shelf :: pub fn found(&self, source: &str, id: &str) -> Result<Found, String>
 crate::catalogue::shelf: impl Shelf :: pub fn has_played(&self, f: &Found) -> Result<(), String>
 crate::catalogue::shelf: impl Shelf :: pub fn home(&self) -> Value
 crate::catalogue::shelf: impl Shelf :: pub fn new(keep: Keep, sources: Vec<Box<dyn Catalogue>>, ask: Box<dyn Ask>, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Shelf

@@ -349,6 +349,11 @@ pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, now: 
     }
 }
 
+// a saved record, as a catalogue's own answer gives one
+fn saved_json(r: &commonty_music_store::mine::Record) -> Value {
+    json!({ "kind": "album", "source": r.source, "id": r.id, "title": r.title, "by": r.by, "art": r.cover.then(|| format!("mr/{}/{}", r.source, r.id)) })
+}
+
 /// The library as the window draws it: every song, the albums and artists
 /// they group into, the person's playlists.
 pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
@@ -366,7 +371,7 @@ pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
     let mut folders: Vec<(&String, &str)> = lib.folders().active().map(|(id, f)| (id, f.name.as_str())).collect();
     folders.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
     let folders: Vec<Value> = folders.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "folders": folders, "loose": g.loose, "trash": lib.trash().len() })
+    json!({ "token": token, "songs": songs, "albums": albums, "artists": artists, "playlists": playlists, "folders": folders, "saved": lib.saved().active().into_iter().map(saved_json).collect::<Vec<_>>(), "loose": g.loose, "trash": lib.trash().len() })
 }
 
 // ---- Import --------------------------------------------------------------
@@ -548,6 +553,7 @@ fn own_names(m: &Music) -> Vec<crate::catalogue::suggest::Name> {
     let g = m.grouped();
     all.extend(g.albums.values().map(|a| name("album", &a.key.id(), &a.title, &a.artist, &a.art, 32)));
     all.extend(g.artists.values().map(|a| name("artist", &a.key, &a.name, "", &None, 34)));
+    all.extend(m.saved().active().into_iter().map(|r| Name { kind: "album", source: r.source.clone(), id: r.id.clone(), text: r.title.clone(), by: r.by.clone(), art: r.cover.then(|| format!("mr/{}/{}", r.source, r.id)), weight: 31 }));
     all.extend(m.playlists().map(|p| name("playlist", &p.id, &p.name, "", &None, 34)));
     all
 }
@@ -561,6 +567,7 @@ fn names_stamp(m: &Music) -> u64 {
         t.art.hash(&mut h);
     }
     for p in m.playlists() { (&p.id, &p.name).hash(&mut h); }
+    for r in m.saved().active() { (&r.source, &r.id).hash(&mut h); }
     h.finish()
 }
 
@@ -906,6 +913,20 @@ impl MusicExt for Device {
             }
             Some("catalogueAlbum") => shelf(self, &sitting)?.album(word(action, "source")?, word(action, "id")?, action["kept"] == true),
             Some("catalogueArtist") => shelf(self, &sitting)?.artist(word(action, "source")?, word(action, "name")?, action["kept"] == true),
+            // saved or no longer: what is kept of it is what its catalogue said, never the page's words
+            Some("catalogueSave") => {
+                use commonty_music_store::mine::Record;
+                let (source, id, on) = (word(action, "source")?, word(action, "id")?, action["on"] == true);
+                let was = o.lib.read().unwrap_or_else(|e| e.into_inner()).saved().items.get(&format!("{source}/{id}")).cloned();
+                let r = match was {
+                    Some(r) => r,
+                    None if !on => return Ok(json!({ "ok": true })),
+                    None => { let f = shelf(self, &sitting)?.found(source, id)?; Record { source: f.source, id: f.id, title: f.title, by: f.by, cover: f.cover, at: 0, removed: false } }
+                };
+                let store = Store(self);
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
+                Ok(json!({ "ok": true }))
+            }
             // the album from the song pressed, or from its first
             Some("cataloguePlay") => {
                 let shelf = shelf(self, &sitting)?;
@@ -1101,7 +1122,7 @@ mod tests {
         let id = "0123456789abcdef0123456789abcdef";
         let mbid = "01234567-89ab-cdef-0123-456789abcdef";
         let lib = [Library::track(id), Library::lyrics(id), Library::looked_up(mbid), Library::art(&id[..24]), Library::original(id), Library::small(id), Library::gone(id), Some(Library::settings())];
-        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::folders()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
+        let own = [Personal::playlist(id), Personal::marks(ME), Personal::history("desk", "2026-12"), Some(Personal::podcasts()), Some(Personal::servers()), Some(Personal::folders()), Some(Personal::saved()), Some(Personal::stations()), Some(Personal::settings()), Some(Personal::queue())];
         for n in lib.iter().flatten().map(|n| n.as_str()).chain(own.iter().flatten().map(|n| n.as_str())) {
             assert!(own_file(n) && own_file(&format!("{n} (conflict from desk)")), "{n}");
         }

@@ -767,7 +767,10 @@ tiles, what was played lately and rows of covers, each with a play button;
 adding music is under `+`, not on Home. Rows come in place: one that did not
 change stays where it was scrolled. The first time, their places are shown
 until they come; with no network and nothing of one's own, Home says how to
-add songs. A record opens with its cover, its songs, each with a play
+add songs. A record can be saved: it is then among the albums of the sidebar, on Home
+and in the search, on every device (`music/p/saved`, by catalogue and id,
+the later word of each standing; its songs stay with the catalogue).
+A record opens with its cover, its songs, each with a play
 button in its number's place (under the pointer, always without one; pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the

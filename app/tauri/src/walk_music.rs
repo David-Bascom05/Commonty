@@ -94,6 +94,8 @@ fn change(action: &Value) -> Result<Value, String> {
     Ok(json!({ "id": id }))
 }
 
+// the records saved, the newest first
+static SAVED: Mutex<Vec<usize>> = Mutex::new(vec![]);
 // shuffle and repeat, as the walk leaves them
 static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
 
@@ -115,7 +117,7 @@ fn library() -> Value {
             { "id": "n:low", "name": "The Low Tide Choir", "albums": 1, "tracks": ["s1", "s2", "s3"] },
             { "id": "n:theo", "name": "Theo Brandt Trio", "albums": 1, "tracks": ["s4", "s5"] },
         ],
-        "playlists": LISTS.lock().unwrap_or_else(|e| e.into_inner()).0, "folders": LISTS.lock().unwrap_or_else(|e| e.into_inner()).1,
+        "playlists": LISTS.lock().unwrap_or_else(|e| e.into_inner()).0, "saved": SAVED.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|i| record(*i)).collect::<Vec<_>>(), "folders": LISTS.lock().unwrap_or_else(|e| e.into_inner()).1,
         "loose": [], "trash": 0,
         "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] },
         "player": status(),
@@ -232,6 +234,13 @@ pub fn music(action: &Value) -> Result<Value, String> {
         }
         "catalogueRow" | "catalogueArtist" => Ok(json!({ "items": (0..RECORDS.len()).map(record).collect::<Vec<_>>(), "old": false })),
         "catalogueAlbum" => { let i = at(&action["id"])?; Ok(json!({ "found": record(i), "songs": record_songs(i), "old": false })) }
+        "catalogueSave" => {
+            let i = at(&action["id"])?;
+            let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+            s.retain(|x| *x != i);
+            if action["on"] == true { s.insert(0, i); }
+            Ok(json!({ "ok": true }))
+        }
         "cataloguePlay" => {
             let i = at(&action["id"])?;
             let songs = record_songs(i);

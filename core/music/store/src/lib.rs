@@ -29,7 +29,7 @@ use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_storage_media::cache::{Disk, Memory};
 pub use commonty_storage_media::Blobs;
-use mine::{Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Servers, Settings, Source, Sub, Subscriptions};
+use mine::{Folder, Folders, Item, Mark, Marks, Place, Played, Playlist, Queue, Record, Saved, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -87,6 +87,7 @@ macro_rules! own {
 own!(Subscriptions, Subscriptions::valid);
 own!(Servers, Servers::valid);
 own!(Folders, Folders::valid);
+own!(Saved, Saved::valid);
 own!(Playlist, Playlist::valid);
 own!(Marks, Marks::valid);
 own!(Queue, Queue::valid);
@@ -108,6 +109,7 @@ fn join_for(name: &str) -> Option<commonty_storage::merged::Join> {
     if name == Personal::podcasts().as_str() { Some(join_of::<Subscriptions>) }
     else if name == Personal::servers().as_str() { Some(join_of::<Servers>) }
     else if name == Personal::folders().as_str() { Some(join_of::<Folders>) }
+    else if name == Personal::saved().as_str() { Some(join_of::<Saved>) }
     else if name == Personal::queue().as_str() { Some(join_of::<Queue>) }
     else if name == Personal::settings().as_str() { Some(join_of::<Settings>) }
     else if name.starts_with("music/p/pl/") { Some(join_of::<Playlist>) }
@@ -294,6 +296,8 @@ struct Own {
     servers: Servers,
     #[serde(default)]
     folders: Folders,
+    #[serde(default)]
+    saved: Saved,
     #[serde(default)]
     settings: Settings,
 }
@@ -831,6 +835,10 @@ impl Music {
         } else if n == Personal::folders().as_str() {
             if let Ok(f) = serde_json::from_slice::<Folders>(bytes) {
                 if f.valid() { own.folders = own.folders.merge(&f); }
+            }
+        } else if n == Personal::saved().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Saved>(bytes) {
+                if s.valid() { own.saved = own.saved.merge(&s); }
             }
         } else if n == Personal::queue().as_str() {
             if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
@@ -1450,6 +1458,21 @@ impl Music {
         let merged = Self::write_own(mine, n.as_str(), &|there: Option<Playlist>| match there { Some(there) => p.merge(&there), None => p.clone() })?;
         let here = match self.local.own.playlists.get(&merged.id) { Some(h) => h.merge(&merged), None => merged };
         self.local.own.playlists.insert(here.id.clone(), here);
+        self.save()
+    }
+
+    pub fn saved(&self) -> &Saved { &self.local.own.saved }
+
+    /// A catalogue's record saved, or (with `removed`) no longer.
+    pub fn save_record(&mut self, mine: &Mine, mut r: Record) -> Result<(), String> {
+        let key = format!("{}/{}", r.source, r.id);
+        if let Some(was) = self.local.own.saved.items.get(&key) { r.at = r.at.max(was.at + 1); }
+        let mut c = Saved::default();
+        c.items.insert(key, r);
+        if !c.valid() { return Err("not a record".into()); }
+        let here = self.local.own.saved.clone();
+        let merged = Self::write_own(mine, Personal::saved().as_str(), &|there: Option<Saved>| here.merge(&there.unwrap_or_default()).merge(&c)).map_err(|e| if e.contains("not a record") { "too many saved records".to_string() } else { e })?;
+        self.local.own.saved = merged;
         self.save()
     }
 

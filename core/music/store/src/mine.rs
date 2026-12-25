@@ -277,6 +277,56 @@ impl Folders {
     }
 }
 
+/// A record of a catalogue the person saved: what its cover and name are
+/// drawn from with no network. Its songs stay with the catalogue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub source: String,
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub cover: bool,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+/// The saved records (`music/p/saved`), by "<source>/<id>"; the later word
+/// on each stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    pub items: BTreeMap<String, Record>,
+}
+
+pub const MOST_SAVED: usize = 5000;
+
+impl Saved {
+    pub fn merge(&self, other: &Saved) -> Saved {
+        let mut items = self.items.clone();
+        for (key, theirs) in &other.items {
+            let r = match items.get(key) { Some(mine) => later(mine, mine.at, theirs, theirs.at), None => theirs.clone() };
+            items.insert(key.clone(), r);
+        }
+        Saved { items }
+    }
+
+    pub fn valid(&self) -> bool {
+        let line = |s: &str, most: usize| s.len() <= most && !s.chars().any(char::is_control);
+        self.items.len() <= MOST_SAVED && self.items.iter().all(|(key, r)| *key == format!("{}/{}", r.source, r.id)
+            && !r.source.is_empty() && r.source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && r.source.len() <= 32
+            && !r.id.is_empty() && line(&r.id, 300) && line(&r.title, 1000) && line(&r.by, 1000))
+    }
+
+    /// Those saved now, the newest first.
+    pub fn active(&self) -> Vec<&Record> {
+        let mut all: Vec<&Record> = self.items.values().filter(|r| !r.removed).collect();
+        all.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        all
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {

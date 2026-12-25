@@ -37,7 +37,7 @@ const art = (name) => (name && base ? `${base}${name.includes("/") ? name : `mu/
 // what timing the walk reads
 window.__music = { first: -1, play: -1, answered: 0, before: -1 };
 
-const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], folders: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
+const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], folders: [], saved: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
 const whole = (l) => ({ ...nothing(), ...l });
 
 const clock = (ms) => {
@@ -327,7 +327,7 @@ function drawNote() {
 
 function savedItems(l) {
   const saved = {
-    albums: l.albums.map((a) => ({ key: `a:${a.id}`, name: a.title, sub: `Album · ${a.artist || "Unknown artist"}`, art: a.art, to: { kind: "album", id: a.id } })),
+    albums: l.albums.map((a) => ({ key: `a:${a.id}`, name: a.title, sub: `Album · ${a.artist || "Unknown artist"}`, art: a.art, to: { kind: "album", id: a.id } })).concat(l.saved.map((r) => ({ key: `s:${r.source}/${r.id}`, name: r.title, sub: `Album · ${r.by || "Unknown artist"}`, art: r.art, to: { kind: "record", source: r.source, id: r.id, found: r } }))),
     playlists: l.playlists.map((p) => ({ key: `p:${p.id}`, name: p.name, sub: `Playlist · ${plural(p.tracks.length, "song")}`, to: { kind: "playlist", id: p.id } })),
     artists: l.artists.map((a) => ({ key: `r:${a.id}`, name: a.name, sub: "Artist", round: true, to: { kind: "artist", id: a.id } })),
     servers: servers.map((v) => ({ key: `v:${v.id}`, name: v.name, sub: v.http ? "Server · not encrypted" : "Server", to: { kind: "server", id: v.id } })),
@@ -478,6 +478,7 @@ function homeParts(l) {
   if (!l.songs.length && !rows.length && !asking && !l.pending) parts.push({ name: "start", of: lookups, draw: startCard });
   if (quick.length) parts.push({ name: "quick", of: quick, draw: () => el("div", { className: "mu-quick" }, ...quick.map((q) => el("button", { type: "button", className: "mu-qt", onclick: () => show(q.to) }, cover(q.name, q.art), el("b", { text: q.name })))) });
   if (played.length) parts.push({ name: "played", of: played, draw: () => shelf("Played lately", played.slice(0, 20).map(recordTile)) });
+  if (l.saved.length) parts.push({ name: "saved", of: l.saved.slice(0, 20), draw: () => shelf("Saved", l.saved.slice(0, 20).map(recordTile)) });
   parts.push(...rows.slice(0, 2).map(row));
   // the first time: the places of the rows that are on their way
   if (!rows.length && asking) parts.push({ name: "coming", of: 0, draw: () => el("div", { ariaHidden: "true", className: "mu-coming" }, ...[0, 1].map(() => el("div", { className: "mu-cards" }, ...Array.from({ length: 8 }, () => el("span", { className: "mu-card" }, el("i", { className: "mu-art" }), el("i")))))) });
@@ -530,6 +531,21 @@ function playRecord(r, song) {
     { do: "cataloguePlay", source: r.source, id: r.id, song: song?.id }).then((stands) => { if (stands) readShelves(true); });
 }
 
+// saved or no longer: on the page at once, then kept; refused, taken back
+function save(r, on) {
+  const same = (x) => x.source === r.source && x.id === r.id;
+  const put = (yes) => { const l = whole(lib); lib = { ...l, saved: [...(yes ? [r] : []), ...l.saved.filter((x) => !same(x))] }; if (page?.isConnected) drawSide(whole(lib)); };
+  put(on);
+  return ask({ do: "catalogueSave", source: r.source, id: r.id, on }).then(() => true, (e) => { put(!on); fail(e); return false; });
+}
+const isSaved = (r) => whole(lib).saved.some((x) => x.source === r.source && x.id === r.id);
+function saveButton(r) {
+  const b = el("button", { type: "button", className: "mu-btn", onclick: () => { save(r, !isSaved(r)).then(say); say(); } }); // c-button has no on and off, and loses the focus when its words change
+  const say = () => { b.textContent = isSaved(r) ? "Saved" : "Save"; b.ariaPressed = String(isSaved(r)); };
+  say();
+  return b;
+}
+
 // what this device has of it at once, then what the source says, if the page still shows it
 function kept(action, draw, wrong) {
   const mine = view;
@@ -542,6 +558,19 @@ function kept(action, draw, wrong) {
 function recordView() {
   const { source, id } = view;
   const body = el("div", { className: "mu-record" });
+  // the maker's others, under the songs, when they are here
+  const more = el("div");
+  let asked = "";
+  const others = (r) => {
+    if (!r.by || asked === r.by) return;
+    asked = r.by;
+    kept({ do: "catalogueArtist", source, name: r.by }, (a) => {
+      if (!a.items) return false;
+      const rest = a.items.filter((x) => x.id !== id);
+      more.replaceChildren(shelf(`More by ${r.by}`, rest.slice(0, 12).map(recordTile), rest.length > 6 ? () => show({ kind: "maker", source, name: r.by }) : null) ?? "");
+      return true;
+    }, () => {}); // the record is here without them; under Recent errors
+  };
   const draw = (r, songs) => {
     const time = songs?.reduce((t, x) => t + (x.seconds ?? 0), 0);
     const head = el("div", { className: "mu-hero" }, cover(r.title, r.art), el("div", {}, el("span", { className: "kind", text: "Album" }), el("h1", { text: r.title }),
@@ -549,13 +578,13 @@ function recordView() {
         songs ? `${r.by ? " · " : ""}${plural(songs.length, "song")}${time ? ` · ${minutes(time * 1000)}` : ""}` : "")));
     head.style.setProperty("--h", hue(r.title));
     body.replaceChildren(head,
-      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play"))),
+      el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r)),
       songs ? table(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x) }))) : "",
-      songs && r.licence ? el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) : "");
+      songs && r.licence ? el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) : "", more);
     markNow();
   };
   if (view.found) draw(view.found, null);
-  kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); return true; },
+  kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); others(a.found); return true; },
     (e) => body.append(says(el("p", { className: "mu-empty" }), e)));
   return body;
 }
@@ -870,6 +899,7 @@ function fillOwn(body, l) {
   const parts = [
     songs_.length ? el("section", {}, el("h2", { className: "mu-h2", text: "Your songs" }), table(songs_.slice(0, 50).map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(ids, i) })))) : null,
     shelf("Your albums", albums.map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0)))),
+    shelf("Saved", l.saved.filter((r) => has(r.title, r.by)).map(recordTile)),
     shelf("Your artists", artists.map((a) => tile({ name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
     shelf("Your playlists", lists.map((p) => tile({ name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
   ].filter(Boolean);

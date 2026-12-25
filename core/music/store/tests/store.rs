@@ -978,6 +978,32 @@ fn servers_added_on_one_device_reach_the_other_and_a_removal_cannot_be_undone_by
     assert!(a.servers().items.len() <= 20);
 }
 
+fn record(id: &str, title: &str, at: i64, removed: bool) -> commonty_music_store::mine::Record {
+    commonty_music_store::mine::Record { source: "archive".into(), id: id.into(), title: title.into(), by: "Kite Assembly".into(), cover: true, at, removed }
+}
+
+#[test]
+fn records_saved_on_two_devices_are_all_there_and_the_later_word_on_one_stands() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    a.save_record(&mine, record("r1", "Relay", 100, false)).unwrap();
+    b.save_record(&mine, record("r2", "Fence Line", 200, false)).unwrap();
+    t.look(&mut a, 300);
+    t.look(&mut b, 300);
+    let ids = |m: &Music| m.saved().active().iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!((ids(&a), ids(&b)), (vec!["r2".into(), "r1".into()], vec!["r2".to_string(), "r1".into()]));
+    // taken away and saved again within a second: the word said last
+    a.save_record(&mine, record("r1", "Relay", 400, true)).unwrap();
+    assert_eq!(ids(&a), ["r2"]);
+    a.save_record(&mine, record("r1", "Relay", 400, false)).unwrap();
+    assert_eq!(ids(&a), ["r1", "r2"]);
+    // what is not a record of a catalogue is refused
+    for bad in [record("", "x", 1, false), record("x\u{7}", "x", 1, false), record("x", &"t".repeat(1001), 1, false), commonty_music_store::mine::Record { source: "../x".into(), ..record("x", "x", 1, false) }] {
+        assert!(a.save_record(&mine, bad).is_err());
+    }
+}
+
 #[test]
 fn folders_of_playlists_reach_the_other_device_and_removing_one_leaves_its_playlists() {
     let t = Two::new();
@@ -1097,6 +1123,7 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
         ("music/p/podcasts", Box::new(|m, mi| m.subscribe(mi, "https://f.example/a.xml", "A", 10)), Box::new(|m, mi| m.subscribe(mi, "https://f.example/b.xml", "B", 20))),
         ("music/p/servers", Box::new(|m, mi| m.add_server(mi, "s1", commonty_music_store::mine::Source { name: "H".into(), base: "https://x.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 10, removed: false })),
             Box::new(|m, mi| m.add_server(mi, "s2", commonty_music_store::mine::Source { name: "G".into(), base: "https://y.example".into(), user: "u".into(), password: "p".into(), added: 0, at: 20, removed: false }))),
+        ("music/p/saved", Box::new(|m, mi| m.save_record(mi, record("r1", "A", 10, false))), Box::new(|m, mi| m.save_record(mi, record("r2", "B", 20, false)))),
         ("music/p/folders", Box::new(|m, mi| m.name_folder(mi, "f1", "A", false, 10)), Box::new(|m, mi| m.name_folder(mi, "f2", "B", false, 20))),
         ("music/p/pl/p1", Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "A".into(), picture: None, tracks: vec![r("x")], changed: 10, deleted: false })),
             Box::new(move |m, mi| m.save_playlist(mi, Playlist { id: "p1".into(), name: "B".into(), picture: None, tracks: vec![r("y")], changed: 20, deleted: false }))),

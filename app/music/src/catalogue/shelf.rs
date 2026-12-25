@@ -211,6 +211,13 @@ impl Shelf {
         Ok(json!({ "found": page.as_ref().map(|p| found_json(&p.found)), "songs": page.as_ref().map(songs), "old": old }))
     }
 
+    /// What a record is: from this device when it is here, else asked for.
+    pub fn found(&self, source: &str, id: &str) -> Result<Found, String> {
+        let kept = self.page_of(source, id, true)?.0;
+        let page = match kept { Some(p) => Some(p), None => self.page_of(source, id, false)?.0 };
+        page.map(|p| p.found).ok_or_else(|| "that could not be opened just now".into())
+    }
+
     pub fn artist(&self, source: &str, name: &str, kept: bool) -> Result<Value, String> {
         let at = self.source(source)?;
         let s = &self.sources[at];
@@ -548,6 +555,10 @@ mod tests {
         assert_eq!((left(), s.shelf.recent().unwrap().len(), s.shelf.suggest("night", 1, Vec::new)["names"].as_array().unwrap().len()), (0, 0, 0));
         // what was played is its own list
         let p = s.shelf.streams("a", "night").unwrap();
+        // what is saved of a record is what its catalogue said, from this device when it is here
+        let asked = s.table.asked().len();
+        assert_eq!((s.shelf.found("a", "night").unwrap().title.as_str(), s.table.asked().len()), ("Night Ferry", asked));
+        assert!(s.shelf.found("a", "nobody").is_err() && s.shelf.found("nowhere", "night").is_err());
         s.shelf.has_played(&p.0.found).unwrap();
         s.shelf.has_played(&p.0.found).unwrap();
         assert_eq!(s.shelf.home()["played"].as_array().unwrap().len(), 1);

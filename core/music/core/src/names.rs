@@ -134,6 +134,10 @@ impl Personal {
     pub fn folders() -> Personal {
         Personal("music/p/folders".into())
     }
+    /// The records of a catalogue the person saved.
+    pub fn saved() -> Personal {
+        Personal("music/p/saved".into())
+    }
     pub fn stations() -> Personal {
         Personal("music/p/radio".into())
     }
