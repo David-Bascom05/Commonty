@@ -258,7 +258,16 @@ impl PhotosAlbumsExt for Device {
                 let pin = action["pin"].as_str().map(|p| zeroize::Zeroizing::new(p.to_string()));
                 let change = if action["do"] == "sharedInvite" {
                     let rung = if text("rung") == "write" { "write" } else { "read" };
-                    Org::Grant { id: ns.record.clone(), who: Who::Person(person), rung: rung.into(), at, pin }
+                    let (a, ..) = self.shared_access(&ns)?;
+                    let key = key_of(&person)?;
+                    let known = a.org.members.iter().any(|m| m.key == key) || a.grants.iter().any(|g| matches!(g.who, AWho::Person(p) if p == key));
+                    if known {
+                        Org::Grant { id: ns.record.clone(), who: Who::Person(person), rung: rung.into(), at, pin }
+                    } else {
+                        // a friend from outside: in for this album alone
+                        let username = self.fresh_state()?.username(&key).ok_or("that person has no account here")?;
+                        Org::Add { id: ns.record.clone(), username, role: None, rung: Some(rung.into()), at: Some(at), pin }
+                    }
                 } else {
                     Org::Ungrant { id: ns.record.clone(), who: Who::Person(person), at, pin }
                 };

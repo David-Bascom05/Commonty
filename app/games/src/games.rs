@@ -714,19 +714,21 @@ impl Games {
         // a world from another host: the owner's, where it can be laid out
         let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
         p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
-        // one tap for someone already on another server of theirs; anyone else
-        // is invited by typing their exact username. The page is never given
-        // the list of members (test)
+        // whom the owner may be offered: people of the servers this account
+        // plays on or runs, not themselves and not one who can join. Never a
+        // list of the fleet's members; anyone else goes by their username
+        // (docs/design/people.md)
         if k.entry.is_some() {
             let (_, account) = src.me()?;
             let out = |id: &str| id == hex::encode(account) || p["invited"].as_array().is_some_and(|all| all.iter().any(|x| x["id"] == id));
-            let theirs: BTreeSet<String> = self.at(&**src, |st| st.games())?.iter()
-                .filter_map(|c| c["name"].as_str())
-                .flat_map(|name| listed(&**src, &commonty_accounts_guests::game_thing(&account, name)))
-                .filter(|id| !out(id))
-                .collect();
-            let known: Vec<Value> = src.members().iter().filter(|(id, _)| theirs.contains(*id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
-            p["known"] = json!(known);
+            let mine = self.at(&**src, |st| st.games())?;
+            let theirs = src.invited();
+            let things = mine.iter().filter_map(|c| c["name"].as_str()).map(|n| commonty_accounts_guests::game_thing(&account, n));
+            let mut met: BTreeMap<String, String> = theirs.iter().map(|i| (hex::encode(i.owner_key), i.owner.clone())).collect();
+            for thing in things.chain(theirs.iter().map(|i| i.thing.clone())) {
+                met.extend(src.players_of(&thing).into_iter().filter(|(_, _, guest)| !guest).map(|(id, name, _)| (id, name)));
+            }
+            p["known"] = met.iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
             let managers = src.invites(&k.thing).and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok()).map(|l| l.managers).unwrap_or_default();
             for x in p["invited"].as_array_mut().into_iter().flatten() {
                 x["manager"] = json!(managers.iter().any(|m| x["id"] == m.as_str()));
@@ -2028,6 +2030,10 @@ mod tests {
         let add = |who: u8| g.invite(&*src, id, &format!("m{who}"));
         g.load(&src, "ann");
         g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft" }] }))).unwrap();
+        // the page names nobody met nowhere: members 3 and 4 are no list to pick from
+        let page = g.server(&src, id).unwrap();
+        assert_eq!(page["known"], json!([]));
+        assert!(!page.to_string().contains("m3") && page["members"].is_null());
         add(3).unwrap();
         add(4).unwrap();
         add(4).unwrap();

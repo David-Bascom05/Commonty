@@ -6,6 +6,7 @@
 // coloured tile. The servers list is drawn from the last answer and refreshed behind it
 "use strict";
 
+import { picker } from "../../shared/people/picker.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
@@ -464,17 +465,18 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
-  const invite = (name) => ask({ do: "invite", id: s.id, who: name }).then(() => { typed.delete(s.id); again(); }, fail);
-  // by exact username, typed: no screen lists the members
-  const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
-  name?.addEventListener("input", () => typed.set(s.id, name.value));
+  const invite = (name) => ask({ do: "invite", id: s.id, who: name }).then(() => { typed.delete(s.id); again(); });
+  // friends, who was met on other servers, or an exact username: no screen
+  // lists the members
+  const who = can.invite && s.known ? picker({ id: "game-who", label: "Invite someone", known: s.known, without: members.map((p) => p.id), value: typed.get(s.id) ?? "", onType: (t) => typed.set(s.id, t) }) : null;
   return el("div", {},
     el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
-    name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
-      name, main("Invite", undefined, { type: "submit" })) : null,
-    can.invite && s.known?.length ? el("div", { className: "row known" }, ...s.known.map((m) => btn(`Invite ${m.name}`, () => invite(m.name)))) : null,
+    who ? el("form", { className: "addmember", onsubmit: async (e) => {
+      e.preventDefault();
+      try { await invite((await who.pick()).name); } catch (err) { fail(err); }
+    } }, who, main("Invite", undefined, { type: "submit" })) : null,
     can.invite ? main("Invite a guest", async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link, "Invite link", { bare: true })); } catch (e) { fail(e); }
     }) : null, link);

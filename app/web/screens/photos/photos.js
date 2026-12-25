@@ -6,6 +6,7 @@
 // what opens already decoded. Nothing on screen waits on the network.
 "use strict";
 
+import { picker } from "../../shared/people/picker.js";
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
@@ -916,13 +917,15 @@ export const photoShared = {
         return cell;
       };
       const invite = () => {
-        if (!m.canManage || !m.others.length) return null;
-        const who = el("select", { className: "ph-select", ariaLabel: "Person" }, ...m.others.map((o) => el("option", { value: o.key, text: o.username })));
+        if (!m.canManage) return null;
+        const who = picker({ id: "album-who", known: m.others.map((o) => ({ id: o.key, name: o.username })), without: m.members.map((x) => x.key) });
         const rung = el("select", { className: "ph-select", ariaLabel: "What they may do" }, el("option", { value: "read", text: "Can view" }), el("option", { value: "write", text: "Can add photos" }));
-        return el("div", { className: "ph-invite" }, el("h2", { text: "Add someone" }), el("div", { className: "ph-line" }, who, rung,
+        return el("div", { className: "ph-invite" }, el("h2", { text: "Add someone" }), who,
+          el("p", { className: "how", text: `Someone outside ${v?.orgName ?? "the organisation"} sees this album and nothing else of it.` }),
+          el("div", { className: "ph-line" }, rung,
           ...(status.needsPin ? [el("c-pin", { id: "album-pin", label: "Device PIN" })] : []),
           act("Add", async () => {
-            try { changed(await invoke("photos", { action: { do: "sharedInvite", album, person: who.value, rung: rung.value, pin: status.needsPin ? take("album-pin") : null } })); } catch (e) { fail(e); }
+            try { changed(await invoke("photos", { action: { do: "sharedInvite", album, person: (await who.pick()).id, rung: rung.value, pin: status.needsPin ? take("album-pin") : null } })); } catch (e) { fail(e); }
           }, true)));
       };
       // who sees it now; the list as it was when this device could not read it

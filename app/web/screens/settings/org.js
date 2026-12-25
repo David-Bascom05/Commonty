@@ -11,6 +11,7 @@ import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
+import { picker } from "../../shared/people/picker.js";
 
 let list = null;
 const views = new Map();
@@ -445,7 +446,7 @@ const orgAdd = {
       const tab = tabOf(v.id);
       const who = p.person ? v.people.find((x) => x.key === p.person) : null;
       const back = who ? { label: who.username, go: () => go("settings", { ...tab, person: who.key }) } : { label: v.title, go: () => go("settings", tab) };
-      const username = who ? null : el("c-field", { id: "org-username", label: "Username", placeholder: "ravi", autofocus: true });
+      const username = who ? null : picker({ id: "org-username", label: "Username", without: v.people.map((x) => x.key), autofocus: true });
       const wh = whatHow(v, { roles: !who, at: p.at, rung: p.rung, fixed: Boolean(p.at) });
       const title = who ? (p.at ? `${who.username}'s grant` : `Add a grant for ${who.username}`) : `Add a person to ${v.title}`;
       return flow(back, title, form(async () => {
@@ -455,7 +456,7 @@ const orgAdd = {
           toast("Saved");
           go("settings", { ...tab, person: who.key });
         } else {
-          const name = username.value.trim().toLowerCase();
+          const { name } = await username.pick();
           await act(v.id, { do: "add", username: name, ...chosen, pin: status.needsPin ? take("again") : null });
           toast(`${name} added`);
           go("settings", tab);

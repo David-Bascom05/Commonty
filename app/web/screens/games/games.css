@@ -120,9 +120,8 @@
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
-.games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
-.games-page .addmember c-field { flex: 1; min-width: 0; }
-.games-page .row.known { margin-top: 0; }
+.games-page .addmember { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; margin: 8px 0; max-width: 420px; }
+.games-page .addmember .people-picker { width: 100%; }
 /* a terminal: black, mono, the command line inside it, its text the person's
    to select */
 .games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */
