@@ -42,12 +42,25 @@ struct Open {
     read: Files,
     // another device's changes came, not read yet
     stale: bool,
+    // they are being read, behind the window
+    reading: bool,
+    // numbers this device gave that the storage had when a sync ended: said
+    // so at the end of the next, when what that one brought is read
+    landed: Vec<(String, u64)>,
     // moves on with every action: what was read beside one is read again
     turn: u64,
 }
 
 impl OfSitting for Open {
     const APP: &'static str = APP;
+}
+
+impl Open {
+    // the workspace, to be changed: what is being read beside it is read again
+    fn changing(&mut self) -> Option<&mut Workspace> {
+        self.turn += 1;
+        self.ws.as_mut()
+    }
 }
 
 /// Each file of a team's, and its stored versions
@@ -97,7 +110,8 @@ fn workspace(device: &Device, who: &str, me: &str) -> Workspace {
     let mut w = Workspace::new(who, me, mine(who), Arc::new(LocalBlocks), Box::new(new_id));
     // the device gives itself the block after every one it knows of. Two
     // devices that both number issues before either hears of the other may
-    // give one number twice: shown as a clash, until the users Worker counts
+    // give one number twice: one of the issues gets a new one when they do
+    // (Workspace::settle)
     let to = me.to_string();
     w.give_block = Box::new(move |team, last| {
         Some(Block { team: team.into(), first: last + 1, last: last + BLOCK, device: to.clone(), sig: "local".into() })
@@ -223,16 +237,66 @@ fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool) -> Sa
     SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, peer: peer_of(me, team), n: 0 })
 }
 
-/// The person's workspace of this sitting, with what other devices wrote
+/// What other devices wrote since the first look, one reading at a time.
+/// Whether it was read now
+fn catch_up(sitting: &Sitting, who: &str) -> bool {
+    let begin = |o: &mut Open| o.ws.is_some() && o.stale && !std::mem::replace(&mut o.reading, true);
+    if !sitting.memory(begin).unwrap_or(false) {
+        return false;
+    }
+    let got = read(sitting, who);
+    let _ = sitting.memory(|o: &mut Open| o.reading = false);
+    // else still to be read: the next action or sync tries again
+    let read = got.inspect_err(|e| eprintln!("projects: another device's changes are not read yet: {e}")).is_ok();
+    if read {
+        // a number another device gave too: one of the issues gets a new one
+        if let Some(Err(e)) = sitting.memory(|o: &mut Open| o.changing().map(|ws| ws.settle(now()))).flatten() {
+            eprintln!("projects: not saved: {e}");
+        }
+    }
+    read
+}
+
+/// The numbers this device gave, said to be in the account's storage once
+/// they are: from then on the issues keep them (docs/design/projects.md,
+/// Numbers)
+fn say_landed(sitting: &Sitting) {
+    let sent = sitting.device().saves(APP).waiting().is_empty();
+    let said = sitting.memory(|o: &mut Open| {
+        if o.stale || o.reading {
+            return None;
+        }
+        let before = std::mem::take(&mut o.landed);
+        let unsaid = o.ws.as_ref()?.numbers_unsaid();
+        let (say, wait): (Vec<_>, Vec<_>) = unsaid.into_iter().partition(|u| before.contains(u));
+        if sent {
+            o.landed = wait;
+        }
+        (!say.is_empty()).then(|| o.changing().map(|ws| ws.say_sent(&say, now()))).flatten()
+    });
+    if let Some(Some(Err(e))) = said {
+        eprintln!("projects: not saved: {e}");
+    }
+}
+
+/// The person's workspace of this sitting: read at the first look, and from
+/// then on what is held, at once. What a sync named may not be on this device
+/// yet, nor its box in reach: it is read behind the window, never waited for
 fn with<T>(device: &Device, who: &str, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
     device.unlocked_here()?;
     let sitting = device.this_sitting().ok_or("locked")?;
-    read(&sitting, who)?;
+    if sitting.memory(|o: &mut Open| o.ws.is_none()).ok_or("locked")? {
+        read(&sitting, who)?;
+    } else if sitting.memory(|o: &mut Open| o.stale && !o.reading).unwrap_or(false) {
+        let who = who.to_string();
+        device.behind(APP, move |s| {
+            if catch_up(s, &who) {
+                s.device().tell_page(APP);
+            }
+        });
+    }
     sitting
-        .memory(|o: &mut Open| {
-            o.turn += 1;
-            o.ws.as_mut().map(f)
-        })
+        .memory(|o: &mut Open| o.changing().map(f))
         .flatten()
         .ok_or_else(|| "locked".into())
 }
@@ -294,9 +358,18 @@ impl Service for Hooks {
             }
         }
     }
+    fn after_sync(&self, device: &Device) {
+        if let Some(s) = device.this_sitting() {
+            say_landed(&s);
+        }
+    }
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
         if let Some(s) = device.this_sitting().filter(|_| services.contains(APP)) {
             let _ = s.memory(|o: &mut Open| o.stale = true);
+            // on the sync's own thread: the page is told when this is done
+            if let Ok(who) = who(device) {
+                catch_up(&s, &who);
+            }
         }
     }
 }

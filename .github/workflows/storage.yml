@@ -47,7 +47,7 @@ jobs:
         run: python3 -B .github/changes.py storage
 
   storage-required:
-    if: always() && needs.changes.outputs.mode != 'cache'
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'cache' }}
     needs: [changes, tests]
     runs-on: ubuntu-24.04
     steps:
