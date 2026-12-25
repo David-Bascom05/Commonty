@@ -202,3 +202,45 @@ fn a_save_of_a_newer_format_is_left_where_it_is_and_said() {
         assert!(aside(&at).is_none());
     }
 }
+
+// the list on this device, not one this version reads, and the device's own
+// copy of it not to be written: a folder stands where it is written first
+fn no_list(d: &Device) -> PathBuf {
+    d.with_client_mut(|c| c.put(crate::mail::INDEX, b"not here yet").map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    let part = d.dir.join(format!("mail-list-{}.part", hex::encode(d.account_key().unwrap())));
+    std::fs::create_dir(&part).unwrap();
+    part
+}
+
+#[test]
+fn a_sent_copy_that_cannot_be_listed_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let (_bob, _) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    let send = |subject: &str| ann.mail(&Mail::Send { to: "bob".into(), subject: subject.into(), body: "hello".into(), confirm: None, files: vec![], draft: None }).unwrap();
+    let part = no_list(ann);
+    let said = send("not listed");
+    assert!(said["ok"] == true && said["notKept"].is_string(), "sent, and said to be missing from Sent: {said}");
+    // held on this device once that can be written: nothing to say
+    std::fs::remove_dir(&part).unwrap();
+    assert_eq!(send("listed later"), json!({ "ok": true }));
+}
+
+#[test]
+fn mail_taken_in_and_not_listed_is_taken_in_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let (bob, bob_box) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    ann.mail(&Mail::Send { to: "bob".into(), subject: "once".into(), body: "hello".into(), confirm: None, files: vec![], draft: None }).unwrap();
+    bob.test_box_fetch(bob_box);
+    let part = no_list(bob);
+    assert_eq!(bob.take_in_mail().unwrap(), 0, "nothing new to show");
+    std::fs::remove_dir(&part).unwrap();
+    assert_eq!(bob.take_in_mail().unwrap(), 1);
+    let l = list(bob, MailFilter::default());
+    assert_eq!(l["entries"].as_array().unwrap().iter().filter(|e| e["subject"] == "once").count(), 1);
+}
