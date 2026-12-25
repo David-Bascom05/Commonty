@@ -115,6 +115,9 @@ export const buckets = {
       if (!page.isConnected) return clearInterval(again);
       try { questions(await ask({ do: "waiting" })); } catch { /* locked: the screen goes */ }
     }, 3000);
+    const top = el("div", { className: "files-top" }, el("h1", {},
+      el("button", { type: "button", className: "up", text: "Files", onclick: () => go("files") }),
+      el("span", { className: "sep", text: "/" }), el("span", { text: "Buckets" })));
     const draw = (view) => {
       const newName = el("c-field", { id: "bucket-name", label: "New bucket", placeholder: "my-backups", mono: true });
       const add = el("form", { className: "card-in", onsubmit: async (e) => {
@@ -136,18 +139,20 @@ export const buckets = {
       questions(view);
       if (view.not_sent) fail(`Published, but ${view.not_sent}. Press Send changes once the box is set up.`);
       page.replaceChildren(
-        el("div", { className: "files-top" }, el("h1", {},
-          el("button", { type: "button", className: "up", text: "Files", onclick: () => go("files") }),
-          el("span", { className: "sep", text: "/" }), el("span", { text: "Buckets" }))),
+        top,
         el("div", { className: "card rows" }, el("c-row", { icon: "globe", title: view.address,
           meta: "S3 address on this computer. It answers while Commonty is unlocked." })),
         asked,
         ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
     };
-    import("../../kit/empty.js");
-    page.replaceChildren(el("c-empty", { icon: "folder", title: "Buckets" }));
-    ask({ do: "list" }).then(draw).catch(fail);
+    // what could not be read is said on the page, with a way to ask again
+    const read = () => ask({ do: "list" }).then(draw).catch((e) => {
+      import("../../kit/empty.js");
+      page.replaceChildren(top, el("c-empty", { failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: read }) }));
+    });
+    page.append(top);
+    read();
     return page;
   },
   back() { return false; },
