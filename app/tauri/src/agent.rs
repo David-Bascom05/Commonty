@@ -472,11 +472,9 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
         }
         Request::FilesPut { name, .. } => {
             let file = input.ok_or("no bytes came")?;
-            device.with_client_mut(|c| {
-                let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-                c.put_reader(&persons_place(c, &name), f).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())
-            })?;
+            let at = device.with_client(|c| Ok(persons_place(c, &name)))?;
+            let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+            device.take_file(&at, &mut f)?;
             Ok(Reply::Json(Value::Null))
         }
         Request::FilesDelete { name } => {

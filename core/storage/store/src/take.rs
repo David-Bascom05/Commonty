@@ -1,0 +1,109 @@
+//! A file taken in from a reader in short steps (storage.md, Taking in a
+//! large file): read, cut and sealed with no client; the client only to ask
+//! which chunks are new, to enter at most `STEP` bytes of them, and at the
+//! end to add the file. Each step is on the disk when it ends, so a lock or a
+//! crash leaves no file, and the same file taken in again finds what was
+//! entered: nothing of it is stored or sent a second time.
+use super::*;
+
+/// The most sealed bytes one step enters while it holds the client (one
+/// chunk more where a chunk ends past it).
+pub const STEP: usize = 4 << 20;
+
+/// One step: what is done with the client while it is held.
+pub type TakeStep<'a> = dyn FnMut(&mut Client) -> Result<(), Error> + 'a;
+
+/// How a caller lends its client to each step, and takes it back after.
+pub type Held<'a> = dyn FnMut(&mut TakeStep<'_>) -> Result<(), Error> + 'a;
+
+fn ask<T>(held: &mut Held<'_>, f: impl FnOnce(&mut Client) -> Result<T, Error>) -> Result<T, Error> {
+    let (mut f, mut out) = (Some(f), None);
+    held(&mut |c| {
+        let f = f.take().ok_or_else(|| Error::Refused("a step run twice".into()))?;
+        out = Some(f(c)?);
+        Ok(())
+    })?;
+    out.ok_or_else(|| Error::Refused("a step not run".into()))
+}
+
+/// `reader` saved as `path`, the client borrowed through `held` for one short
+/// step at a time.
+pub fn take_reader(path: &str, reader: impl Read, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    take_at(clean_path(path)?, reader, Base::Head, held)
+}
+
+pub(super) fn take_at(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    // what stood there as it began: a save made meanwhile stays beside the
+    // file rather than under it
+    let was = ask(held, |c| Ok(c.head_of(&path).map(|v| v.id)))?;
+    let mut refs: Vec<ChunkRef> = Vec::new();
+    let mut pinned = Vec::new();
+    let mut size = 0u64;
+    let mut buf = vec![0u8; pipeline::SEGMENT];
+    loop {
+        let mut filled = 0;
+        while filled < buf.len() {
+            let n = reader.read(&mut buf[filled..])?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        if filled == 0 {
+            break;
+        }
+        let data = &buf[..filled];
+        let cuts = pipeline::cut(data);
+        let naming = ask(held, |c| Ok(*c.ring.naming()))?;
+        let ids = pipeline::name_chunks(&naming, data, &cuts);
+        // pinned before the dedup check: cleanup cannot take a chunk this save reuses
+        let known: HashSet<Hash> = ask(held, |c| {
+            c.pin(&ids);
+            Ok(ids.iter().filter(|id| c.has_chunk(id)).copied().collect())
+        })?;
+        pinned.extend_from_slice(&ids);
+        let prepared = pipeline::prepare(data, &cuts, &ids, &|id| known.contains(id))?;
+        let mut at = 0;
+        let mut prepared = prepared.into_iter().peekable();
+        while prepared.peek().is_some() {
+            let (mut step, mut bytes) = (Vec::new(), 0);
+            while bytes < STEP {
+                let Some(p) = prepared.next() else { break };
+                bytes += p.sealed.as_ref().map_or(0, Vec::len);
+                step.push(p);
+            }
+            let part = &cuts[at..at + step.len()];
+            at += step.len();
+            refs.extend(ask(held, |c| {
+                // one that was known and is marked for cleanup since (another
+                // device's mark, taken in between two steps) is sealed here
+                for (p, &(o, l)) in step.iter_mut().zip(part) {
+                    if p.sealed.is_none() && known.contains(&p.id) && !c.has_chunk(&p.id) {
+                        if let Some(again) = pipeline::prepare(data, &[(o, l)], &[p.id], &|_| false)?.pop() {
+                            *p = again;
+                        }
+                    }
+                }
+                let refs = c.append_chunks(step)?;
+                c.settle()?;
+                Ok(refs)
+            })?);
+        }
+        size += filled as u64;
+        if filled < buf.len() {
+            break;
+        }
+    }
+    ask(held, |c| {
+        if let Some(r) = refs.iter().find(|r| !c.has_chunk(&r.id)) {
+            return Err(Error::Refused(format!("part of the file ({}) was cleaned up meanwhile: save it again", &hex(&r.id)[..12])));
+        }
+        let base = match base {
+            Base::Head if c.head_of(&path).map(|v| v.id) != was => Base::On(was),
+            base => base,
+        };
+        let v = c.commit_on(&path, refs, size, false, base)?;
+        c.unpin(&pinned);
+        Ok(v)
+    })
+}
