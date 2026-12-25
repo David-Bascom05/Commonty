@@ -109,6 +109,7 @@ fn handler() -> Handler {
         commands::computers,
         commands::crash,
         commands::buckets,
+        commands::git_keys,
         commands::projects,
         commands::passwords,
         commands::explain,
@@ -586,6 +587,7 @@ pub fn run() {
                     // locked, offline or the port taken: the screen says which
                     use commonty_app_device::buckets;
                     let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
+                    let _ = commonty_app_git::keys::serve(&commands::Window(handle.clone()), commonty_app_git::keys::PORT);
                 }
                 // the uploader, after a sign-in too (one runs at a time)
                 if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {

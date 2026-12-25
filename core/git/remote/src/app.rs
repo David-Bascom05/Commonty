@@ -95,6 +95,12 @@ pub enum Action {
         #[serde(rename = "ref", default)]
         reference: Option<String>,
     },
+    /// its code by language, and who wrote it
+    About {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
     Create {
         repo: String,
         #[serde(default)]
@@ -286,6 +292,10 @@ pub enum Action {
         #[serde(default)]
         checks: Vec<String>,
     },
+    // the branch and tag rules (rulesets.rs)
+    Rulesets { repo: String },
+    RulesetSave { repo: String, set: crate::rulesets::Set },
+    RulesetDelete { repo: String, name: String },
     // a pull request from this fork's `head` into its original's `base`
     // (git.md, Pull requests: from a branch, or from a fork)
     NewForkPull {
@@ -615,6 +625,12 @@ impl Local {
         self.dir.join("kept").join(commonty_git_core::name::repo_key(repo))
     }
 
+    /// The count behind a front page that answered `counting` (about.rs)
+    pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String> {
+        let (card, _) = self.quick_card(repo).ok_or("no copy of it here")?;
+        crate::about::count(&self.bare(repo), &self.kept(repo), reference, &card.default_branch)
+    }
+
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
@@ -746,7 +762,8 @@ impl Local {
             | Action::Commit { repo, .. }
             | Action::Readme { repo, .. }
             | Action::Last { repo, .. }
-            | Action::Paths { repo, .. } => repo,
+            | Action::Paths { repo, .. }
+            | Action::About { repo, .. } => repo,
             _ => return None,
         };
         let began = std::time::Instant::now();
@@ -770,6 +787,7 @@ impl Local {
                 Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
                 Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
+                Action::About { reference, .. } => crate::about::about(&self.bare(repo), &self.kept(repo), reference.as_deref(), d),
                 _ => Err("not a read".into()),
             }
         };
@@ -1132,6 +1150,9 @@ impl Local {
             Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
+            Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
+                crate::about::about(&self.bare(&repo), &self.kept(&repo), reference.as_deref(), &card.default_branch)
+            }),
             Action::Create { repo, description, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::create(c, &repo, &self.username, &description, public, &fresh)?;
@@ -1319,6 +1340,9 @@ impl Local {
             Action::Queue { repo, number, on } => crate::queue::set_queued(c, self, &repo, number, on),
             Action::QueuePass { repo } => crate::queue::run(c, self, &repo),
             Action::QueueSetting { repo, depth, checks } => crate::queue::set_depth(c, self, &repo, depth, &checks),
+            Action::Rulesets { repo } => crate::rulesets::list(c, self, &repo),
+            Action::RulesetSave { repo, set } => crate::rulesets::save(c, self, &repo, &set),
+            Action::RulesetDelete { repo, name } => crate::rulesets::delete(c, self, &repo, &name),
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),

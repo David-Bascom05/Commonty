@@ -87,6 +87,10 @@ pub fn changes(a: &Action) -> bool {
         | Action::LineComment { .. }
         | Action::SetIssue { .. }
         | Action::Review { .. }
+        // rules are records: written without git
+        | Action::Rulesets { .. }
+        | Action::RulesetSave { .. }
+        | Action::RulesetDelete { .. }
         // a saved image and an entry's settings need no git
         | Action::LibrarySave { .. }
         | Action::LibraryChange { .. } => false,
@@ -104,6 +108,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::SearchCode { .. }
         | Action::Last { .. }
         | Action::Paths { .. }
+        | Action::About { .. }
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
@@ -194,6 +199,32 @@ fn asks_first(a: &Action) -> Option<(&str, bool)> {
     })
 }
 
+// The repositories being counted for their front pages
+#[derive(Default)]
+struct Counting(std::collections::BTreeSet<(String, Option<String>)>);
+impl OfSitting for Counting {
+    const APP: &'static str = "git";
+}
+
+// a front page that showed what is kept and said it is counting: counted here,
+// one count a repository, ended by a lock
+fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Value, String>) {
+    let (Action::About { repo, reference }, Ok(said)) = (action, answer) else { return };
+    let asked = (repo.clone(), reference.clone());
+    let Some(sitting) = device.this_sitting() else { return };
+    if said["counting"] != true || sitting.memory(|Counting(going)| going.insert(asked.clone())) != Some(true) {
+        return;
+    }
+    let me = me.to_string();
+    device.behind("git", move |sitting| {
+        let d = sitting.device();
+        if let Err(e) = local(d, &d.dir.join("git"), &me).count_about(&asked.0, asked.1.as_deref()) {
+            eprintln!("git: not counted: {e}");
+        }
+        sitting.memory(|Counting(going)| going.remove(&asked));
+    });
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
@@ -224,6 +255,7 @@ impl GitExt for Device {
         }
         self.unlocked_now()?;
         if let Some(answer) = before_client(&local, &action) {
+            count_behind(self, &me, &action, &answer);
             return answer;
         }
         if changes(&action) {
@@ -268,6 +300,7 @@ impl GitExt for Device {
             // beside whatever has the client: never waited for
             self.git_beside(run)
         };
+        count_behind(self, &me, &action, &answer);
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
             self.git_tidy(&me, repo.clone());
@@ -390,10 +423,10 @@ impl Ordering {
 
 /// Issue and pull request numbers from the users Worker (docs/design/git.md,
 /// Numbers), asked with this device's key for its account
-struct Counter {
-    users: std::sync::Arc<commonty_accounts::Users>,
-    account: [u8; 32],
-    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+pub(crate) struct Counter {
+    pub(crate) users: std::sync::Arc<commonty_accounts::Users>,
+    pub(crate) account: [u8; 32],
+    pub(crate) device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
 }
 
 struct Way<'a>(&'a dyn commonty_storage::keys::DeviceKey);
