@@ -730,8 +730,10 @@ impl PhotosExt for Device {
             "edit" => {
                 let i = id(action)?;
                 let (now, r) = (commonty_app_device::device::now() as i64, recipe(&action["recipe"])?);
-                // `instead`: what another device saved, which the person chose these over
-                if let Some(there) = lib.edit_over(&b, &i, now, r, recipe(&action["over"])?, recipe(&action["instead"])?)? { return Ok(json!({ "changed": true, "there": there.edits })); }
+                // `seen`: every edit the editor has shown; `instead`: those of
+                // another device this one was chosen over
+                let all = |of: &str| -> Result<Vec<_>, String> { Ok(action[of].as_array().into_iter().flatten().map(recipe).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect()) };
+                if let Some(asked) = lib.edit_over(&b, &i, now, r, recipe(&action["over"])?, &all("seen")?, &all("instead")?)? { return Ok(json!({ "changed": true, "there": asked.there, "unseen": asked.unseen })); }
                 // saved: a draft that cannot be taken away now is offered again, no more
                 if let Err(e) = photos_draft::keep(&lib, &i, None) { eprintln!("photos: a saved draft stays: {e}"); }
                 Ok(json!({ "ok": true }))

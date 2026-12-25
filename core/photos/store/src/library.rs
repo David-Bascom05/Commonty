@@ -110,6 +110,14 @@ struct Local {
     last_weekly: i64,
 }
 
+/// The question an edit waits for: what is stored now, and every edit there
+/// the person has not seen.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub there: Option<Recipe>,
+    pub unseen: Vec<Recipe>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Settings { trash_days: u32 }
 
@@ -1115,32 +1123,45 @@ impl Photos {
         self.save()
     }
 
-    /// Save an edit made over `over`. When another device saved other edits
-    /// since, nothing is saved and those are the answer: the person is asked.
-    /// `apart`: such edits, once the person chose this one over them.
-    pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, apart: Option<Recipe>) -> Result<Option<marks::Edits>, String> {
+    /// Save an edit made over `over`, by someone who was shown every edit in
+    /// `seen`. When what is stored by now holds another, saved by another
+    /// device or put aside, nothing is saved and that is the answer: the
+    /// person is asked. `instead`: such edits, once this one was chosen over
+    /// them; they stay beside it.
+    pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String> {
         Self::writable(b)?;
-        // as storage has it, not as this device last looked; one that cannot
-        // be read now is what it last read
-        let there = b.update(&entry_name(id), joined::entry, &mut |_| Ok(None));
-        if let Some(item) = there.ok().flatten().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) { self.lib.take(item); }
-        let has = marks::read(b, self.lib.get(id).ok_or("no such photo")?)?;
+        let has = self.edits_now(b, id)?;
         let some = |r: Option<Recipe>| r.filter(|r| !r.is_empty());
-        let recipe = some(recipe);
-        if has.edits != some(over) && has.edits != recipe { return Ok(Some(has)); }
-        self.edit(b, id, now, recipe, apart)?;
+        let (recipe, over) = (some(recipe), some(over));
+        let seen: Vec<Recipe> = seen.iter().chain(&over).chain(&recipe).cloned().collect();
+        let unseen = has.unseen(&seen);
+        if !unseen.is_empty() || (has.edits != over && has.edits != recipe) { return Ok(Some(Asked { there: has.edits, unseen })); }
+        self.write_edit(b, id, now, recipe, &seen, instead)?;
         Ok(None)
     }
 
-    /// Save an edit, or none: what an entry cannot say of it goes beside it
-    /// first (marks.rs), with the edits of another device it takes the place of.
-    pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, apart: Option<Recipe>) -> Result<(), String> {
+    // as storage has them, not as this device last looked; an entry that cannot
+    // be read now is what it last read
+    fn edits_now(&mut self, b: &dyn Blobs, id: &[u8; 32]) -> Result<marks::Edits, String> {
+        let there = b.update(&entry_name(id), joined::entry, &mut |_| Ok(None));
+        if let Some(item) = there.ok().flatten().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) { self.lib.take(item); }
+        marks::read(b, self.lib.get(id).ok_or("no such photo")?)
+    }
+
+    /// Save an edit, or none, over whatever is there.
+    pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>) -> Result<(), String> {
+        let seen = self.edits_now(b, id)?.unseen(&[]);
+        self.write_edit(b, id, now, recipe, &seen, &[])
+    }
+
+    // what an entry cannot say of it goes beside it first (marks.rs)
+    fn write_edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<(), String> {
         Self::writable(b)?;
         if let Some(r) = &recipe { r.check()?; }
         let recipe = recipe.filter(|r| !r.is_empty());
         let stored = self.lib.get(id).ok_or("no such photo")?.clone();
         let at = now.max(stored.changed.saturating_add(1));
-        marks::save(b, &stored, recipe.as_ref(), apart.filter(|r| !r.is_empty()).as_ref(), at)?;
+        marks::save(b, &stored, recipe.as_ref(), seen, instead, at)?;
         if let Err(e) = self.change(b, id, at, |l| l.edit(id, recipe)) {
             // surely not written: what it would have been goes too
             let there = b.get(&entry_name(id)).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok());
@@ -1148,7 +1169,7 @@ impl Photos {
             return Err(e);
         }
         // not written now, it is told apart by the entry's time, and by the next save
-        if let Err(e) = marks::settle(b, id, at) { eprintln!("photos: the marks' record is settled at the next save: {e}"); }
+        if let Err(e) = marks::settle(b, id, seen, instead, at) { eprintln!("photos: the marks' record is settled at the next save: {e}"); }
         Ok(())
     }
 

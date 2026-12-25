@@ -24,10 +24,6 @@ struct State {
     made: Option<Recipe>,
     #[serde(default)]
     at: i64,
-    // an edit another device saved that this one took the place of, until
-    // the next save
-    #[serde(default)]
-    apart: Option<Recipe>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -37,6 +33,10 @@ struct Record {
     // of the edit the entry still holds, until the entry with `now` is written
     #[serde(default)]
     stored: Option<State>,
+    // edits another device saved that another took the place of: each until a
+    // save by someone who was shown it
+    #[serde(default)]
+    apart: Vec<Recipe>,
     // what a later version keeps here
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -64,7 +64,21 @@ pub struct Edits {
     /// What was saved here before another version saved over it
     pub made: Option<Recipe>,
     /// What another device saved that these took the place of
-    pub apart: Option<Recipe>,
+    pub apart: Vec<Recipe>,
+}
+
+impl Edits {
+    /// Those of them that are not among `seen`.
+    pub fn unseen(&self, seen: &[Recipe]) -> Vec<Recipe> {
+        let mut out = Vec::new();
+        for r in self.edits.iter().chain(&self.made).chain(&self.apart) { put_aside(&mut out, r, seen); }
+        out
+    }
+}
+
+/// `r` in `out` once, unless it is one of `but`.
+fn put_aside(out: &mut Vec<Recipe>, r: &Recipe, but: &[Recipe]) {
+    if !r.is_empty() && !but.contains(r) && !out.contains(r) { out.push(r.clone()); }
 }
 
 fn key(solid: &Mark) -> Result<String, String> {
@@ -84,9 +98,11 @@ pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
     // changed by nothing here: read so that what two devices saved apart is joined
     let Some(bytes) = b.update(&name(&i.id), join, &mut |_| Ok(None))? else { return Ok(Edits { edits: i.edits.clone(), ..Edits::default() }) };
     let r: Record = serde_json::from_slice(&bytes).map_err(|_| "how solid this photo's marks are does not read")?;
+    let kept = r.apart.clone();
+    let apart = |shown: [&Option<Recipe>; 2]| kept.iter().filter(|r| !shown.contains(&&Some((*r).clone()))).cloned().collect();
     let (r, spare) = r.of(i);
     if let Some(made) = &r.made {
-        if i.edits.as_ref() == Some(&made.clone().solid()) { return Ok(Edits { edits: r.made, made: None, apart: r.apart }); }
+        if i.edits.as_ref() == Some(&made.clone().solid()) { let apart = apart([&r.made, &None]); return Ok(Edits { edits: r.made, made: None, apart }); }
     }
     let mut edits = i.edits.clone();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -97,7 +113,8 @@ pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
         m.set_opacity(known.and_then(|o| o.get(*n)).copied().flatten().filter(|o| (0.0..=1.0).contains(o)));
         *n += 1;
     }
-    Ok(Edits { edits, made: r.made, apart: r.apart })
+    let apart = apart([&edits, &r.made]);
+    Ok(Edits { edits, made: r.made, apart })
 }
 
 fn change(b: &dyn Blobs, id: &[u8; 32], to: impl Fn(Option<Record>) -> Result<Option<Record>, String>) -> Result<(), String> {
@@ -110,48 +127,60 @@ fn change(b: &dyn Blobs, id: &[u8; 32], to: impl Fn(Option<Record>) -> Result<Op
 
 /// Written before the entry `i` is with this edit. What the record says of
 /// the edit still stored stays whole beside it, however often the entry's
-/// writing fails, until `settle`.
-pub(crate) fn save(b: &dyn Blobs, i: &Item, edit: Option<&Recipe>, apart: Option<&Recipe>, at: i64) -> Result<(), String> {
+/// writing fails, until `settle`. `instead`: what is put aside for it; what
+/// it takes the place of and is not among `seen` is put aside too.
+pub(crate) fn save(b: &dyn Blobs, i: &Item, edit: Option<&Recipe>, seen: &[Recipe], instead: &[Recipe], at: i64) -> Result<(), String> {
     change(b, &i.id, |r| {
-        if r.is_none() && edit.is_none() && apart.is_none() { return Ok(None); }
+        if r.is_none() && edit.is_none() && instead.is_empty() { return Ok(None); }
         let r = r.unwrap_or_default();
-        let other = r.other.clone();
+        let (other, mut apart) = (r.other.clone(), r.apart.clone());
         let (stored, _) = r.of(i);
+        for r in instead { put_aside(&mut apart, r, &[]); }
+        for r in &stored.made { put_aside(&mut apart, r, seen); }
         // the marks of the edit before stay until the one after this
         let mut marks = stored.made.as_ref().map(by_content).transpose()?.unwrap_or_default();
         for (k, v) in &mut marks { if let Some(was) = stored.marks.get(k) { v.clone_from(was); } }
         if let Some(e) = edit { marks.extend(by_content(e)?); }
-        Ok(Some(Record { now: State { marks, made: edit.cloned(), at, apart: apart.cloned() }, stored: Some(stored), other }))
+        Ok(Some(Record { now: State { marks, made: edit.cloned(), at }, stored: Some(stored), apart, other }))
     })
 }
 
-/// The entry with the edit of `at` is written.
-pub(crate) fn settle(b: &dyn Blobs, id: &[u8; 32], at: i64) -> Result<(), String> {
-    change(b, id, |r| Ok(r.filter(|r| r.now.at == at).map(|r| Record { stored: None, ..r })))
+/// The entry with the edit of `at` is written: what is put aside is what the
+/// person has not seen, and what they chose this one over.
+pub(crate) fn settle(b: &dyn Blobs, id: &[u8; 32], seen: &[Recipe], instead: &[Recipe], at: i64) -> Result<(), String> {
+    change(b, id, |r| Ok(r.filter(|r| r.now.at == at).map(|mut r| {
+        r.apart.retain(|x| r.now.made.as_ref() != Some(x) && (instead.contains(x) || !seen.contains(x)));
+        Record { stored: None, ..r }
+    })))
 }
 
 /// The entry with the edit of `at` was not written: the record is what it was.
 pub(crate) fn take_back(b: &dyn Blobs, id: &[u8; 32], at: i64) -> Result<(), String> {
-    change(b, id, |r| Ok(r.filter(|r| r.now.at == at).and_then(|r| Some(Record { now: r.stored?, stored: None, other: r.other }))))
+    change(b, id, |r| Ok(r.filter(|r| r.now.at == at).and_then(|r| Some(Record { now: r.stored?, stored: None, ..r }))))
 }
 
 /// Two devices' copies: every mark either has, and the later one's edit, as
 /// the entry's is. The same whichever way round.
 fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let read = |x: &[u8]| serde_json::from_slice::<Record>(x).ok();
-    let was = base.and_then(read).unwrap_or_default().now;
+    let was = base.and_then(read).unwrap_or_default();
     let (a, b) = (read(a)?, read(b)?);
     let text = |r: &Record| serde_json::to_string(r).unwrap_or_default();
     let (first, second) = if (a.now.at, text(&a)) >= (b.now.at, text(&b)) { (a, b) } else { (b, a) };
     let keys: BTreeSet<&String> = first.now.marks.keys().chain(second.now.marks.keys()).collect();
     let marks = keys.into_iter().filter_map(|k| {
-        let (x, y, old) = (first.now.marks.get(k), second.now.marks.get(k), was.marks.get(k));
+        let (x, y, old) = (first.now.marks.get(k), second.now.marks.get(k), was.now.marks.get(k));
         let v = if x.is_none() || (x == old && y.is_some()) { y } else { x };
         v.map(|v| (k.clone(), v.clone()))
     }).collect();
-    // both saved: the one that is not shown is kept to be brought back
-    let apart = if first.now.made != was.made && second.now.made != was.made && first.now.made != second.now.made && second.now.made.is_some() { second.now.made.clone() }
-        else if first.now.apart == was.apart { second.now.apart.clone() } else { first.now.apart.clone() };
+    // what is put aside on either and was taken away on neither; and when both
+    // saved, the one that is not shown
+    let (one, two, old) = (&first.apart, &second.apart, &was.apart);
+    let mut apart = Vec::new();
+    for r in one.iter().chain(two).filter(|r| !old.contains(r) || (one.contains(r) && two.contains(r))) { put_aside(&mut apart, r, &[]); }
+    if first.now.at != was.now.at && second.now.at != was.now.at {
+        for r in &second.now.made { put_aside(&mut apart, r, first.now.made.as_slice()); }
+    }
     // the later one's entry not written yet: what is stored is the later of
     // the one it was made over and the other device's
     let stored = first.stored.map(|s| {
@@ -160,7 +189,7 @@ fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     });
     let mut other = second.other;
     other.extend(first.other);
-    serde_json::to_vec(&Record { now: State { marks, apart, ..first.now }, stored, other }).ok()
+    serde_json::to_vec(&Record { now: State { marks, ..first.now }, stored, apart, other }).ok()
 }
 
 #[cfg(test)]
@@ -173,7 +202,7 @@ mod tests {
         m
     }
     fn recipe(marks: &[Value]) -> Recipe { serde_json::from_value(serde_json::json!({ "markup": marks })).unwrap() }
-    fn record(r: &Recipe, at: i64) -> Record { Record { now: State { marks: by_content(r).unwrap(), made: Some(r.clone()), at, apart: None }, ..Record::default() } }
+    fn record(r: &Recipe, at: i64) -> Record { Record { now: State { marks: by_content(r).unwrap(), made: Some(r.clone()), at }, ..Record::default() } }
 
     // a stored record is found again by every later build
     #[test]
