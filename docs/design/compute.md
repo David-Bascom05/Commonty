@@ -843,6 +843,13 @@ Built:
   system, `box-updated`. An answer is given again for 2 seconds, at most
   8 asks at once. The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
+  A figure the box cannot read is null, with why in `unknown` (cpu,
+  memory, disk), never zero; the page draws no bar for it, says "Not
+  available" and why, and the last figure it was given with its age. The
+  box also samples each running computer's CPU and memory once a minute
+  and keeps the last hour in memory (a restart of the service starts it
+  again), given in `history` with each answer, so it goes to the same
+  devices and no one else; the computer's page draws it.
 
 - Game servers on a box (built 2026-12-19, games.md): a computer whose OS
   is `games`, its image `games.qcow2` built by boxes like NixOS's
