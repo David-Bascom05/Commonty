@@ -31,6 +31,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 PLAN = [".github/changes.py", ".github/units.py"]
 SETUP = [".github/apt-update.sh", ".github/apt-install.sh", ".github/actions/apt", ".github/actions/cargo-cache",
          ".github/actions/cargo-unify"]
+# what the app's jobs are, beside the units they test
+APP = SETUP + [".github/workflows/app.yml", ".github/app-build.sh", ".github/test-run.py"]
 NOTES = ["*.md", "docs", "proofs"]
 
 NAMES, DEPS = units.graph()
@@ -250,13 +252,13 @@ def app(base, head, mode, event):
         return name in units_of(run.base, run.sha)[what]
 
     def left(job, names):
-        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + SETUP, lambda run: held(run, "units", n))]
+        return [n for n in names if not past.passed(job, units.reads(DIRS[n], DEPS) + APP, lambda run: held(run, "units", n))]
 
     out["linux"] = left("linux", [n for n in plan["units"] if n in linux])
     # the window and the commands, which the app's and Git's tests run
     out["app_build"] = any(DIRS[n].startswith(("app/", "core/git", "core/cli", "core/loopback")) for n in out["linux"])
     out["linux"] = " ".join(out["linux"])
-    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + SETUP
+    window = units.reads("app/tauri", DEPS) + ["tests/photos/samples.sh", "tests/movies/walk-film.sh"] + APP
     sections = [s for s in (plan["sections"] if plan["walk"] else [])
                 if not past.passed("walk", window, lambda run: held(run, "sections", s))]
     out["walk"] = json.dumps(units.shards(sections))
