@@ -1,0 +1,24 @@
+[package]
+name = "commonty-app-files"
+description = "The app's Files in the system's file manager (docs/design/files-drive.md): a folder to read, on Linux"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device" }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+blake3 = "1"
+commonty-storage = { path = "../../core/storage/store" }
+# FUSE in Rust, mounted through the system's fusermount3 without libfuse
+fuser = { version = "0.23", default-features = false }
+zeroize = "1"
+
+[dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+libc = "0.2"
+tempfile = "3"
