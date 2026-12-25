@@ -394,6 +394,10 @@ almost nothing:
   suggestions.
 - Merging (merge, squash or rebase) happens on a device, never on a box,
   and is pushed like any push.
+- A merged pull request offers its owner to delete its branch, while the
+  branch stands at the revision that was merged and no open pull request
+  uses it. A push after the merge is a revision merged nowhere: the branch
+  is then kept.
 - Approvals stick to the change, not the commit: a rebase that changes
   nothing keeps them.
 - Stacked pull requests from the start: a pull request may be based on

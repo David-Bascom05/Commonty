@@ -15,12 +15,12 @@ const FILES = [
 ];
 const said = (id, text, at, more = {}) => ({ id, author: "bob", time: 5, text, edited: false, hidden: 0, resolved: false, line: { rev: 1, path: null, line: null, old: null, reply: null, ...at }, reactions: [], ...more });
 
-async function page(href, { comments = [], host: extra = {}, refuse = false } = {}) {
+async function page(href, { comments = [], host: extra = {}, refuse = false, pull: more = {}, answers = {} } = {}) {
   const asked = [], went = [];
   const pull = { number: 2, kind: "pull", title: "Wet beds", body: "", state: "open", author: "ann", created: 1, labels: [], comments, reviews: [], checks: [], head: "wet", base: "main", mine: true, canManage: true,
-    revisions: [{ n: 1, head, base: from, time: 1, by: "ann" }] };
+    revisions: [{ n: 1, head, base: from, time: 1, by: "ann" }], ...more };
   const ANSWERS = { repo: { owner: "ann", name: "garden", public: false, defaultBranch: "main", commits: 1, branches: 1 }, issues: { open: 0, closed: 0, items: [] }, issue: pull,
-    pullDiff: { rev: 1, head, from, files: FILES, truncated: false, more: false }, notifications: { unread: 0, items: [] } };
+    pullDiff: { rev: 1, head, from, files: FILES, truncated: false, more: false }, notifications: { unread: 0, items: [] }, ...answers };
   const data = new Proxy({}, { get: (_, name) => async (...args) => {
     asked.push([name, ...args]);
     if (name === "lineComment" && refuse) throw new Error("this conversation is locked");
@@ -36,7 +36,51 @@ const all = (s) => [...box.querySelectorAll(s)];
 const press = (s, words, top = box) => { const b = [...top.querySelectorAll(s)].find((x) => x.textContent.trim() === words); must(b, `no ${words}`); b.click(); };
 const files = to.pullFiles("ann", "garden", 2);
 
+const merged = { state: "merged", merged: { by: "ann", time: 9, commit: "c".repeat(40), rev: 1 } };
+const stands = (id = head) => ({ branches: [{ name: "main", commit: { id: from } }, { name: "wet", commit: { id } }] });
+const offered = () => all(".tside").some((s) => s.getClientRects().length && s.textContent.includes("Delete branch"));
+
 const TESTS = {
+  async "a merged branch is deleted where the merge is read, once asked"() {
+    const p = await page(to.pull("ann", "garden", 2), { pull: merged, answers: stands() });
+    must(offered(), "not offered");
+    press(".tside c-button button", "Delete branch");
+    await settle();
+    must(!p.asked("deleteBranch").length, "deleted without asking");
+    press(".c-popup button", "Delete branch", document);
+    await settle(80);
+    must(JSON.stringify(p.asked("deleteBranch")) === JSON.stringify([["deleteBranch", "garden", "wet"]]), JSON.stringify(p.asked("deleteBranch")));
+    must(!offered() && !document.querySelector(".c-popup"), "still offered");
+  },
+  async "a branch with anything unmerged, or in use, is not offered"() {
+    const at = to.pull("ann", "garden", 2), later = "d".repeat(40);
+    const open = (o) => ({ ...stands(), issues: { open: 1, closed: 1, items: [{ number: 3, kind: "pull", title: "x", state: "open", labels: [], ...o }] } });
+    const cases = {
+      "not merged": { answers: stands() },
+      // pushed after the merge: that push is a revision too, and in no other place
+      "pushed to since": { pull: { ...merged, revisions: [1, 2].map((n) => ({ n, head: n === 1 ? head : later, base: from, time: n, by: "ann" })) }, answers: stands(later) },
+      "of no known revision": { pull: { ...merged, merged: { ...merged.merged, rev: undefined } }, answers: stands() },
+      "gone already": { pull: merged, answers: { branches: [{ name: "main", commit: { id: from } }] } },
+      "the default branch": { pull: merged, answers: { ...stands(), repo: { owner: "ann", name: "garden", defaultBranch: "wet", commits: 1, branches: 2 } } },
+      "another goes into it": { pull: merged, answers: open({ base: "wet", head: "wetter" }) },
+      "another comes from it": { pull: merged, answers: open({ base: "dry", head: "wet" }) },
+      "a fork's": { pull: { ...merged, headRepo: "bob/garden" }, answers: stands() },
+      "another member's": { pull: merged, answers: stands(), host: { me: () => "bob" } },
+      "on a phone": { pull: merged, answers: stands(), host: { readOnly: true } },
+    };
+    for (const [what, how] of Object.entries(cases)) { await page(at, how); must(!offered(), `offered: ${what}`); }
+  },
+  async "a push between the offer and the answer keeps the branch"() {
+    const answers = stands();
+    const p = await page(to.pull("ann", "garden", 2), { pull: merged, answers });
+    must(offered(), "not offered");
+    press(".tside c-button button", "Delete branch");
+    await settle();
+    answers.branches[1].commit.id = "d".repeat(40);
+    press(".c-popup button", "Delete branch", document);
+    await settle(80);
+    must(!p.asked("deleteBranch").length, "a push was thrown away");
+  },
   async "the conversation leads to the files, and back"() {
     const talk = await page(to.pull("ann", "garden", 2));
     press("c-tabs a", "Files");

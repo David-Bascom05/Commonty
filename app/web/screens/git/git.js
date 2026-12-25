@@ -1255,6 +1255,32 @@ function tags(p, host, root) {
   });
 }
 
+// A merged pull request's branch, to delete where the merge is read. Only
+// while it stands at the revision that was merged (a later push is in no
+// other place) and no open pull request goes into it or comes from it
+function mergedBranch(p, host, t) {
+  if (host.web || host.readOnly || p.owner !== host.me() || !t.merged || !t.head || t.headRepo) return null;
+  const tip = (t.revisions ?? []).find((r) => r.n === t.merged.rev)?.head;
+  const free = async () => {
+    const [repo, all, open] = await Promise.all([host.data.repo(p.owner, p.repo), host.data.branches(p.owner, p.repo, true), host.data.issues(p.owner, p.repo, "pull", "open")]);
+    return Boolean(tip) && t.head !== repo.defaultBranch && all.some((b) => b.name === t.head && b.commit?.id === tip)
+      && !open.items.some((o) => o.base === t.head || (o.head === t.head && !o.headRepo));
+  };
+  const box = el("section", { className: "card tside", hidden: true });
+  const gone = async () => {
+    try {
+      if (await free()) { await host.data.deleteBranch(p.repo, t.head); host.toast(`Deleted ${t.head}`); }
+      else host.toast(`${t.head} was kept: it changed since the merge`);
+      box.hidden = true;
+    } catch (e) { host.fail(e); }
+  };
+  box.append(el("h2", { text: "Branch" }), el("span", { className: "mono", text: t.head }),
+    el("c-button", { variant: "secondary", icon: "trash", label: "Delete branch",
+      onclick: () => confirmPopup({ title: `Delete ${t.head}?`, text: `What is on it was merged into ${t.base}.`, yes: "Delete branch", onyes: gone }) }));
+  free().then((yes) => { box.hidden = !yes; }).catch(() => {}); // the Branches page deletes it too
+  return box;
+}
+
 // Two steps for anything that deletes: the button, then "Delete?" with Keep
 function askDelete(label, what, act) {
   const end = el("span", { className: "end" });
@@ -2080,6 +2106,9 @@ function thread(p, host, root) {
             el("div", { className: "row" }, method, go), said));
         }
       }
+
+      const branch = pull ? mergedBranch(p, host, t) : null;
+      if (branch) side.push(branch);
 
       // what can be said and done next
       const ends = [];
