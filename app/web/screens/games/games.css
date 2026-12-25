@@ -29,6 +29,7 @@
 .games-page .cover[data-hue="5"] { background: var(--warn-ink); }
 .games-page .cover[data-hue="6"] { background: var(--wait-ink); }
 .games-page .cover[data-hue="7"] { background: var(--del-ink); }
+.games-page .cover > .icon { width: 45%; height: auto; aspect-ratio: 1; }
 .games-page .cover::before { content: attr(data-name); }
 .games-page .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .games-page .cover img.in { opacity: 1; }

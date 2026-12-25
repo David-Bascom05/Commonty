@@ -85,7 +85,8 @@ function hue(id) {
 function cover(g, cls = "", tile = false, later = null) {
   // the name drawn by the style sheet, so the tile's text stays the caption's
   const box = el("div", { className: `cover ${cls}`, dataset: { hue: hue(g?.id ?? ""), name: g?.name ?? "" } });
-  if (!g) return box;
+  // a server whose game is not known yet: a drawing, never a bare colour
+  if (!g) { box.append(icon("game")); return box; }
   // none waits until it is scrolled to (no tile blanks or pops in), and only
   // the first screens' are decoded ahead: all of them at once would stall.
   // Those below them are put in just after the page is drawn (`later`), so
