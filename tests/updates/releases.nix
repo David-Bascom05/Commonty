@@ -129,6 +129,10 @@ in
         pkgs.jq
         pkgs.openssl
       ];
+      # started once it knows the box (tests/lib/restore.py), which boots
+      # beside it: before that nobody answers, as in a house without internet
+      systemd.services.unlock.wantedBy = lib.mkForce [ ];
+      virtualisation.cores = 2;
       systemd.services.alerts = {
         wantedBy = [ "multi-user.target" ];
         environment = {
