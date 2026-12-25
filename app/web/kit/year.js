@@ -9,7 +9,7 @@ adopt("year", `
 c-year { display: block; min-width: 0; font-size: var(--t-xs); color: var(--ink-3); }
 c-year .scroll { overflow-x: auto; }
 c-year .grid { display: grid; grid-template-rows: 16px repeat(7, 11px); grid-auto-columns: 11px; gap: 2px; width: max-content; padding: 2px; }
-c-year .grid b { grid-row: 1; font-weight: 500; white-space: nowrap; width: 0; }
+c-year .grid b { grid-row: 1; font-weight: 500; white-space: nowrap; }
 c-year i { width: 11px; height: 11px; border-radius: 3px; background: var(--line-soft); }
 c-year i.l1, c-year i.l2, c-year i.l3, c-year i.l4 { background: var(--accent); }
 c-year i.l1 { opacity: .3; } c-year i.l2 { opacity: .52; } c-year i.l3 { opacity: .76; }
@@ -55,7 +55,7 @@ class Year extends Kit {
     // the next would cover it
     const names = months.filter((m, i) => m.week < WEEKS - 2 && (i || (months[1]?.week ?? 9) > 2)).map((m) => {
       const b = el("b", { text: m.name.slice(0, 3) });
-      b.style.gridColumn = String(1 + m.week);
+      b.style.gridColumn = `${1 + m.week} / span 3`;
       return b;
     });
     const all = months.reduce((n, m) => n + m.n, 0);
