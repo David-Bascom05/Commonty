@@ -1695,7 +1695,12 @@ function pick(k) {
   if (k.part) { command(k, b, mirror); return; }
   if (k.own) { putOwn(b, k.from, k.to, k.own); return; }
   if (k.emoji) { putEmoji(b, k.from, k.to, k.emoji); return; }
-  if (k.type === "attach") { own.add(mirror, b); return; }
+  if (k.type === "attach") {
+    sendText(b, "");
+    redrawBlocks(mirror, b.id, 0);
+    own.add(mirror, b, { do: "file_add", only: k.only });
+    return;
+  }
   if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return; }
   sendText(b, "");
   if (k.type === "table") {
@@ -1738,6 +1743,7 @@ function pageView(page, data) {
   for (const id of mirrors.keys()) if (!edits.waits(id)) mirrors.delete(id);
   mirrors.set(page, mirror);
   insets.clear();
+  if (own.of !== page) { own.of = page; own.forget(); }
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
     dataset: { placeholder: "Untitled" }, textContent: mirror.title,
     oninput: () => { const was = mirror.title; mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title }, was);
