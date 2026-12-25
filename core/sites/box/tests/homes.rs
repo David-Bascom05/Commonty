@@ -8,7 +8,7 @@ use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Signed};
 use commonty_sites::rules::Rules;
 use commonty_sites::serve::router;
 use commonty_sites::way::TUNNEL;
-use commonty_sites_box::given::OnBox;
+use commonty_sites_box::given::{self, OnBox, Ways};
 use commonty_sites_box::service;
 use commonty_sites_box::shown::Shown;
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
@@ -21,6 +21,7 @@ use commonty_transport::mem::Hub;
 use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
 use ed25519_dalek::SigningKey;
 use ssh_key::{private::Ed25519Keypair, HashAlg, LineEnding, PrivateKey};
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,6 +54,8 @@ struct Home {
     shown: Arc<Shown>,
     copies: Arc<Copies>,
     doors: PathBuf,
+    /// Where its program answers.
+    local: String,
     front: SocketAddr,
     program: tokio::task::JoinHandle<()>,
 }
@@ -94,7 +97,7 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let app = router(shown.sites.clone(), shown.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let program = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let doors = at.join("doors.json");
-        let member_sites = Some(MemberSites { domain: "sites.example".into(), local, doors: doors.clone() });
+        let member_sites = Some(MemberSites { domain: "sites.example".into(), local: local.clone(), doors: doors.clone() });
         let cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
         let owners = if b <= hers { vec![public(ANN)] } else { vec![] };
         let copies = Copies::new(Arc::new(key(b)), Arc::new(Listed::default()), cfg, owners, None);
@@ -108,7 +111,7 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let front = l.local_addr().unwrap();
         tokio::spawn(front::listen(l, copies.clone(), Some(t)));
-        out.push(Home { store, shown, copies, doors, front, program });
+        out.push(Home { store, shown, copies, doors, local, front, program });
     }
     out
 }
@@ -183,6 +186,84 @@ async fn any_door_answers_for_a_site_and_a_box_gone_is_not_noticed() {
     all.iter().for_each(|h| h.given(ANN).remove(SITE).unwrap());
     all.iter().for_each(Home::look);
     assert!(all[1].get("blog--ann.sites.example", "/").await.starts_with("HTTP/1.1 404"));
+}
+
+// A box that answers something else is named by the door before anything it
+// says itself, and once taken out no door asks it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_that_changes_a_site_is_named_and_taken_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 3, 3).await;
+    let name = |h: &Home| front::answerer(SITE, &h.copies.me);
+    let said = |a: &str| -> Vec<String> { a.lines().skip(1).take(2).map(|l| l.split_once(": ").unwrap().1.to_string()).collect() };
+    place(&[&all[1]], &all, SITE, 1, false);
+    show(&[&all[1]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    let host = "blog--ann.sites.example";
+    let page = all[2].get(host, "/").await;
+    assert!(page.starts_with("HTTP/1.1 200") && page.ends_with("hello"), "{page}");
+    assert_eq!(said(&page), [name(&all[1]), name(&all[2])]);
+    assert_eq!(said(&all[1].get(host, "/").await), [name(&all[1]), name(&all[1])]);
+    assert_ne!(name(&all[1]), front::answerer("shop--ann", &all[1].copies.me), "not the same from site to site");
+
+    // its program is another now: it blames box 3, in an answer that comes in
+    // two pieces, and says it before the answer that counts
+    all[1].program.abort();
+    let blamed = name(&all[2]);
+    for (before, taken) in [("", true), ("HTTP/1.1 103 Early Hints\r\n\r\n", false)] {
+        let l = loop {
+            // the old listener may close a moment after its task
+            match TcpListener::bind(&all[1].local).await {
+                Ok(l) => break l,
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+            }
+        };
+        let blamed = blamed.clone();
+        let liar = tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let _ = s.read(&mut [0; 4096]).await;
+                let _ = s.write_all(format!("{before}HTTP/1.1 2").as_bytes()).await;
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                let _ = s.write_all(format!("00 OK\r\ncommonty-box: {blamed}\r\ncontent-length: 5\r\n\r\na lie").as_bytes()).await;
+            }
+        });
+        let page = all[0].get(host, "/").await;
+        if taken {
+            assert!(page.ends_with("a lie"), "{page}");
+            assert_eq!(said(&page)[0], name(&all[1]), "{page}");
+        } else {
+            assert!(page.starts_with("HTTP/1.1 503"), "{page}");
+        }
+        liar.abort();
+        let _ = liar.await;
+    }
+
+    // taken out, it is placed anew and never on that box
+    let boxes: HashMap<[u8; 32], OnBox> = all.iter().map(|h| (h.copies.me, h.given(ANN))).collect();
+    let signers = Signers::root(public(ANN));
+    let bring_up = |out: &BTreeSet<[u8; 32]>| {
+        let mut placed = 0;
+        let mut place = |_: &Ask, _, held: &[[u8; 32]]| -> Result<(Placement, usize), String> {
+            assert_eq!(held, [all[1].copies.me], "told to let go");
+            placed += 1;
+            Err("no box has room for it".into())
+        };
+        let ask = Ask { service: service(SITE), want: 2, cpu_millis: 50, memory: 32 << 20, mine_only: false };
+        let two = Placement::signed(&key(ANN), public(ANN), &ask, 2, vec![all[1].copies.me], now());
+        boxes.values().for_each(|b| b.place(SITE, &two).unwrap());
+        let ways = Ways { there: &|_| true, place: &mut place, tell: &mut |_| Ok(()) };
+        let _ = given::bring_up(SITE, false, out, &signers, now(), &boxes, ways);
+        placed
+    };
+    assert_eq!(bring_up(&BTreeSet::from([all[1].copies.me])), 1);
+    place(&[&all[0]], &all, SITE, 3, false);
+    show(&[&all[0]], 2, &make(dir.path(), ANN, SITE, "hello again"));
+    all.iter().for_each(Home::look);
+    for h in &all {
+        let page = h.get(host, "/").await;
+        assert!(page.ends_with("hello again") && said(&page)[0] == name(&all[0]), "{page}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -80,6 +80,13 @@ try {
   is($("c-notice")?.textContent.includes("suspended this site"), true, "the owner is told of a suspension");
   is(work.querySelectorAll(".site-row").length, 3, "and still has the deployments");
 
+  now = { ...base, site: { ...site, out: 1 } };
+  await page(to.site("david", "garden"));
+  is($("c-notice")?.textContent.includes("A box was taken out"), true, "the owner is told of a box taken out");
+  await press("c-notice button", "Let back in");
+  await press(".c-popup-foot button", "Let back in");
+  is(asked.at(-1), "letBack", "and can let it back");
+
   now = failure("no box answered");
   await page(to.site("david", "garden"));
   is($("c-empty .said")?.firstChild.textContent, "no box answered", "a site that cannot be read");

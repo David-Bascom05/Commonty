@@ -40,6 +40,7 @@ commonty site set-up <repo> [--name <name>] [--install <command>] [--build <comm
 commonty site live <repo> <deployment> [--hold]   (with --hold pushes wait until one is put live)
 commonty site previews <repo> on | off   (pull requests' previews at public addresses)
 commonty site mine-only <repo> on | off   (only your own boxes hold it)
+commonty site let-back <repo>   (boxes taken out for a wrong answer may hold it again)
 commonty site forget <repo> <deployment>
 commonty site remove <repo>
   every change to a site is asked in the app first
@@ -291,6 +292,7 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> 
         "live" => Some(json!({ "to": "live", "id": id()?, "hold": named.contains_key("hold") })),
         "previews" => Some(json!({ "to": "previews", "open": on()? })),
         "mine-only" => Some(json!({ "to": "mineOnly", "on": on()? })),
+        "let-back" => Some(json!({ "to": "letBack" })),
         "forget" => Some(json!({ "to": "forget", "id": id()? })),
         "remove" => Some(json!({ "to": "remove" })),
         _ => return Err(USAGE.into()),
@@ -311,8 +313,9 @@ fn site(args: &[String]) -> Result<(), String> {
         println!("{repo} has no site");
         return Ok(());
     };
-    println!("{label}  from {}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
-        if s["mineOnly"] == true { "  my hardware only" } else { "" });
+    println!("{label}  from {}{}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
+        if s["mineOnly"] == true { "  my hardware only" } else { "" },
+        s["out"].as_u64().filter(|n| *n > 0).map(|n| format!("  {n} taken out (site let-back)")).unwrap_or_default());
     for d in s["deployments"].as_array().into_iter().flatten() {
         let at = |k: &str| safe(d[k].as_str().unwrap_or(""));
         let pull = d["pull"].as_u64().map(|n| format!("  pull request {n}")).unwrap_or_default();
@@ -1272,7 +1275,7 @@ mod tests {
         for wrong in ["live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
             assert!(of(wrong).is_err(), "{wrong}");
         }
-        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "forget blog ab3", "remove blog"] {
+        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog"] {
             let (repo, change) = of(changes).unwrap();
             let req = Request::GitSite { repo, change };
             assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");

@@ -49,6 +49,7 @@ pub fn show(storage: &Path, repo: &str) -> Result<String, String> {
                 Err(e) => eprintln!("no reach book from a box: {e}"),
             }
         }
+        at.site.out.iter().for_each(|k| if let Some(r) = book.records.get_mut(k) { r.room = None });
         let keys: Vec<[u8; 32]> = reached.iter().map(|r| r.key).collect();
         let mine: BTreeSet<[u8; 32]> = keys.iter().copied().collect();
         let p = place_member(key.clone(), owner, wanted, gen, &book, &reached, &keys, &mine, held, None, &mut |_, _| vec![])?;
@@ -57,5 +58,5 @@ pub fn show(storage: &Path, repo: &str) -> Result<String, String> {
     };
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &|_| true, place: &mut place, tell: &mut tell };
-    bring_up(&at.site.label, at.site.mine_only, &signers, now(), &boxes, ways)
+    bring_up(&at.site.label, at.site.mine_only, &at.site.out, &signers, now(), &boxes, ways)
 }

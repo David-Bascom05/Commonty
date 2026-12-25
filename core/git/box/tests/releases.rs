@@ -402,7 +402,37 @@ fn sites_in_storage() {
         });
         at
     };
-    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, TUNNEL).unwrap();
+    // two boxes behind one address by turns, the first of which lies
+    let turns = |second: &'static str| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                use std::io::{Read, Write};
+                let (mut s, (by, body)) = (s.unwrap(), if n % 2 == 0 { ("b1", "a lie") } else { ("b2", second) });
+                let _ = s.read(&mut [0; 4096]);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncommonty-box: {by}\r\ncommonty-door: b2\r\ncommonty-box: b2\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        at
+    };
+    let laid = |d: &mut Client, at: &str| sites::check(d, "blog", at, 0, TUNNEL).unwrap().unwrap().by;
+    assert_eq!(laid(&mut d, &turns("the first page of all")), ["b1"]);
+    assert!(laid(&mut d, &turns("another lie")).is_empty(), "nobody is right: the way there may change it");
+    assert!(laid(&mut d, &answers("200 OK", "a lie, by nobody named")).is_empty());
+    let out = |c: &mut Client| sites::now(c, "blog").unwrap().unwrap().site.out;
+    let f = fresh(&mut c);
+    sites::take_out(&mut c, "blog", &[[7; 32]], &f).unwrap();
+    let f = fresh(&mut c);
+    sites::take_out(&mut c, "blog", &[[7; 32], [8; 32]], &f).unwrap();
+    d.sync().unwrap();
+    assert_eq!(out(&mut d).into_iter().collect::<Vec<_>>(), [[7; 32], [8; 32]], "the member's other devices know");
+    let f = fresh(&mut d);
+    sites::let_back(&mut d, "blog", &f).unwrap();
+    assert!(out(&mut d).is_empty());
+    c.sync().unwrap();
+
+    let mut check = |at: &str| sites::check(&mut d, "blog", at, 0, TUNNEL).unwrap().map(|w| w.path);
     assert_eq!(check(&answers("200 OK", "the first page of all")), None);
     assert_eq!(check(&answers("200 OK", "the first page of alL")).as_deref(), Some("/"));
     assert_eq!(check(&answers("302 Found", "")).as_deref(), Some("/"), "sent elsewhere");

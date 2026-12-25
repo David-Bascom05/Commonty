@@ -3,12 +3,14 @@
 //! which hold it, and those given what is live. All of it works on a copy of
 //! the client, so nothing a person does waits for an upload.
 
+use crate::beside::GitStorage;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_git::sites;
 use commonty_sites_box::given::{bring_up, take_down, OnBox, Ways};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::public;
+use commonty_storage_net::front::answerer;
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use commonty_sites::preview;
 use std::collections::HashMap;
@@ -54,12 +56,12 @@ pub fn show(device: &Device, repo: &str) -> Result<String, String> {
             }
             None => vec![],
         };
-        device.net.place_service(&placer, wanted, gen, held, &mut tokens)
+        device.net.place_service(&placer, wanted, gen, held, &at.site.out, &mut tokens)
     };
     let signers = c.signers();
     let mut tell = |b: &OnBox| sites::tell(&mut c, repo, b).map(|_| ());
     let ways = Ways { there: &there, place: &mut place, tell: &mut tell };
-    bring_up(label, at.site.mine_only, &signers, commonty_app_device::device::now(), &boxes, ways)
+    bring_up(label, at.site.mine_only, &at.site.out, &signers, commonty_app_device::device::now(), &boxes, ways)
 }
 
 /// A kept deployment opened on this device for the member alone, and its
@@ -126,6 +128,20 @@ fn tell_suspended(device: &Device, local: &commonty_git::app::Local, repos: &[St
     repos.iter().try_for_each(|repo| commonty_git::siteapp::note_suspended(&mut c, local, repo, &sites))
 }
 
+/// The boxes a wrong answer is laid to taken out, and the site placed on
+/// others at once. One of a name this device does not know is a door that
+/// holds nothing of the member's: only an admin can close it.
+fn take_out(device: &Device, local: &commonty_git::app::Local, repo: &str, by: &[String]) -> Result<(), String> {
+    let mut c = device.read_copy()?.read_copy();
+    let Some(at) = sites::now(&mut c, repo)? else { return Ok(()) };
+    let boxes: Vec<[u8; 32]> = c.cat.boxes.iter().filter_map(|b| Some(parse_spec(&b.path)?.0)).filter(|k| by.contains(&answerer(&at.site.label, k))).collect();
+    if boxes.is_empty() {
+        return Ok(());
+    }
+    device.git_behind(|c| commonty_git::siteapp::take_out(c, local, repo, &boxes)).ok_or("locked, or a sync has the device")??;
+    show(device, repo).map(|_| ())
+}
+
 /// Each live site held against what was signed, as a visitor gets it
 /// (docs/design/sites.md, A box is not trusted). What is wrong is kept for the
 /// Site tab.
@@ -145,7 +161,12 @@ pub fn check_all(device: &Device, local: &commonty_git::app::Local, repos: &[Str
         });
         match done {
             Ok(None) => {}
-            Ok(Some(path)) => eprintln!("the site of {repo} answered {path} with something else than was deployed"),
+            Ok(Some(w)) => {
+                eprintln!("the site of {repo} answered {} with something else than was deployed", w.path);
+                if let Err(e) = take_out(device, local, repo, &w.by) {
+                    eprintln!("the site of {repo}: no box taken out: {e}");
+                }
+            }
             Err(e) => eprintln!("the site of {repo} not checked: {e}"),
         }
     }
