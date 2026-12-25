@@ -85,6 +85,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             // words another device wrote in the line it was made of
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
+            "file" => format!("File: {}", s(b, "name")),
             _ => text.to_string(),
         };
         // list items stay together; everything else has a blank line between
@@ -139,6 +140,7 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "code" => format!("<pre>{text}</pre>\n"),
             "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),
+            "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
             _ => format!("<p>{text}</p>\n"),
         });
     }

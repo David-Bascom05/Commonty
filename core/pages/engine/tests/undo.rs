@@ -163,7 +163,7 @@ fn what_is_kept_of_steps_has_an_end() {
 }
 
 #[derive(Clone, Debug)]
-enum Op { Write(usize, usize, usize, String), Mark(usize, usize, usize, usize, bool), Kind(usize, bool), Check(usize, bool), Add(usize), Delete(usize), Split(usize, usize), Join(usize) }
+enum Op { Write(usize, usize, usize, String), Mark(usize, usize, usize, usize, bool), Kind(usize, bool), Check(usize, bool), Add(usize), Delete(usize), Split(usize, usize), Join(usize), Move(usize, usize) }
 
 fn op() -> impl Strategy<Value = Op> {
     let n = 0..64usize;
@@ -175,7 +175,8 @@ fn op() -> impl Strategy<Value = Op> {
         1 => n.clone().prop_map(Op::Add),
         2 => n.clone().prop_map(Op::Delete),
         2 => (n.clone(), n.clone()).prop_map(|(b, at)| Op::Split(b, at)),
-        1 => n.prop_map(Op::Join),
+        1 => n.clone().prop_map(Op::Join),
+        2 => (n.clone(), n).prop_map(|(b, to)| Op::Move(b, to)),
     ]
 }
 
@@ -192,6 +193,7 @@ fn run(d: &mut Doc, op: &Op) {
         Op::Check(b, c) => if let Some((id, _)) = line(*b) { d.set_block_prop(&id, "checked", &json!(c)).unwrap() },
         Op::Add(i) => { d.add_block(None, i % (blocks.len() + 1), "text").unwrap(); }
         Op::Delete(b) => if let Some((id, _)) = line(*b) { d.delete_block(&id).unwrap() },
+        Op::Move(b, to) => if let Some((id, _)) = line(*b) { d.move_block(&id, None, to % blocks.len()).unwrap() },
         Op::Split(b, i) => if let Some((id, x)) = line(*b) {
             let s = at(&x, *i);
             let new = d.add_block(None, b % blocks.len() + 1, "text").unwrap();
@@ -206,6 +208,21 @@ fn run(d: &mut Doc, op: &Op) {
             d.delete_block(&id).unwrap();
         },
     }
+}
+
+#[test]
+fn a_moved_line_goes_back_unless_another_device_moved_it_too() {
+    let (mut d, ids) = doc(1, &["one", "two", "three"]);
+    step(&mut d, |d| d.move_block(&ids[0], None, 2).unwrap());
+    step(&mut d, |d| d.move_block(&ids[0], None, 1).unwrap());
+    step(&mut d, |d| d.delete_block(&ids[0]).unwrap());
+    for want in [["two", "one", "three"], ["two", "three", "one"], ["one", "two", "three"]] { undo(&mut d); assert_eq!(words(&d), want); }
+    for want in [["two", "three", "one"], ["two", "one", "three"]] { redo(&mut d); assert_eq!(words(&d), want); }
+    let mut b = other(&mut d);
+    b.move_block(&ids[0], None, 2).unwrap();
+    d.import(&b.take().unwrap().unwrap()).unwrap();
+    assert!(d.undo().unwrap().is_none());
+    assert_eq!(words(&d), ["two", "three", "one"]);
 }
 
 proptest! {

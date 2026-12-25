@@ -79,3 +79,12 @@ test("in and beside code and links the app is told which it is, elsewhere only w
   assert.deepEqual(say(c, "hello world", "hello worldX", 12), []);
   assert.deepEqual(say(marked(plain("hello world"), 0, 5, "bold", true), "hello world", "heXllo world", 3), []);
 });
+
+test("a link to a page stays while its line is typed in, and what is typed beside it is none", () => {
+  const to = { text: "Tiles", marks: [], page: "ab", title: "Tiles", icon: "" };
+  const runs = [run("see "), to, run(" now")];
+  assert.deepEqual(typed(runs, "see Tiles now", "see Tiles nXow", 12).spans, [run("see "), to, run(" nXow")]);
+  assert.deepEqual(typed(runs, "see Tiles now", "see TilesX now", 10).spans, [run("see "), to, run("X now")]);
+  assert.deepEqual(typed([to], "Tiles", "XTiles", 1).spans, [run("X"), to]);
+  assert.deepEqual(toTell([to], "Tiles", "TilesX", typed([to], "Tiles", "TilesX", 6).spans), []);
+});

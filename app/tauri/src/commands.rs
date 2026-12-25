@@ -36,6 +36,8 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
 
 #[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
+    // a page's own file, also one still on its way to storage
+    if commonty_app_pages::attach::is_page_file(&name) { return Ok(commonty_app_core::commands::view(&name, &device.page_file(&name)?)); }
     if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
     if namespace.is_some() { return Err("choose the shared space before opening its file".into()); }
     device.view(&name)
@@ -769,7 +771,7 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
         return Ok(serde_json::json!({ "ok": true }));
     }
-    let out = device.pages(&action)?;
+    let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     // an export goes where the person says, in the system's own dialog
     if action["do"].as_str() == Some("export") {
         return save_export(&app, &out);
@@ -799,6 +801,79 @@ fn save_export(app: &tauri::AppHandle, out: &serde_json::Value) -> Result<serde_
         let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
         std::fs::write(&path, bytes).map_err(|e| format!("the export could not be written: {e}"))?;
         Ok(serde_json::json!({ "ok": true }))
+    }
+}
+
+/// What a page asks of the system's dialogs. The window never names a file to
+/// read, nor a place to write
+fn page_dialog(app: &tauri::AppHandle, device: &Device, action: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+    let page = action["page"].as_str().unwrap_or_default();
+    match action["do"].as_str() {
+        Some("file_add") => Some(page_files_add(app, device, page)),
+        #[cfg(not(target_os = "android"))]
+        Some("file_dropped") => Some(page_files_from(device, page, device.page_files_take_dropped())),
+        Some("file_save") => Some(page_file_save(app, device, action["name"].as_str().unwrap_or_default())),
+        _ => None,
+    }
+}
+
+// each file as it is on this device: those before one that cannot be read are in the page
+#[cfg(not(target_os = "android"))]
+fn page_files_from(device: &Device, page: &str, paths: Vec<std::path::PathBuf>) -> Result<serde_json::Value, String> {
+    let mut files = vec![];
+    for path in paths {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let one = || {
+            if path.is_dir() { return Err("a folder cannot be put into a page".to_string()); }
+            let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+            device.page_file_add(page, &name, &mut f)
+        };
+        match one() {
+            Ok(f) => files.push(f),
+            Err(e) => return Ok(serde_json::json!({ "files": files, "failed": format!("{name}: {e}") })),
+        }
+    }
+    Ok(serde_json::json!({ "files": files }))
+}
+
+#[cfg(not(target_os = "android"))]
+fn page_files_add(app: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    device.pages(&serde_json::json!({ "do": "behind" }))?;
+    let picked = app.dialog().file().set_title("Add files to the page").blocking_pick_files();
+    page_files_from(device, page, picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect())
+}
+
+#[cfg(target_os = "android")]
+fn page_files_add(_: &tauri::AppHandle, device: &Device, page: &str) -> Result<serde_json::Value, String> {
+    device.pages(&serde_json::json!({ "do": "behind" }))?;
+    let picked = commonty_app_device::android::pick_files(commonty_app_pages::attach::DROP_MOST)
+        .map_err(|e| if e.starts_with("too large") { "more than 100 MB together".to_string() } else { e })?;
+    let mut files = vec![];
+    for (name, bytes) in picked { files.push(device.page_file_add(page, &name, &mut bytes.as_slice())?); }
+    Ok(serde_json::json!({ "files": files }))
+}
+
+#[cfg(not(target_os = "android"))]
+fn page_file_save(app: &tauri::AppHandle, device: &Device, name: &str) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if !commonty_app_pages::attach::is_page_file(name) { return Err("not a page's file".into()); }
+    let Some(to) = app.dialog().file().set_title("Save the file").set_file_name(commonty_app_pages::attach::save_name(name)).blocking_save_file() else {
+        return Ok(serde_json::json!({ "saved": false }));
+    };
+    let to = to.into_path().map_err(|e| e.to_string())?;
+    commonty_app_core::files::replace_file(&to, |f| device.page_file_to(name, f))?;
+    Ok(serde_json::json!({ "saved": true }))
+}
+
+#[cfg(target_os = "android")]
+fn page_file_save(_: &tauri::AppHandle, device: &Device, name: &str) -> Result<serde_json::Value, String> {
+    let bytes = device.page_file(name)?;
+    let name = commonty_app_pages::attach::save_name(name);
+    match commonty_app_device::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+        Ok(()) => Ok(serde_json::json!({ "saved": true })),
+        Err(e) if e == "not saved" => Ok(serde_json::json!({ "saved": false })),
+        Err(e) => Err(e),
     }
 }
 

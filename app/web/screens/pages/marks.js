@@ -1,5 +1,5 @@
 // The marked runs of a block's text in the window: { text, marks: [names],
-// color, highlight, link }. The app has the last word at the next read; here
+// color, highlight, link, page: the page it leads to }. The app has the last word at the next read; here
 // they follow the typing, so a mark is seen the moment it is made
 "use strict";
 
@@ -8,7 +8,9 @@ import { change } from "./take.js";
 // as in the core: these go on under what is typed behind them, the others stop
 const GROWS = ["bold", "italic", "underline", "strike", "color", "highlight"];
 const STOPS = ["code", "link"];
-const SAID = ["color", "highlight", "link"];
+const SAID = ["color", "highlight", "link", "page"];
+// a link to a page is made by an edit of its own
+const TOLD = SAID.filter((k) => k !== "page");
 const ORDER = ["bold", "code", "italic", "strike", "underline"];
 
 const keys = (r) => [...r.marks, ...SAID.filter((k) => r[k])];
@@ -97,7 +99,7 @@ export function differ(was, now, length) {
   const edges = new Set([length]);
   for (const runs of [was, now]) { let at = 0; for (const r of runs ?? []) { edges.add(at); at += r.text.length; } }
   const at = [...edges, 0].sort((a, b) => a - b).filter((x, i, l) => x !== l[i - 1]);
-  for (const key of [...ORDER, ...SAID]) {
+  for (const key of [...ORDER, ...TOLD]) {
     for (let i = 1; i < at.length; i++) {
       const [start, end] = [at[i - 1], at[i]];
       const to = carried(now ?? [], start, end, key);

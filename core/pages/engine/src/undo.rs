@@ -38,6 +38,7 @@ enum Did {
     // `had`: the letters in it that are this device's to take away with it
     Added { block: String, had: Vec<Letters> },
     Deleted { block: String, parent: TreeParentId, behind: Option<TreeID>, index: usize, runs: Vec<Run> },
+    Moved { block: String, parent: TreeParentId, behind: Option<TreeID>, index: usize },
     Other { what: String, was: String, now: String },
 }
 
@@ -115,7 +116,7 @@ fn weight(s: &Step) -> usize {
         Did::Marked { was, .. } => was.len() * 100,
         Did::Prop { was, now, .. } => was.to_string().len() + now.to_string().len(),
         Did::Other { was, now, .. } => was.len() + now.len(),
-        Did::Kind { .. } => 0,
+        Did::Kind { .. } | Did::Moved { .. } => 0,
     }).sum()
 }
 
@@ -259,17 +260,29 @@ impl Doc {
     pub(crate) fn did_add(&mut self, id: &str) {
         if self.steps.on { self.steps.push(Did::Added { block: id.into(), had: vec![] }); }
     }
+    // `was`: where it stood
+    pub(crate) fn did_move(&mut self, id: &str, was: Option<Place>) {
+        let (true, Some((parent, behind, index))) = (self.steps.on, was) else { return };
+        self.steps.push(Did::Moved { block: id.into(), parent, behind, index });
+    }
     // (asked before it goes)
     pub(crate) fn did_delete(&mut self, id: &str) {
         if !self.steps.on { return; }
         let (t, Ok(n)) = (self.blocks_tree(), tree_id(id)) else { return };
-        if t.is_node_deleted(&n).unwrap_or(true) { return; }
-        let Some(parent) = t.parent(n) else { return };
-        let kids = t.children(parent).unwrap_or_default();
-        let index = kids.iter().position(|k| *k == n).unwrap_or(kids.len());
+        let Some((parent, behind, index)) = stands(&t, n) else { return };
         let runs = self.text_there(id).map_or(vec![], |x| runs(&x, 0, x.len_unicode()));
-        self.steps.push(Did::Deleted { block: id.into(), parent, behind: index.checked_sub(1).map(|i| kids[i]), index, runs });
+        self.steps.push(Did::Deleted { block: id.into(), parent, behind, index, runs });
     }
+}
+
+// where a block stands: in what, behind what, and at which place
+type Place = (TreeParentId, Option<TreeID>, usize);
+pub(crate) fn stands(t: &LoroTree, n: TreeID) -> Option<Place> {
+    if t.is_node_deleted(&n).unwrap_or(true) { return None; }
+    let parent = t.parent(n)?;
+    let kids = t.children(parent).unwrap_or_default();
+    let index = kids.iter().position(|k| *k == n).unwrap_or(kids.len());
+    Some((parent, index.checked_sub(1).map(|i| kids[i]), index))
 }
 
 // ----- taking one back, itself an edit that is tracked -----
@@ -328,16 +341,20 @@ impl Doc {
                 self.delete_block(&block)?;
                 if let Some(k) = kids.get(if i > 0 { i - 1 } else { 1 }) { at.push((k.to_string(), if i > 0 { usize::MAX } else { 0 })); }
             }
+            Did::Moved { block, parent, behind, index } => {
+                let (tree, n) = (self.blocks_tree(), tree_id(&block)?);
+                // moved by someone else since, or gone: it stays so
+                if tree.get_last_move_id(&n).is_none_or(|id| id.peer != self.peer) { return Ok(()); }
+                let Some(was) = stands(&tree, n) else { return Ok(()) };
+                self.put_at(n, parent, behind, index)?;
+                self.did_move(&block, Some(was));
+                at.push((block, usize::MAX));
+            }
             Did::Deleted { block, parent, behind, index, runs } => {
                 let (tree, n) = (self.blocks_tree(), tree_id(&block)?);
                 if tree.is_node_deleted(&n).unwrap_or(false) {
-                    let here = |n: &TreeID| !tree.is_node_deleted(n).unwrap_or(true);
-                    let parent = match parent { TreeParentId::Node(p) if !here(&p) => TreeParentId::Root, p => p };
                     self.undelete("blocks", n)?;
-                    let kids: Vec<TreeID> = tree.children(parent).unwrap_or_default().into_iter().filter(|k| *k != n).collect();
-                    let i = behind.and_then(|b| kids.iter().position(|k| *k == b)).map_or(index, |i| i + 1);
-                    tree.mov_to(n, parent, i.min(kids.len())).map_err(corrupt)?;
-                    self.commit();
+                    self.put_at(n, parent, behind, index)?;
                     let had = self.text_there(&block).map_or(vec![], |t| ids(&t, 0, t.len_unicode()));
                     self.steps.push(Did::Added { block: block.clone(), had });
                 }
@@ -347,6 +364,17 @@ impl Doc {
             }
             Did::Other { .. } => {}
         }
+        Ok(())
+    }
+
+    // back to a place it had
+    fn put_at(&mut self, n: TreeID, parent: TreeParentId, behind: Option<TreeID>, index: usize) -> Result<(), Error> {
+        let tree = self.blocks_tree();
+        let parent = match parent { TreeParentId::Node(p) if tree.is_node_deleted(&p).unwrap_or(true) => TreeParentId::Root, p => p };
+        let kids: Vec<TreeID> = tree.children(parent).unwrap_or_default().into_iter().filter(|k| *k != n).collect();
+        let i = behind.and_then(|b| kids.iter().position(|k| *k == b)).map_or(index, |i| i + 1);
+        tree.mov_to(n, parent, i.min(kids.len())).map_err(corrupt)?;
+        self.commit();
         Ok(())
     }
 

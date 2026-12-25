@@ -12,12 +12,18 @@ export const KINDS = [
   { type: "number", label: "Numbered list", hint: "1. ", words: "ordered steps ol 1" },
   { type: "quote", label: "Quote", hint: "> ", words: "citation blockquote" },
   { type: "code", label: "Code", hint: "```", words: "snippet monospace program" },
+  { type: "page", label: "Page", hint: "", words: "subpage sub-page new inside" },
+  { type: "table", label: "Table", hint: "", words: "database spreadsheet grid" },
   { type: "divider", label: "Divider", hint: "---", words: "line rule separator hr horizontal" },
-  { type: "file", label: "File from Files", hint: "", words: "attachment attach document embed" },
+  { type: "attach", label: "File", hint: "", words: "attachment attach document upload pdf" },
+  { type: "file", label: "File from Files", hint: "", words: "insert embed" },
   { type: "photo", label: "Photo from Photos", hint: "", words: "image picture pic img" },
 ];
 
 const letters = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+// what a line with words can become, and stay a line
+export const LINES = KINDS.filter((k) => ["text", "h1", "h2", "h3", "todo", "bullet", "number", "quote", "code"].includes(k.type));
 
 // the kinds for what is typed behind "/": those named so first, then those
 // known by another word

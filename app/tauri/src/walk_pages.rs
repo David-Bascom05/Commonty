@@ -3,7 +3,7 @@
 //! database, a page in a shared space. Storage is not here: the walk is the
 //! window's own screens. A few walk-only actions say what the window sent
 //! (`walk_sent`), write as another device (`walk_other`) and make the sidebar's "could not be taken" notice appear
-use commonty_app_pages::pages::Pages;
+use commonty_app_pages::pages::{file_path, Pages};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -95,6 +95,15 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
             return Ok(json!({ "ok": true }));
         }
         "walk_saved" => return Ok(SAVED.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+        // a page's files, as attach.rs answers
+        "file_put" => {
+            let name = file_path(action["page"].as_str().unwrap_or_default(), action["name"].as_str().unwrap_or_default())?;
+            return Ok(json!({ "name": name, "size": action["base64"].as_str().unwrap_or_default().len() / 4 * 3 }));
+        }
+        "files" => {
+            let of = p.files_of(action["page"].as_str().unwrap_or_default())?;
+            return Ok(json!({ "files": of.into_iter().map(|n| json!({ "name": n, "state": "here" })).collect::<Vec<_>>() }));
+        }
         _ => {}
     }
     let mut out = p.handle(action)?;

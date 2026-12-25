@@ -401,13 +401,16 @@ impl Doc {
 
     pub fn move_block(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error> {
         let t = self.blocks_tree();
+        let name = id;
         let id = tree_id(id)?;
         let p = parent_of(parent)?;
         let n = t.children_num(p).unwrap_or(0);
         let same = t.parent(id) == Some(p);
         let max = if same { n.saturating_sub(1) } else { n };
+        let was = undo::stands(&t, id);
         t.mov_to(id, p, index.min(max)).map_err(|e| Error::Refused(format!("{e:?}")))?;
         self.commit();
+        self.did_move(name, was);
         Ok(())
     }
 
