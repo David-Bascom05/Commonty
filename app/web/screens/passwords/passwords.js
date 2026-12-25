@@ -478,7 +478,17 @@ function editor(page, r) {
   const rate = (v) => { const s = strength(v); meter.hidden = !s; if (s) meter.update({ percent: s.percent, tone: s.tone, text: s.word }); };
   const pw = text("Password", login.password, (v) => { login.password = v; rate(v); }, { mono: true });
   rate(login.password);
-  const uri = (login.uris ??= [])[0]?.uri ?? "";
+  // every website has a field of its own, and what else is kept with one stays; one emptied goes. A checksum is of
+  // the address it was made for, so it goes with a change
+  const sites = (login.uris ??= []).filter((u) => u.uri);
+  const siteFields = el("div", { className: "pw-sites" });
+  const site = (i) => siteFields.appendChild(text("Website", sites[i]?.uri, (v) => {
+    const { uriChecksum, ...kept } = sites[i] ?? { match: null };
+    sites[i] = { ...kept, uri: v };
+    login.uris = sites.filter((u) => u?.uri);
+  }, { placeholder: "https://" }));
+  for (let i = 0; i < Math.max(1, sites.length); i++) site(i);
+  const moreSites = el("c-button", { label: "Add a website", variant: "quiet", size: "small", onclick: () => site(siteFields.children.length).focus() });
   // the generator opens under the password, in the form: a length, symbols, the password it would make
   const panel = el("div", { className: "pw-genslot" });
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
@@ -503,7 +513,7 @@ function editor(page, r) {
     text("Username", login.username, (v) => { login.username = v; }),
     el("div", { className: "pw-pwrow" }, pw, generator), panel, meter,
     text("One-time code key", login.totp, (v) => { login.totp = v || null; }, { mono: true }),
-    text("Website", uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" }),
+    siteFields, el("div", {}, moreSites),
     folderChoice,
     text("Notes", r.notes, (v) => { r.notes = v || null; }, { lines: 4 }));
   const save = () => saveEntry(page, r);
