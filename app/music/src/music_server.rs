@@ -96,21 +96,25 @@ impl Reach for DeviceReach {
 pub(crate) struct Handle {
     reach: Arc<dyn Reach>,
     lib: Mutex<Option<Arc<RwLock<Music>>>>,
-    // what a lock leaves: each queued file kept whole, and what it is
+    // what a lock leaves: each queued file kept whole, and what it is, while
+    // the player's queue is alive (one holder of the truth: the player)
     locked: Mutex<HashMap<String, (Arc<OfflineFile>, String)>>,
+    alive: Mutex<Option<commonty_music_play::Alive>>,
 }
 
 impl Handle {
     pub(crate) fn new(reach: Arc<dyn Reach>) -> Arc<Handle> {
-        Arc::new(Handle { reach, lib: Mutex::new(None), locked: Mutex::new(HashMap::new()) })
+        Arc::new(Handle { reach, lib: Mutex::new(None), locked: Mutex::new(HashMap::new()), alive: Mutex::new(None) })
     }
     pub(crate) fn attach(&self, lib: Arc<RwLock<Music>>) {
         *self.lib.lock().unwrap_or_else(|e| e.into_inner()) = Some(lib);
         self.locked.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
-    /// Commonty locked: the library is let go; the queued tracks kept whole stay readable.
-    pub(crate) fn lock(&self, queued: &[String]) {
+    /// Commonty locked: the library is let go; the queued tracks kept whole
+    /// stay readable while the player's queue is `alive`, and no longer
+    pub(crate) fn lock(&self, queued: &[String], alive: Option<commonty_music_play::Alive>) {
         let lib = self.lib.lock().unwrap_or_else(|e| e.into_inner()).take();
+        *self.alive.lock().unwrap_or_else(|e| e.into_inner()) = alive;
         let mut kept = self.locked.lock().unwrap_or_else(|e| e.into_inner());
         kept.clear();
         if let Some(lib) = lib {
@@ -121,6 +125,17 @@ impl Handle {
             }
         }
     }
+    /// A queued file kept whole, while the player's queue is alive; once it
+    /// is not, every file and its key is let go
+    fn kept(&self, id: &str) -> Option<(Arc<OfflineFile>, String)> {
+        let mut kept = self.locked.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.alive.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|a| a.is()) {
+            kept.clear();
+            return None;
+        }
+        kept.get(id).cloned()
+    }
+
     fn open(&self) -> Option<Arc<RwLock<Music>>> {
         if !self.reach.unlocked() { return None; }
         self.lib.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -144,13 +159,13 @@ impl Library for Handle {
     fn available(&self) -> bool { self.open().is_some() }
 
     fn may_stream_locked(&self, song: &str) -> bool {
-        self.locked.lock().unwrap_or_else(|e| e.into_inner()).contains_key(song)
+        self.kept(song).is_some()
     }
 
     fn song(&self, id: &str) -> Option<Song> {
         if self.open().is_some() { return self.songs().into_iter().find(|s| s.id == id); }
         // locked: only what is queued and kept, with what a stream needs of it
-        let (f, content_type) = self.locked.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()?;
+        let (f, content_type) = self.kept(id)?;
         Some(Song {
             id: id.into(), title: String::new(), artist: String::new(), artist_id: String::new(), album: String::new(), album_id: String::new(),
             track: None, disc: None, year: None, genre: None, ms: 0, size: f.size(), content_type, suffix: String::new(), art: None, added: 0, starred: false,
@@ -195,7 +210,7 @@ impl Library for Handle {
             return self.reach.range(&lib.read().unwrap_or_else(|e| e.into_inner()), song, start, len);
         }
         // locked: only a file kept whole for the queue, from its own parts
-        let (f, _) = self.locked.lock().unwrap_or_else(|e| e.into_inner()).get(song).cloned().ok_or("locked")?;
+        let (f, _) = self.kept(song).ok_or("locked")?;
         let total = f.size();
         if start >= total { return Ok((Vec::new(), total)); }
         let mut buf = vec![0u8; len.min(MOST_STREAM).min(total - start) as usize];
@@ -325,13 +340,13 @@ pub(crate) fn resume(device: &Device, app: &tauri::AppHandle, o: &Opened) {
 }
 
 /// Commonty locked: the server lets the library go; the queue's kept files stay.
-pub(crate) fn locked(device: &Device, queued: &[String]) {
-    if let Some(r) = running().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { r.handle.lock(queued); }
+pub(crate) fn locked(device: &Device, queued: &[String], alive: Option<commonty_music_play::Alive>) {
+    if let Some(r) = running().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { r.handle.lock(queued, alive); }
 }
 
 /// No longer a member: no server streams anything, not even a queue
 pub(crate) fn revoked() {
-    for r in running().lock().unwrap_or_else(|e| e.into_inner()).values() { r.handle.lock(&[]); }
+    for r in running().lock().unwrap_or_else(|e| e.into_inner()).values() { r.handle.lock(&[], None); }
 }
 
 #[cfg(test)]
@@ -417,9 +432,17 @@ mod tests {
         let id = &done.added[0];
         let all = call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139"));
         assert_eq!((all.status, all.body.len()), (206, 100));
+        // the player, with a queue of the kept file, locked as the device is
+        use commonty_music_play::{LockedQueue, NullOutput, OutFormat, Player};
+        let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 1 });
+        let p = Player::new(Box::new(out), 7).unwrap();
+        let maker = crate::music::Maker { lib: lib.clone(), backend: Arc::new(crate::music::NoStorage), offline_only: true, ready: None };
+        p.set_queue(LockedQueue::build(&maker, &[commonty_music_core::entry::TrackRef::new("me", id)]).unwrap(), 0).unwrap();
+        p.pause();
+        p.lock();
         // locked: the library is gone, the queued, kept file still streams, any other is refused
         reach.unlocked.store(false, Ordering::SeqCst);
-        handle.lock(std::slice::from_ref(id));
+        handle.lock(std::slice::from_ref(id), Some(p.alive()));
         assert_eq!(call(&server, "search3", auth, None).status, 401);
         let kept = call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139"));
         assert_eq!((kept.status, kept.body.len()), (206, 100));
@@ -428,8 +451,32 @@ mod tests {
         // the queued file only to the client signed in with the server's login
         let stranger = call(&server, "stream", &format!("u=commonty&p=guess&id={id}"), Some("bytes=40-139"));
         assert!(stranger.status != 206 && stranger.body != all.body, "{}", stranger.status);
+        // the player's queue plays out, locked: the server gives no more of it either
+        p.play().unwrap();
+        for _ in 0..400 {
+            clock.run_ms(1000);
+            if !p.status().playing { break; }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!p.status().playing && p.status().track.is_none(), "played out and cleared");
+        assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139")).status, 401);
+        // a day after the lock the same, paused or playing: a queue that never ends by itself
+        let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let n = now.clone();
+        let (out, _clock) = NullOutput::new(OutFormat { rate: 8000, channels: 1 });
+        let q = Player::new(Box::new(out), 7).unwrap();
+        q.set_clock(Arc::new(move || n.load(Ordering::SeqCst)));
+        q.set_repeat(commonty_music_play::Repeat::All).unwrap();
+        q.set_queue(LockedQueue::build(&maker, &[commonty_music_core::entry::TrackRef::new("me", id)]).unwrap(), 0).unwrap();
+        handle.attach(lib.clone());
+        q.lock();
+        handle.lock(std::slice::from_ref(id), Some(q.alive()));
+        now.store(commonty_music_play::LOCKED_MOST_MS - 1, Ordering::SeqCst);
+        assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139")).status, 206);
+        now.store(commonty_music_play::LOCKED_MOST_MS, Ordering::SeqCst);
+        assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), Some("bytes=40-139")).status, 401);
         // not queued at all: nothing, even with the right login
-        handle.lock(&[]);
+        handle.lock(&[], Some(q.alive()));
         assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), None).status, 401);
     }
 

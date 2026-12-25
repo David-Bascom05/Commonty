@@ -1,7 +1,7 @@
 //! Playing while locked (music.md, Threats T19): locked, nothing outside
 //! the queue opens; next, previous and seek stay within it; the queue's
-//! file keys go when it is cleared, when it plays out while locked,
-//! replaced after unlock, on quit and on lock-out; no unlock is needed after a pause of any length.
+//! file keys go when it is cleared, when it plays out while locked, a day
+//! after the lock, replaced after unlock, on quit and on lock-out; no unlock is needed after a pause of any length.
 mod common;
 
 use common::*;
@@ -110,6 +110,50 @@ fn keys_go_when_the_queue_plays_out_while_locked() {
     played_out(&p, &clock);
     assert_eq!(lib.live_keys(), 0, "played out while locked: its keys go");
     assert_eq!(p.play(), Err(Refused::Empty));
+}
+
+#[test]
+fn a_locked_queue_on_repeat_ends_a_day_after_the_lock_paused_or_playing() {
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    use std::sync::Arc;
+    let (lib, refs) = library();
+    for paused in [false, true] {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let n = now.clone();
+        let (p, clock) = player(R, 1);
+        p.set_clock(Arc::new(move || n.load(SeqCst)));
+        p.set_repeat(Repeat::All).unwrap();
+        p.set_queue(LockedQueue::build(&lib, &refs[..2]).unwrap(), 0).unwrap();
+        clock.take(400);
+        p.lock();
+        let alive = p.alive();
+        if paused {
+            p.pause();
+        }
+        // a refill while locked takes nothing from the library
+        assert_eq!(p.set_queue(LockedQueue::build(&lib, &refs[2..]).unwrap(), 0), Err(Refused::Locked));
+        assert_eq!(lib.live_keys(), 2);
+        now.store(1_000 + commonty_music_play::LOCKED_MOST_MS - 1, SeqCst);
+        clock.take(400);
+        assert!(alive.is() && lib.live_keys() == 2, "a moment short of a day it goes on");
+        assert_eq!(p.status().playing, !paused);
+        now.store(1_000 + commonty_music_play::LOCKED_MOST_MS, SeqCst);
+        // what holds the token hears it first, the player at its next touch
+        assert!(!alive.is());
+        assert!(!p.status().playing);
+        assert_eq!(lib.live_keys(), 0, "a day after the lock its keys go");
+        assert_eq!(p.play(), Err(Refused::Empty));
+    }
+    // unlocked, no day counts: an unlock in between starts no clock
+    let now = Arc::new(AtomicU64::new(0));
+    let n = now.clone();
+    let (p, _clock) = player(R, 1);
+    p.set_clock(Arc::new(move || n.load(SeqCst)));
+    p.set_queue(LockedQueue::build(&lib, &refs[..1]).unwrap(), 0).unwrap();
+    p.lock();
+    p.unlock(&lib);
+    now.store(3 * commonty_music_play::LOCKED_MOST_MS, SeqCst);
+    assert!(p.alive().is() && lib.live_keys() == 1);
 }
 
 #[test]

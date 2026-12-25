@@ -23,6 +23,51 @@ const CHUNK: usize = 4096;
 pub const AHEAD_MS: u64 = 3000;
 /// Previous restarts the track when past this.
 pub const RESTART_MS: u64 = 3000;
+/// How long after a lock a queue goes on, played, paused or on repeat: then
+/// it ends and its keys go (a device removed while locked learns of it only
+/// at its next unlock)
+pub const LOCKED_MOST_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// The time in milliseconds, for the bound on a locked queue: the wall
+/// clock, which goes on while the computer sleeps; a test sets its own
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+fn wall_clock() -> Clock {
+    Arc::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64))
+}
+
+/// Whether the player's queue is still the one it was: gone once it is
+/// cleared (played out while locked, cleared, locked out, replaced, the
+/// player dropped) or a day after the lock. What else holds the queue's
+/// files (the Subsonic server) asks this, and lets them go when it says no
+#[derive(Clone)]
+pub struct Alive(Arc<AliveState>);
+struct AliveState {
+    live: AtomicBool,
+    // by the clock, when a locked queue ends; never while unlocked
+    until: AtomicU64,
+    clock: Mutex<Clock>,
+}
+
+impl Alive {
+    fn new(clock: Clock, live: bool) -> Alive {
+        Alive(Arc::new(AliveState { live: AtomicBool::new(live), until: AtomicU64::new(u64::MAX), clock: Mutex::new(clock) }))
+    }
+    /// Still the player's queue
+    pub fn is(&self) -> bool {
+        let now = (self.0.clock.lock().unwrap_or_else(|e| e.into_inner()))();
+        self.0.live.load(Ordering::Acquire) && now < self.0.until.load(Ordering::Acquire)
+    }
+    fn end(&self) {
+        self.0.live.store(false, Ordering::Release);
+    }
+    fn locked_at(&self, now: u64) {
+        self.0.until.store(now.saturating_add(LOCKED_MOST_MS), Ordering::Release);
+    }
+    fn unlocked(&self) {
+        self.0.until.store(u64::MAX, Ordering::Release);
+    }
+}
 
 /// Why a control did nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +292,9 @@ struct Inner {
     repeat: Repeat,
     seed: u64,
     locked: bool,
+    /// the queue's, as others hold it; ends with it, or a day after the lock
+    alive: Alive,
+    clock: Clock,
     gain: Gain,
     network: Network,
     original_on_data: bool,
@@ -296,6 +344,19 @@ impl Inner {
             Repeat::All if n > 0 => Some(0),
             _ => None,
         }
+    }
+
+    /// A day after the lock: the queue ends, and its keys go
+    fn expire(&mut self) {
+        if self.locked && self.queue.is_some() && !self.alive.is() {
+            self.clear();
+        }
+    }
+
+    /// A new queue: a token of its own, which the old one's holders do not have
+    fn install(&mut self, queue: LockedQueue) {
+        self.queue = Some(queue);
+        self.alive = Alive::new(self.clock.clone(), true);
     }
 
     /// The current track has ended: on to the next, gaplessly when it was
@@ -387,6 +448,7 @@ impl Inner {
     }
 
     fn clear(&mut self) {
+        self.alive.end();
         self.drop_current();
         self.drop_next();
         self.queue = None;
@@ -404,7 +466,9 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> Guard<'_> {
-        Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())))
+        let mut g = Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())));
+        g.expire();
+        g
     }
 }
 
@@ -474,6 +538,8 @@ impl Player {
             repeat: Repeat::Off,
             seed,
             locked: false,
+            alive: Alive::new(wall_clock(), false),
+            clock: wall_clock(),
             gain: Gain::default(),
             network: Network::default(),
             original_on_data: false,
@@ -514,7 +580,7 @@ impl Player {
         let mut seed = g.seed;
         g.order = if g.shuffle { queue::shuffled(n, start, &mut seed) } else { (0..n).collect() };
         g.seed = seed;
-        g.queue = Some(queue);
+        g.install(queue);
         let at = g.order.iter().position(|&i| i == start).unwrap_or(0);
         g.go(at, 0);
         g.playing = true;
@@ -536,12 +602,31 @@ impl Player {
     /// Commonty locked: from now only play, pause, next, previous and seek
     /// within the queue work.
     pub fn lock(&self) {
-        self.inner().locked = true;
+        let mut g = self.inner();
+        if !g.locked {
+            let now = (g.clock)();
+            g.alive.locked_at(now);
+        }
+        g.locked = true;
     }
 
     /// Commonty unlocked; the open library is the proof.
     pub fn unlock(&self, _library: &dyn Library) {
-        self.inner().locked = false;
+        let mut g = self.inner();
+        g.locked = false;
+        g.alive.unlocked();
+    }
+
+    /// The clock the bound on a locked queue reads (`LOCKED_MOST_MS`)
+    pub fn set_clock(&self, clock: Clock) {
+        let mut g = self.inner();
+        *g.alive.0.clock.lock().unwrap_or_else(|e| e.into_inner()) = clock.clone();
+        g.clock = clock;
+    }
+
+    /// The queue's token, for what else holds its files (`Alive`)
+    pub fn alive(&self) -> Alive {
+        self.inner().alive.clone()
     }
 
     pub fn play(&self) -> Result<(), Refused> {
@@ -732,7 +817,7 @@ impl Player {
             return Err(Refused::Mismatch);
         }
         g.clear();
-        g.queue = Some(queue);
+        g.install(queue);
         g.order = state.order.clone();
         g.shuffle = state.shuffle;
         g.repeat = state.repeat;

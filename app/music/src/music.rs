@@ -96,7 +96,7 @@ impl FileHandle for Kept {
 }
 
 /// What a locked device has in place of storage: nothing.
-struct NoStorage;
+pub(crate) struct NoStorage;
 impl Backend for NoStorage {
     fn range(&self, _: &str, _: Quality, _: u64, _: u64) -> Result<(Vec<u8>, u64), String> { Err("Commonty is locked".into()) }
 }
@@ -194,12 +194,14 @@ fn refused(r: Refused) -> String {
 /// on while locked, within the queue, is not wired in the app yet.)
 pub fn forget(device: &Device) {
     let lib = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir).map(|o| o.lib);
-    // the Subsonic server keeps the queue's tracks kept whole, and lets the library go
-    let queued: Vec<String> = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot().queue.into_iter().map(|t| t.id).collect()).unwrap_or_default();
-    crate::music_server::locked(device, &queued);
     // what is cast stops with its address, and what a lock must not keep is let go
     crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
-    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
+    let player = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let queued: Vec<String> = player.as_ref().map(|p| p.snapshot().queue.into_iter().map(|t| t.id).collect()).unwrap_or_default();
+    // the player first: the queue that plays on is the one whose token the server holds
+    if let Some(p) = &player { lock_player(p, lib); }
+    // the Subsonic server keeps the queue's tracks kept whole while that queue is alive, and lets the library go
+    crate::music_server::locked(device, &queued, player.as_ref().map(|p| p.alive()));
 }
 
 /// This device is no longer a member of the account: a queue playing on
