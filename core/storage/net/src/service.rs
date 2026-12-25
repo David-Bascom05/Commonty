@@ -6,7 +6,7 @@ use crate::resource::{DiskSaid, Said};
 use crate::turns::Turns;
 use crate::removed::{Removed, UsersLog};
 use crate::wire::{hex, now, Key, MOST_FRAME};
-use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
+use commonty_storage::account::{Account, Temporary, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::{says_absent, PieceStore, Scoped};
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
@@ -1411,22 +1411,36 @@ fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
 // store never held an account of that owner. A store that took one (its
 // head is kept) but has no valid chain now takes nobody: never the first
 // root back, which may be a replaced recovery key
+// A temporary device whose time is up is refused by this machine's clock
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
     signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![] })
 }
 
 // the same, or an error when the store could not be read
 pub fn signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<Signers> {
+    let (s, t) = held_signers_read(store, owner)?;
+    Ok(live(&s, &t, crate::wire::now()))
+}
+
+// the same before the clock is asked, with the temporary devices to ask it of
+pub fn held_signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<(Signers, Vec<Temporary>)> {
     let held = match store.get(ACCOUNT) {
         Ok(b) => Account::decode(&b).ok().filter(|a| a.owner == *owner && a.valid()),
         Err(e) if says_absent(&e) => None,
         Err(e) => return Err(e),
     };
     Ok(match held {
-        Some(a) => a.signers(),
-        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![] },
-        None => Signers::root(*owner),
+        Some(a) => (a.signers(), a.temporary().to_vec()),
+        None if store.exists(ACCOUNT_HEAD)? => (Signers { owner: *owner, root: None, devices: vec![] }, vec![]),
+        None => (Signers::root(*owner), vec![]),
     })
+}
+
+// `s` at `now`: less the temporary devices of `t` whose time is up
+pub fn live(s: &Signers, t: &[Temporary], now: u64) -> Signers {
+    let mut s = s.clone();
+    s.devices.retain(|d| !t.iter().any(|x| x.sign == *d && x.until <= now));
+    s
 }
 
 pub fn describe(r: &Report) -> String {

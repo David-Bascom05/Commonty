@@ -109,6 +109,7 @@ fn main() {
                 archive: vec![],
             }),
             protected: false,
+            temporary: vec![],
             signature: [0; 64],
         };
         l.signature = KeySigner::sign(mallory.signer(), &forged.link_message(0, &l));

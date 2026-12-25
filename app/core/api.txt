@@ -16,6 +16,7 @@ crate: pub mod settings
 crate: pub mod spam
 crate: pub mod sync
 crate: pub mod update
+crate: pub mod usb
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: Answer { id: u64, allow: bool, write: Option<bool>, albums: Option<Vec<String>>, level: Option<String>}
 crate::agent: #[derive(Debug, Clone, Deserialize, PartialEq, Eq)] pub enum Agent :: Level { key: String, service: String, level: String }
@@ -689,3 +690,27 @@ crate::update: pub fn check_package(bytes: &[u8], signature: &str, key: &str, li
 crate::update: pub fn check_package_from(mut from: impl std::io::Read, signature: &str, key: &str, listed: Version, each: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String>
 crate::update: pub fn decide(running: &str, listed: Version, announced: &str) -> Decision
 crate::update: pub fn signed_version(trusted_comment: &str) -> Option<&str>
+crate::usb: #[derive(Debug, Clone, PartialEq, Eq)] pub struct UsbImage
+crate::usb: #[derive(Debug, Clone, PartialEq, Eq)] pub struct UsbImage :: pub sha256: [u8; 32]
+crate::usb: #[derive(Debug, Clone, PartialEq, Eq)] pub struct UsbImage :: pub size: u64
+crate::usb: #[derive(Debug, Clone, PartialEq, Eq)] pub struct UsbImage :: pub url: String
+crate::usb: #[derive(Debug, Clone, PartialEq, Eq)] pub struct UsbImage :: pub version: Version
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub base: String
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub file: String
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub kind: String
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub sha256: String
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub size: u64
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub tag: String
+crate::usb: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct UsbIndex :: pub version: String
+crate::usb: #[derive(Default)] pub struct ImageCheck
+crate::usb: impl ImageCheck
+crate::usb: impl ImageCheck :: pub fn finish(self, image: &UsbImage) -> Result<(), String>
+crate::usb: impl ImageCheck :: pub fn update(&mut self, bytes: &[u8])
+crate::usb: impl UsbIndex
+crate::usb: impl UsbIndex :: pub fn new(repo: &str, version: Version, size: u64, sha256: &[u8; 32]) -> UsbIndex
+crate::usb: impl UsbIndex :: pub fn to_bytes(&self) -> Vec<u8>
+crate::usb: pub const USB_INDEX: &str
+crate::usb: pub fn image_file(version: Version) -> String
+crate::usb: pub fn usb_index_url(repo: &str) -> String
+crate::usb: pub fn usb_offer(index: &[u8], signature: &str, key: &str, repo: &str) -> Result<UsbImage, String>

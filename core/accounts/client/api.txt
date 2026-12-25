@@ -144,6 +144,7 @@ crate::users: impl Users :: pub fn http(base: &str, owner: Key, admins: Vec<Stri
 crate::users: impl Users :: pub fn info(&self) -> Result<Value, String>
 crate::users: impl Users :: pub fn invite(&self, account: &Key, by: &dyn Speaker, invite: &Key, email: Option<&str>, code: Option<&str>) -> Result<(), String>
 crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String>
+crate::users: impl Users :: pub fn leave(&self, account: &Key, me: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String>
 crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)>
 crate::users: impl Users :: pub fn mailbox_delete(&self, id: &str) -> Result<(), String>
@@ -178,6 +179,7 @@ crate::users: impl Users :: pub fn signed(&self, act: &Act, by: &dyn Speaker) ->
 crate::users: impl Users :: pub fn signed_head(&self) -> Option<SignedHead>
 crate::users: impl Users :: pub fn state(&self) -> Result<State, String>
 crate::users: impl Users :: pub fn submit(&self, entries: Vec<Signed>, extra: Value) -> Result<Vec<Record>, String>
+crate::users: impl Users :: pub fn temporary_until(st: &State, account: &Key, key: &Key) -> Option<u64>
 crate::users: impl Users :: pub fn tmdb_token(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Option<String>, String>
 crate::users: impl Users :: pub fn unreachable(e: &str) -> bool
 crate::users: impl Users :: pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String>

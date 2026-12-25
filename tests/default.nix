@@ -179,6 +179,11 @@ let
   ]
   ++ pkgs.lib.optional (builtins.pathExists ../fleet/accounts.json) "fleet/accounts.json"
   ++ map (f: "fleet/boxes/${f}") (builtins.attrNames (builtins.readDir ../fleet/boxes));
+  # the stick is built for x86_64-linux only: elsewhere these two are empty
+  usb = self.packages.${pkgs.stdenv.hostPlatform.system}.commonty-usb;
+  ovmf = pkgs.OVMFFull.fd;
+  onlyX86 =
+    real: if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then real else pkgs.runCommand "not-on-this-system" { } "touch $out";
 in
 {
   # nothing in the public files ties a box to a person or a place; the deny
@@ -1404,4 +1409,44 @@ in
   releases-now = fromEnrolled "updates" "releases-now" [ ./updates/releases.py ];
   # boxes taking a release in order, through the alerts service's own code
   rollout = fromEnrolled "updates" "rollout" [ ./updates/releases.py ];
+  # the Commonty USB (os/installer/usb; docs/design/device-backups.md, The Commonty USB)
+  # nothing of anyone's on it: every file of the stick and of its store read
+  usb-secrets = onlyX86 (
+    pkgs.runCommand "usb-secrets"
+      {
+        nativeBuildInputs = [
+          pkgs.mtools
+          pkgs.squashfsTools
+          pkgs.python3
+        ];
+      }
+      ''
+        mkdir -p stick store/nix
+        export MTOOLS_SKIP_CHECK=1
+        mcopy -s -n -i ${usb}/commonty-usb.img@@1M ::/ stick/
+        unsquashfs -q -d store/nix/store stick/nix-store.squashfs
+        python3 -I ${./usb/no_secret.py} stick store ${../fleet}
+        touch $out
+      '');
+  # starts with Secure Boot on (Microsoft's keys enrolled) and off, from a
+  # USB port, shows the restore screen and leaves the stick as it was
+  usb-vm = onlyX86 (
+    pkgs.runCommand "usb-vm"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+        requiredSystemFeatures = [ "kvm" ];
+      }
+      ''
+        for sb in on off; do
+          mkdir $sb
+          # Microsoft's keys enrolled, or firmware built without Secure Boot (Ubuntu's
+          # shim 15.8 does not start GRUB on Secure Boot firmware in setup mode, with no
+          # keys at all: "Reloc 0 block size 0 is invalid")
+          if [ $sb = on ]; then fw=${ovmf}/FV/OVMF_CODE.ms.fd vars=${ovmf}/FV/OVMF_VARS.ms.fd
+          else fw=${pkgs.OVMF.fd}/FV/OVMF_CODE.fd vars=${pkgs.OVMF.fd}/FV/OVMF_VARS.fd; fi
+          python3 -I ${./usb/boot.py} ${usb}/commonty-usb.img ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 \
+            $fw $vars $sb $PWD/$sb
+        done
+        touch $out
+      '');
 }

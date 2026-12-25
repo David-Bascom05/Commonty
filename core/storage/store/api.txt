@@ -68,6 +68,9 @@ crate: pub mod writes
 crate: pub use client::Client
 crate: pub use client::FleetConfig
 crate: pub use commonty_storage_core::index::
+crate::account: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary
+crate::account: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary :: pub sign: Key
+crate::account: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Temporary :: pub until: u64
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint :: pub archive: Vec<u8>
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint :: pub devices: Vec<Key>
@@ -90,6 +93,7 @@ crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub re
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub seals: Vec<Sealed>
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub signature: [u8; 64]
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub signer: Key
+crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub temporary: Vec<Temporary>
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Member
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Member :: pub id: u64
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Member :: pub name: String
@@ -106,6 +110,7 @@ crate::account: #[derive(Clone, Debug, PartialEq, Eq, Default)] pub struct Accou
 crate::account: impl Account
 crate::account: impl Account :: pub fn aligns_with(&self, other: &Account) -> bool
 crate::account: impl Account :: pub fn append(&mut self, signer: &dyn KeySigner, gen: u64, recovery: Key, devices: Vec<Member>, keys: &GenKeys, prev: Option<&GenKeys>, fresh: &[Key]) -> Result<(), Error>
+crate::account: impl Account :: pub fn append_temporary(&mut self, signer: &dyn KeySigner, gen: u64, recovery: Key, devices: Vec<Member>, added: &[Temporary], keys: &GenKeys, prev: Option<&GenKeys>, fresh: &[Key]) -> Result<(), Error>
 crate::account: impl Account :: pub fn base(&self) -> Option<&Checkpoint>
 crate::account: impl Account :: pub fn base_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool
 crate::account: impl Account :: pub fn checkpoint(&mut self, root: &dyn KeySigner, ring: &Ring) -> Result<(), Error>
@@ -117,6 +122,7 @@ crate::account: impl Account :: pub fn device_run(&self) -> usize
 crate::account: impl Account :: pub fn devices(&self) -> &[Member]
 crate::account: impl Account :: pub fn dropped_at(&self, id: u64) -> Option<usize>
 crate::account: impl Account :: pub fn encode(&self) -> Vec<u8>
+crate::account: impl Account :: pub fn expired(&self, sign: &Key, now: u64) -> bool
 crate::account: impl Account :: pub fn extends(&self, other: &Account) -> bool
 crate::account: impl Account :: pub fn gen(&self) -> u64
 crate::account: impl Account :: pub fn hand_over(&mut self, old: &dyn KeySigner, new: &dyn KeySigner, witness: &dyn KeySigner, new_recovery: Key, keys: &GenKeys, prev: &GenKeys) -> Result<(), Error>
@@ -143,8 +149,11 @@ crate::account: impl Account :: pub fn root(&self) -> Key
 crate::account: impl Account :: pub fn root_at(&self, i: usize) -> Key
 crate::account: impl Account :: pub fn root_removed(&self, before: &Account) -> Vec<Key>
 crate::account: impl Account :: pub fn signers(&self) -> Signers
+crate::account: impl Account :: pub fn signers_at(&self, now: u64) -> Signers
 crate::account: impl Account :: pub fn signers_ever(&self) -> Signers
 crate::account: impl Account :: pub fn strips_vouched(&self, held: &Account, me: &Key) -> bool
+crate::account: impl Account :: pub fn temporary(&self) -> &[Temporary]
+crate::account: impl Account :: pub fn temporary_fresh(&self, held: usize, now: u64) -> bool
 crate::account: impl Account :: pub fn valid(&self) -> bool
 crate::account: impl Account :: pub fn vouched(&self) -> Vec<Key>
 crate::account: pub const ACCOUNT: &str
@@ -162,6 +171,8 @@ crate::account: pub const MOST_NAME: usize
 crate::account: pub const MOST_PREV: usize
 crate::account: pub const MOST_SEALED: usize
 crate::account: pub const MOST_SEALS: usize
+crate::account: pub const TEMPORARY_LIFE: u64
+crate::account: pub const TEMPORARY_SKEW: u64
 crate::account: pub fn newer(mine: &Account, theirs: &Account) -> bool
 crate::account: pub fn newer_anchored(mine: &Account, theirs: &Account, anchor: Option<&Key>) -> bool
 crate::account: pub type Unseal<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, Error> + 'a
@@ -540,6 +551,7 @@ crate::client: impl Client :: pub fn add_member(&mut self, name: &str, sign: Key
 crate::client: impl Client :: pub fn approve(&mut self, code: &str) -> Result<(String, String), Error>
 crate::client: impl Client :: pub fn approve_in(&mut self, code: &str, mailbox: Option<Arc<dyn PieceStore>>) -> Result<Approved, Error>
 crate::client: impl Client :: pub fn approve_only(&mut self, code: &str, mailbox: Option<Arc<dyn PieceStore>>, only: Option<Key>) -> Result<Approved, Error>
+crate::client: impl Client :: pub fn approve_temporary(&mut self, code: &str, mailbox: Option<Arc<dyn PieceStore>>) -> Result<Approved, Error>
 crate::client: impl Client :: pub fn ask_send(&mut self) -> Result<(), Error>
 crate::client: impl Client :: pub fn attach(&mut self, place: u64, region: &str, home: &str, name: &str, store: Arc<dyn PieceStore>)
 crate::client: impl Client :: pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64>
@@ -591,6 +603,7 @@ crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
 crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error>
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
+crate::client: impl Client :: pub fn leave(&mut self) -> Result<RevokeReport, Error>
 crate::client: impl Client :: pub fn left_out(&self) -> Option<String>
 crate::client: impl Client :: pub fn list(&self) -> Vec<Listed>
 crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, String)>

@@ -78,7 +78,8 @@ LAYERS = {
     "core/music": "music",
     "core/pages": "pages",
     "core/passwords": "passwords",
-    "core/backup": "backup",
+    # the engine and its erase permit: the installer uses them too (restore, erasing a disk)
+    "core/backup": CORE,
     "core/photos": "photos",
     "core/projects": "projects",
 }
