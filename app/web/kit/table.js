@@ -21,7 +21,7 @@ c-table .head button:hover { color: var(--ink); }
 c-table .head .icon { width: 12px; height: 12px; } c-table .head .up .icon { transform: rotate(180deg); }
 c-table .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 c-table .end { text-align: right; font-variant-numeric: tabular-nums; }
-c-table .c-at + .c-at { border-top: 1px solid var(--line-soft); }
+c-table .c-at + .c-at, c-table .rows-block + .rows-block > .c-at:first-child { border-top: 1px solid var(--line-soft); }
 c-table.picks .c-at { cursor: pointer; } c-table.picks .c-at:hover { background: var(--panel); }
 c-table .c-at.on { background: var(--picked); }
 c-table .pick { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

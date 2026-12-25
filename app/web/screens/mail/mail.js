@@ -283,7 +283,7 @@ function drawReader() {
   park();
   for (const b of [screen.spam, screen.read, screen.label, screen.reply]) b.disabled = !m;
   screen.labelField.hidden = true;
-  screen.replyTip.dataset.tip = "";
+  delete screen.replyTip.dataset.tip;
   if (!m) {
     r.replaceChildren(el("div", { className: "none" }, icon("mail")));
     return;
@@ -292,7 +292,7 @@ function drawReader() {
   screen.spam.lastChild.textContent = e.spam ? "Not spam" : "Spam";
   screen.read.lastChild.textContent = e.read ? "Mark unread" : "Mark read";
   screen.reply.disabled = !e.canReply;
-  screen.replyTip.dataset.tip = e.canReply ? "" : (m.noReply ?? "");
+  if (!e.canReply && m.noReply) screen.replyTip.dataset.tip = m.noReply;
 
   const name = e.sent ? e.to : (e.member ? e.from : (e.from || e.fromAddress));
   const badges = [];

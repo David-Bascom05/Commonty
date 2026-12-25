@@ -133,8 +133,8 @@ leave the boxes once the encrypted copy is safe.
 ### Writing in the clear
 
 Redesigned 2026-12-08 (David): a public push needed every box the device
-knew to answer, so one box down (home2 waiting on a boot fix, home3 not yet
-in) stopped every public push. The rule it kept is kept: a device that
+knew to answer, so one box down or not yet in
+stopped every public push. The rule it kept is kept: a device that
 missed the repository going private writes nothing in the clear.
 
 - Every repository record (made, described, renamed, going public or
@@ -973,9 +973,8 @@ users service did not answer, say) takes it away and says why.
 
 Git's home draws the member's list from the copy of it kept on the device
 (`cards.json` beside the copies, rewritten by every fresh look), with no
-storage, box or network; measured in the live app 0.9 on 2026-12-08 it
-waited 1.7 to 2 s, listing every box and the repository record on each
-one, while a fresh look held the device's state for 3 to 5 s and every
+storage, box or network. Listing every box and the repository record on
+each one would keep it waiting, while a fresh look held the device's state for 3 to 5 s and every
 other call (the members' column, the bell, each tab) queued behind it. A
 call now borrows the device's client and holds nothing else while it waits
 on the boxes, and the site's reads wait for no client at all. The UI walk

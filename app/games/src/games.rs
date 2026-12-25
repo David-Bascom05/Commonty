@@ -35,6 +35,16 @@ const STATUS_EVERY: u64 = 30;
 const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// a box's answer to a change: a stop is the game's minute, then its world
 const CHANGE_WAIT: Duration = Duration::from_secs(200);
+/// how long a box may say nothing before the person is asked whether a server
+/// ends without its game's word
+const HEAR_WAIT: Duration = Duration::from_secs(20);
+/// how long a game is waited for to stop its own way, its world saved: what
+/// the box gives it. Past that the box ends the game itself and calls that
+/// stopped too, so a later answer says nothing of the world
+const SAVE_WAIT: Duration = Duration::from_secs(60);
+/// the box's answers for a server with no game running (commonty-games-box,
+/// its runner)
+const NONE_RUNS: [&str; 3] = ["the server is asleep", "the server is not running", "the server has no spec yet"];
 /// how long the app keeps trying to give a new server its settings
 const CONFIGURE_FOR: u64 = 900;
 /// a mod's file, at most, in one ask (the ask is at most 8 MiB, in base64)
@@ -197,6 +207,10 @@ pub struct Games {
     state: Held<State>,
     // one copy written at a time, each of the state as it then is
     saving: Mutex<()>,
+    // the servers whose game is waited for to save, by id: one let go of
+    // ("Don't wait", "Keep it running") is not ended by an answer that comes
+    // after
+    waits: Mutex<BTreeMap<String, Arc<()>>>,
 }
 
 fn catalogue() -> &'static Catalogue {
@@ -752,6 +766,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "chips": chips,
         "box": c.map(|c| c["box"].clone()),
         "heard": h.at,
+        // its box did not answer: who plays, the mods and the worlds are not known
+        "unheard": h.error.is_some(),
         "can": {
             "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
             "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
@@ -787,14 +803,16 @@ impl Games {
             what @ ("start" | "stop" | "restart") => {
                 let k = self.known(&*src, id)?;
                 if k.entry.is_some() {
-                    return self.change(&*src, id, json!({ "id": id, "do": what }));
+                    return self.change(&*src, id, json!({ "id": id, "do": what }), a["anyway"] == true);
                 }
                 if !may(k.place, Action::StartStop) {
                     return Err("only the server's owner and managers may".into());
                 }
                 // a manager starts and stops the game; its VM is the owner's
                 if what != "start" {
-                    self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT)?;
+                    if let Some(late) = self.unsaved(&*src, &k, id) {
+                        return Ok(json!({ "unsaved": true, "late": late, "anyway": false }));
+                    }
                 }
                 if what != "stop" {
                     self.ask(&*src, &k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT)?;
@@ -805,12 +823,28 @@ impl Games {
             what @ ("delete" | "restore" | "purge") => {
                 let k = self.known(&*src, id)?;
                 k.entry.as_ref().ok_or("only the server's owner may")?;
-                self.change(&*src, id, json!({ "id": id, "do": what }))
+                self.change(&*src, id, json!({ "id": id, "do": what }), a["anyway"] == true)
+            }
+            // whether it was still waited for: if not, it is ending already
+            "dont-wait" => Ok(json!({ "let": self.let_go(id) })),
+            // kept on after its game did not say it saved: one that stops
+            // late is brought up again
+            "keep" => {
+                self.let_go(id);
+                let k = self.known(&*src, id)?;
+                if !may(k.place, Action::StartStop) {
+                    return Err("only the server's owner and managers may".into());
+                }
+                let s = src.clone();
+                src.later(Box::new(move || {
+                    let _ = self.ask_in_turn(&*s, &k, json!({ "do": "start" }), CHANGE_WAIT);
+                }));
+                Ok(json!({}))
             }
             "resize" => {
                 let k = self.known(&*src, id)?;
                 k.entry.as_ref().ok_or("only the server's owner may")?;
-                self.change(&*src, id, resize_ask(id, a)?)
+                self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
             }
             "configure" => self.configure(&*src, id, a),
             "console" => {
@@ -915,18 +949,68 @@ impl Games {
         Ok(json!({}))
     }
 
-    fn change(&self, src: &dyn Source, id: &str, ask: Value) -> Result<Value, String> {
+    fn let_go(&self, id: &str) -> bool {
+        self.waits.lock().unwrap_or_else(|p| p.into_inner()).remove(id).is_some()
+    }
+
+    // a box answers one ask of a server at a time, with one more waiting: an
+    // ask it has no place for is put again
+    fn ask_in_turn(&self, src: &dyn Source, k: &Known, req: Value, wait: Duration) -> Result<Value, String> {
+        let until = src.now() + wait.as_secs();
+        loop {
+            let left = Duration::from_secs(until.saturating_sub(src.now()));
+            match self.ask(src, k, node_ask(&k.node, req.clone()), left) {
+                Err(e) if e.contains("busy") && src.now() + 1 < until => src.sleep(Duration::from_secs(1)),
+                r => return r,
+            }
+        }
+    }
+
+    // the game stopped its own way, by its box's word: its world is on the
+    // server's disk. A box that says nothing is given up on sooner than a
+    // game that saves
+    fn saved(&self, src: &dyn Source, k: &Known) -> bool {
+        let none_runs = |e: &str| NONE_RUNS.contains(&e);
+        match self.ask(src, k, node_ask(&k.node, json!({ "do": "status" })), HEAR_WAIT) {
+            Err(e) if none_runs(&e) => return true,
+            Err(e) if !e.contains("busy") => return false,
+            _ => {}
+        }
+        self.ask_in_turn(src, k, json!({ "do": "stop" }), SAVE_WAIT).map_or_else(|e| none_runs(&e), |v| v["status"]["status"] == "stopped")
+    }
+
+    // None once the game has saved and its server may end; else whether it
+    // saved after it was let go of
+    fn unsaved(&self, src: &dyn Source, k: &Known, id: &str) -> Option<bool> {
+        let mine = Arc::new(());
+        self.waits.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string(), mine.clone());
+        let saved = self.saved(src, k);
+        let mut waits = self.waits.lock().unwrap_or_else(|p| p.into_inner());
+        let held = waits.get(id).is_some_and(|w| Arc::ptr_eq(w, &mine));
+        if held {
+            waits.remove(id);
+        }
+        if held && saved { None } else { Some(saved) }
+    }
+
+    fn change(&self, src: &dyn Source, id: &str, ask: Value, anyway: bool) -> Result<Value, String> {
         // the box powering a server off does not ask its game to save: the
-        // game is stopped its own way first, with its world backed up. A box
-        // that does not answer holds nothing up
-        // (a resize of a running server restarts it)
+        // game is stopped its own way first. One that has not said so ends
+        // only once the person, asked, says to go on (`anyway`). A
+        // resize of a running server restarts it
         let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete" | "resize"));
         let starts = ask["do"] == "start";
         let server = if ends || starts { self.known(src, id).ok() } else { None };
-        let told = server.as_ref().filter(|k| ends && k.entry.as_ref().is_some_and(|c| c["running"] == true)).filter(|k| self.ask(src, k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT).is_ok());
+        let told = server.as_ref().filter(|k| ends && !anyway && k.entry.as_ref().is_some_and(|c| c["running"] == true));
+        if anyway {
+            self.let_go(id);
+        }
+        if let Some(late) = told.and_then(|k| self.unsaved(src, k, id)) {
+            return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
+        }
         let c = src.controller("game-change", &ask).map_err(said).inspect_err(|_| {
             // the server stays as it was, and so does its game
-            if let Some(k) = &told {
+            if let Some(k) = told {
                 let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
             }
         })?;
@@ -1024,7 +1108,7 @@ impl Games {
         }
     }
 
-    /// Settings saved on the server's box, and a running server started again
+    /// Settings saved on the server's box; a running server is to start again
     /// to take them (its VM's start is when the box hands the runner its spec)
     fn configure(&self, src: &dyn Source, id: &str, a: &Value) -> Result<Value, String> {
         let k = self.known(src, id)?;
@@ -1043,11 +1127,8 @@ impl Games {
         self.at(src, |st| st.heard.entry(id.into()).or_default().settings = shown)?;
         self.form_done(src, id, number);
         let running = k.entry.as_ref().is_some_and(|c| c["running"] == true && c["trashed"].as_u64().unwrap_or(0) == 0);
-        if running && a["restart"] != false {
-            self.change(src, id, json!({ "id": id, "do": "restart" }))?;
-            return Ok(json!({ "restarted": true }));
-        }
-        Ok(json!({ "restarted": false }))
+        // the page restarts it, as its Restart does
+        Ok(json!({ "restart": running }))
     }
 
     fn chip_in(&self, src: &dyn Source, id: &str, a: &Value) -> Result<Value, String> {
@@ -1359,7 +1440,7 @@ impl Source for Live {
         let d = self.on()?;
         let (addr, t, rt) = d.with_client(|cl| d.net.box_dial_key(cl, carrier).ok_or_else(|| "not connected to the fleet".to_string()))?;
         let line = ask.to_string();
-        let got = rt.block_on(async move {
+        let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(wait, async {
                 let conn = t.dial(&addr, commonty_storage_net::game::ALPN).await.map_err(|e| e.to_string())?;
@@ -1372,7 +1453,7 @@ impl Source for Live {
             })
             .await
             .map_err(|_| "its box did not answer".to_string())?
-        })?;
+        }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         match v.get("ok") {
             Some(ok) => Ok(ok.clone()),
@@ -1424,12 +1505,12 @@ impl Source for Live {
         let d = self.on()?;
         let (router, rt, _) = d.net.router().ok_or("not connected to the fleet")?;
         if let Some((stack, ip)) = d.privnet.reach(address) {
-            rt.block_on(async move {
+            commonty_app_device::net::off_runtime(|| rt.block_on(async move {
                 if let Some((tx, mut rx)) = stack.open((ip, port).into()).await {
                     let _ = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
                     drop(tx);
                 }
-            });
+            }));
             return Ok(());
         }
         // joined through the system: the address straight
@@ -1572,6 +1653,12 @@ mod tests {
         // what was asked of the box's game and of the controller, in order
         did: Mutex<Vec<String>>,
         refuses: std::sync::atomic::AtomicBool,
+        silent: std::sync::atomic::AtomicBool,
+        // what the box says when its game is to stop; none: as one that saved
+        stops: Mutex<Option<Result<Value, String>>>,
+        waited: Mutex<Vec<(String, Duration)>>,
+        // done while the game is being stopped
+        meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         // the invite list last signed, and whether this device holds it
         signed: Mutex<Vec<[u8; 32]>>,
         managing: Mutex<Vec<[u8; 32]>>,
@@ -1604,10 +1691,19 @@ mod tests {
             }
             Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] }))
         }
-        fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
+        fn ask(&self, _: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
             self.at("ask");
             if let Some(what) = ask["req"]["do"].as_str() {
+                self.waited.lock().unwrap().push((what.into(), wait));
+                if what == "status" {
+                    return if self.silent.load(std::sync::atomic::Ordering::SeqCst) { Err("its box did not answer".into()) } else { Ok(json!({})) };
+                }
                 self.did.lock().unwrap().push(format!("game {what}"));
+                if what == "stop" {
+                    let m = self.meanwhile.lock().unwrap().take();
+                    if let Some(m) = m { m() }
+                    return self.stops.lock().unwrap().clone().unwrap_or_else(|| Ok(json!({ "status": { "status": "stopped" } })));
+                }
                 return Ok(json!({}));
             }
             if ask["box"]["do"] == "configure" {
@@ -1695,7 +1791,7 @@ mod tests {
         let running = |on: bool| g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": on, "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
         let did = |what: &str| {
             f.did.lock().unwrap().clear();
-            let _ = g.change(&*src, id, json!({ "id": id, "do": what }));
+            let _ = g.change(&*src, id, json!({ "id": id, "do": what }), false);
             f.did.lock().unwrap().clone()
         };
         for what in ["stop", "restart", "delete", "resize"] {
@@ -1709,6 +1805,64 @@ mod tests {
         f.refuses.store(true, std::sync::atomic::Ordering::SeqCst);
         running(true);
         assert_eq!(did("stop"), ["game stop", "controller", "game start"]);
+    }
+
+    // A box that hangs up, one that never answers, one whose game did not
+    // stop: the server goes on until the person says to end it anyway. One
+    // that saved ends at once, and one let go of never by a late answer
+    #[test]
+    fn a_server_ends_unasked_only_when_its_game_has_saved() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        let run = || g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": true, "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
+        let act = |what: &str, anyway: bool| {
+            run();
+            f.did.lock().unwrap().clear();
+            let r = g.handle(src.clone(), &json!({ "do": what, "id": id, "anyway": anyway, "cores": 2, "memoryMib": 6144, "diskGib": 40 })).unwrap();
+            (r["unsaved"] == true, f.did.lock().unwrap().clone())
+        };
+        let hung_up = Err("connection lost".to_string());
+        let silent = Err("its box did not answer".to_string());
+        for no in [hung_up, silent, Ok(json!({ "status": { "status": "stopping" } })), Ok(Value::Null)] {
+            *f.stops.lock().unwrap() = Some(no.clone());
+            for what in ["stop", "restart", "delete", "resize"] {
+                assert_eq!(act(what, false), (true, vec!["game stop".to_string()]), "{what}: {no:?}");
+                assert_eq!(act(what, true), (false, vec!["controller".to_string()]), "{what} anyway: {no:?}");
+            }
+        }
+        // kept on: a game that stops late is started again
+        assert_eq!(act("keep", false), (false, vec!["game start".to_string()]));
+        // nothing at all from the box: its game is not even asked to stop
+        f.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+        f.waited.lock().unwrap().clear();
+        assert_eq!(act("stop", false), (true, vec![]));
+        assert_eq!(*f.waited.lock().unwrap(), [("status".to_string(), Duration::from_secs(20))]);
+        f.silent.store(false, std::sync::atomic::Ordering::SeqCst);
+        *f.stops.lock().unwrap() = None;
+        f.waited.lock().unwrap().clear();
+        for with in ["dont-wait", "keep"] {
+            let s = src.clone();
+            *f.meanwhile.lock().unwrap() = Some(Box::new(move || {
+                g.handle(s, &json!({ "do": with, "id": id })).unwrap();
+            }));
+            run();
+            f.did.lock().unwrap().clear();
+            let r = g.handle(src.clone(), &json!({ "do": "stop", "id": id })).unwrap();
+            assert_eq!((&r["unsaved"], &r["late"]), (&json!(true), &json!(true)), "{with}");
+            assert!(!f.did.lock().unwrap().contains(&"controller".to_string()), "{with}");
+        }
+        for yes in [None, Some(Err("the server is asleep".to_string()))] {
+            *f.stops.lock().unwrap() = yes.clone();
+            for what in ["stop", "restart", "delete", "resize"] {
+                assert_eq!(act(what, false), (false, vec!["game stop".to_string(), "controller".to_string()]), "{what}: {yes:?}");
+            }
+        }
+        assert!(f.waited.lock().unwrap().iter().filter(|w| w.0 == "stop").all(|w| w.1 == Duration::from_secs(60)), "as long as the box gives a game");
+        // no place at the box for the ask: put again, for as long at most
+        *f.stops.lock().unwrap() = Some(Err("the server is busy".into()));
+        let (ended, did) = act("stop", false);
+        assert!(ended && (30..=61).contains(&did.len()) && !did.contains(&"controller".to_string()), "{}", did.len());
     }
 
     // The owner's list takes members only, keeps those already on it, and is

@@ -31,6 +31,8 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as projectsScreens from "./screens/projects/projects.js";
+import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -38,7 +40,7 @@ import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, popup } from "./kit/popup.js";
-import { failure, failures, forget, keep, places, recent, tells } from "./kit/failure.js";
+import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
 import { within } from "./kit/within.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
@@ -47,9 +49,11 @@ import { cornerState } from "./kit/monty.js";
 // by the names of its fields and never what was in them, and from where. Each
 // is among the recent errors, also one its screen has nothing to say about
 export function invoke(name, args) {
-  const from = new Error();
+  const from = new Error(), mine = locks;
   return window.__TAURI__.core.invoke(name, args).catch((e) => {
     if (String(e) === "locked") foundLocked();
+    // asked before a lock and answered after it: it may name what is locked now
+    if (mine !== locks) throw failure("locked");
     const { action } = args ?? {}, act = typeof action?.do === "string" ? ` ${action.do}` : "";
     const f = failure(e, { action: { name: name + act, fields: Object.keys(action ?? args ?? {}).filter((k) => k !== "do") }, stack: places(from.stack).slice(1) });
     if (status?.unlocked && f.text !== "locked") keep(f);
@@ -108,6 +112,8 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...projectsScreens.screens,
+  ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
 };
@@ -189,15 +195,31 @@ onApps(() => {
 });
 
 // where the device's state says the person must be
+let opened = false; // since what was said was last cleared
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // every app's page starts empty where no one is let in: Photos' picture
+  // addresses show nothing now
+  const forget = () => {
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+    // Pages hands over what it holds, and empties its own
+    window.dispatchEvent(new CustomEvent("commonty-locked"));
+    // what went wrong may name what is locked now. Once: what the lock and the
+    // sign-in screens say themselves stands through the next status
+    if (opened) { clear(); forgetErrors(); }
+    opened = false;
+  };
+  if (s.unlocked && s.setUp && !s.needsLock) opened = true;
   // no key can be made or opened without one
   if (s.needsLock) {
+    forget();
     if (current?.name !== "screenLock") go("screenLock");
     return;
   }
   if (!s.setUp) {
+    // no account here now
+    forget();
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
@@ -206,12 +228,6 @@ function settle() {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
-    // a lock ends Photos' session: its picture addresses show nothing now
-    photosScreens.forgetSession();
-    moviesScreens.forgetSession();
-    window.dispatchEvent(new CustomEvent("commonty-locked"));
-    // what went wrong may name what is locked now
-    clear();
     forget();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
@@ -250,10 +266,10 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();
@@ -438,6 +454,8 @@ window.addEventListener("commonty-leaving", ({ detail }) =>
 // itself, so that it can be copied whole)
 let toasts = null; // kit/toast.js, asked for with the first
 export async function toast(text, tone = "") {
+  // the lock screen is what says so
+  if (tone === "error" && !opened && String(text) === "locked") return;
   const what = tone === "error" ? keep(failure(text)) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile

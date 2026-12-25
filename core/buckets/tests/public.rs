@@ -127,7 +127,7 @@ fn an_uploaded_page_gets_no_origin_and_no_cookie() {
     for a in [b.get("/"), b.get("/nothing"), b.ask_at(NOW, "GET", "/", "list-type=2", &[])] {
         assert_eq!(header(&a, "content-security-policy"), Some("sandbox allow-scripts allow-forms"));
         assert_eq!(header(&a, "x-content-type-options"), Some("nosniff"));
-        assert_eq!(header(&a, "set-cookie"), None);
+        assert!(a.headers.iter().all(|(n, _)| !n.to_ascii_lowercase().contains("cookie")));
         assert_eq!(header(&a, "service-worker-allowed"), None);
     }
 }

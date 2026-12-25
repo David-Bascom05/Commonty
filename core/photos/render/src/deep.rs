@@ -1,0 +1,96 @@
+//! A photo's own pixels for a view zoomed past the screen's picture
+//! (photos.md, Browsing): the original decoded once and turned upright, then
+//! cut into pieces the window draws beside each other, at its own size and at
+//! halves of it. The window never holds more than the pieces in sight.
+use image::{imageops, RgbImage};
+
+/// A piece's side, in its level's pixels.
+pub const PIECE: u32 = 512;
+/// How many times the original is halved at most.
+pub const LEVELS: usize = 5;
+
+pub struct Deep {
+    // the original, then each half the one before
+    levels: Vec<RgbImage>,
+}
+
+impl Deep {
+    /// Decoded, or why this device cannot (a file it does not draw).
+    pub fn open(original: &[u8]) -> Result<Deep, String> {
+        let mut levels = vec![crate::edit::source(original)?];
+        while levels.len() < LEVELS {
+            let half = halved(&levels[levels.len() - 1]);
+            levels.push(half);
+        }
+        Ok(Deep { levels })
+    }
+
+    /// The upright original's size.
+    pub fn size(&self) -> (u32, u32) { self.levels[0].dimensions() }
+
+    /// One piece as a JPEG with every pixel's colour kept (4:4:4), a pixel
+    /// wider and taller than its place where the picture goes on.
+    pub fn piece(&self, level: usize, column: u32, row: u32) -> Result<Vec<u8>, String> {
+        let img = self.levels.get(level).ok_or("no such piece")?;
+        let at = |n: u32, side: u32| n.checked_mul(PIECE).filter(|p| *p < side).ok_or("no such piece");
+        let (x, y) = (at(column, img.width())?, at(row, img.height())?);
+        let (w, h) = ((PIECE + 1).min(img.width() - x), (PIECE + 1).min(img.height() - y));
+        crate::jpeg(&imageops::crop_imm(img, x, y, w, h).to_image(), 95)
+    }
+}
+
+// each pixel the middle of the four under it; an odd last one stands alone
+fn halved(img: &RgbImage) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let raw = img.as_raw();
+    let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+    let mut out = vec![0u8; hw as usize * hh as usize * 3];
+    for (y, line) in out.chunks_exact_mut(hw as usize * 3).enumerate() {
+        let row = |n: usize| { let n = n.min(h as usize - 1); &raw[n * w as usize * 3..(n + 1) * w as usize * 3] };
+        let (a, b) = (row(2 * y), row(2 * y + 1));
+        for (x, px) in line.chunks_exact_mut(3).enumerate() {
+            let (l, r) = (6 * x, 3 * (2 * x + 1).min(w as usize - 1));
+            for i in 0..3 {
+                px[i] = ((u16::from(a[l + i]) + u16::from(a[r + i]) + u16::from(b[l + i]) + u16::from(b[r + i]) + 2) / 4) as u8;
+            }
+        }
+    }
+    RgbImage::from_raw(hw, hh, out).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgb;
+
+    fn png(img: &RgbImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn pieces_are_the_originals_own_pixels_and_cover_all_of_it() {
+        let src = RgbImage::from_fn(1100, 700, |x, y| if (x / 8 + y / 8) % 2 == 0 { Rgb([200, 40, 40]) } else { Rgb([30, 60, 190]) });
+        let d = Deep::open(&png(&src)).unwrap();
+        assert_eq!(d.size(), (1100, 700));
+        for (c, r, w, h) in [(0, 0, 513, 513), (1, 0, 513, 513), (2, 1, 76, 188)] {
+            let p = image::load_from_memory(&d.piece(0, c, r).unwrap()).unwrap().into_rgb8();
+            assert_eq!(p.dimensions(), (w, h));
+            for (x, y) in [(3, 3), (w - 4, h - 4), (w / 2, h / 2)] {
+                let (a, b) = (p.get_pixel(x, y).0, src.get_pixel(c * PIECE + x, r * PIECE + y).0);
+                assert!((0..3).all(|i| a[i].abs_diff(b[i]) < 24), "{c}-{r} at {x},{y}: {a:?} for {b:?}");
+            }
+        }
+        for (l, c, r) in [(0, 3, 0), (0, 0, 2), (LEVELS, 0, 0), (0, u32::MAX, 0)] { assert!(d.piece(l, c, r).is_err()); }
+    }
+
+    #[test]
+    fn each_level_is_half_the_one_before() {
+        let src = RgbImage::from_fn(1001, 601, |x, _| if x % 2 == 0 { Rgb([0; 3]) } else { Rgb([200; 3]) });
+        let d = Deep::open(&png(&src)).unwrap();
+        assert_eq!(d.levels.iter().map(|l| l.dimensions()).collect::<Vec<_>>(), [(1001, 601), (501, 301), (251, 151), (126, 76), (63, 38)]);
+        assert_eq!(d.levels[1].get_pixel(10, 10).0, [100; 3]);
+        assert_eq!(d.levels[1].get_pixel(500, 300).0, [0; 3], "an odd last pixel stands alone");
+    }
+}

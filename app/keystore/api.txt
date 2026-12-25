@@ -44,6 +44,9 @@ crate::file: pub struct FileStore
 crate::hello: pub const NOT_SET_UP: &str
 crate::hello: pub fn available() -> bool
 crate::hello: pub fn presence(_reason: &str) -> Result<()>
+crate::long: pub const MOST: usize
+crate::long: pub fn open(name: &str, bytes: &[u8], hardware: impl FnOnce(&[u8]) -> Result<Secret>) -> Result<Secret>
+crate::long: pub fn seal(name: &str, secret: &[u8], hardware: impl FnOnce(&[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>>
 crate::macos: impl KeyStore for KeychainStore
 crate::macos: pub struct KeychainStore
 crate::secret: impl KeyStore for SecretStore

@@ -40,6 +40,7 @@ fn main() {
         .collect();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("web_scripts.rs");
     std::fs::write(out, format!("pub const SCRIPTS: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
+    own_symbols();
     commit();
     // our sources' texts, for an error's own words (core's phrases.rs)
     let root = here().join("../..");
@@ -48,6 +49,16 @@ fn main() {
     }
     let phrases = commonty_app_core::phrases::collect(&root);
     std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("phrases.txt"), phrases).unwrap();
+}
+
+// The app carries its own SQLite, and the system's libraries it loads (NSS
+// for the browsers' certificate stores, WebKit) use the system's. Exported,
+// the app's would answer some of their calls and not others, so nothing from
+// a static library leaves the program.
+fn own_symbols() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg=-Wl,--exclude-libs,ALL");
+    }
 }
 
 // the commit a crash report names (crash.rs): COMMONTY_COMMIT where the

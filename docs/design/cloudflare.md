@@ -83,7 +83,7 @@ One file in the repository, `fleet/cloudflare.json`, listing:
   static files served by Cloudflare on the route `commonty.org/*` (the apex a
   proxied AAAA 100::), its Worker answering only `/release.json` and the 404
   page. `workers/site/deploy.sh` builds it with the newest app release.
-- home1's tunnel, its SSH address and its Access login, made by
+- A box's tunnel, its SSH address and its Access login, made by
   `commonty fleet tunnel add`.
 - Email Routing to the mail Worker.
 - `git.<domain>`: a custom domain of the control Worker, which sends its

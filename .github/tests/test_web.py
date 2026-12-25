@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 # What a screen may not add, and what to do instead. A real exception says
-# why in a comment on its line. What stood on 2026-12-25 is counted, a file
+# why in a comment on its line. What stood when the kit came is counted, a file
 # each, in web_had.json: a count is lowered when it falls, never raised
 DECLARED = r":(?=[^;{}]*[;}])[^;{}]*?"
 RULES = {
@@ -57,6 +57,10 @@ class Web(unittest.TestCase):
     def run_node(self, test):
         r = subprocess.run(["node", "--test", test], cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_kits_parts(self):
+        for test in sorted((ROOT / "tests/kit").glob("*.test.mjs")):
+            self.run_node(test.relative_to(ROOT).as_posix())
 
     def test_the_film_player(self):
         self.run_node("tests/movies/player.test.mjs")

@@ -2,13 +2,11 @@
 //! our own words, where our sources say it, and what app this is
 use commonty_app_core::phrases::Phrases;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-
-static OURS: OnceLock<Phrases> = OnceLock::new();
 
 pub fn answer(text: &str) -> Value {
     let (version, commit, system) = commonty_app_device::crash::about();
-    let ours = OURS.get_or_init(|| Phrases::read(include_str!(concat!(env!("OUT_DIR"), "/phrases.txt"))));
+    // read when asked: an error is seldom copied
+    let ours = Phrases::read(include_str!(concat!(env!("OUT_DIR"), "/phrases.txt")));
     let mut v = ours.explain(text).map_or_else(|| json!({}), |x| json!(x));
     v["app"] = json!({ "version": version, "commit": commit, "system": system });
     v

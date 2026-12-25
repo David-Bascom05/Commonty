@@ -16,6 +16,8 @@ adopt("tip", `
 `);
 
 const REST = 500;
+// one with nothing to say now is none
+const HAS = "[data-tip]:not([data-tip=''])";
 let on = null, timer = 0, tip = null;
 
 function hide() {
@@ -24,7 +26,7 @@ function hide() {
   on = null;
 }
 function show(t) {
-  if (!t.isConnected || t.ariaExpanded === "true") return;
+  if (!t.isConnected || !t.dataset.tip || t.ariaExpanded === "true") return;
   tip ??= el("div", { className: "c-tip", ariaHidden: "true" });
   tip.textContent = t.dataset.tip;
   tip.classList.toggle("c-dark", Boolean(t.closest(".c-dark")));
@@ -32,7 +34,7 @@ function show(t) {
   place(tip, t, { side: "top", align: "center", gap: 6 });
 }
 function over(e) {
-  const t = e.target.closest?.("[data-tip]") ?? null;
+  const t = e.target.closest?.(HAS) ?? null;
   if (t === on) return;
   hide();
   if (!t || e.pointerType === "touch") return;
@@ -41,7 +43,7 @@ function over(e) {
 }
 document.addEventListener("pointerover", over);
 document.addEventListener("focusin", (e) => {
-  const t = e.target.closest?.("[data-tip]");
+  const t = e.target.closest?.(HAS);
   let keyed = false;
   try { keyed = e.target.matches(":focus-visible"); } catch { /* an older WebKit: mouse only */ }
   hide();

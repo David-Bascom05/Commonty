@@ -11,11 +11,12 @@ import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
+import { projectsTab } from "./projects.js";
+import { musicTab } from "./music.js";
 import { pagesTab } from "./pages.js";
 import { networkTab } from "./network.js";
 import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
-import { passwordsTab } from "./passwords.js";
 import { mineOn, catalog } from "../../apps.js";
 import { placeOfTab, shareState } from "../monty-w9.js";
 
@@ -645,9 +646,16 @@ export const settings = {
   frame: "app",
   service: "Settings",
   render(p) {
+    // Passwords is no tab here: its settings are its own page, and an old link to the tab opens it
+    if (p.tab === "passwords") {
+      queueMicrotask(() => go("passwordsSettings"));
+      return el("div", { className: "settings" });
+    }
     const tabs = [{ key: "account", label: "Account", icon: "person" }];
     if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
     if (status.account && status.apps?.includes("movies") && mineOn("movies")) tabs.push({ key: "movies", label: "Movies", icon: "film" });
+    if (status.account && mineOn("projects")) tabs.push({ key: "projects", label: "Projects", icon: "issue" });
+    if (status.account && status.apps?.includes("music") && mineOn("music")) tabs.push({ key: "music", label: "Music", icon: "music" });
     if (status.account && status.apps?.includes("pages") && mineOn("pages")) tabs.push({ key: "pages", label: "Pages", icon: "file" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
@@ -655,12 +663,11 @@ export const settings = {
     if (status.account) tabs.push({ key: "monty", label: "Monty", icon: "person" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
-    if (status.account) tabs.push({ key: "passwords", label: "Passwords", icon: "password" });
     if (status.account) tabs.push({ key: "programs", label: "Programs", icon: "key" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "pages", "network", "passwords", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "music", "pages", "projects", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     // what Monty may know of this page: which one, and the apps that are off
@@ -672,7 +679,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, pages: pagesTab, network: networkTab, passwords: passwordsTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : tab === "projects" ? projectsTab(p) : { account, apps: appsTab, movies: moviesTab, music: musicTab, pages: pagesTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
@@ -912,7 +919,7 @@ export const licences = {
       el("h1", { className: "page-title", text: "Licences" }),
       el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
         pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"),
-        pick("OFL 1.1 (fonts)", "OFL-1.1.txt")),
+        pick("OFL 1.1 (fonts)", "OFL-1.1.txt"), pick("Unicode", "unicode.txt")),
       text);
   },
 };

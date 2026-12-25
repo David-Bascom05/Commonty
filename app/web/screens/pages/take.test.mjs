@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { moved, turns } from "./take.js";
+import { moved, turns, parted } from "./take.js";
 
 // `|` marks the cursor, or both ends of a selection
 function check(was, now) {
@@ -90,4 +90,11 @@ test("a lock: an answer that never came holds up nothing, and what waited behind
   await lost.answer();
   await after;
   assert.deepEqual([lost.asked, lost.drew], [2, [2]]);
+});
+
+test("a text's marks are parted with it", () => {
+  const spans = [{ text: "ab", marks: [] }, { text: "cd", marks: ["bold"] }];
+  assert.deepEqual(parted(spans, 3), [[{ text: "ab", marks: [] }, { text: "c", marks: ["bold"] }], [{ text: "d", marks: ["bold"] }]]);
+  assert.deepEqual(parted(spans, 0), [[], spans]);
+  assert.deepEqual(parted(undefined, 1), [undefined, undefined]);
 });

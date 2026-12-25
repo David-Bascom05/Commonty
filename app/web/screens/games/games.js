@@ -15,6 +15,12 @@ let loading = null;
 let servers = null;
 const pages = new Map();
 
+// a lock: what was read of the person's servers and guests goes (the
+// catalogue is the app's own and stays)
+export function forgetSession() {
+  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); came.clear(); drawnAt = 0; asked = null;
+}
+
 export function loadLibrary() {
   if (library) return Promise.resolve(library);
   loading ??= fetch("screens/games/library.json").then((r) => r.json()).then((l) => {
@@ -263,19 +269,22 @@ function doing(label, action, done, quiet = true) {
   return b;
 }
 
+// the one question open now, by its key: a redraw draws it open again
+let asked = null;
+
 // a destructive action confirmed in place
-function confirmed(label, sure, action, done) {
+function confirmed(key, label, sure, action, done) {
   const wrap = el("span", { className: "row confirm" });
-  const first = btn(label, () => {
-    const keep = btn("Keep it", () => { wrap.replaceChildren(first); first.focus(); });
-    wrap.replaceChildren(el("c-button", { label: sure, size: "tiny", variant: "danger", onclick: async (e) => {
-      const b = e.currentTarget;
-      b.disabled = true;
-      try { done?.(await ask(action)); } catch (err) { fail(err); } finally { b.disabled = false; }
-    } }), keep);
-    keep.focus();
-  });
-  wrap.append(first);
+  const shut = () => { asked = null; wrap.replaceChildren(first); };
+  const keep = btn("Keep it", () => { shut(); first.focus(); });
+  const go = btn(sure, async () => {
+    if (typeof action === "function") { asked = null; action(); return; }
+    go.disabled = true;
+    try { const r = await ask(action); asked = null; done?.(r); } catch (err) { fail(err); } finally { go.disabled = false; }
+  }, { variant: "danger" });
+  const open = () => wrap.replaceChildren(go, keep);
+  const first = btn(label, () => { asked = key; open(); keep.focus(); });
+  if (asked === key) open(); else wrap.append(first);
   return wrap;
 }
 
@@ -284,6 +293,65 @@ const guestLists = new Map();
 
 // a server's thing as the guests command names it
 const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
+
+// a server on its way to end, by server id: the game waited for to say it
+// saved, or the person asked, as it has not (docs/design/games.md)
+const ending = new Map();
+const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"], resize: ["Resize", "Resize anyway"] };
+
+function redrawHead(id, again) {
+  const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
+  const s = pages.get(id);
+  if (at && s) at.replaceWith(head(s, again));
+}
+
+// `more`: the size a resize is to
+async function end(s, what, again, anyway = false, more = {}) {
+  const mine = { what, more, waits: true, anyway };
+  ending.set(s.id, mine);
+  redrawHead(s.id, again);
+  try {
+    const r = await ask({ ...more, do: what, id: s.id, anyway });
+    const now = ending.get(s.id);
+    // let go of meanwhile: the question stands, with what the game now says
+    if (now !== mine) {
+      if (now?.of === mine && r.late) { now.late = true; redrawHead(s.id, again); }
+      return;
+    }
+    if (r.unsaved) ending.set(s.id, { what, more, may: r.anyway, late: r.late }); else ending.delete(s.id);
+  } catch (e) {
+    if (ending.get(s.id) !== mine) return;
+    ending.delete(s.id);
+    fail(e);
+  }
+  redrawHead(s.id, again);
+  if (!ending.has(s.id)) again();
+}
+
+// in place of the buttons: what is waited for, or the question
+function endingRow(s, again) {
+  const e = ending.get(s.id);
+  if (e.waits) {
+    return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Saving the world…" }),
+      el("div", { className: "row" }, btn(HOW[e.what][0], undefined, { disabled: true }),
+        e.anyway ? null : btn("Don't wait", async () => {
+          try {
+            const r = await ask({ do: "dont-wait", id: s.id });
+            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, more: e.more, may: s.can.delete, of: e }); redrawHead(s.id, again); }
+          } catch (x) { fail(x); }
+        })));
+  }
+  return el("div", { className: "ending", role: "alert" },
+    el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
+    e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
+    el("div", { className: "row" },
+      e.may ? btn(HOW[e.what][e.late ? 0 : 1], () => end(s, e.what, again, true, e.more)) : null,
+      main("Keep it running", () => {
+        ending.delete(s.id);
+        redrawHead(s.id, again);
+        ask({ do: "keep", id: s.id }).catch(fail);
+      })));
+}
 
 function playersSection(s, again) {
   const can = s.can;
@@ -318,7 +386,7 @@ function playersSection(s, again) {
   const link = el("div", { className: "invite-link" });
   const who = can.invite && s.members?.length ? el("c-select", { bare: true, size: "small", label: "Member", options: s.members.map((m) => ({ value: m.id, label: m.name })) }) : null;
   return el("div", {},
-    el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
+    el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     who ? el("div", { className: "addmember" }, who,
@@ -339,9 +407,12 @@ function sizeForm(s, g, again) {
   const running = s.state.state === "running";
   return el("form", { className: "panel-form size-form", onsubmit: async (e) => {
     e.preventDefault();
+    const to = { cores: Number(cores.value), memoryMib: Number(mem.value), diskGib: Number(disk.value) };
+    // one that runs ends first, as at a restart
+    if (running) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "resize", again, false, to); return; }
     try {
-      await ask({ do: "resize", id: s.id, cores: Number(cores.value), memoryMib: Number(mem.value), diskGib: Number(disk.value) });
-      toast(running ? "Resized: the server restarts, world kept" : "Resized: it starts at this size");
+      await ask({ ...to, do: "resize", id: s.id });
+      toast("Resized: it starts at this size");
       again();
     } catch (err) { fail(err); }
   } }, el("h3", { text: "Size" }),
@@ -365,8 +436,8 @@ function settingsSection(s, again) {
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
         backupMins: Number(every.value), updateOnStart: update.checked });
-      toast(r.restarted ? "Saved: the server restarts, world kept" : "Saved");
-      again();
+      toast(r.restart ? "Saved: the server restarts, world kept" : "Saved");
+      if (r.restart) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "restart", again); } else again();
     } catch (err) { fail(err); }
   } }, box,
   el("div", { className: "check" }, auto, after, el("span", { text: "minutes" })),
@@ -395,7 +466,7 @@ function chipSection(s, again) {
 
 function worldRow(s, w, again, from) {
   return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
-    confirmed(from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
+    confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
 
@@ -407,31 +478,42 @@ function worldsSection(s, again) {
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
     el("h3", { text: "Kept" }),
-    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : el("p", { className: "spec", text: "None yet." }),
+    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : el("p", { className: "spec", text: s.unheard ? "Not known: its box has not answered." : "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
 }
 
+// what was searched, found and is to be restarted for on a server's Mods, by
+// server id: the section is drawn again whenever its box says something new
+const modded = new Map();
+
 function modsSection(s, again) {
   const g = byId.get(s.game);
   if (!g?.mods) return el("p", { className: "spec", text: "This game takes no mods here." });
+  const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
+  modded.set(s.id, kept);
   const results = el("ul", { className: "plist" });
-  const restart = el("div", { className: "row restart", hidden: true },
+  const restart = el("div", { className: "row restart", hidden: !kept.restart },
     el("span", { text: "Restart the server to use the change." }),
-    doing("Restart", { do: "restart", id: s.id }, () => { restart.hidden = true; again(); }, false));
-  const changed = () => { if (s.state.state === "running") restart.hidden = false; again(); };
-  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}` });
+    main("Restart", () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }));
+  const changed = () => { if (s.state.state === "running") { kept.restart = true; restart.hidden = false; } again(); };
+  const q = el("c-search", { label: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, value: kept.q });
+  q.addEventListener("input", () => { kept.q = q.value; });
+  const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
+    doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
+  kept.show = showFound;
+  showFound();
   q.addEventListener("enter", async () => {
     try {
-      const r = await ask({ do: "modSearch", id: s.id, q: q.value });
-      results.replaceChildren(...r.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
-        doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
+      kept.found = await ask({ do: "modSearch", id: s.id, q: q.value });
+      kept.show();
     } catch (err) { fail(err); }
   });
   return el("div", {},
     s.can.mods && g.mods !== "files" ? q : null, results, restart,
     el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
+    s.unheard ? el("p", { className: "spec", text: "Not known: its box has not answered." }) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
       s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
       s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
@@ -474,21 +556,22 @@ function head(s, again) {
   const join = s.can.join && !["running", "trash", "purging"].includes(st)
     ? doing("Join", { do: "join", id: s.id }, () => { toast("Waking it: the game connects once it is up"); again(); }, !owner) : null;
   const actions = st === "trash"
-    ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed("Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
+    ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? doing("Stop", { do: "stop", id: s.id }, again) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
-      s.can.startStop && st === "running" ? doing("Restart", { do: "restart", id: s.id }, again) : null,
+      s.can.startStop ? (up ? btn("Stop", () => end(s, "stop", again)) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop && st === "running" ? btn("Restart", () => end(s, "restart", again)) : null,
       join,
-      owner ? confirmed("Delete", "Delete it", { do: "delete", id: s.id }, again) : null,
+      owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
     ];
-  return el("div", { className: "spanel" }, cover(g),
+  return el("div", { className: "spanel", dataset: { id: s.id } }, cover(g),
     el("div", { className: "body" },
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
+      s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
       copyable(addr, "Address"),
-      el("p", { className: "spec", text: `With the Commonty app's network on, ${g?.join ?? "paste the address where the game asks for a server."}` }),
-      el("div", { className: "row" }, ...actions)));
+      el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
+      ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
 
 function serverPage(s, again, tab, pick) {
@@ -552,7 +635,7 @@ export const gameServer = {
     if (library) ready(); else loadLibrary().then(ready);
     return root;
   },
-  leave() { document.querySelector(".gsection")?.firstChild?.stop?.(); },
+  leave() { asked = null; document.querySelector(".gsection")?.firstChild?.stop?.(); },
 };
 
 // A guest's server page: its address and Join, whether it is up, who plays
@@ -579,7 +662,7 @@ export const guestServer = {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
         el("div", { className: "gsection" },
-          el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
+          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
           s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
           el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));

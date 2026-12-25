@@ -138,10 +138,8 @@ let
         -e nix proc sys dev tmp build run
     '';
   }
-  # the build VM has one CPU unless asked: mksquashfs then compresses the root
-  # on one. A VM test's build asks (core/test-build); what a box builds is as
-  # it was
-  // lib.optionalAttrs (pkgs ? commontyTestBuild) { enableParallelBuilding = true; }));
+  # the build VM has one CPU unless asked, and mksquashfs compresses on them all
+  // { enableParallelBuilding = true; }));
   # GitHub's ubuntu-24.04 carries an NDK, which workflows that say
   # runs-on: ubuntu-24.04 read at ANDROID_NDK_LATEST_HOME; the version the
   # app is built with (app/android.nix)

@@ -8,22 +8,14 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-static ON: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
-/// Whether Pages is on in the walk's world (the apps the status lists)
-pub fn on() -> bool {
-    ON.load(Ordering::SeqCst)
-}
-
-/// The walk-world settings Pages reads: `pages` (the app on or off), `pagesProblems`
+/// The walk-world setting Pages reads: `pagesProblems` (Pages is on Home
+/// as every app is: `pages` in the world is no switch)
 pub fn set(world: &Value) {
-    if let Some(on) = world["pages"].as_bool() {
-        ON.store(on, Ordering::SeqCst);
-    }
     if let Some(on) = world["pagesProblems"].as_bool() {
         PROBLEMS.store(on, Ordering::SeqCst);
     }
