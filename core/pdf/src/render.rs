@@ -253,6 +253,8 @@ struct R<'a> {
 impl Document {
     /// Draws `page` at `scale` pixels to the point (1.0 is 72 dpi): white paper and what the page paints
     pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap> {
+        // one page takes `Limits::page_ms` at most, whoever asks
+        let cancel = &cancel.within(self.limits().page_ms);
         let (w, h) = page.size();
         let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         let (pw, ph) = ((w * scale).ceil().max(1.0), (h * scale).ceil().max(1.0));
@@ -287,7 +289,7 @@ impl R<'_> {
         let mut n = 0u64;
         for op in &ops {
             n += 1;
-            if n % 2048 == 0 {
+            if n % 16 == 0 {
                 self.cancel.check()?;
             }
             self.bm.blend = gs.blend;
@@ -534,6 +536,9 @@ impl R<'_> {
             [pic.rgba[o] as f64, pic.rgba[o + 1] as f64, pic.rgba[o + 2] as f64, pic.rgba[o + 3] as f64]
         };
         for py in by0..by1 {
+            if py % 64 == 0 && self.cancel.stopped() {
+                return;
+            }
             for px in bx0..bx1 {
                 let (u, v) = inv(px as f64 + 0.5, py as f64 + 0.5);
                 if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
