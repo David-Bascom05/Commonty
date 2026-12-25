@@ -1,6 +1,7 @@
 //! The app's Music (docs/design/music.md): the person's own library opened
 //! on this device, Import, the player on the system's output, and the covers
 //! the window's `photo:` scheme serves
+mod catalogue;
 pub mod music;
 mod music_archive;
 mod music_cast;
