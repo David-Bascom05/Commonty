@@ -5,12 +5,14 @@
 //! through (the storage client, lent one step at a time), and the shapes the
 //! Backups page draws from. Nothing here touches the window.
 
+pub mod computer;
 pub mod folders;
 pub mod phone;
 pub mod progress;
 pub mod restore;
 pub mod schedule;
 pub mod settings;
+pub mod staging;
 pub mod store;
 pub mod view;
 
