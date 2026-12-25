@@ -451,15 +451,15 @@ window.addEventListener("commonty-leaving", ({ detail }) =>
   askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
 // a short word after an action, or what went wrong (tone "error": the error
-// itself, so that it can be copied whole)
+// itself, so that it can be copied whole; `undo`: what takes it back)
 let toasts = null; // kit/toast.js, asked for with the first
-export async function toast(text, tone = "") {
+export async function toast(text, tone = "", undo = null) {
   // the lock screen is what says so
   if (tone === "error" && !opened && String(text) === "locked") return;
   const what = tone === "error" ? keep(failure(text)) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { ms: tone === "long" ? 12000 : 4000 });
+  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { undo, ms: tone === "long" ? 12000 : undo ? 7000 : 4000 });
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }
