@@ -199,7 +199,12 @@ let
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
+        # Music's Opus builds its own C with it (audiopus_sys)
+        pkgs.cmake
       ];
+      dontUseCmakeConfigure = true;
+      # the Opus it builds asks for an older CMake than this one still takes
+      CMAKE_POLICY_VERSION_MINIMUM = "3.5";
       # minSdk in app/android/app/build.gradle.kts
       buildPhase = ''
         runHook preBuild
