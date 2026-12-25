@@ -14,6 +14,7 @@ c-preview { display: block; min-width: 0; }
 
 // a name's ending, and how it is shown
 const KINDS = { stl: "stl", "3mf": "3mf", svg: "svg", csv: "csv", tsv: "tsv", fg: "fg" };
+for (const e of ["kicad_pcb", "kicad_mod", "kicad_sch", "kicad_sym"]) KINDS[e] = e;
 for (const e of ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]) KINDS[e] = "image";
 // named as pictures, but none that can be checked before the browser reads it (docs/design/previews.md)
 KINDS.avif = "unshown";
