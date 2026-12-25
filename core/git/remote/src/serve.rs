@@ -318,6 +318,13 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             crate::secrets::delete(c, &repo, &name)?;
             Ok(Reply::Json(Value::Null))
         }),
+        Request::GitSite { repo, change } => {
+            let change = change.map(serde_json::from_value::<crate::siteapp::Change>).transpose().map_err(|e| format!("not a change to a site: {e}"))?;
+            run(with, |c| {
+                commonty_agent::server::require_authorized()?;
+                crate::siteapp::run(c, local, &repo, change.clone()).map(Reply::Json)
+            })
+        }
         Request::GitOnFailure { repo, choice } => run(with, |c| {
             if let Some(choice) = &choice {
                 crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;

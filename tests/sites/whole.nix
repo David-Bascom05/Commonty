@@ -1,0 +1,61 @@
+# A site from a push to being taken down (docs/design/sites.md, Tests): the
+# member's laptop and two boxes of theirs in one home, with the storage and
+# users services of tests/storage/storage.nix. Sites are switched on here only;
+# no domain, tunnel or service outside is reached.
+{ inputs, self }:
+{ pkgs, lib, ... }:
+let
+  boxes = [
+    "a1"
+    "a2"
+  ];
+  fixture = lib.importJSON ../../workers/storage/fixture.json;
+  git = self.packages.${pkgs.stdenv.hostPlatform.system}.git-testing;
+in
+{
+  imports = [
+    (import ../storage/storage.nix {
+      inherit inputs self;
+      only = boxes;
+    })
+  ];
+  nodes =
+    lib.genAttrs boxes (
+      _:
+      { config, nodes, ... }:
+      {
+        imports = [ ../../os/services/sites ];
+        # what os/base/options.nix gives a box from the fleet's file
+        options.commonty.fleet = lib.mkOption { type = lib.types.attrs; };
+        config = {
+          # what is left once the box has kept its own part of them (copies.rs)
+          virtualisation.cores = 2;
+          virtualisation.memorySize = lib.mkForce 3072;
+          commonty.fleet = {
+            inherit (config.commonty.storage) usersOwner adminKeys;
+            usersUrl = "http://127.0.0.1:8788";
+            usersNamesKey = nodes.cloud.systemd.services.storage-worker.environment.NAMES_KEY;
+          };
+          commonty.sites = {
+            enable = true;
+            domain = "sites.example";
+          };
+          # the member's own boxes: no allowance is asked for
+          commonty.storage.ownersFile = "${pkgs.writeText "owners" fixture.owner}";
+          # the users service is taken over https or from this machine only
+          systemd.services.users-here = {
+            wantedBy = [ "multi-user.target" ];
+            before = [ "commonty-sites.service" ];
+            serviceConfig.ExecStart = "${lib.getExe pkgs.socat} TCP-LISTEN:8788,bind=127.0.0.1,fork,reuseaddr TCP:10.1.0.100:8788";
+          };
+        };
+      }
+    )
+    // {
+      laptop.environment.systemPackages = [
+        git
+        pkgs.git
+        (pkgs.python3.withPackages (p: [ p.pyyaml ]))
+      ];
+    };
+}

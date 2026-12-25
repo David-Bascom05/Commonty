@@ -1,0 +1,74 @@
+//! A live site fetched as a visitor would and held against the deployment the
+//! member signed (docs/design/sites.md, A box is not trusted).
+
+use crate::record::Deployment;
+use commonty_buckets::public::File;
+use sha2::{Digest, Sha256};
+
+/// What came back for one address.
+pub struct Got {
+    pub status: u16,
+    pub kind: String,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Right,
+    /// Nobody answered for the site: away, busy, suspended, or not told of it
+    /// yet. Not a wrong answer.
+    None,
+    /// An answer the member never signed.
+    Wrong,
+}
+
+/// The address of a file as a page would link to it.
+fn address(name: &str) -> String {
+    let mut out = String::from("/");
+    for b in name.bytes() {
+        match b {
+            b if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) => out.push(b as char),
+            b => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The front page and one file by `pick`, each as (address, file's name).
+/// None of a file that a redirect stands before.
+pub fn ask(d: &Deployment, pick: u64) -> Vec<(String, String)> {
+    let mut out = vec![("/".to_string(), "index.html".to_string())];
+    out.retain(|(_, f)| d.files.contains_key(f));
+    let n = pick % (d.files.len().max(1) as u64);
+    if let Some(name) = d.files.keys().nth(n as usize).filter(|n| *n != "index.html") {
+        out.push((address(name), name.clone()));
+    }
+    out.retain(|(at, _)| d.rules.redirect(at).is_none());
+    out
+}
+
+fn is(f: &File, body: &[u8]) -> bool {
+    if f.size != body.len() as u64 {
+        return false;
+    }
+    let mut rest = body;
+    f.chunks.iter().all(|c| {
+        let Some((one, after)) = usize::try_from(c.len).ok().and_then(|n| rest.split_at_checked(n)) else { return false };
+        rest = after;
+        hex::encode(Sha256::digest(one)) == c.hash
+    }) && rest.is_empty()
+}
+
+/// Holds the answer for the file `name` against `kept`: what is live, and the
+/// earlier ones a box that was away may still show.
+pub fn verdict<'a>(name: &str, got: &Got, mut kept: impl Iterator<Item = &'a Deployment>) -> Verdict {
+    match got.status {
+        200 => {
+            let kind = |f: &File| f.kind.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case(got.kind.split(';').next().unwrap_or("").trim());
+            if kept.any(|d| d.files.get(name).is_some_and(|f| kind(f) && is(f, &got.body))) { Verdict::Right } else { Verdict::Wrong }
+        }
+        // a file is never answered by sending the visitor elsewhere
+        300..=399 => Verdict::Wrong,
+        _ => Verdict::None,
+    }
+}

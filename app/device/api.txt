@@ -701,6 +701,7 @@ crate::signin: pub const DEFAULT_URL: &str
 crate::signin: pub const FLEET: &str
 crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
+crate::signin: pub fn has(field: &str) -> bool
 crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>
 crate::signin: pub fn read_bound(dir: &Path) -> Option<Bound>

@@ -1,0 +1,246 @@
+//! The box's side. It keeps nothing of its own: at each look it reads what
+//! members' devices put in their spaces, checks whose it is, and serves it
+//! from there. A label is served only for the account its username is.
+
+use crate::{deployment, part, service, PART, SITES};
+use commonty_accounts::transport::{safe_url, Http};
+use commonty_accounts::Users;
+use commonty_buckets::public::{Chunk, Chunks};
+use commonty_compute_core::sites::parse;
+use commonty_sites::bundle::starts;
+use commonty_sites::record::{site_ok, Live, Signed};
+use commonty_sites::serve::{router, Sites, Taken};
+use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
+use commonty_storage_net::copies::{copy_id, Placement};
+use commonty_storage_net::front::Door;
+use commonty_storage_net::service::signers_in;
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
+
+type Key = [u8; 32];
+
+/// One member's sites on a box, and the most their lists of files take in
+/// its memory.
+pub const MOST_SITES: usize = 100;
+pub const MOST_LISTS: usize = 64 << 20;
+
+struct Held {
+    owner: Key,
+    len: usize,
+}
+
+pub struct Shown {
+    data: Arc<dyn PieceStore>,
+    pub sites: Arc<Sites>,
+    /// Deployments by label and id: whose space their bytes are in.
+    held: RwLock<HashMap<(String, String), Held>>,
+    /// The live record taken last, by label, and whose the label is.
+    last: Mutex<HashMap<String, (Key, String)>>,
+}
+
+fn space(data: &Arc<dyn PieceStore>, owner: &Key) -> Scoped {
+    Scoped::new(data.clone(), owner)
+}
+
+// the names in `dir` of a site, newest first
+fn newest<'a>(all: &'a [String], label: &str, dir: &str) -> Vec<&'a String> {
+    let at = format!("{SITES}{label}/{dir}/");
+    let mut found: Vec<&String> = all.iter().filter(|n| n.starts_with(&at)).collect();
+    found.sort_by(|a, b| b.cmp(a));
+    found
+}
+
+impl Shown {
+    pub fn new(data: Arc<dyn PieceStore>, domain: &str, takedown_keys: Vec<Key>) -> Shown {
+        Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default() }
+    }
+
+    /// Looks once at the spaces of `members` (username, storage name). A
+    /// space that cannot be read now goes on being served as it was.
+    pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door> {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut doors = BTreeMap::new();
+        let mut keep = HashSet::new();
+        for (name, owner) in members {
+            let space = space(&self.data, owner);
+            let Ok(all) = space.list(SITES) else {
+                keep.extend(last.iter().filter(|(_, (o, _))| o == owner).map(|(l, _)| l.clone()));
+                continue;
+            };
+            let mut labels: Vec<&str> = all.iter().filter_map(|n| n.strip_prefix(SITES)?.split('/').next()).collect();
+            labels.sort_unstable();
+            labels.dedup();
+            // nobody else's name, however it is spelled
+            labels.retain(|l| site_ok(l) && parse(l).is_some_and(|a| a.member == name.as_str()));
+            labels.truncate(MOST_SITES);
+            if labels.is_empty() {
+                continue;
+            }
+            let signers = signers_in(&space, owner);
+            let keys: Vec<Key> = signers.devices.iter().copied().chain(signers.root).collect();
+            for label in labels {
+                keep.insert(label.to_string());
+                self.sites.add(label, *owner, keys.clone());
+                let placed = newest(&all, label, "placed").into_iter().find_map(|n| {
+                    let p = Placement::from_json(&serde_json::from_slice(&space.get(n).ok()?).ok()?)?;
+                    (p.sig_ok() && signers.accepts(&p.signer) && p.owner == *owner && p.service == service(label)).then_some(p)
+                });
+                self.newest_live(&space, owner, label, &all, &mut last);
+                if let Some(p) = placed {
+                    let door = Door {
+                        copy: hex::encode(copy_id(owner, &p.service)),
+                        boxes: p.boxes.iter().map(hex::encode).collect(),
+                        mine_only: p.mine_only,
+                        here: last.get(label).is_some_and(|(o, _)| o == owner),
+                    };
+                    doors.insert(label.to_string(), door);
+                }
+            }
+        }
+        self.sites.keep_only(&keep);
+        last.retain(|l, _| keep.contains(l));
+        self.held.write().unwrap_or_else(PoisonError::into_inner).retain(|(l, _), _| keep.contains(l));
+        doors
+    }
+
+    // the newest record that is whole here; one still arriving waits
+    fn newest_live(&self, space: &Scoped, owner: &Key, label: &str, all: &[String], last: &mut HashMap<String, (Key, String)>) {
+        for name in newest(all, label, "live") {
+            if last.get(label).is_some_and(|(o, n)| o == owner && n == name) {
+                return;
+            }
+            let Some(signed) = space.get(name).ok().and_then(|b| Signed::from_file(&b)) else { continue };
+            let mut fetch = |id: &str| {
+                let file = space.get(&deployment(label, id)).ok()?;
+                let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
+                let at = (label.to_string(), id.to_string());
+                let theirs: usize = held.iter().filter(|(i, h)| h.owner == *owner && **i != at).map(|(_, h)| h.len).sum();
+                if theirs + file.len() > MOST_LISTS {
+                    eprintln!("commonty-site-box: {label}: more files than a box keeps for one member");
+                    return None;
+                }
+                let d = Signed::from_file(&file).filter(|d| d.id() == id)?;
+                held.insert(at, Held { owner: *owner, len: file.len() });
+                Some(d)
+            };
+            match self.sites.switch(label, &signed, &mut fetch) {
+                Taken::Yes => {
+                    last.insert(label.into(), (*owner, name.clone()));
+                    if let Ok(live) = serde_json::from_slice::<Live>(&signed.bytes) {
+                        self.held.write().unwrap_or_else(PoisonError::into_inner).retain(|(l, id), _| l != label || live.names(id));
+                    }
+                    return;
+                }
+                Taken::Missing(d) => eprintln!("commonty-site-box: {label}: deployment {d} is not here yet"),
+                Taken::No => {}
+            }
+        }
+    }
+}
+
+impl Chunks for Shown {
+    fn chunk(&self, chunk: &Chunk) -> Option<Vec<u8>> {
+        let mut key = chunk.key.split('/');
+        let (label, id) = (key.next()?, key.next()?);
+        let owner = {
+            let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+            held.get(&(label.into(), id.into()))?.owner
+        };
+        let space = space(&self.data, &owner);
+        let (mut at, end) = (starts(chunk)?, starts(chunk)?.checked_add(chunk.len)?);
+        let mut out = Vec::new();
+        while at < end {
+            let within = at % PART;
+            let some = space.get_range(&part(label, id, at / PART), within, (end - at).min(PART - within)).ok()?;
+            if some.is_empty() {
+                return None;
+            }
+            at += some.len() as u64;
+            out.extend(some);
+        }
+        Some(out)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub listen: SocketAddr,
+    /// The domain sites are under.
+    pub domain: String,
+    /// The box's store.
+    pub data: PathBuf,
+    /// The users Worker, the fleet's key, its names key and its admins.
+    pub users_url: String,
+    pub users_owner: String,
+    pub names_key: String,
+    pub admins: Vec<String>,
+    /// Keys that may sign a takedown.
+    #[serde(default)]
+    pub takedown_keys: Vec<String>,
+    /// Where the front door reads which boxes hold which site.
+    pub doors: PathBuf,
+    /// Seconds between looks at the store.
+    pub every: u64,
+}
+
+fn key(s: &str) -> Result<Key, String> {
+    let mut out = [0; 32];
+    hex::decode_to_slice(s, &mut out).map_err(|_| format!("not a key of 64 hex digits: {s}"))?;
+    Ok(out)
+}
+
+fn write_doors(path: &Path, doors: &BTreeMap<String, Door>) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    std::fs::write(&new, serde_json::to_vec(doors)?)?;
+    std::fs::rename(new, path)
+}
+
+// every member now, by the names log as checked here
+fn members(users: &Users) -> Result<Vec<(String, Key)>, String> {
+    let st = users.state()?;
+    let named = st.names.accounts.iter().filter_map(|a| {
+        let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
+        let i = commonty_accounts_core::signin::find(&st.signin, &a.key)?;
+        (st.member_named(&name) == Some(a.key)).then(|| (name, st.signin.accounts[i].storage))
+    });
+    Ok(named.collect())
+}
+
+/// Serves until the listener fails.
+pub async fn run(c: Config) -> Result<(), String> {
+    safe_url(&c.users_url)?;
+    let users = Users::new(Box::new(Http::new(&c.users_url)), key(&c.users_owner)?, c.admins.clone());
+    users.set_names_key(Some(key(&c.names_key)?));
+    let takedown = c.takedown_keys.iter().map(|k| key(k)).collect::<Result<_, _>>()?;
+    let data = Arc::new(DirStore::reading(&c.data).map_err(|e| e.to_string())?);
+    let shown = Arc::new(Shown::new(data, &c.domain, takedown));
+    let listener = tokio::net::TcpListener::bind(c.listen).await.map_err(|e| e.to_string())?;
+    let looking = shown.clone();
+    std::thread::spawn(move || {
+        let (mut known, mut told) = (Vec::new(), None);
+        loop {
+            match members(&users) {
+                Ok(m) => known = m,
+                // whoever was a member is served on
+                Err(e) => eprintln!("commonty-site-box: the names log: {e}"),
+            }
+            if !known.is_empty() {
+                let doors = looking.look(&known);
+                if told.as_ref() != Some(&doors) {
+                    match write_doors(&c.doors, &doors) {
+                        Ok(()) => told = Some(doors),
+                        Err(e) => eprintln!("commonty-site-box: {}: {e}", c.doors.display()),
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(c.every.max(1)));
+        }
+    });
+    let app = router(shown.sites.clone(), shown);
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.map_err(|e| e.to_string())
+}

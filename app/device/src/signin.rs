@@ -23,6 +23,11 @@ pub use commonty_accounts::Users;
 /// keys whose SSH signatures (the first invite) the log may carry
 pub const FLEET: &str = include_str!("../../../fleet/fleet.json");
 
+/// Whether the fleet names `field`: what it does not name is not offered.
+pub fn has(field: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(FLEET).is_ok_and(|v| v[field].is_string())
+}
+
 /// One text setting of fleet.json
 #[cfg(target_os = "android")]
 pub fn fleet_str(name: &str) -> Option<String> {
