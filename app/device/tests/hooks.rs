@@ -138,8 +138,9 @@ fn sources() -> Vec<(String, PathBuf, String)> {
 /// The methods the trait declares, from its source
 fn declared() -> BTreeSet<String> {
     let source = include_str!("../src/hooks.rs");
-    let body = source.split_once("pub trait Service").unwrap().1.split_once("\n}\n").unwrap().0;
-    body.lines().filter_map(|l| l.strip_prefix("    fn ")).map(|l| l.split('(').next().unwrap().to_string()).collect()
+    // by lines, which end in \r\n where Windows checked the file out
+    let body = source.lines().skip_while(|l| !l.starts_with("pub trait Service")).take_while(|l| *l != "}");
+    body.filter_map(|l| l.strip_prefix("    fn ")).map(|l| l.split('(').next().unwrap().to_string()).collect()
 }
 
 /// The fan-out that calls a method: its own name, but for `held`

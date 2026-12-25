@@ -1,142 +1,130 @@
-# Every box evaluates: each fleet/boxes/<name>.json's system, its toplevel's
-# derivation instantiated and nothing built (a fleet.json block no option
-# takes, a module that does not evaluate). Runs in the merge queue's run when a Nix
-# file, the fleet or the os changed (.github/changes.py); "os-required" reports
-# for the whole run
+# The flake's quick checks, every box's evaluation, the repository's own
+# scripts, and the builds no other workflow makes (docs/design/ci.md)
 name: os
-# the merge queue's runs carry their base in their name, which the queue
-# checks (.github/queue.py); every other run keeps GitHub's own name
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
+# the merge queue checks the base in a run's name (.github/queue.py); a run
+# without one is a complete run, which a release needs
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
-# the merge queue's runs only: main runs no CI (docs/design/ci.md)
 on:
   workflow_dispatch:
     inputs:
       base:
         description: the commit the change is measured against (the merge queue's runs)
-        required: false
         default: ""
 
 permissions:
   contents: read
 
-# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
-# dispatches each keep their own run to the end
+# a queue branch built again replaces its older run; no other run waits for one
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   changes:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      boxes: ${{ steps.changes.outputs.boxes }}
-      cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
-      rust_checks: ${{ steps.changes.outputs.rust_checks }}
-      ci_windows: ${{ steps.changes.outputs.ci_windows }}
+      builds: ${{ steps.plan.outputs.builds }}
+      ci_windows: ${{ steps.plan.outputs.ci_windows }}
+      engine: ${{ steps.plan.outputs.engine }}
     steps:
-      # a run's base is a full commit id or none (the merge queue's, or a full
-      # run by hand); anything else is refused, never measured against
-      - name: The base, a full commit id or none
-        env:
-          BASE_IN: ${{ inputs.base }}
-        run: |
-          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::base must be a full commit id, not $BASE_IN"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - id: changes
+      - id: plan
         env:
-          # a merge queue run's changes against the
-          # main it is built on; main, tags and other dispatches run everything
-          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
-          # the queue's runs: what differs from main's tree (.github/queue.py)
-          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
-          HEAD: ${{ github.sha }}
-        run: python3 -B .github/changes.py "$BASE" "$HEAD"
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+        run: python3 -B .github/changes.py os
 
   os-required:
     if: always()
-    needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]
+    needs: [changes, checks, builds, ci-windows, engine]
     runs-on: ubuntu-24.04
     steps:
-      # a skipped job passes in the queue's run (changes.py found nothing for
-      # it), never on main, which runs everything
+      # a job the plan left out is skipped; anything else but a pass fails
       - env:
+          CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          echo "changes, boxes, cargo-nix, checks, rust-checks, ci-windows: $RESULTS"
-          for r in $RESULTS; do
-            case $r in
-              success) ;;
-              skipped) if [ "$MAIN" = true ]; then echo "::error title=main is red::a job was skipped on main"; exit 1; fi ;;
-              *) exit 1 ;;
-            esac
-          done
+          echo "changes, checks, builds, ci-windows, engine: $RESULTS"
+          [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
-  # Cargo.nix as crate2nix makes it from the manifests and the lock, byte
-  # for byte (tests/default.nix, cargo-nix): a stale one breaks every build
-  cargo-nix:
-    needs: changes
-    if: needs.changes.outputs.cargo_nix == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: python3 .github/no_live.py
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - name: Cargo.nix is current
-        run: nix build -L --no-link .#checks.x86_64-linux.cargo-nix
-      # no box binary built with a feature for tests (tests/default.nix);
-      # evaluation only, from the same manifests
-      - name: No test features in a box binary
-        run: nix build -L --no-link .#checks.x86_64-linux.shipped-features
-      # every icon is what app/logo makes (app/logo/README.md)
-      - name: The icons are current
-        run: nix build -L --no-link .#checks.x86_64-linux.logo
-
-  boxes:
-    needs: changes
-    if: needs.changes.outputs.boxes == 'true'
+  checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
-      # vm.yml's runs behind the full image's test (.github/full-image.py)
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # the VM tests' two builds hold to the flake (tests/default.nix)
-      - name: The VM tests' builds
-        run: nix build -L --no-link .#checks.x86_64-linux.vm-builds
-      # a box offers the full Ubuntu image only once its test passed on the
-      # pinned commit (.github/full-image.py)
-      - name: The full image was tested before a box offers it
+      # the flake's inputs, which an evaluation of every check downloads on a
+      # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
+      # each pinned by flake.lock): fetched here first, a failed download tried
+      # again, three times at most, so the tests below download nothing
+      - name: The flake's inputs, from flake.lock
+        run: |
+          for try in 1 2 3; do
+            nix flake archive --no-write-lock-file "git+file://$PWD?shallow=1" > /dev/null && exit 0
+            echo "the flake's inputs did not all download (try $try of 3)"
+            sleep $((try * 20))
+          done
+          exit 1
+      - name: The workflows', the release's, the runner's and the storage list's own tests
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/full-image.py
+          VM_PLAN_NEEDS_NIX: 1
+        run: |
+          for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done
+      - name: The storage guarantees, and what tests each
+        run: python3 .github/storage/coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
+      # test_checks_run.py holds the list complete
+      - name: Checks
+        run: >-
+          nix build -L --no-link --keep-going
+          .#checks.x86_64-linux.merge-queue
+          .#checks.x86_64-linux.public-facts
+          .#checks.x86_64-linux.fleet-keys
+          .#checks.x86_64-linux.storage-alone
+          .#checks.x86_64-linux.power-report
+          .#checks.x86_64-linux.icon-lines
+          .#checks.x86_64-linux.docs-links
+          .#checks.x86_64-linux.no-addresses
+          .#checks.x86_64-linux.scripts
+          .#checks.x86_64-linux.cookies
+          .#checks.x86_64-linux.image-builds-say
+          .#checks.x86_64-linux.firmware
+          .#checks.x86_64-linux.early-boot
+          .#checks.x86_64-linux.worker
+          .#checks.x86_64-linux.git-site
+          .#checks.x86_64-linux.photos-video
+          .#checks.x86_64-linux.arm
+          .#checks.x86_64-linux.storage-config
+          .#checks.x86_64-linux.mail-config
+          .#checks.x86_64-linux.buckets-config
+          .#checks.x86_64-linux.games-guest
+          .#checks.x86_64-linux.ci-images
+          .#checks.x86_64-linux.cargo-nix
+          .#checks.x86_64-linux.shipped-features
+          .#checks.x86_64-linux.logo
+          .#checks.x86_64-linux.vm-builds
+          .#checks.x86_64-linux.monty-ui
+          .#checks.x86_64-linux.monty-corner
+          .#checks.x86_64-linux.projects
+          .#checks.x86_64-linux.monty-window
+          .#checks.x86_64-linux.monty-w9-ui
+          .#checks.x86_64-linux.ci-windows-lean-capability
       - name: Each box's toplevel, instantiated
         shell: bash
         run: |
@@ -164,80 +152,65 @@ jobs:
           [ "$failed" = 1 ] || echo "::error::the boxes did not evaluate together"
           exit 1
 
-  # the flake's quick checks and the test files no other job runs, on every
-  # change (.github/tests/test_checks_run.py holds the list complete)
-  checks:
+      # a box builds its images from the pin's revision (docs/design/ci.md, Runner images)
+      - name: The full image passed at the pinned commit before a box offers it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if grep -l '"ubuntu-full"' fleet/boxes/*.json; then
+            rev=$(jq -r .revision core/ci/images/pin.json)
+            python3 -I .github/release/gate.py check "$rev"
+            # which a complete run leaves out
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/vm.yml/runs?head_sha=$rev&branch=main&event=workflow_dispatch" \
+              | jq -e 'any(.workflow_runs[]; .display_title == "vm by hand ci-vm-ubuntu-full" and .conclusion == "success")'
+          fi
+      # enrolling a box's disks, with a power cut at every step: it needs
+      # mounts of its own, which a Nix build may not make
+      - name: The disk keys, cut off at every step
+        run: sudo python3 -I tests/disks/sim/sim.py
+
+  # what only Nix builds: the Workers' WebAssembly, today's storage and control
+  # beside the released ones, and buckets against the real AWS, rclone, restic
+  # and Nix clients
+  builds:
+    needs: changes
+    if: needs.changes.outputs.builds == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # the flake's inputs, which an evaluation of every check downloads on a
-      # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
-      # each pinned by flake.lock): fetched here first, a failed download tried
-      # again, three times at most, so the tests below download nothing
-      - name: The flake's inputs, from flake.lock
-        run: |
-          for try in 1 2 3; do
-            nix flake archive --no-write-lock-file "git+file://$PWD?shallow=1" > /dev/null && exit 0
-            echo "the flake's inputs did not all download (try $try of 3)"
-            sleep $((try * 20))
-          done
-          exit 1
-      # the workflows' and the queue's own tests, once a queue run, on every
-      # change. With nix: the VM tests' names vm.yml reads from the source are
-      # nix's own
-      - name: The workflows' own tests
-        env:
-          VM_PLAN_NEEDS_NIX: "1"
-        run: python3 -B -m unittest discover -s .github/tests -p 'test_*.py'
-      - name: The release's own tests
-        run: python3 -m unittest discover -s .github/release -p 'test_*.py'
-      - name: The runner's scripts
-        run: python3 -B -m unittest discover -s .github/runner -p 'test_*.py'
-      - name: Checks
-        run: >-
+      - run: >-
           nix build -L --no-link --keep-going
-          .#checks.x86_64-linux.merge-queue
-          .#checks.x86_64-linux.public-facts
-          .#checks.x86_64-linux.fleet-keys
-          .#checks.x86_64-linux.storage-alone
-          .#checks.x86_64-linux.power-report
-          .#checks.x86_64-linux.docs-links
-          .#checks.x86_64-linux.no-addresses
-          .#checks.x86_64-linux.scripts
-          .#checks.x86_64-linux.cookies
-          .#checks.x86_64-linux.image-builds-say
-          .#checks.x86_64-linux.firmware
-          .#checks.x86_64-linux.early-boot
-          .#checks.x86_64-linux.worker
-          .#checks.x86_64-linux.git-site
-          .#checks.x86_64-linux.photos-video
+          .#checks.x86_64-linux.accounts-worker
+          .#checks.x86_64-linux.buckets
+          .#checks.x86_64-linux.control-worker
+          .#checks.x86_64-linux.control-way-back
+          .#checks.x86_64-linux.storage-released
           .#checks.x86_64-linux.app-errors
           .#checks.x86_64-linux.long-lists
-          .#checks.x86_64-linux.arm
-          .#checks.x86_64-linux.storage-config
-          .#checks.x86_64-linux.mail-config
-          .#checks.x86_64-linux.buckets-config
-          .#checks.x86_64-linux.games-guest
-          .#checks.x86_64-linux.ci-images
-      # Commonty's own CI must take these workflows as they are written: a
-      # job its planner or engine refuses fails here (docs/design/ci.md)
-      - name: Commonty CI plans this repository's jobs
-        run: bash tests/ci/plan-repository.sh
 
-  # every crate's tests app.yml and storage.yml do not run, and what builds
-  # crates with them: one job, so each dependency compiles once
-  # core/ci's crates as the Windows guest builds them (core/ci/windows): a
-  # Linux-only module used from code built for Windows broke the guest once
-  # and was found only by vm-windows, which runs outside the queue
-  # (docs/design/repository-ci.md). Only when the change reaches them
+  # Commonty's own CI must take these workflows as they are written: a job
+  # its planner or engine refuses fails here
+  engine:
+    needs: changes
+    if: needs.changes.outputs.engine == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: bash tests/ci/plan-repository.sh
+
+  # core/ci's crates as the Windows guest builds them (core/ci/windows)
   ci-windows:
     needs: changes
     if: needs.changes.outputs.ci_windows == 'true'
@@ -248,16 +221,13 @@ jobs:
         with:
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           targets: x86_64-pc-windows-gnu
       - name: The MinGW compiler, for the crates' C
-        run: |
-          bash .github/apt-install.sh gcc-mingw-w64-x86-64
+        run: bash .github/apt-install.sh gcc-mingw-w64-x86-64
       - name: core/ci for Windows
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
@@ -265,80 +235,3 @@ jobs:
         run: >-
           cargo check --locked --target x86_64-pc-windows-gnu
           -p commonty-ci-executor -p commonty-ci-client -p commonty-ci-core -p commonty-ci-workflow
-
-  rust-checks:
-    needs: changes
-    if: needs.changes.outputs.rust_checks == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: accounts, CI, compute
-            checks: >-
-              .#checks.x86_64-linux.accounts
-              .#checks.x86_64-linux.accounts-worker
-              .#checks.x86_64-linux.buckets
-              .#checks.x86_64-linux.ci
-              .#checks.x86_64-linux.ci-engine
-              .#checks.x86_64-linux.ci-windows-lean-capability
-              .#checks.x86_64-linux.compute
-              .#checks.x86_64-linux.control
-              .#checks.x86_64-linux.control-worker
-              .#checks.x86_64-linux.control-way-back
-          - name: files and services
-            checks: >-
-              .#checks.x86_64-linux.feed
-              .#checks.x86_64-linux.games
-              .#checks.x86_64-linux.git
-              .#checks.x86_64-linux.mail
-              .#checks.x86_64-linux.movies
-              .#checks.x86_64-linux.network
-              .#checks.x86_64-linux.pages
-              .#checks.x86_64-linux.provenance
-              .#checks.x86_64-linux.storage-released
-              .#checks.x86_64-linux.updates
-          - name: Monty
-            checks: >-
-              .#checks.x86_64-linux.monty-all
-              .#checks.x86_64-linux.monty-api
-              .#checks.x86_64-linux.monty-docs
-              .#checks.x86_64-linux.monty-eval
-              .#checks.x86_64-linux.monty-ui
-              .#checks.x86_64-linux.monty-w8
-              .#checks.x86_64-linux.monty-window
-              .#checks.x86_64-linux.monty-w9
-              .#checks.x86_64-linux.monty-w9-ui
-              .#checks.x86_64-linux.pages-monty
-              .#checks.x86_64-linux.projects-monty
-          - name: app and command
-            checks: >-
-              .#checks.x86_64-linux.app-audit
-              .#checks.x86_64-linux.app-mail-frame
-              .#checks.x86_64-linux.cli
-              .#checks.x86_64-linux.photos
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: python3 .github/no_live.py
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - name: Checks
-        env:
-          CHECKS: ${{ matrix.checks }}
-        run: nix build -L --no-link --keep-going $CHECKS
-      # the box's updater with a fault at every step (tests/updates/sim/sim.py):
-      # it needs mounts of its own, which a Nix build may not make
-      # enrolling a box's disks, with a power cut at every step
-      - name: The disk keys, cut off at every step
-        if: matrix.name == 'app and command'
-        run: sudo python3 -I tests/disks/sim/sim.py
-      - name: The updater, cut off at every step
-        if: matrix.name == 'app and command'
-        run: |
-          built=$(nix build --no-link --print-out-paths .#commonty)
-          sudo python3 -I tests/updates/sim/sim.py --agent "$built/bin/commonty-agent"

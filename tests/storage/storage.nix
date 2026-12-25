@@ -141,7 +141,7 @@ let
   '';
   service = serviceOf ../../workers;
   released = inputs.released;
-  releasedPackage = pkgs.callPackage "${released}/core/storage/package.nix" { };
+  releasedPackage = import ./released-package.nix { inherit pkgs; };
   # what enrolment makes on a real box (os/base/disks/unlock/enrol.sh): the TPM's
   # signing key under this boot's Secure Boot state, and its public half
   tpmKey = pkgs.writeShellApplication {

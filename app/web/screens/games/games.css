@@ -101,6 +101,9 @@
 /* a server's page: a column, so a name is never a screen away from its buttons */
 .server-page { max-width: 960px; margin: 0 auto; }
 .server-page .spec { max-width: 62ch; }
+.games-page .ending { margin-top: 16px; }
+.games-page .ending p { margin: 0; }
+.games-page .ending .row { margin-top: 10px; }
 .server-page .back { margin-bottom: var(--s4); }
 .spanel { display: grid; grid-template-columns: 220px 1fr; gap: 28px; padding: 24px 28px; background: var(--paper); border-radius: var(--r-lg);
   box-shadow: var(--shadow-card); margin-bottom: var(--s6); }
@@ -130,3 +133,4 @@
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
 .games-page .row.confirm { margin-top: 0; }
 .games-page .panel-form > c-button { display: inline-block; margin-top: var(--s3); }
+.games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }

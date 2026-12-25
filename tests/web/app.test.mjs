@@ -19,8 +19,14 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "window", "clear", "forget", `${settleCode}; settle(); return current;`);
-const page = { dispatchEvent: () => true };
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "window", "clear", "forget",
+  `${settleCode}; settle(); return current;`);
+// every app whose page keeps what it read, forgotten at a lock, and what went wrong with them
+const APPS = ["photos", "movies", "music", "projects", "passwords", "games"];
+const FORGOT = [...APPS, "errors", "toasts"].sort();
+// counts the events it is told (Pages forgets on "commonty-locked")
+const told = [];
+const page = { dispatchEvent: (e) => told.push(e.type) };
 
 test("no state leaves what the app holds on a locked screen", () => {
   const flags = ["needsLock", "setUp", "unlocked", "joining", "holding", "canScan", "closed"];
@@ -30,6 +36,7 @@ test("no state leaves what the app holds on a locked screen", () => {
     for (const [name, frame] of [[null, null], ...Object.entries(FRAMES)]) {
       for (const again of [false, true]) {
         const forgot = [];
+        told.length = 0;
         let now = name && { name, screen: { frame }, params: { again } };
         const current = new Proxy({}, { get: (_, k) => now?.[k] });
         const go = (to, params = {}) => {
@@ -37,15 +44,24 @@ test("no state leaves what the app holds on a locked screen", () => {
           now = { name: to, screen: { frame: FRAMES[to] }, params };
         };
         const session = (app) => ({ forgetSession: () => forgot.push(app) });
-        settle(status, name ? current : undefined, go, session("photos"), session("movies"), page, () => forgot.push("toasts"), () => forgot.push("errors"));
+        settle(status, name ? current : undefined, go, ...APPS.map(session), page, () => forgot.push("toasts"), () => forgot.push("errors"));
         const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
-        if (has.needsLock) assert.equal(now.name, "screenLock", what);
-        else if (!has.setUp) assert.equal(now.screen.frame, "gate", what);
+        if (has.needsLock) {
+          assert.equal(now.name, "screenLock", what);
+          assert.deepEqual(forgot.sort(), FORGOT, what);
+          assert.deepEqual(told, ["commonty-locked"], what);
+        } else if (!has.setUp) {
+          // no account here: every page starts empty
+          assert.equal(now.screen.frame, "gate", what);
+          assert.deepEqual(forgot.sort(), FORGOT, what);
+          assert.deepEqual(told, ["commonty-locked"], what);
+        }
         else if (!has.unlocked) {
           assert.notEqual(now.screen.frame, "app", what);
           // signing in once more, and approving a join, are left where they are
           if (!(frame === "gate" && (again || (has.joining && name === "approve")))) {
-            assert.deepEqual(forgot.sort(), ["errors", "movies", "photos", "toasts"], what);
+            assert.deepEqual(forgot.sort(), FORGOT, what);
+            assert.deepEqual(told, ["commonty-locked"], what);
           }
         } else if (has.closed) assert.equal(now.name, "closedAccount", what);
         else assert.ok(now.screen.frame === "app" && now.name !== "closedAccount", what);

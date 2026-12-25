@@ -14,18 +14,6 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
   members =
     lib.getAttrs
       [
@@ -37,16 +25,7 @@ let
         "commonty-git-testing"
         "commonty-agent"
       ]
-      (rust.workspace {
-        commonty-git-core = crate ./core [ ./core/tests ];
-        commonty-git = crate ./remote [ ./remote/tests ];
-        commonty-git-testing = crate ./testing [ ./testing/tests ];
-        commonty-agent = crate ../../app/agent [ ];
-        commonty-git-view = crate ./view [ ./view/tests ];
-        commonty-git-box = crate ./box [ ./box/tests ];
-        commonty-git-monty = crate ./monty [ ./monty/tests ];
-        commonty-monty-api = crate ../monty/api [ ../monty/api/tests ];
-      }).workspaceMembers;
+      (rust.workspace { }).workspaceMembers;
   device = members.commonty-git.build;
   # tests only: an agent for devices whose keys are in files
   testAgent = members.commonty-git-testing.build;

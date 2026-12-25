@@ -210,6 +210,9 @@ pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Lo
     if let Err(e) = c.sync() {
         return Err(format!("not synced: {e}"));
     }
+    if !crate::repo::reached_all(c) {
+        return Err("what the boxes hold now is not known".into());
+    }
     let (meta, public) = crate::repo::locate(c, repo);
     if meta.is_none() || !public {
         return Ok(false);

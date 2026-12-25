@@ -3,6 +3,7 @@
 python3 -m unittest discover -s .github/runner -p 'test_*.py'
 """
 
+import os
 import pathlib
 import re
 import subprocess
@@ -64,10 +65,16 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("push", on)
         required = jobs(text)["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [changes, vm]", required)
-        self.assertIn('test "$CHANGES" = success', required)
-        self.assertIn('test "$VM" = success', required)
-        self.assertIn('if [ -n "$missing" ]; then echo "::error::no passed job for: $missing"; exit 1; fi', required)
+        self.assertIn("needs: [changes, build, vm]", required)
+        gate = required.split("run: |\n", 1)[1].split("\n\n", 1)[0]
+        for changes, build, vm, passes in (
+                ("success", "success", "success", True), ("success", "skipped", "skipped", True),
+                ("success", "failure", "skipped", False), ("success", "success", "failure", False),
+                ("success", "success", "cancelled", False), ("failure", "skipped", "skipped", False),
+                ("skipped", "skipped", "skipped", False)):
+            ran = subprocess.run(["bash", "-e", "-c", gate], stdout=subprocess.DEVNULL,
+                                 env={"PATH": os.environ["PATH"], "CHANGES": changes, "RESULTS": f"{changes} {build} {vm}"})
+            self.assertEqual(ran.returncode == 0, passes, (changes, build, vm))
         self.assertIn("runs-on: ubuntu-24.04", jobs(text)["vm"])
 
     def test_a_vm_test_is_never_advisory_or_inconclusive(self):
