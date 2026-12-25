@@ -82,10 +82,14 @@ version and say so; `wrangler rollback` and Cloudflare's dashboard do not ask.
 Fix forward. If it did happen, deploy the current version: boxes take its list
 at their next read, within the hour, and nothing on them needs repair by hand.
 
-**The controller can go back**, to the one that was live before or to the
-last release's: it writes its state so that they open it. `control-way-back`
-runs both on such a state; the live one is pinned in `flake.nix` (`controller`)
-and changed there with each deploy of a controller.
+**The controller can go back**, to 0.46 or any version since: it writes its
+state so that they open it (`control-way-back`). What an older one cannot
+know: the homes are gone, so it takes all boxes for one home. What stands does
+not move and no box gets two copies of one thing, but if a box is lost while
+the older controller runs, the new copy can land in the same home as the
+other. It says "reduced redundancy: every instance in one home" the whole
+time. Go forward again as soon as it can be done. A state with a game server
+does not open in 0.46.
 
 ### The app on David's laptop
 
