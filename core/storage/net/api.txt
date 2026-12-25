@@ -9,6 +9,7 @@ crate: pub mod compute_now
 crate: pub mod config
 crate: pub mod copies
 crate: pub mod disks
+crate: pub mod doubts
 crate: pub mod feed
 crate: pub mod front
 crate: pub mod game
@@ -411,6 +412,25 @@ crate::disks: pub trait Handle: Send + Sync
 crate::disks: pub trait Handle: Send + Sync :: fn handle(&self, frame: &[u8]) -> Vec<u8>
 crate::disks: pub trait Handle: Send + Sync :: fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>)
 crate::disks: pub type Report = Arc<dyn Fn() -> Vec<(u64, u64, u64, bool)> + Send + Sync>
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt :: pub box_key: Key
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt :: pub seen: Seen
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Doubt :: pub sig: [u8; 64]
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen :: pub at: u64
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen :: pub file: String
+crate::doubts: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub struct Seen :: pub label: String
+crate::doubts: impl Doubt
+crate::doubts: impl Doubt :: pub fn current(&self, t: u64) -> bool
+crate::doubts: impl Doubt :: pub fn from_json(v: &Value) -> Option<Doubt>
+crate::doubts: impl Doubt :: pub fn signed(key: &SigningKey, seen: Seen) -> Doubt
+crate::doubts: impl Doubt :: pub fn to_json(&self) -> Value
+crate::doubts: impl Seen
+crate::doubts: pub const DOUBT_FOR: u64
+crate::doubts: pub const MOST_DOUBTS: usize
+crate::doubts: pub fn file(doors: &Path) -> PathBuf
+crate::doubts: pub fn newest(all: impl IntoIterator<Item = Doubt>, t: u64) -> Vec<Doubt>
+crate::doubts: pub fn read(doors: &Path) -> Vec<Seen>
 crate::feed: impl BoxGate
 crate::feed: impl Gate for BoxGate
 crate::feed: impl Wake for WorkerWake
@@ -485,6 +505,7 @@ crate::listed: impl Listed :: pub fn set_peers(&self, keys: Vec<Key>)
 crate::listed: impl Listed :: pub fn spoke(&self, key: &Key) -> u64
 crate::listed: impl Listed :: pub fn take_book(&self, mut other: Book) -> usize
 crate::listed: impl Listed :: pub fn take_declines(&self, declines: Vec<crate::copies::Decline>) -> usize
+crate::listed: impl Listed :: pub fn take_doubts(&self, doubts: Vec<crate::doubts::Doubt>) -> usize
 crate::listed: impl Listed :: pub fn take_own(&self, mut own: crate::reach::Record)
 crate::listed: impl Listed :: pub fn take_own_room(&self, key: Key, room: crate::copies::Room)
 crate::listed: impl Listed :: pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize
@@ -551,6 +572,7 @@ crate::public_fetch: pub struct Resuming :: pub head: Vec<u8>
 crate::public_fetch: pub type Boxes = [(String, Arc<dyn PieceStore>)]
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub declines: Vec<crate::copies::Decline>
+crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub doubts: Vec<crate::doubts::Doubt>
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub homes: Vec<Statement>
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub named: Vec<Named>
 crate::reach: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book :: pub records: BTreeMap<Key, Record>
@@ -571,6 +593,7 @@ crate::reach: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Relay :: pub vou
 crate::reach: impl Book
 crate::reach: impl Book :: pub fn apply(&self, boxes: &mut[FleetBox])
 crate::reach: impl Book :: pub fn current(&self, t: u64) -> Book
+crate::reach: impl Book :: pub fn doubted(&self, label: &str) -> Vec<String>
 crate::reach: impl Book :: pub fn fleet_ids(&self) -> std::collections::BTreeSet<[u8; 32]>
 crate::reach: impl Book :: pub fn for_guest(&self) -> Book
 crate::reach: impl Book :: pub fn from_json(v: &Value, worker: &Key, t: u64) -> Book

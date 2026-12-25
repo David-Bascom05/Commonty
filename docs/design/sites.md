@@ -184,6 +184,14 @@ A browser cannot check our signature, so:
   (`core/sites/src/checks.rs`). What is wrong stands on the Site tab for a
   month. The sites' zone must have every Cloudflare feature that rewrites pages
   off, or right answers look wrong.
+- **Other boxes look too**, for the days no device of the member is on: each
+  box, about every half hour, at every site it holds, as a visitor. It has the
+  signed deployment, but not the member's key, and it may lie itself, so it
+  takes nobody out. Its word (site, file, time; `core/storage/net/src/doubts.rs`)
+  is signed by its storage and reaches the member's devices with the reach
+  book, for a week. A device then asks for that file 12 times, and judges only
+  by what it gets. It does so for one file of a site each six hours and reads
+  32 MB at most, so a box's false word costs little.
 - **Who it was.** The door puts two headers before the box's own: a name for
   the box that answered and one for itself (`answerer`, front.rs). A name is a
   hash of the box's key and the site: the member's device knows it, a visitor
@@ -200,7 +208,8 @@ A browser cannot check our signature, so:
 - Off the tunnel, whose key is then changed, only an admin can take a box:
   until then it still answers the visitors Cloudflare sends straight to it.
 
-What stays possible: a box that lies only to some visitors, or for a short
+What stays possible: while no device of the member is on, a box that lies is
+seen but goes on answering. A box that lies only to some visitors, or for a short
 time, can go unseen. A door and a box see who visits and what they ask for. A
 check through Cloudflare cannot tell whether Cloudflare, the door or the box
 changed an answer. A door can lie in the names it gives as well, and have
@@ -323,7 +332,7 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: checks by other boxes, taking a lying box off the tunnel, the tunnel's
+Not yet: taking a lying box off the tunnel, the tunnel's
 wildcard route, the users Worker's order for withdrawals, the check on the pull
 request, a page to report a site on, automatic scanning, own domains, a
 list of all sites, and a build's log on the Site tab. Each deployment keeps all

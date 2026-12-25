@@ -266,6 +266,47 @@ async fn a_box_that_changes_a_site_is_named_and_taken_out() {
     }
 }
 
+// A box looks at its sites as a visitor does; what it doubts is signed by its
+// storage and reaches the member's devices with the reach book.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_that_sees_a_wrong_answer_passes_it_on() {
+    use commonty_sites::checks::Got;
+    use commonty_sites_box::checks::{keep, look};
+    use commonty_storage_net::doubts::{self, Seen, MOST_DOUBTS};
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 2, 2).await;
+    let first = make(dir.path(), ANN, SITE, "hello");
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &first);
+    all[0].look();
+    let says = |status: u16, body: &'static str| move |_: &str| Some(Got { by: None, status, kind: "text/html".into(), body: body.into() });
+    let seen = |fetch: &dyn Fn(&str) -> Option<Got>, wait: &dyn Fn()| look(&all[0].shown, SITE, 0, fetch, wait);
+    assert_eq!(seen(&says(200, "hello"), &|| panic!("nothing is wrong")), None);
+    assert_eq!(seen(&says(200, "a lie"), &|| ()), Some("index.html".into()));
+    assert_eq!(seen(&says(404, ""), &|| ()), None, "a box not told yet");
+    assert_eq!(seen(&|_| None, &|| ()), None, "nobody there");
+    // another box had the new deployment before this one
+    let arrives = || {
+        show(&[&all[0]], 2, &make(dir.path(), ANN, SITE, "hello again"));
+        all[0].look();
+    };
+    assert_eq!(seen(&says(200, "hello again"), &arrives), None);
+    assert_eq!(look(&all[1].shown, SITE, 0, &says(200, "a lie"), &|| ()), None, "not a site of this box");
+
+    let at = now();
+    let one = |file: &str, at| Seen { label: SITE.into(), file: file.into(), at };
+    let mut kept = vec![one("old.js", 1)];
+    (0..MOST_DOUBTS + 5).for_each(|n| keep(&mut kept, one(&format!("{n}.js"), at)));
+    keep(&mut kept, one("index.html", at));
+    keep(&mut kept, one("index.html", at));
+    assert_eq!((kept.len(), kept.iter().filter(|s| s.file == "index.html").count()), (MOST_DOUBTS, 1));
+    assert!(!kept.iter().any(|s| s.file == "old.js"));
+
+    std::fs::write(doubts::file(&all[0].doors), serde_json::to_vec(&vec![one("index.html", at)]).unwrap()).unwrap();
+    all[0].copies.round();
+    assert_eq!(all[0].copies.listed.book().doubted(SITE), ["index.html"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn my_hardware_only_is_never_passed_on_and_a_box_answers_only_for_what_it_took() {
     let dir = tempfile::tempdir().unwrap();

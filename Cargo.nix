@@ -11039,6 +11039,12 @@ rec {
             packageId = "tokio";
             features = [ "net" "rt" "time" ];
           }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
         ];
         devDependencies = [
           {
@@ -11094,6 +11100,10 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
           }
           {
             name = "hex";

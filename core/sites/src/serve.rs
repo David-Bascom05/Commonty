@@ -216,6 +216,24 @@ impl Sites {
         *write(&self.down) = (sites, files);
     }
 
+    /// The sites that have something live here and are not suspended.
+    pub fn live(&self) -> Vec<String> {
+        let (down, sites) = (read(&self.down), read(&self.sites));
+        let live = |s: &Site| s.live.as_ref().is_some_and(|l| l.production.is_some());
+        sites.iter().filter(|(l, s)| live(s) && !down.0.contains(*l)).map(|(l, _)| l.clone()).collect()
+    }
+
+    /// What the site's own address may show, what is live first: the earlier
+    /// ones a box that was away may still show.
+    pub fn may_show(&self, label: &str) -> Vec<Arc<Deployment>> {
+        let sites = read(&self.sites);
+        let Some(site) = sites.get(label) else { return vec![] };
+        let Some(live) = &site.live else { return vec![] };
+        let Some(first) = &live.production else { return vec![] };
+        let ids = std::iter::once(first).chain(live.recent.iter().filter(|id| *id != first));
+        ids.filter_map(|id| site.held.get(id).cloned()).collect()
+    }
+
     /// The deployment a host name shows, and whether it is a preview.
     fn shown(&self, host: &str) -> Option<(String, Arc<Deployment>, bool)> {
         let host = host.to_ascii_lowercase();
