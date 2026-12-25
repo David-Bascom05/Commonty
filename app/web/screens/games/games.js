@@ -631,6 +631,8 @@ function modsSection(s, again) {
       s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
 }
 
+const sentence = (t) => `${String(t).slice(0, 1).toUpperCase()}${String(t).slice(1)}`;
+
 function consoleSection(s) {
   const pre = el("pre", { className: "log", tabIndex: 0, ariaLabel: "Console" });
   const note = el("p", { className: "term-note", role: "status" });
@@ -654,7 +656,7 @@ function consoleSection(s) {
       wait(pre.firstChild ? "" : "Nothing printed yet. Lines show here as the game prints them.");
     } catch (e) {
       // what was printed stays
-      wait(off() ? "The server is off. Its console starts with it." : `Waiting for the server's box: ${e?.message ?? e}. Trying again.`);
+      wait(off() ? "The server is off. Its console starts with it." : `${sentence(e?.message ?? e)}. Trying again.`);
     }
     setTimeout(tick, 1000);
   };
@@ -676,11 +678,16 @@ function consoleSection(s) {
     ask({ do: "command", id: s.id, line: c }).catch(fail);
   });
   // the whole terminal in view, the command line with it
-  queueMicrotask(() => { box.scrollIntoView({ block: "nearest" }); tick(); });
+  queueMicrotask(() => { box.scrollIntoView({ block: "nearest" }); if (matchMedia("(pointer: fine)").matches) type(); tick(); });
   const all = btn("Copy all", async () => {
     try { await navigator.clipboard.writeText(pre.textContent); toast("Console copied"); } catch { getSelection().selectAllChildren(pre); }
   });
-  const box = el("div", {}, el("div", { className: "term" }, pre, note), el("div", { className: "cmdline" }, el("span", { text: ">" }), line), el("div", { className: "row" }, all));
+  // one black screen, the command typed on its last line; a click anywhere in
+  // it types there, unless it picked text to copy
+  const term = el("div", { className: "term", onclick: () => { if (getSelection().isCollapsed) type(); } }, pre, note,
+    el("div", { className: "cmdline" }, el("span", { text: ">", ariaHidden: "true" }), line));
+  const type = () => line.querySelector("input")?.focus({ preventScroll: true });
+  const box = el("div", {}, term, el("div", { className: "row" }, all));
   box.stop = () => { alive = false; };
   return box;
 }
