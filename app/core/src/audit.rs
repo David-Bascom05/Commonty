@@ -286,7 +286,14 @@ pub const VENDORED: &[Vendored] = &[
 /// kind go in, a picture's numbers or a sentence shown as text come out;
 /// tests/web/preview.test.mjs holds the worker to reaching nothing else
 pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] =
-    &[("shared/preview/open.js", "worker?.postMessage(", 2), ("shared/preview/worker.js", "postMessage(", 2)];
+    &[
+        ("shared/preview/fg-worker.js", "postMessage(", 1),
+        ("shared/preview/open.js", "worker?.postMessage(", 3),
+        ("shared/preview/picture-worker.js", "postMessage(", 1),
+        ("shared/preview/read/given.js", "postMessage(", 1),
+        ("shared/preview/solid-worker.js", "postMessage(", 1),
+        ("shared/preview/table-worker.js", "postMessage(", 3),
+    ];
 
 fn vendored(v: &Vendored, text: &str) -> Vec<String> {
     use sha2::{Digest, Sha256};
