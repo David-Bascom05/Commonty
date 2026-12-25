@@ -330,24 +330,6 @@ impl Kept {
         self.kind == Kind::Removed && self.since != 0 && self.given.is_none_or(|g| g.0 < self.at)
     }
 
-    // What storage can have of it that its file does not say: this device's
-    // own versions made of the same one since the first save storage was not
-    // known to have. This text's own too, given to storage before a cut
-    fn unsaid(&self, c: &Client, name: &str) -> Vec<VersionId> {
-        if !self.unsure() && (self.kind, self.how) != (Kind::Text, How::Typed) {
-            return vec![];
-        }
-        let on: Vec<_> = self.gone.iter().map(|v| Some(*v)).chain([self.base]).collect();
-        c.became(name, &on, Saved { at: self.since / 1000, after: self.given.map(|g| g.1) })
-    }
-
-    // They are let go too: with what was let go, or for the text typed over them
-    fn let_go(&mut self, c: &Client, name: &str) {
-        self.gone.extend(self.unsaid(c, name));
-        self.gone.sort();
-        self.gone.dedup();
-    }
-
     // whether a change may go into storage past this file: nothing of the name
     // waits, nor a removal that still looks for the version it let go and
     // would take a new one for it
@@ -448,7 +430,15 @@ impl State {
 // What the boxes do not have, by app: an app's save, and whether something of
 // it waits, look at no other's and count nothing anew
 #[derive(Default)]
-struct Held(HashMap<String, Of>, Option<BTreeSet<String>>); // and the files still to be read: None before the folder was listed
+struct Held {
+    apps: HashMap<String, Of>,
+    // the files still to be read: None before the folder was listed
+    unread: Option<BTreeSet<String>>,
+    // those storage may have more of than they say: they waited when the app
+    // started, which may have ended as storage took them in, or could not be
+    // marked since
+    cut: BTreeSet<String>,
+}
 
 #[derive(Default)]
 struct Of {
@@ -473,7 +463,10 @@ impl Of {
 
 impl Held {
     fn insert(&mut self, file: &str, k: &Kept) {
-        let of = self.0.entry(k.app.clone()).or_default();
+        if k.kind == Kind::Sent {
+            self.cut.remove(file);
+        }
+        let of = self.apps.entry(k.app.clone()).or_default();
         if let Some(was) = of.files.insert(file.into(), Arc::new(k.head())) {
             of.uncount(&was);
         }
@@ -481,7 +474,8 @@ impl Held {
     }
 
     fn remove(&mut self, file: &str) {
-        for of in self.0.values_mut() {
+        self.cut.remove(file);
+        for of in self.apps.values_mut() {
             if let Some(was) = of.files.remove(file) {
                 of.uncount(&was);
             }
@@ -489,7 +483,7 @@ impl Held {
     }
 
     fn is_empty(&self) -> bool {
-        self.0.values().all(|of| of.files.is_empty())
+        self.apps.values().all(|of| of.files.is_empty())
     }
 }
 
@@ -567,11 +561,11 @@ impl Folder {
     // said and left; one long done with goes
     fn held<'a>(&self, s: &'a mut State) -> &'a mut Held {
         let held = &mut s.held;
-        if held.1.as_ref().is_some_and(BTreeSet::is_empty) {
+        if held.unread.as_ref().is_some_and(BTreeSet::is_empty) {
             return held;
         }
-        let first = held.1.is_none();
-        let files = match held.1.take() {
+        let first = held.unread.is_none();
+        let files = match held.unread.take() {
             Some(files) => files,
             None => match self.files() {
                 Ok(files) => files,
@@ -593,7 +587,12 @@ impl Folder {
                 },
             };
             match read.map(|b| b.map(|b| Kept::decode(&b)).transpose()) {
-                Ok(Ok(Some(k))) if k.kind != Kind::Done => held.insert(&file, &k),
+                Ok(Ok(Some(k))) if k.kind != Kind::Done => {
+                    held.insert(&file, &k);
+                    if k.kind != Kind::Sent {
+                        held.cut.insert(file);
+                    }
+                }
                 Ok(Ok(Some(k))) if k.at.saturating_add(REMEMBERED_MS) < now_ms() => {
                     let _ = std::fs::remove_file(path);
                 }
@@ -607,7 +606,7 @@ impl Folder {
                 }
             }
         }
-        held.1 = Some(unread);
+        held.unread = Some(unread);
         held
     }
 
@@ -711,8 +710,8 @@ impl Folder {
     // each file the boxes do not have, of one app or of all, oldest first
     fn heads(&self, app: Option<&str>) -> Vec<(Arc<str>, Arc<Kept>)> {
         let mut out: Vec<_> = match app {
-            Some(app) => self.held(&mut guard(&self.state)).0.get(app).into_iter().flat_map(|of| of.files.clone()).collect(),
-            None => self.held(&mut guard(&self.state)).0.values().flat_map(|of| of.files.clone()).collect(),
+            Some(app) => self.held(&mut guard(&self.state)).apps.get(app).into_iter().flat_map(|of| of.files.clone()).collect(),
+            None => self.held(&mut guard(&self.state)).apps.values().flat_map(|of| of.files.clone()).collect(),
         };
         out.sort_by_key(|(_, k)| k.at);
         out
@@ -727,6 +726,25 @@ impl Folder {
                 None
             }
         }
+    }
+
+    // What storage can have of it that its file does not say, after a cut: this
+    // device's own versions made of the same one since the first save storage
+    // was not known to have. This text's own too. With no cut there is none,
+    // and a version like it is another's
+    fn unsaid(&self, c: &Client, name: &str, k: &Kept) -> Vec<VersionId> {
+        if !k.unsure() && (k.kind, k.how) != (Kind::Text, How::Typed) || !self.held(&mut guard(&self.state)).cut.contains(&file_of(name)) {
+            return vec![];
+        }
+        let on: Vec<_> = k.gone.iter().map(|v| Some(*v)).chain([k.base]).collect();
+        c.became(name, &on, Saved { at: k.since / 1000, after: k.given.map(|g| g.1) })
+    }
+
+    // They are let go too: with what was let go, or for the text typed over them
+    fn let_go(&self, c: &Client, name: &str, k: &mut Kept) {
+        k.gone.extend(self.unsaid(c, name, k));
+        k.gone.sort();
+        k.gone.dedup();
     }
 
     // the name's file held for a change in storage itself, if nothing that
@@ -974,7 +992,7 @@ impl Folder {
     // in other files
     fn room(&self, app: &str, file: &str, bytes: u64) -> Result<(), NotSaved> {
         let mut s = guard(&self.state);
-        let (others, names) = self.held(&mut s).0.get(app).map_or((0, 0), |of| {
+        let (others, names) = self.held(&mut s).apps.get(app).map_or((0, 0), |of| {
             let own = of.files.get(file);
             (of.bytes - own.map_or(0, |k| k.size), of.files.len() - usize::from(own.is_some()))
         });
@@ -1117,7 +1135,7 @@ impl Folder {
         }
         let mut k = self.kept(&file_of(name)).map_err(|e| e.to_string())?.filter(|k| !k.removed_since(c, name));
         if let Some(k) = &mut k {
-            k.let_go(c, name);
+            self.let_go(c, name, k);
         }
         let here = k.as_ref().filter(|k| k.kind == Kind::Text);
         let mut all: Vec<Other> = c
@@ -1149,7 +1167,7 @@ impl Folder {
 
     // whether anything waits for storage, of one app or of any
     fn waits(&self, app: Option<&str>) -> bool {
-        self.held(&mut guard(&self.state)).0.iter().any(|(of, k)| k.here > 0 && app.is_none_or(|a| of == a))
+        self.held(&mut guard(&self.state)).apps.iter().any(|(of, k)| k.here > 0 && app.is_none_or(|a| of == a))
     }
 
     /// Gives storage what is due (all of it with `all`), and forgets what the
@@ -1173,7 +1191,7 @@ impl Folder {
     // `seen` is told once it is, before it is marked so
     pub(crate) fn give_first(&self, c: &mut Client, seen: impl Fn(&Client)) {
         let first = |k: &Kept| k.kind != Kind::Sent && k.how != How::Grows;
-        while self.held(&mut guard(&self.state)).0.values().any(|of| of.here > 0 && of.files.values().any(|k| first(k))) {
+        while self.held(&mut guard(&self.state)).apps.values().any(|of| of.here > 0 && of.files.values().any(|k| first(k))) {
             let round = self.give_round(c, first);
             seen(c);
             if !self.given(round) {
@@ -1251,7 +1269,7 @@ impl Folder {
             return Ok((name, k));
         }
         let live: Vec<VersionId> = c.heads_of(&name).iter().map(|v| v.id).collect();
-        let mut unsaid = k.unsaid(c, &name);
+        let mut unsaid = self.unsaid(c, &name, &k);
         if k.kind == Kind::Removed {
             k.gone.append(&mut unsaid);
         }
@@ -1291,6 +1309,7 @@ impl Folder {
             };
             if let Err(e) = done {
                 eprintln!("a save goes to storage again: {e}");
+                self.held(&mut guard(&self.state)).cut.insert(busy.1.clone());
                 return false;
             }
         }
@@ -1320,7 +1339,7 @@ impl Folder {
         for (file, k) in here.iter().filter(|(_, k)| k.kind != Kind::Sent) {
             let Some(name) = self.name_in(c.ring(), file).filter(|n| n.starts_with(prefix)) else { continue };
             let mut k = k.head();
-            k.let_go(c, &name);
+            self.let_go(c, &name, &mut k);
             match (k.kind == Kind::Text && !k.removed_since(c, &name)) || c.heads_of(&name).iter().any(|v| !k.gone.contains(&v.id)) {
                 true => names.insert(name),
                 false => names.remove(&name),
@@ -1342,7 +1361,7 @@ impl Folder {
         let old = self.kept(&file).map_err(text)?;
         let mut old = old.filter(|k| !k.removed_since(c, name));
         if let Some(k) = old.as_mut().filter(|k| k.unsure()) {
-            k.let_go(c, name);
+            self.let_go(c, name, k);
         }
         let waits = old.as_ref().filter(|k| k.kind == Kind::Text);
         // those let go here count as deleted, though storage is not told yet
@@ -2613,6 +2632,7 @@ mod tests {
                 }
                 let s = save(&a, "first", on).unwrap();
                 drop(at(&a).give_round(&mut a, |_| true));
+                at(&a).look_again(); // started again
                 a.sync().unwrap();
                 b.sync().unwrap();
                 // typed in a later second than storage took the first in
@@ -2646,6 +2666,7 @@ mod tests {
         let (mut a, mut b) = two_devices(tmp.path());
         let s = save(&a, "first", None).unwrap();
         drop(at(&a).give_round(&mut a, |_| true));
+        at(&a).look_again(); // started again
         a.sync().unwrap();
         b.sync().unwrap();
         let on = read(&b).unwrap().1.stamp;
@@ -2664,42 +2685,73 @@ mod tests {
         }
     }
 
-    // A whole file written, or deleted, while what waits of the name can not go
-    // first (here: someone has it in hand): what waited does not undo it
+    // A whole file changed while what waits of the name can not go first (here:
+    // someone has it in hand): what waited does not undo it
     #[cfg(unix)]
-    #[test]
-    fn what_waits_of_a_name_never_undoes_a_later_write_or_delete() {
+    fn changed_past_what_waits(deleted: bool) {
         crate::example_app::register_mail();
         let tmp = tempfile::tempdir().unwrap();
         let d = crate::testing::alone(tmp.path());
         d.unlock(Some(crate::testing::PIN)).unwrap();
-        let m = d.saves("mail");
-        let given = || d.with_client_mut(|c| { m.folder().give(c, true); Ok(()) }).unwrap();
-        for deleted in [false, true] {
-            let name = format!("mail/one-{deleted}");
-            let s = m.save(&name, b"first", None).unwrap();
-            if deleted {
-                given();
-                m.save(&name, b"second", Some(s)).unwrap();
-            } else {
-                m.remove(&name, s).unwrap();
+        let (m, name) = (d.saves("mail"), "mail/one");
+        let f = m.folder();
+        let given = || d.with_client_mut(|c| { f.give(c, true); Ok(()) }).unwrap();
+        let s = m.save(name, b"first", None).unwrap();
+        if deleted {
+            given();
+            m.save(name, b"second", Some(s)).unwrap();
+        } else {
+            // let go after a start: storage is asked what it has of it
+            f.look_again();
+            m.remove(name, s).unwrap();
+        }
+        let busy = f.busy(&file_of(name));
+        std::thread::scope(|t| {
+            let done = t.spawn(|| if deleted { m.delete(name) } else { m.write(name, b"written") });
+            let end = Instant::now() + Duration::from_millis(500);
+            while !done.is_finished() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
             }
-            let f = m.folder();
-            let busy = f.busy(&file_of(&name));
-            std::thread::scope(|t| {
-                let done = t.spawn(|| if deleted { m.delete(&name) } else { m.write(&name, b"written") });
-                let end = Instant::now() + Duration::from_millis(500);
-                while !done.is_finished() && Instant::now() < end {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                drop(busy);
-                done.join().unwrap().unwrap();
-            });
-            for _ in 0..2 {
-                let now = m.read(&name).unwrap().map(|t| (String::from_utf8(t.bytes).unwrap(), t.others.len()));
-                assert_eq!(now, (!deleted).then(|| ("written".to_string(), 0)), "deleted {deleted}");
-                given();
+            drop(busy);
+            done.join().unwrap().unwrap();
+        });
+        for _ in 0..2 {
+            let now = m.read(name).unwrap().map(|t| (String::from_utf8(t.bytes).unwrap(), t.others.len()));
+            assert_eq!(now, (!deleted).then(|| ("written".to_string(), 0)));
+            given();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_waits_of_a_name_does_not_undo_a_later_write() {
+        changed_past_what_waits(false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_waits_of_a_name_does_not_undo_a_later_delete() {
+        changed_past_what_waits(true);
+    }
+
+    // With no cut, a version beside the text is not taken for an older one of
+    // it, whoever made it: it stays, when that is sent and when it is let go
+    #[test]
+    fn a_copy_beside_the_text_is_not_taken_for_an_older_one() {
+        for typed_over in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut a, _b) = two_devices(tmp.path());
+            let mut s = save(&a, "typed", None).unwrap();
+            a.put_on(N, b"the copy", None).unwrap();
+            if typed_over {
+                s = save(&a, "typed over", Some(s)).unwrap();
             }
+            assert_eq!(read(&a).unwrap().1.others.len(), 1);
+            sent(&mut a);
+            assert_eq!(a.heads_of(N).len(), 2);
+            at(&a).remove("mail", N, s).unwrap();
+            sent(&mut a);
+            assert_eq!(read(&a).unwrap().0, "the copy");
         }
     }
 
@@ -2718,6 +2770,7 @@ mod tests {
             f.save("photos", "photos/marks", b"one", None).unwrap();
             if cut {
                 drop(f.give_round(&mut a, |_| true));
+                f.look_again(); // started again
             }
             let s = f.read(&a, "photos", "photos/marks").unwrap().unwrap().stamp;
             f.remove("photos", "photos/marks", s).unwrap();
