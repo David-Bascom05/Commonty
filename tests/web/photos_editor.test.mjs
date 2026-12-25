@@ -123,6 +123,7 @@ test("Ctrl+Z right after a key on the dial takes that turn back, and it can be d
 });
 
 test("Escape and a phone's back arrow leave as Close does: at once, or with its question", async () => {
+  assert.equal(photoEdit.sub, true, "the arrow is in a phone's header");
   for (const out of [(e) => e.key("Escape"), () => assert.equal(photoEdit.back(), true)]) {
     let e = await opened();
     out(e);

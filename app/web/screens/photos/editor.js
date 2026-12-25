@@ -25,6 +25,8 @@ let open = null; // the editor on the page: what is unsaved, and the question ab
 export const photoEdit = {
   frame: "app",
   service: "Photos",
+  // a phone's header has its back arrow here
+  sub: true,
   // whether something done here is not saved, for a lock, a close or a quit
   holds: () => Boolean(open?.unsaved()),
   // the question about it: whether to go ahead, all saved or discarded
