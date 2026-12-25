@@ -384,7 +384,7 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # one word for main's cache, else empty
-          cargo test $NORUN "${p[@]}"
+          cargo test --no-fail-fast $NORUN "${p[@]}"
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
