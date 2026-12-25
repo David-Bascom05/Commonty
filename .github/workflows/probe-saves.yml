@@ -1,0 +1,51 @@
+# scratch: app/org's shared-save tests 50 times on a Mac, two at once; never on main
+name: probe-saves
+on:
+  push:
+    branches: [probe-saves-*]
+jobs:
+  saves:
+    runs-on: macos-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: ./.github/actions/cargo-unify
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: platforms
+      - name: Built
+        shell: bash
+        run: cargo test --no-run -p commonty-app-org
+      - name: the one test 200 times, two at once
+        shell: bash
+        run: |
+          red=0
+          for i in $(seq 100); do
+            for k in 1 2; do (cargo test -q -p commonty-app-org e2e_saves::a_save_sends_what_waits_and_itself > "one-$i-$k.txt" 2>&1; echo $? > "rc1-$i-$k") & done; wait
+            for k in 1 2; do [ "$(cat rc1-$i-$k)" = 0 ] || { red=$((red+1)); echo "red $i/$k"; grep -m4 -E 'left:|right:|panicked' one-$i-$k.txt; }; done
+          done
+          echo "ONE RED $red of 200"
+      - name: the e2e_saves group 50 times, two at once
+        if: always()
+        shell: bash
+        run: |
+          red=0; reds=""
+          for i in $(seq 25); do
+            for k in 1 2; do (cargo test -q -p commonty-app-org e2e_saves > "out-$i-$k.txt" 2>&1; echo $? > "rc-$i-$k") & done; wait
+            for k in 1 2; do
+              if [ "$(cat rc-$i-$k)" != 0 ]; then red=$((red+1)); reds="$reds $i/$k:$(grep -o 'e2e_saves::[a-z_]*' out-$i-$k.txt | sort -u | tr '\n' ',')"; grep -m3 -E 'left:|right:|panicked' out-$i-$k.txt; fi
+            done
+          done
+          echo "GROUP RED $red of 50:$reds"
