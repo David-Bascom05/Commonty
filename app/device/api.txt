@@ -672,6 +672,7 @@ crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), Str
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
 crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
+crate::shared: impl Device :: pub fn shared_unkept(&self) -> u64
 crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
 crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>

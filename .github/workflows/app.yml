@@ -3,7 +3,7 @@
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+run-name: ${{ inputs.macs && 'app by hand the Macs caches' || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   push:
@@ -13,6 +13,10 @@ on:
       base:
         description: the commit the change is measured against (the merge queue's runs)
         default: ""
+      macs:
+        description: "on main: build the Macs' caches now, as the daily run does, and test nothing"
+        type: boolean
+        default: false
   # the Macs' caches, which no merge builds: the Macs are the scarce machines
   schedule:
     - cron: "30 1 * * *"
@@ -64,10 +68,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
-        run: python3 -B .github/changes.py app
+          MACS: ${{ inputs.macs }}
+        run: |
+          if [ "$MACS" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::only main's runs save a cache"; exit 1; }
+            export GITHUB_EVENT_NAME=schedule
+          fi
+          python3 -B .github/changes.py app
+          # the daily run's Linux and Android are after every merge's own
+          [ "$MACS" != true ] || printf 'linux=\nandroid=false\n' >> "$GITHUB_OUTPUT"
 
   app-required:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, linux, walk, platforms, platforms-lint, android]
     runs-on: ubuntu-24.04
     steps:
@@ -81,7 +93,7 @@ jobs:
 
   # main's caches after a build of them: the newest of each kept (GitHub keeps 10 GB)
   caches:
-    if: always() && needs.changes.outputs.mode == 'cache'
+    if: ${{ !cancelled() && needs.changes.outputs.mode == 'cache' }}
     needs: [changes, linux, platforms, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -190,7 +202,8 @@ jobs:
             esac
           done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
             exit
           fi
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
@@ -371,7 +384,8 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
           else
             cargo test --no-run "${p[@]}"
           fi

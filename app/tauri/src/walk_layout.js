@@ -2,7 +2,10 @@
 // nothing on the screen sits on anything else, no text is cut off without
 // an ellipsis and a title, and nothing runs past the edge of the box it is
 // in or the window. window.__layoutCheck() returns one line per fault.
-window.__layoutCheck = () => {
+window.__layoutCheck = (scope = document.body) => {
+  // the stricter look at popups is Projects' alone for now: other apps' have
+  // not been put to it yet
+  const strict = !!document.querySelector(".pj-page");
   const vw = document.documentElement.clientWidth;
   const out = new Set();
   const styles = new Map();
@@ -97,7 +100,7 @@ window.__layoutCheck = () => {
     items.push({ node, e, vis, in: inn, sc: v.sc, layer: layer(e) });
   };
   const skip = "script,style,template,select,option,textarea,iframe,svg";
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const e = n.parentElement;
     if (!e || !n.data.trim() || e.closest(skip) || !shown(e)) continue;
@@ -105,7 +108,7 @@ window.__layoutCheck = () => {
     range.selectNodeContents(n);
     for (const r of range.getClientRects()) add(n, e, box(r), e);
   }
-  for (const e of document.body.querySelectorAll("button, input:not([type=hidden]), select, textarea, img, canvas")) {
+  for (const e of scope.querySelectorAll("button, input:not([type=hidden]), select, textarea, img, canvas")) {
     if (!shown(e) || e.closest("template")) continue;
     const r = e.getBoundingClientRect();
     if (r.width && r.height) add(e, e, box(r), holder(e) || document.documentElement);
@@ -161,25 +164,52 @@ window.__layoutCheck = () => {
   }
 
   // a box wider than the box it sits in, where that box does not scroll
-  for (const e of document.body.querySelectorAll("*")) {
+  for (const e of scope.querySelectorAll("*")) {
     const s = css(e);
     if (s.display === "inline" || s.display === "contents" || s.position === "absolute" || s.position === "fixed") continue;
     const up = e.parentElement;
     if (!up || up === document.body || !shown(e) || e.closest(skip) || e.closest("c-header [role=menu], .pop")) continue;
     const us = css(up);
-    if (scrolls(us.overflowX) || us.display === "inline" || us.display === "contents") continue;
+    // (what is in a popup has no business past its side, scrolled to or not:
+    // the popup's body scrolls, which hid all of this until 2026-12-25)
+    if ((scrolls(us.overflowX) && !(strict && up.closest(".c-popup"))) || us.display === "inline" || us.display === "contents") continue;
     const r = e.getBoundingClientRect(), u = up.getBoundingClientRect();
     if (!r.width || !r.height) continue;
     if (r.right > u.right + 1.5 || r.left < u.left - 1.5) out.add(`wider than its box: ${say(e)} in ${tag(up)}`);
   }
 
   // a dialog whose contents are wider than it: it scrolls down, never sideways
-  for (const e of document.querySelectorAll(".c-popup-body")) {
+  for (const e of scope.querySelectorAll(".c-popup-body")) {
     if (shown(e) && e.scrollWidth > e.clientWidth + 1) out.add(`a dialog scrolls sideways: ${say(e)}, ${e.scrollWidth} in ${e.clientWidth}`);
   }
 
+  // a popup higher or wider than the page it is over, one that has to be
+  // scrolled sideways, a field cut at its edge, and a dropdown too narrow for its choice
+  for (const p of strict ? scope.querySelectorAll(".c-popup") : []) {
+    if (!shown(p)) continue;
+    const r = p.getBoundingClientRect(), v = (p.closest(".c-veil") ?? document.documentElement).getBoundingClientRect();
+    if (r.left < v.left - 1 || r.right > v.right + 1 || r.top < v.top - 1 || r.bottom > v.bottom + 1) out.add(`a popup past its page: ${say(p)}`);
+    for (const e of p.querySelectorAll("*")) {
+      if (shown(e) && !e.matches("input, textarea") && scrolls(css(e).overflowX) && e.scrollWidth > e.clientWidth + 1) out.add(`a popup scrolled sideways: ${say(e)} (${e.scrollWidth} in ${e.clientWidth})`);
+    }
+    // a field against the edge its popup cuts at: the ring round it is cut
+    // and it runs up to the title and the X
+    for (const e of p.querySelectorAll(".c-popup-body :is(input, textarea, select)")) {
+      const body = e.closest(".c-popup-body"), b = body.getBoundingClientRect(), q = e.getBoundingClientRect();
+      if (shown(e) && (q.left < r.left || q.right > r.right)) out.add(`a field wider than its popup: ${say(e)}`);
+      if (shown(e) && !body.scrollTop && (q.top - b.top < 4 || q.left - b.left < 4 || b.right - q.right < 4)) out.add(`a field against its popup's edge: ${say(e)}`);
+    }
+    for (const e of p.querySelectorAll("select")) {
+      if (!shown(e) || !e.selectedOptions[0]) continue;
+      const s = css(e), pen = (window.__pen ??= document.createElement("canvas").getContext("2d"));
+      pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+      const room = e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+      if (pen.measureText(e.selectedOptions[0].text).width > room + 1 && !e.title) out.add(`a choice cut short: ${say(e)}`);
+    }
+  }
+
   // a menu or pop-up past the window's sides
-  for (const e of document.body.querySelectorAll("*")) {
+  for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;
     if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
     const r = e.getBoundingClientRect();
@@ -296,6 +326,19 @@ const boxes = () => [...document.body.getElementsByTagName("*")].map((e) => {
 // "done". What it finds is kept by size, with the steps it was found on, for
 // the report. With `check`, it looks again 150 ms later and says in the walk's
 // notes what had still moved
+// the same check with a popup's text a quarter larger, as with larger text
+// set in the system
+window.__layoutBig = () => {
+  const all = [...document.querySelectorAll(".c-popup, .c-popup *")].filter((e) => e instanceof HTMLElement);
+  const was = all.map((e) => [e, e.style.fontSize, parseFloat(getComputedStyle(e).fontSize)]);
+  for (const [e, , size] of was) e.style.fontSize = `${size * 1.25}px`;
+  try {
+    return all.length && document.querySelector(".pj-page") ? [...window.__layoutCheck(document.querySelector(".c-veil"))].map((f) => `text 125%: ${f}`) : [];
+  } finally {
+    for (const [e, set] of was) e.style.fontSize = set;
+  }
+};
+
 window.__layoutAt = async (step, size, width, look, check) => {
   let said = "wait";
   if (window.innerWidth === width) {
@@ -317,7 +360,7 @@ window.__layoutAt = async (step, size, width, look, check) => {
       }
       let found;
       try {
-        found = window.__layoutCheck();
+        found = [...window.__layoutCheck(), ...window.__layoutBig()];
       } catch (e) {
         found = [`the check failed: ${e}`];
       }

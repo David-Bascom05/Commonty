@@ -140,6 +140,11 @@ function ribbon(g, close) {
     el("div", { className: "actions" }, start, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
       el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
+  // no fade over the last setting once it is in view
+  const fade = () => fields.classList.toggle("end", fields.scrollTop + fields.clientHeight >= fields.scrollHeight - 2);
+  fields.addEventListener("scroll", fade, { passive: true });
+  fields.addEventListener("toggle", fade, true);
+  queueMicrotask(fade);
   const veil = el("div", { className: "veil", onclick: close });
   const dialog = el("div", { className: "ribbon", role: "dialog", ariaModal: "true", ariaLabelledBy: "game-name" },
     el("button", { type: "button", className: "close", ariaLabel: "Close", onclick: close }, icon("x")), form);
@@ -185,13 +190,29 @@ export const games = {
     const none = el("c-empty", { quiet: true, title: "No game by that name here", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
     let open = null;
-    const close = () => { open?.forEach((n) => n.remove()); open = null; page.classList.remove("veiled"); document.removeEventListener("keydown", onKey); q.focus(); };
+    // blur what is on screen behind the open game, each piece by itself
+    const soften = () => {
+      for (const n of page.querySelectorAll(".gtop, .mine h2, .mine .server, .ggrid li")) {
+        const r = n.getBoundingClientRect();
+        n.classList.toggle("soft", r.height > 0 && r.bottom > 0 && r.top < innerHeight);
+      }
+    };
+    const close = () => {
+      open?.forEach((n) => n.remove()); open = null;
+      page.querySelectorAll(".soft").forEach((n) => n.classList.remove("soft"));
+      page.classList.remove("veiled");
+      document.removeEventListener("keydown", onKey);
+      removeEventListener("resize", soften);
+      q.focus();
+    };
     const onKey = (e) => { if (e.key === "Escape") close(); };
     const show = (g) => {
       close();
       open = ribbon(g, close);
       page.append(...open);
       page.classList.add("veiled");
+      soften();
+      addEventListener("resize", soften);
       document.addEventListener("keydown", onKey);
       (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus();
     };
