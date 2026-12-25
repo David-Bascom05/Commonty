@@ -14,12 +14,25 @@ const unread = new Map(); // why a list never read could not be: by space, and "
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
 let reads = 0, locks = 0;
+// where a file's bytes are, for this sitting (files_open.rs)
+const scheme = (() => { try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; } })();
+let token = null;
+const address = (kind, t) => (token && !spaceKey() && !t.app && !t.fresh && !t.version ? `${scheme}${token}/${kind}/${t.time}-${t.size}/${hex(t.name)}` : null);
+const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
+// a file opened by its name alone (from Home, Monty): as the list has it
+export async function known(t) {
+  if (!token) await read();
+  return t.time === undefined ? list()?.things.find((x) => x.name === t.name) ?? t : t;
+}
+export const tileOf = (t) => address("ft", t);
+export const pictureOf = (t) => address("fp", t);
+export const bytesOf = (t) => address("fv", t);
 let sending = null; // files on their way in, read last
 let looking = false;
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = null; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = token = null; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -93,6 +106,7 @@ export async function read(bySent) {
     const r = await ask({ do: "list" });
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
+    token = r.token ?? token;
     let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), apps: r.apps ?? [] };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);

@@ -118,6 +118,12 @@ crate::doortest: pub fn said(name: &str, value: &Value) -> bool
 crate::doortest: pub fn seen_status()
 crate::doortest: pub fn start()
 crate::explain: pub fn answer(text: &str) -> Value
+crate::files_pictures: impl Disk
+crate::files_pictures: impl Drop for Place
+crate::files_pictures: impl OfSitting for Pictures
+crate::files_pictures: impl Pictures
+crate::files_pictures: impl Place
+crate::files_pictures: pub fn picture(device: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)

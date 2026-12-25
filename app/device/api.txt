@@ -16,6 +16,7 @@ crate: pub mod device
 crate: pub mod devkey
 crate: pub mod feed
 crate: pub mod files
+crate: pub mod files_open
 crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod net
@@ -411,6 +412,12 @@ crate::files: impl Action
 crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
+crate::files_open: impl Device
+crate::files_open: impl Device :: pub fn file_part(&self, name: &str, start: u64, len: u64) -> Result<Played, String>
+crate::files_open: impl Device :: pub fn file_whole(&self, name: &str, most: u64) -> Result<Vec<u8>, String>
+crate::files_open: impl Device :: pub fn files_address(&self, path: &str) -> Result<(String, String), String>
+crate::files_open: impl Device :: pub fn files_token(&self) -> Result<String, String>
+crate::files_open: impl OfSitting for Opening
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
