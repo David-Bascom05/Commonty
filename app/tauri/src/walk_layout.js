@@ -208,6 +208,21 @@ window.__layoutCheck = (scope = document.body) => {
     }
   }
 
+  // the photo editor's controls keep their height: none is lower than it is
+  // where nothing may shrink (a column that scrolls presses its parts flat)
+  const editor = document.querySelector(".ph-edit");
+  if (editor && shown(editor)) {
+    const parts = [...editor.querySelectorAll("*")].filter((e) => (e.matches("button, input, [role=slider], [role=tablist]") || e.localName.startsWith("c-")) && shown(e));
+    const high = () => parts.map((e) => e.getBoundingClientRect().height);
+    const are = high();
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(".ph-edit * { flex-shrink: 0 !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const own = high();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+    parts.forEach((e, i) => { if (are[i] < own[i] - 1) out.add(`pressed flat: ${say(e)} is ${Math.round(are[i])} high, its own height is ${Math.round(own[i])}`); });
+  }
+
   // a menu or pop-up past the window's sides
   for (const e of scope.querySelectorAll("*")) {
     const p = css(e).position;

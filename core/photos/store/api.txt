@@ -1,7 +1,9 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
+crate: pub mod colours
 crate: pub mod joined
 crate: pub mod library
+crate: pub mod marks
 crate: pub mod pmtiles
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
@@ -50,6 +52,20 @@ crate::album: pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFi
 crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
 crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
+crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours
+crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub recent: Vec<String>
+crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub saved: Vec<Saved>
+crate::colours: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved
+crate::colours: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub color: String
+crate::colours: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub name: String
+crate::colours: pub const RECENT: usize
+crate::colours: pub const SAVED: usize
+crate::colours: pub enum Change<'a>
+crate::colours: pub enum Change<'a> :: Forget(&'a str)
+crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
+crate::colours: pub enum Change<'a> :: Used(&'a str)
+crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
+crate::colours: pub fn read(b: &dyn Blobs) -> Colours
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
@@ -61,6 +77,9 @@ crate::library: #[derive(Debug, Default)] pub struct Aborts
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed :: pub left_trash: usize
 crate::library: #[derive(Debug, Default, PartialEq, Eq)] pub struct Freed :: pub originals: usize
+crate::library: #[derive(Debug, PartialEq)] pub struct Asked
+crate::library: #[derive(Debug, PartialEq)] pub struct Asked :: pub there: Option<Recipe>
+crate::library: #[derive(Debug, PartialEq)] pub struct Asked :: pub unseen: Vec<Recipe>
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Added
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Added :: Entry { id: [u8; 32], shared: bool }
 crate::library: #[derive(Debug, PartialEq, Eq)] pub enum Added :: Failed(String)
@@ -82,6 +101,8 @@ crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn check(&self, ids: &[[u8; 32]], open: bool) -> Result<(), String>
 crate::library: impl Photos :: pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
+crate::library: impl Photos :: pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>) -> Result<(), String>
+crate::library: impl Photos :: pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String>
 crate::library: impl Photos :: pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String>
 crate::library: impl Photos :: pub fn flush_kept(&self)
 crate::library: impl Photos :: pub fn fp_key(&self) -> [u8; 32]
@@ -164,6 +185,14 @@ crate::library: pub struct Upload :: pub name: String
 crate::library: pub trait ReadSeek: std::io::Read + std::io::Seek + Send
 crate::library: pub type Opener<'a> = &'a(dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync)
 crate::library: pub use commonty_storage_media::
+crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits
+crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub apart: Vec<Recipe>
+crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub edits: Option<Recipe>
+crate::marks: #[derive(Clone, Debug, Default, PartialEq, Serialize)] pub struct Edits :: pub made: Option<Recipe>
+crate::marks: impl Edits
+crate::marks: impl Edits :: pub fn unseen(&self, seen: &[Recipe]) -> Vec<Recipe>
+crate::marks: impl Record
+crate::marks: pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String>
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: Gzip
 crate::pmtiles: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Compression :: None

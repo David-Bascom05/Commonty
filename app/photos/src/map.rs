@@ -297,3 +297,127 @@ mod world_tests {
         for bad in ["", "0/0", "x/0/0", "0/1/0", "300/0/0"] { assert!(super::world_tile(bad).map_or(true, |t| t.is_empty()), "{bad}"); }
     }
 }
+
+// A town's name for a photo's place, from the built-in world alone: nothing
+// about where a photo was taken is asked of a box.
+const NEAR_KM: f64 = 50.0;
+
+/// The nearest town the built-in world names, within 50 km.
+pub fn near(lat: f64, lon: f64) -> Option<String> {
+    if !(-85.0..=85.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) { return None; }
+    let n = f64::from(1u32 << WORLD_ZOOM);
+    let tile = |lat: f64, lon: f64| {
+        let r = lat.clamp(-85.0, 85.0).to_radians();
+        let x = ((lon + 540.0).rem_euclid(360.0) / 360.0 * n) as u32;
+        let y = ((1.0 - r.tan().asinh() / std::f64::consts::PI) / 2.0 * n) as u32;
+        (x.min(n as u32 - 1), y.min(n as u32 - 1))
+    };
+    // the tiles 50 km around reaches into: its corners', a tile being far wider
+    let up = NEAR_KM / 111.0;
+    let across = up / lat.to_radians().cos();
+    let mut around: Vec<_> = [(up, across), (up, -across), (-up, across), (-up, -across)].iter().map(|(a, o)| tile(lat + a, lon + o)).collect();
+    around.sort_unstable();
+    around.dedup();
+    let mut best: Option<(f64, String)> = None;
+    for (x, y) in around {
+        let Ok(Some(t)) = world().and_then(|w| w.tile(WORLD_ZOOM, x, y)) else { continue };
+        for (px, py, name) in towns(&t) {
+            let o = (f64::from(x) + px) / n * 360.0 - 180.0;
+            let a = (std::f64::consts::PI * (1.0 - 2.0 * (f64::from(y) + py) / n)).sinh().atan().to_degrees();
+            let km = apart((lat, lon), (a, o));
+            if km <= NEAR_KM && best.as_ref().is_none_or(|b| km < b.0) { best = Some((km, name)); }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+// kilometres between two places
+fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let half = |x: f64, y: f64| ((y - x).to_radians() / 2.0).sin().powi(2);
+    let h = half(a.0, b.0) + a.0.to_radians().cos() * b.0.to_radians().cos() * half(a.1, b.1);
+    2.0 * 6371.0 * h.sqrt().min(1.0).asin()
+}
+
+// A protobuf message's fields: (number, its number or its bytes)
+enum Value<'a> { Number(u64), Bytes(&'a [u8]) }
+fn varint(b: &mut &[u8]) -> Option<u64> {
+    let mut n = 0;
+    for shift in (0..64).step_by(7) {
+        let (first, rest) = b.split_first()?;
+        *b = rest;
+        n |= u64::from(first & 0x7f) << shift;
+        if first & 0x80 == 0 { return Some(n); }
+    }
+    None
+}
+fn fields(mut b: &[u8]) -> impl Iterator<Item = (u64, Value<'_>)> {
+    std::iter::from_fn(move || {
+        let key = varint(&mut b)?;
+        let long = match key & 7 { 0 => return Some((key >> 3, Value::Number(varint(&mut b)?))), 1 => 8, 2 => usize::try_from(varint(&mut b)?).ok()?, 5 => 4, _ => return None };
+        let (v, rest) = b.split_at_checked(long)?;
+        b = rest;
+        Some((key >> 3, Value::Bytes(v)))
+    })
+}
+
+// a vector tile's towns: where in the tile (0 to 1), and the name, the
+// English one where it has one
+fn towns(tile: &[u8]) -> Vec<(f64, f64, String)> {
+    let text = |b: &[u8]| std::str::from_utf8(b).ok().map(String::from);
+    let mut out = Vec::new();
+    for layer in fields(tile).filter_map(|f| match f { (3, Value::Bytes(b)) => Some(b), _ => None }) {
+        let (mut name, mut keys, mut values, mut features, mut extent) = (None, Vec::new(), Vec::new(), Vec::new(), 4096);
+        for f in fields(layer) {
+            match f {
+                (1, Value::Bytes(b)) => name = text(b),
+                (2, Value::Bytes(b)) => features.push(b),
+                (3, Value::Bytes(b)) => keys.push(text(b).unwrap_or_default()),
+                (4, Value::Bytes(b)) => values.push(fields(b).find_map(|v| match v { (1, Value::Bytes(s)) => text(s), _ => None })),
+                (5, Value::Number(n)) => extent = n.max(1),
+                _ => {}
+            }
+        }
+        if name.as_deref() != Some("places") { continue; }
+        for f in features {
+            let (mut tags, mut at) = (Vec::new(), Vec::new());
+            for (k, v) in fields(f) {
+                let Value::Bytes(mut b) = v else { continue };
+                let into = match k { 2 => &mut tags, 4 => &mut at, _ => continue };
+                while let Some(n) = varint(&mut b) { into.push(n); }
+            }
+            let of = |key: &str| tags.chunks_exact(2).find(|t| usize::try_from(t[0]).ok().and_then(|k| keys.get(k)).is_some_and(|k| k == key))
+                .and_then(|t| values.get(usize::try_from(t[1]).ok()?)?.clone());
+            // a point: one move, then x and y
+            let ([_, x, y, ..], Some("locality")) = (&at[..], of("kind").as_deref()) else { continue };
+            let zigzag = |n: u64| ((n >> 1) as i64 ^ -((n & 1) as i64)) as f64 / extent as f64;
+            if let Some(name) = of("name:en").or_else(|| of("name")) { out.push((zigzag(*x), zigzag(*y), name)); }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod near_tests {
+    use super::{near, towns};
+
+    #[test]
+    fn a_place_is_near_the_town_the_built_in_world_names() {
+        for (lat, lon, town) in [(40.71, -74.0, "New York"), (51.5, -0.12, "London"), (35.68, 139.7, "Tokyo"), (-33.87, 151.2, "Sydney"), (-36.85, 174.76, "Auckland")] {
+            assert_eq!(near(lat, lon).as_deref(), Some(town), "{lat}, {lon}");
+        }
+        // a town the built-in world leaves out, the middle of the Atlantic, the pole, no place at all
+        for (lat, lon) in [(42.36, -71.06), (30.0, -45.0), (90.0, 0.0), (0.0, 999.0), (f64::NAN, 0.0), (0.0, 180.0), (0.0, -180.0)] { assert_eq!(near(lat, lon), None, "{lat}, {lon}"); }
+    }
+
+    #[test]
+    fn a_tile_cut_short_or_changed_names_what_it_can() {
+        let t = super::world().unwrap().tile(4, 4, 5).unwrap().unwrap();
+        assert!(!towns(&t).is_empty());
+        for n in (0..t.len()).step_by(997) {
+            let _ = towns(&t[..n]);
+            let mut bad = t.clone();
+            bad[n] ^= 0xff;
+            let _ = towns(&bad);
+        }
+    }
+}

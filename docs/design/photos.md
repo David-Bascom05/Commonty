@@ -250,7 +250,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   video starts under 300 ms.
 - Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
   shows): the photo fills the window. Arrows at its sides, and zoom buttons
-  with the percentage, come as the pointer moves and go once it rests 2
+  with the size ("Fit", or the percentage once zoomed), come as the pointer moves and go once it rests 2
   seconds; there is none at the first and last photo. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
@@ -258,7 +258,13 @@ at the size it is shown. It is met by making loading and drawing fast:
   double click goes to 100 % (one of the photo's pixels to one of the
   screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
   a drag or the plain wheel moves the photo, never past its edges, and
-  nothing goes to another photo.
+  nothing goes to another photo. At 100 % the photo lies on the screen's own
+  pixels, none of them mixed from two.
+- A pinch or Ctrl and the wheel zooms the photo wherever it is made over it,
+  its bar and buttons included, and never the app's window. WebKitGTK would
+  magnify the window itself for a touchpad's pinch: `app/tauri/src/pinch.rs`
+  gives it to the page instead, as the wheel with Ctrl. The plain wheel over
+  a photo that is not zoomed goes down to its details.
 - A zoomed photo shows its original's own pixels. The device decodes the
   original (photos-render, `Deep`), turned upright, and cuts it and halves
   of it into pieces of 512 pixels; the window decodes only those in sight,
@@ -270,7 +276,12 @@ at the size it is shown. It is met by making loading and drawing fast:
   of one goes as Hidden closes and at a lock; a piece of any photo but the
   one zoomed into is refused; a piece outside the photo is an error; no
   piece is kept by the window's cache.
-- Details: date, place, camera, size, albums.
+- Details: when, the camera, its lens and exposure, the size in pixels and
+  bytes, the place and the file's name. The lens and the exposure are read
+  from the original as the details are looked at (`exif::shot`) and kept
+  nowhere. The town near a place comes from the world built into the app
+  (`map::near`), so no place is asked of a box; with none within 50 km the
+  place stands as its coordinates.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
   fingerprint.
@@ -370,10 +381,64 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   photo is shown; "Revert" always works and an edit costs almost no storage.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
-  arrows and shapes, kept as layers in the recipe.
-- The editor opens on what was saved, and every step can be undone until
-  Save. "Revert to original" is a step too: it undoes every edit where it
-  stands, and saving then takes the recipe off the photo, on every device.
+  arrows and shapes, kept as layers in the recipe. How solid
+  each mark is, and the last whole edit, are kept beside the entry in a
+  record of their own (`photos/marks/<id>`, the store's marks.rs), found by
+  the mark's content: versions that know no opacity rewrite entries and never
+  open it. A mark without one is solid. Where such a version saved other
+  edits, the editor opens on those, says so, and Undo brings back the ones
+  made here. It goes with the photo; one whose photo another version deleted
+  for good goes at the weekly clean-up. If it cannot be read, the editor says
+  so and does not open the marks as solid.
+- Edits not saved yet are kept on this device, sealed with its other small
+  records and never in storage, half a second after each change, one draft a
+  photo. After a lock that came by itself, or a stop, the editor opens on
+  them with Save waiting, and Undo takes them away. If the saved edits
+  changed since, it opens on those, and Redo brings the draft. Save and
+  Discard end it; a photo deleted for good takes its draft along. A drafts
+  file that cannot be read is neither used nor written over; a damaged one
+  is put aside and a new one begins.
+- When another device saved edits to the photo while it was open here, Save
+  asks first: Use mine or Keep theirs. It compares with what is stored at that
+  moment, edits put aside by an earlier join included. The ones not chosen are
+  not lost: the other device's are kept in the marks' record, on every device,
+  until a save by someone who was shown them, and one's own as the draft; Undo
+  or Redo in the editor brings them.
+  Two devices that save without having seen each other show the later, with
+  the other kept the same way.
+- The editor opens on what was saved. Rotate turns by quarters, flips, and
+  turns by a free angle of up to 45 degrees either way, on a dial with a
+  grid over the photo; the photo is drawn larger so no corner shows, and
+  marks stay on what they mark. One that then stands outside the photo keeps
+  its place until Save, so turning back brings it back as it was. It zooms as
+  the viewer does.
+- Every step can be undone and done again until Save. "Revert to original"
+  is a step too: it undoes every edit where it stands, and saving then takes
+  the recipe off the photo, on every device.
+- Leaving the editor with something not saved asks first, on Close,
+  Escape, a phone's back arrow or Android's own back, on another screen, and before a lock, a close or a quit the person asked for:
+  Save, Discard or Keep editing (app/web/leaving.js).
+- The eyedropper takes the colour of the original's own pixel under the
+  pointer as it is seen, the adjustments in it and marks not: the device
+  answers with squares of the photo's pixels at its full size
+  (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
+  pieces. A glass shows the pixels around it and the HEX. It is in Markup's
+  strip (I) and in the colour menu; a press takes that pixel's colour for the
+  marks and copies its HEX.
+- Markup's tools are icons in one slim strip over the photo, each with a key:
+  select, pen, highlighter, arrow, rectangle, ellipse and text. A mark is
+  picked, moved, resized and deleted after it is drawn, and its width (a
+  text's size), colour and opacity changed. Text is typed where it will
+  stand. Words being typed count as a change, for Save and for the question
+  on leaving. The device draws each text once for where and how large it is;
+  until a new drawing is here the last is shown in its place and size, and
+  very large letters are one drawn smaller, so all of them together take
+  64 MB at most. A mark without an opacity is solid, a highlighter 45 %.
+- A colour is picked in a menu of the kit's (kit/colour.js): a field of
+  saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
+  HSL. The twelve used last and the ones the person saved and named are one
+  sealed record of the account's, `photos/colours`, so they are on every
+  device; two devices' changes are joined (photos-store, colours.rs).
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 

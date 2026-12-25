@@ -17,7 +17,7 @@ pub use text::{layer, Layer};
 
 /// Words painted on a picture as an export paints a text mark (`edited`)
 pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3]) -> Result<(), String> {
-    text::fill(img, text, x, y, px, col)
+    text::fill(img, text, x, y, px, col, 1.0)
 }
 
 pub struct Renditions {

@@ -142,6 +142,8 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  // a screen with something not saved asks first; a lock waits for nothing
+  if (status?.unlocked && current?.screen.asks?.(() => go(name, params))) return;
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -425,11 +427,12 @@ function renderBanner() {
   }
 }
 
-// locking, closing or quitting while something typed is not saved. An entry or a Send
-// in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took goes only on the person's yes (the app asks the same way, leaving.rs)
+// locking, closing or quitting while something is not saved. An entry or a Send in
+// Passwords, then a photo's edits, ask to be saved first (Save, Discard, Keep editing);
+// what Pages holds no page took goes only on the person's yes (the app asks the same
+// way, leaving.rs)
 async function askLeaving(what, go) {
-  if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
+  if ((passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) || !(await screens.photoEdit.settle())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
@@ -529,6 +532,15 @@ header.addEventListener("home", () => {
   if (phone.matches && current?.screen.back?.()) return;
   go("home");
 });
+// Android's own back, by its gesture or its button (MainActivity asks): a
+// popup closes, a screen deeper in goes back as its own way out does. Whether
+// it was for the page; if not, the phone does what it does
+function phoneBack() {
+  const popups = document.querySelectorAll(".c-veil .c-popup-x");
+  if (popups.length) { popups[popups.length - 1].click(); return true; }
+  return Boolean(current?.screen.back?.());
+}
+window.__back = phoneBack;
 header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });

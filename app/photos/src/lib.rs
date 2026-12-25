@@ -16,6 +16,7 @@ pub mod photos;
 pub mod photos_agent;
 pub mod photos_albums;
 pub mod photos_backup;
+pub mod photos_draft;
 pub mod photos_fit;
 pub mod photos_import;
 pub mod photos_mend;

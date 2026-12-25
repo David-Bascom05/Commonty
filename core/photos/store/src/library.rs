@@ -12,11 +12,12 @@
 //! device wrote that refers to an original is seen before it is freed
 //! (proofs/model/Photos/Devices.lean).
 use crate::cache::{Disk, Memory, Recent};
-use crate::joined;
+use crate::{joined, marks};
 use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size};
+use commonty_photos_core::recipe::Recipe;
 use commonty_photos_core::{exif, fingerprint, mp4, raw};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
@@ -107,6 +108,14 @@ struct Local {
     // when the freeing pass last ran here
     #[serde(default)]
     last_weekly: i64,
+}
+
+/// The question an edit waits for: what is stored now, and every edit there
+/// the person has not seen.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub there: Option<Recipe>,
+    pub unseen: Vec<Recipe>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1134,6 +1143,56 @@ impl Photos {
         self.save()
     }
 
+    /// Save an edit made over `over`, by someone who was shown every edit in
+    /// `seen`. When what is stored by now holds another, saved by another
+    /// device or put aside, nothing is saved and that is the answer: the
+    /// person is asked. `instead`: such edits, once this one was chosen over
+    /// them; they stay beside it.
+    pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<Option<Asked>, String> {
+        Self::writable(b)?;
+        let has = self.edits_now(b, id)?;
+        let some = |r: Option<Recipe>| r.filter(|r| !r.is_empty());
+        let (recipe, over) = (some(recipe), some(over));
+        let seen: Vec<Recipe> = seen.iter().chain(&over).chain(&recipe).cloned().collect();
+        let unseen = has.unseen(&seen);
+        if !unseen.is_empty() || (has.edits != over && has.edits != recipe) { return Ok(Some(Asked { there: has.edits, unseen })); }
+        self.write_edit(b, id, now, recipe, &seen, instead)?;
+        Ok(None)
+    }
+
+    // as storage has them, not as this device last looked; an entry that cannot
+    // be read now is what it last read
+    fn edits_now(&mut self, b: &dyn Blobs, id: &[u8; 32]) -> Result<marks::Edits, String> {
+        let there = b.update(&entry_name(id), joined::entry, &mut |_| Ok(None));
+        if let Some(item) = there.ok().flatten().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) { self.lib.take(item); }
+        marks::read(b, self.lib.get(id).ok_or("no such photo")?)
+    }
+
+    /// Save an edit, or none, over whatever is there.
+    pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>) -> Result<(), String> {
+        let seen = self.edits_now(b, id)?.unseen(&[]);
+        self.write_edit(b, id, now, recipe, &seen, &[])
+    }
+
+    // what an entry cannot say of it goes beside it first (marks.rs)
+    fn write_edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, seen: &[Recipe], instead: &[Recipe]) -> Result<(), String> {
+        Self::writable(b)?;
+        if let Some(r) = &recipe { r.check()?; }
+        let recipe = recipe.filter(|r| !r.is_empty());
+        let stored = self.lib.get(id).ok_or("no such photo")?.clone();
+        let at = now.max(stored.changed.saturating_add(1));
+        marks::save(b, &stored, recipe.as_ref(), seen, instead, at)?;
+        if let Err(e) = self.change(b, id, at, |l| l.edit(id, recipe)) {
+            // surely not written: what it would have been goes too
+            let there = b.get(&entry_name(id)).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok());
+            if there.is_some_and(|i| i.changed != at) { marks::take_back(b, id, at).map_err(|more| format!("{e}; {more}"))?; }
+            return Err(e);
+        }
+        // not written now, it is told apart by the entry's time, and by the next save
+        if let Err(e) = marks::settle(b, id, seen, instead, at) { eprintln!("photos: the marks' record is settled at the next save: {e}"); }
+        Ok(())
+    }
+
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
         let before = self.lib.albums.get(album).cloned();
@@ -1188,6 +1247,7 @@ impl Photos {
             if !leaves(&fresh) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
+            let _ = b.delete(&marks::name(&id));
             self.recent.forget(&screen_name(&id));
             self.screens.forget(&screen_name(&id));
             let _ = b.delete(&half_name(&id));
@@ -1242,6 +1302,11 @@ impl Photos {
             let content = name.trim_start_matches("photos/gone/").to_string();
             let Ok(Ok(when)) = b.get(&name).map(|x| String::from_utf8_lossy(&x).parse::<i64>()) else { continue };
             marks.push((name, content, when));
+        }
+        // what was kept of the marks of photos another version deleted for good
+        for (name, _) in b.list(marks::FOLDER)? {
+            let Some(id) = fingerprint::parse(name.trim_start_matches(marks::FOLDER)) else { continue };
+            if self.lib.get(&id).is_none() && b.list(&entry_name(&id))?.is_empty() { b.delete(&name)?; }
         }
         // a mark from this device's future: its clock or another's is wrong,
         // so this pass frees nothing at all

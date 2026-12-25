@@ -175,3 +175,17 @@ test("another device's change redraws the screen that shows it, where it was, an
   assert.deepEqual(hear({ service: "Passwords", own: true }, ["passwords"]), { drawn: 0, own: ["passwords"], bell: 0, at: 40 });
   assert.equal(hear(null, ["files"]).drawn, 0);
 });
+
+// Android's own back: the topmost popup's, then the screen's, else the phone's
+test("the phone's back closes a popup, then goes the screen's way, then is the phone's", () => {
+  const run = (popups, screen) => new Function("document", "current", `${cut("function phoneBack() {", "function phoneBack() {")}; return phoneBack();`)({ querySelectorAll: () => popups }, screen && { screen });
+  const did = [];
+  const popup = (n) => ({ click: () => did.push(n) });
+  const editor = { back: () => { did.push("back"); return true; } };
+  assert.equal(run([popup("under"), popup("top")], editor), true);
+  assert.equal(run([], editor), true);
+  assert.deepEqual(did, ["top", "back"], "one thing for one press");
+  assert.equal(run([], { back: () => false }), false, "at the top of a screen's own ways");
+  assert.equal(run([], {}), false);
+  assert.equal(run([], null), false);
+});
