@@ -1059,8 +1059,9 @@ no longer gives, an answer it does not give, a changed `changes.py`.
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
-machines: vm.yml's build job evaluates a test that passed before at both
-commits, and starts no job for one whose machines are the same.
+machines: vm.yml's build job evaluates a test here, at the commit the change
+is measured against and where it last passed, and starts no job for one whose
+machines are the same.
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>` and counts for nothing: not for the release gate, not as an earlier
@@ -1077,7 +1078,7 @@ What only a complete run tests, and the queue does not:
 - the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`; a path not in it
-  starts them all).
+  starts every one whose machines it alters).
 
 A fault only they show is found before the release and not before the merge.
 

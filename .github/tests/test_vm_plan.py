@@ -52,8 +52,8 @@ class Plan(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, "nix")
             return {"test": "", "driver": f"{check} at {ref}" if check == "changed" else check, "parts": ["a", "b"] if check == "first" else []}
 
-        asked = [{"check": "kept", "base": "old"}, {"check": "changed", "base": "old"}, {"check": "first", "base": ""},
-                 {"check": "unread", "base": "broken"}]
+        asked = [{"check": "kept", "same": ["old"]}, {"check": "changed", "same": ["old", "older"]}, {"check": "first", "same": []},
+                 {"check": "unread", "same": ["broken"]}, {"check": "kept too", "same": ["broken", "old"]}]
         with tempfile.NamedTemporaryFile("r") as out, mock.patch.dict(os.environ, GITHUB_OUTPUT=out.name), \
                 mock.patch.object(m, "flake", lambda root=None, sha="new": sha), mock.patch.object(m, "evaluated", evaluated), \
                 mock.patch.object(m.subprocess, "run"), mock.patch.object(m, "only_runs_its_driver", lambda *a: True):
