@@ -43,12 +43,16 @@ pub enum Action {
     /// what is on its way in (uploads.rs)
     Uploads {},
     /// files or folders the person picks in the system's dialog, into `to`
-    Pick { to: String, folders: bool },
+    Pick { to: String, folders: bool, space: Option<String> },
     /// what the person dropped on the window, into `to`
-    Dropped { to: String },
+    Dropped { to: String, space: Option<String> },
+    /// who could read them once given to a shared space
+    Readers { names: Vec<String>, space: String },
+    /// a copy given to a shared space
+    Share { names: Vec<String>, space: String },
     /// a file pasted into `to`, its bytes in base64: they come from the
     /// clipboard, which gives no path
-    Paste { to: String, name: String, data: String },
+    Paste { to: String, name: String, data: String, space: Option<String> },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
     Retry { id: u64 },
@@ -390,8 +394,10 @@ impl Device {
     pub fn files(&self, action: &Action) -> Result<Value, String> {
         match action {
             Action::Uploads {} => return self.uploads(),
-            Action::Dropped { to } => return self.upload_take_dropped(to),
-            Action::Paste { to, name, data } => return self.upload_pasted(name, data, to),
+            Action::Dropped { to, space } => return self.upload_take_dropped(to, space.as_deref()),
+            Action::Readers { names, space } => return self.share_readers(names, space),
+            Action::Share { names, space } => return self.share(names, space),
+            Action::Paste { to, name, data, space } => return self.upload_pasted(name, data, to, space.as_deref()),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),

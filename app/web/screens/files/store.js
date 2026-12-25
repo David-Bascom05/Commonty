@@ -166,34 +166,39 @@ function change(a, wire, meant) {
 // at most once a second
 let readAt = 0;
 function sent(u) {
-  const active = u.active || u.down?.active;
-  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
+  const active = u.active || u.giving || u.down?.active;
+  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active) || (sending?.giving && !u.giving);
   sending = u;
   held();
-  if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
+  if (came && (performance.now() - readAt > 1000 || !(u.active || u.giving))) { readAt = performance.now(); read(true); }
   tell("sent");
   if (!active || looking) return;
   looking = true;
   setTimeout(() => { looking = false; if (sending) look(); }, 400);
 }
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); }
+// into the space that is open: the device refuses if it is another by then
+export const add = (action) => upload({ ...action, space: spaceKey() || null });
 export function upload(action) { return ask(action).then(sent, fail); }
 
 const data = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
 // one after another: each is whole in the page's memory on its way
 let pasting = 0;
 export async function paste(files, to) {
+  const space = spaceKey() || null; // the one that was open, for all of them
   pasting++; held();
   for (const f of files) {
     try {
       if (f.size > 100 * 2 ** 20) throw new Error(`${f.name}: too large to paste`);
-      sent(await ask({ do: "paste", to, name: f.name || "Pasted", data: await data(f) }));
+      sent(await ask({ do: "paste", to, space, name: f.name || "Pasted", data: await data(f) }));
     } catch (e) { fail(e); }
   }
   pasting--; held();
   // in before it was answered: the counts may look as after the last
   if (!sending?.active) read();
 }
+export const readers = (list, space) => ask({ do: "readers", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
+export const share = (list, space) => upload({ do: "share", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);

@@ -307,19 +307,123 @@ impl Device {
 
 impl Device {
     fn shared_file_namespace(&self, record: &str, name: &str) -> Result<Namespace, String> {
+        self.shared_place(record, name, &self.shared_things(record)?)
+    }
+    // where a file called `name` goes, with `files` what is there
+    fn shared_place(&self, record: &str, name: &str, files: &[commonty_app_core::commands::Thing]) -> Result<Namespace, String> {
         let folder = name.split('/').next().ok_or("missing shared filename")?;
-        let files = self.shared_things(record)?;
-        let scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
+        let mut scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
             .filter_map(|file| file.namespace.clone()).collect();
-        if scopes.len() > 1 { return Err("this folder name conflicts; choose its shared namespace".into()); }
+        // none there yet: with what this device is sending into that folder,
+        // whose first file may be a long one
+        if scopes.is_empty() { scopes.extend(self.shared_going_to(record, folder)?); }
+        if scopes.len() > 1 { return Err(TWO_PLACES.into()); }
         let thing = match scopes.into_iter().next() {
             Some(thing) => thing,
             None => return self.create_shared_namespace(record,"files"),
         };
         Ok(Namespace { record: record.into(), service: "files".into(), thing })
     }
+    /// Who can read what is put into each of `tops` of a space, the names at
+    /// its top: their usernames, the person's own first
+    pub fn shared_readers(&self, record: &str, tops: &[String]) -> Result<Vec<(String, Vec<String>)>, String> {
+        use commonty_accounts_core::access::{allows, Rung, Service, Where, Who};
+        let (users, account) = (self.users()?, self.account_key()?);
+        let st = self.fresh_state()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let a = users.access_read(&commonty_accounts::users::hex32(record)?, &account, &Way(device))?.access;
+        if !allows(&a, &account, &Where::Service(Service::Files), Rung::Write) { return Err(MAY_NOT.into()); }
+        let mut people: std::collections::BTreeSet<Key> = a.org.members.iter().map(|m| m.key).chain(a.teams.iter().flat_map(|t| t.people.iter().copied())).collect();
+        people.extend(a.grants.iter().filter_map(|g| match g.who { Who::Person(k) => Some(k), Who::Team(_) => None }));
+        let files = self.shared_things(record)?;
+        tops.iter().map(|top| {
+            let (_, service, thing) = self.shared_place(record, top, &files)?.parsed().map_err(|e| e.message())?;
+            let mut names: Vec<String> = people.iter().filter(|k| allows(&a, k, &Where::Thing(service, thing), Rung::Read))
+                .map(|k| st.username(k).unwrap_or_else(|| hex::encode(&k[..4]))).collect();
+            let me = st.username(&account);
+            names.sort_by_key(|n| (Some(n) != me.as_ref(), n.clone()));
+            Ok((top.clone(), names))
+        }).collect()
+    }
+    // why the file kept at `path` cannot go, if waiting does not help: the
+    // space says no, or its folder has two places. None: it may yet
+    fn refused_for_good(&self, path: &std::path::Path, why: &str) -> Option<(StreamIntent, String)> {
+        use commonty_accounts_core::access::{allows, Rung, Service, Where};
+        let sealed = read_limited(path, 16 * 1024 * 1024 + 4096).ok()?;
+        let (device, intent) = self.with_client(|c| {
+            let plain = Zeroizing::new(c.device_key().unseal(&sealed).map_err(|e| e.to_string())?);
+            Ok((c.device_key(), serde_json::from_slice::<StreamIntent>(&plain).map_err(|e| e.to_string())?))
+        }).ok()?;
+        if why == TWO_PLACES { return Some((intent, "Two folders there have this name".into())); }
+        let (record, account) = (commonty_accounts::users::hex32(&intent.record).ok()?, self.account_key().ok()?);
+        let no = match self.users().ok()?.access_read(&record, &account, &Way(device)) {
+            Ok(c) => {
+                let at = intent.edit.as_ref().and_then(|e| e.namespace.parsed().ok()).map_or(Where::Service(Service::Files), |(_, s, t)| Where::Thing(s, t));
+                !allows(&c.access, &account, &at, Rung::Write)
+            }
+            Err(e) => not_theirs(&e),
+        };
+        no.then(|| (intent, MAY_NOT.into()))
+    }
+    /// One refused is tried again with the next turn, or given up: what is
+    /// kept of it goes, the file it was made from stays where it is
+    pub(crate) fn shared_again(&self, kept: &str) {
+        if let Some(s) = self.this_sitting() { s.memory(|g: &mut Going| g.refused.remove(kept)); }
+    }
+    pub(crate) fn shared_drop(&self, kept: &str) -> Result<(), String> {
+        let at = self.dir.join("shared/outbox").join(kept);
+        if at.exists() { commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"), &at).map_err(|e| e.to_string())?; }
+        self.shared_again(kept);
+        Ok(())
+    }
+    fn is_refused(&self, path: &std::path::Path) -> bool {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+        self.this_sitting().and_then(|s| s.memory(|g: &mut Going| g.refused.contains(name))).unwrap_or(false)
+    }
+    // where the files kept for `folder` of a space go, if one has its place.
+    // Those kept are read once a sitting, then `save_stream_intent` tells
+    fn shared_going_to(&self, record: &str, folder: &str) -> Result<Option<String>, String> {
+        let sitting = self.this_sitting().ok_or("locked")?;
+        if sitting.memory(|g: &mut Going| g.read) != Some(true) {
+            let kept = match std::fs::read_dir(self.dir.join("shared/outbox")) {
+                Ok(d) => d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "stream")).collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(e.to_string()),
+            };
+            for path in kept {
+                // one that does not read is told of when its turn comes
+                let Ok(sealed) = read_limited(&path, 16 * 1024 * 1024 + 4096) else { continue };
+                let intent = self.with_client(|c| Ok(c.device_key().unseal(&sealed).ok().and_then(|b| serde_json::from_slice::<StreamIntent>(&Zeroizing::new(b)).ok())))?;
+                if let (Some(i), Some(name)) = (intent, path.file_name().and_then(|n| n.to_str())) { sitting.memory(|g: &mut Going| g.goes(name, &i)); }
+            }
+            sitting.memory(|g: &mut Going| g.read = true);
+        }
+        let of = (record.to_string(), folder.to_string());
+        let found = sitting.memory(|g: &mut Going| g.to.get(&of).cloned()).flatten();
+        // sent, or given up, it counts no more: the space itself says
+        Ok(found.filter(|(kept, _)| self.dir.join("shared/outbox").join(kept).exists()).map(|(_, thing)| thing))
+    }
     pub fn shared_save_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
         self.shared_save_reader(record,name,&mut std::io::Cursor::new(bytes))
+    }
+    /// Kept on this device for a shared space, sealed, until `shared_give`
+    /// or a round of its own sends it. Never over another: a name taken there
+    /// by then is kept beside it
+    pub(crate) fn shared_queue(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
+        self.queue_shared_reader(record,name,input,None).map(|_|())
+    }
+    /// One turn of sending what is kept; true: there is more
+    pub(crate) fn shared_give(&self)->Result<bool,String>{
+        self.shared_outbox()?;
+        self.shared_left()
+    }
+    pub(crate) fn shared_left(&self)->Result<bool,String>{
+        match std::fs::read_dir(self.dir.join("shared/outbox")){
+            // one refused waits for the person
+            Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream") && !self.is_refused(&e.path())))),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
+            Err(e)=>Err(e.to_string()),
+        }
     }
     pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
         let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
@@ -538,6 +642,32 @@ struct StreamIntent {
     progress:Option<commonty_accounts_keys::content::StreamingEdit>,
     chain:Key,
 }
+/// Where the files being sent into shared spaces go: (space, top folder) to
+/// (the kept file, its namespace)
+#[derive(Default)]
+struct Going {
+    to: std::collections::BTreeMap<(String, String), (String, String)>,
+    read: bool,
+    /// the kept files the space refused: not tried until the person says so
+    refused: std::collections::BTreeSet<String>,
+}
+// the users service's own word that the space is not this person's: a clock
+// that is wrong or an account that is held is no such word
+fn not_theirs(e: &str) -> bool {
+    e.contains("refused: NotHolder")
+}
+const TWO_PLACES: &str = "this folder name conflicts; choose its shared namespace";
+const MAY_NOT: &str = "You cannot add files there";
+impl crate::sitting::OfSitting for Going {
+    const APP: &'static str = "files";
+}
+impl Going {
+    fn goes(&mut self, kept: &str, intent: &StreamIntent) {
+        let Some(edit) = &intent.edit else { return };
+        let folder = intent.name.split('/').next().unwrap_or_default();
+        self.to.insert((intent.record.clone(), folder.into()), (kept.into(), edit.namespace.thing.clone()));
+    }
+}
 impl Drop for PendingFile {
     fn drop(&mut self) {
         use zeroize::Zeroize;
@@ -559,7 +689,9 @@ impl Device {
         impl std::io::Write for Bounded {fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{if bytes.len()>(16*1024*1024usize).saturating_sub(self.0.len()){return Err(std::io::Error::other("shared intent metadata exceeds capacity"));}self.0.extend(bytes);Ok(bytes.len())}fn flush(&mut self)->std::io::Result<()>{Ok(())}}
         let mut writer=Bounded(Vec::new());serde_json::to_writer(&mut writer,intent).map_err(|e|e.to_string())?;let plain=Zeroizing::new(writer.0);
         let sealed=seal_to(&public,&plain).map_err(|e|e.to_string())?;
-        atomic_write(&self.dir.join("shared/outbox"),name,&sealed,None).map_err(|e|e.to_string())
+        atomic_write(&self.dir.join("shared/outbox"),name,&sealed,None).map_err(|e|e.to_string())?;
+        if let Some(s)=self.this_sitting(){s.memory(|g:&mut Going|g.goes(name,intent));}
+        Ok(())
     }
     pub fn queue_shared_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
         self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None).map(|_|())
@@ -674,8 +806,17 @@ impl Device {
         while tried.len() < 32 && failures.len() < 3 {
             let Some(path)=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())? else { break };
             if !tried.insert(path.clone()) { break; }
+            if self.is_refused(&path) { continue; }
             let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
-            if let Err(error) = attempt { failures.push(error); }
+            let Err(error) = attempt else { continue };
+            // one that is refused holds up no other: Files shows it, with why
+            match (self.refused_for_good(&path, &error), path.file_name().and_then(|n| n.to_str()), self.this_sitting()) {
+                (Some((intent, why)), Some(kept), Some(s)) => {
+                    s.memory(|g: &mut Going| g.refused.insert(kept.to_string()));
+                    self.upload_refused(kept, &intent.record, &intent.name, intent.source.bytes, why);
+                }
+                _ => failures.push(error),
+            }
         }
         if failures.is_empty() { Ok(()) } else { Err(format!("{} shared files remain safely queued: {}", failures.len(), failures.join("; "))) }
     }
@@ -689,6 +830,17 @@ pub const ORGANISATIONS: bool = true;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_space_that_is_not_theirs_refuses_for_good() {
+        use commonty_accounts_core::signin::SignInRefused::{NotSpeaker, Replayed};
+        use commonty_accounts_worker::service::Failure;
+        assert!(not_theirs(&Failure::Access("NotHolder".into()).message()));
+        for f in [Failure::SignIn(Replayed), Failure::SignIn(NotSpeaker), Failure::Held, Failure::BadSignature] {
+            assert!(!not_theirs(&f.message()), "{}", f.message());
+        }
+        assert!(!not_theirs("the users service cannot be reached"));
+    }
 
     // a call lent the client before a lock, still at work after the unlock,
     // and one of this sitting's beside it

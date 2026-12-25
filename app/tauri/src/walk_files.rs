@@ -36,6 +36,8 @@ pub fn files(action: &Value) -> Result<Value, String> {
     let act = text("do");
     if crate::walk::empty() { return Ok(if act == "trash" { json!([]) } else { json!({ "things": [], "folders": [], "apps": [] }) }); }
     if matches!(act.as_str(), "download" | "downloadRetry" | "downloadStop" | "uploads" | "pick" | "dropped" | "answer" | "retry" | "pause" | "stop") { return Ok(uploads(&act)); }
+    if act == "readers" { return Ok(json!({ "to": [{ "name": "Lake house plan.md", "readers": ["sam", "ann", "ravi"] }] })); }
+    if act == "share" { return Ok(uploads("uploads")); }
     // a change while a sync has the storage: answered once that lets go
     if act != "list" && act != "trash" { crate::walk::held_by_a_sync(); }
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());

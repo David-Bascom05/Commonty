@@ -56,7 +56,7 @@ const doing = {
   putBack: ({ items, folders }) => { device.things.push(...items); device.folders.push(...folders); return { names: [] }; },
 };
 const answers = {
-  status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
+  status: () => ({ setUp: true, unlocked: true, organisations: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
   files: async ({ action }) => {
     if (action.do !== "list" && action.do !== "uploads") {
       device.asked.push(action);
@@ -66,6 +66,7 @@ const answers = {
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
   },
+  org: ({ action }) => (action.do === "spaces" ? { current: null, spaces: [{ id: null, title: "sam", sections: ["files"] }, { id: "b1", title: "ourfamily", kind: "family", sections: ["files"], adds: true }] } : null),
   leave: (said) => { device.left.push(said); },
   lock: () => { device.left.push("locked"); },
 };
@@ -280,6 +281,51 @@ const tests = {
     await until("all in", () => !store.holds());
     await until("what came in", () => row(`g${n}.txt`));
     check("nothing is held back once no finger is down", picked().length === 0, picked());
+  },
+  async "sharing asks first, with who reads it"() {
+    await fresh(["In/a.txt", "b.txt"]);
+    let tell;
+    device.more.readers = () => new Promise((d) => { tell = d; });
+    device.more.share = () => ({ active: false, count: 0, done: 0, items: [] });
+    const begin = async () => {
+      device.asked = [];
+      click("In"); click("b.txt", { ctrlKey: true });
+      row("b.txt").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+      [...document.querySelectorAll(".c-menu button")].find((b) => b.textContent === "Share with ourfamily").click();
+      await until("the question", () => document.querySelector(".c-popup") && tell);
+    };
+    const yes = () => document.querySelector(".c-popup .c-btn.primary"), text = () => document.querySelector(".c-popup").textContent;
+    await begin();
+    yes().click(); await frame();
+    check("nothing is given before it is known who reads it", yes().disabled && !device.asked.some((a) => a.do === "share"));
+    tell({ to: [{ name: "In", readers: ["sam", "ann"] }, { name: "b.txt", readers: ["sam", "ann", "ravi"] }] });
+    await until("the readers", () => !yes().disabled);
+    check("the space, each name and who", ["ourfamily", "In can be read by sam, ann", "b.txt can be read by sam, ann, ravi"].every((s) => text().includes(s)), text());
+    document.querySelector(".c-popup .c-btn.quiet").click(); await frame();
+    check("not given when it is let be", !device.asked.some((a) => a.do === "share") && !document.querySelector(".c-popup"));
+    tell = null;
+    await begin(); tell({ to: [{ name: "In", readers: ["sam"] }] });
+    await until("the readers", () => !yes().disabled); yes().click();
+    await until("given", () => device.asked.some((a) => a.do === "share"));
+    check("what was picked, to that space", JSON.stringify(device.asked.at(-1)) === '{"do":"share","names":["In/","b.txt"],"space":"b1"}', device.asked.at(-1));
+    await until("closed", () => !document.querySelector(".c-popup"));
+  },
+  async "every file of a paste is for the space that was open"() {
+    const { pickSpace } = await import("/space.js");
+    await fresh(["a.txt"]);
+    let first;
+    device.more.paste = () => (first ? {} : new Promise((d) => { first = d; }));
+    const store = await import("/screens/files/store.js");
+    const done = store.paste([new File(["1"], "1.txt"), new File(["2"], "2.txt")], "");
+    await until("the first", () => first);
+    check("held until it is in", store.holds());
+    await pickSpace("b1"); first({});
+    await done;
+    check("both for one's own", device.asked.filter((a) => a.do === "paste").map((a) => a.space).join() === ",", device.asked);
+    store.add({ do: "pick", to: "", folders: false });
+    await until("picked", () => device.asked.some((a) => a.do === "pick"));
+    check("what is added there is for that one", device.asked.at(-1).space === "b1", device.asked.at(-1));
+    await pickSpace(null);
   },
   async "small pictures are asked for where the list stands, not where it was scrolled past"() {
     performance.setResourceTimingBufferSize(20_000);

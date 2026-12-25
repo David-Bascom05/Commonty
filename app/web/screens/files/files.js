@@ -8,6 +8,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { rows as longList } from "../../kit/rows.js";
 import { menu } from "../../kit/menu.js";
+import { confirmPopup } from "../../kit/popup.js";
 import "../../kit/sidebar.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
 import { kindOf, iconOf, isDrawn } from "./kinds.js";
@@ -71,6 +72,8 @@ export const files = {
     const key = store.spaceKey();
     // a shared space's files and the apps' own are looked at, not changed
     const mine = !key && view !== "apps";
+    // files are added to what is open: one's own, or a space one may add to
+    const adds = view === "mine" && (!key || currentSpace()?.adds === true);
     // two in Trash may have one name
     const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
@@ -112,11 +115,11 @@ export const files = {
       }
       const all = view === "apps" ? inside(l.apps, [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
-      if (mine) {
+      if (mine || key) {
         const there = new Map(all.map((t) => [t.name, t]));
         const pre = folder ? `${folder}/` : "";
         for (const u of store.uploads()?.items ?? []) {
-          if (!u.name.startsWith(pre)) continue;
+          if (!u.name.startsWith(pre) || (u.space ?? null) !== (key || null)) continue;
           const cut = u.name.indexOf("/", pre.length), name = cut < 0 ? u.name : u.name.slice(0, cut);
           const had = there.get(name);
           if (had) { if (cut < 0) had.up = u; continue; }
@@ -188,6 +191,18 @@ export const files = {
       for (const [at, some] of by) for (const n of store.copy(some, at)) picked.add(n);
       mark();
     };
+    // others read it from then on: asked first, with who they are
+    const share = (l, s) => {
+      const p = confirmPopup({ title: `Share ${l.length === 1 ? base(l[0].name) : l.length} with ${s.title}?`, text: "…", yes: "Share", danger: false, onyes: () => store.share(l, s.id) });
+      const say = p.el.querySelector(".c-popup-text"), yes = p.el.querySelector(".c-btn.primary");
+      yes.disabled = true;
+      store.readers(l, s.id).then(({ to }) => {
+        const by = new Map();
+        for (const t of to) { const who = t.readers.join(", "); by.set(who, [...(by.get(who) ?? []), t]); }
+        say.replaceChildren(...[...by].map(([who, some]) => el("span", { className: "fs-who" }, el("b", { text: some.map((t) => t.name).join(", ") }), ` can be read by ${who}`)), el("span", { className: "fs-who", text: "You cannot take it back." }));
+        yes.disabled = false; yes.focus();
+      }, (e) => { p.close(); fail(e); });
+    };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onclick: () => open(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
@@ -195,6 +210,7 @@ export const files = {
         { label: "Move", icon: "folder", onclick: move },
         { label: "Download", icon: "download", onclick: () => store.download(l) },
         { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onclick: () => { store.star(l, !l.every(store.starred)); } },
+        ...spaceList().filter((s) => s.id && s.adds).map((s) => ({ label: `Share with ${s.title}`, icon: "team", onclick: () => share(l, s) })),
         { label: "Make a copy", icon: "copy", onclick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onclick: remove }] : []),
@@ -396,14 +412,15 @@ export const files = {
     // the same ones, only what they say changes: their buttons stay
     let comingAs = "";
     const drawComing = () => {
-      const u = key ? null : store.uploads(), d = u?.down;
+      const u = store.uploads(), d = u?.down;
       const line = (...parts) => el("div", { className: "fs-line" }, ...parts);
       const going = (ic, label, v, ...acts) => line(icon(ic, 16), el("b", { text: `${v.done} of ${v.count}` }), progress(label, v.total ? (v.sent / v.total) * 100 : 0),
         el("span", { className: "q", text: `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}` }), ...acts);
       const all = (how) => () => store.upload({ do: "answer", id: null, how });
       const lines = [
         u?.active ? going("upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null })))
-          : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))) : null,
+          : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip")))
+          : u?.giving ? line(icon("upload", 16), el("b", { text: "Sending" })) : null,
         d?.active ? going("download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
           : d?.missing ? line(icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: d.failed.map((f) => `${f.name}: ${f.why}`).join("\n") }),
             small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" }))) : null,
@@ -417,13 +434,13 @@ export const files = {
         if (a) { a.ariaValueNow = b.ariaValueNow; a.firstChild.style.width = b.firstChild.style.width; }
       });
     };
-    const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
+    const pickFiles = (folders) => () => store.add({ do: "pick", to: folder, folders });
     const drawBar = () => {
       const newB = el("c-button", { label: "New", icon: "plus", full: true });
-      newB.addEventListener("click", () => menu(newB, [{ label: "Folder", icon: "folder", onclick: newFolder }, "-",
+      newB.addEventListener("click", () => menu(newB, [...(key ? [] : [{ label: "Folder", icon: "folder", onclick: newFolder }, "-"]),
         { label: "Upload files", icon: "upload", onclick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onclick: pickFiles(true) }])]));
       const spaces = spaceList().filter((s) => s.id);
-      bar.update({ top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
+      bar.update({ top: adds ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
         items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" }, ...(key ? [] : [{ key: "starred", label: "Starred", icon: "star" }]),
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
           { key: "buckets", label: "Buckets", icon: "box", gap: true },
@@ -631,9 +648,9 @@ export const files = {
     const unwatch = store.watch((sent) => { if (naming) return; if (sent === "list") behind = true; if (sent) drawSent(); else draw(); });
     // files dropped on the window go into the folder that is open
     const dropped = ({ detail }) => {
-      page.classList.toggle("over", detail === true && !key);
-      if (detail !== "dropped" || key) return;
-      store.upload({ do: "dropped", to: view === "mine" ? folder : "" });
+      page.classList.toggle("over", detail === true && (!key || adds));
+      if (detail !== "dropped" || (key && !adds)) return;
+      store.add({ do: "dropped", to: view === "mine" ? folder : "" });
       if (view !== "mine") go("files");
     };
     addEventListener("commonty-drop", dropped);
@@ -648,7 +665,7 @@ export const files = {
     let pastedAt = -1;
     const pasted = (e) => {
       const files = [...(e.clipboardData?.files ?? [])];
-      if (!mine || view !== "mine" || !files.length || e.target.closest?.("input, textarea")) return;
+      if (!adds || !files.length || e.target.closest?.("input, textarea")) return;
       e.preventDefault();
       pastedAt = performance.now();
       store.paste(files, folder);
@@ -674,7 +691,7 @@ export const files = {
     });
     draw();
     store.read();
-    if (!key) store.look();
+    store.look();
     if (view === "trash") store.readTrash();
     return page;
   },
