@@ -187,6 +187,21 @@ impl Store {
         self.state.put(name, value)
     }
 
+    /// Puts to the person, once, what this device wrote that no longer counts
+    /// and that it may not write again
+    pub(crate) fn tell_uncounted(&mut self) -> Result<(), Error> {
+        let Some((cut, _)) = self.chain.access.cut(&self.replica.log) else { return Ok(()) };
+        if self.read_local("told") == self.replica.log {
+            return Ok(());
+        }
+        let (safe, mut unsure) = self.replica.unsent(cut, &self.replica);
+        unsure.extend(safe);
+        if !unsure.is_empty() {
+            self.keep_unsent(&unsure)?;
+        }
+        self.keep_local("told", &self.replica.log)
+    }
+
     /// The changes waiting for the person, after this device came back
     pub fn unsent(&self) -> Vec<Unsent> {
         let plain = self.read_local("unsent");
