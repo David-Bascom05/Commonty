@@ -13,7 +13,7 @@
   # retention's signed time from three test authorities on each box, which the
   # test moves on by the seconds in /run/roughtime-offset (tests/storage/expiry.nix)
   signedTime ? false,
-  # boxes that start on the released 0.46, its modules and its programs
+  # boxes that start on the release before (flake.nix, released), its modules and its programs
   # (tests/storage/mixed.nix); each becomes this release in place by
   # /etc/next/bin/switch-to-configuration
   older ? [ ],
@@ -470,7 +470,7 @@ in
         package
         pkgs.curl
       ];
-      # the device's program of 0.46
+      # the device's program of the release before
       environment.etc.older = lib.mkIf (older != [ ]) { source = releasedPackage; };
     };
   };

@@ -862,7 +862,7 @@ in
   storage-with-protection = (withProtection pkgs).callPackage ../core/storage/package.nix {
     runTests = true;
   };
-  # released 0.46's boxes and client beside this tree's, on the same disks
+  # the release before's boxes and client beside this tree's, on the same disks
   storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
@@ -1230,7 +1230,7 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
-  # boxes of 0.46 and of this release together, under either Worker
+  # boxes of the release before (flake.nix, released) and of this one together, under either Worker
   # Every wait of mixed.py at its longest is far more than a CI job holds:
   #     720 s  before the first box is lost: 120 + 300 + 300
   #   4,700 s  the released Worker: 4 boxes lost, each 800 + 300, and 300
@@ -1251,8 +1251,8 @@ in
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
-  # a box of this release beside one of the released 0.46 over the feed: an
-  # older box is asked for everything again once, and the link stays up
+  # a box of this release beside one of the release before over the feed: a
+  # record early for good never costs them their link
   network-mixed-feed = vm "network" "mixed-feed" { timeout = 900; };
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)

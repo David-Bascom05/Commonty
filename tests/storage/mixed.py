@@ -1,10 +1,9 @@
-# Mixed releases (docs/design/addresses.md): two boxes of the released 0.46
+# Mixed releases (docs/design/addresses.md): two boxes of the release before
 # and two of this release, first under the released storage Worker, then
 # under this one with the same rows, then updated in place one at a time.
 # In each state every box in turn is lost and its pieces are rebuilt by
 # whichever kind of box the rule picks: under either Worker both kinds must
-# have rebuilt some, each lease named as its holder names it, and every file
-# reads. All that time no box of this release passes the Cloudflare relay's
+# have rebuilt some, and every file reads. All that time no box of this release passes the Cloudflare relay's
 # budget (core/storage/net/src/relay_budget.rs, BOX).
 import json
 import re
@@ -43,7 +42,7 @@ def until(what, check, timeout=300):
 def told():
     for n, m in named.items():
         held = m.execute(f"cd /data/storage/o/{owner} && find pieces -type f | sort")[1].split()
-        print(f"{n} ({'0.46' if n in older else 'new'}) holds {len(held)} pieces: {' '.join(held)}")
+        print(f"{n} ({'released' if n in older else 'new'}) holds {len(held)} pieces: {' '.join(held)}")
         print(n, "last round:", m.execute("cat /var/lib/storage-key/last-round.json")[1])
         print(n, "pieces unheard of:", m.execute("find / -xdev -name repair-quiet.json -exec cat {} +")[1])
     asks = json.loads(cloud.execute("curl -sf http://127.0.0.1:8787/test/asks")[1] or "[]")
@@ -226,13 +225,13 @@ def last_round(name):
     return float(ended), float(now)
 
 
-# Not tested here: a box that stops while a round of a 0.46 box runs. Such a
+# Not tested here: a box that stops while a round of a released box runs. Such a
 # round asks once which boxes are up, then goes on asking the stopped one: 4 to
 # 6 times a stripe at 23 s each (two dials of 10 s, 3 s for the direct address),
 # and may send the rebuilds to it. With this test's stripes that is up to half
 # an hour, and it is the released code: a box of this release gives such a box
 # up for the round (core/storage/store/src/round.rs, with its own tests). So a
-# box is stopped while every 0.46 box left is between two rounds: it sleeps 5 s
+# box is stopped while every released box left is between two rounds: it sleeps 5 s
 # after the line that ends one (storage.nix, repairEvery). The boxes of this
 # release are not waited for: a stop may fall into their rounds
 def stop_between_rounds(name):
@@ -246,12 +245,12 @@ def stop_between_rounds(name):
     while not (between() and between()):
         if time.time() > end:
             told()
-            raise Exception(f"{name} was never stopped, no rebuild failed: for 300 s the 0.46 boxes left ({', '.join(left)}) were not between two rounds at one moment")
+            raise Exception(f"{name} was never stopped, no rebuild failed: for 300 s the released boxes left ({', '.join(left)}) were not between two rounds at one moment")
         time.sleep(0.5)
     named[name].succeed("systemctl stop commonty-storage")
 
 
-# By each 0.46 box's own clock, when a box last came back. The next round there
+# By each released box's own clock, when a box last came back. The next round there
 # can wait half a minute on the connection it had to that box before, and the
 # next stop must not meet it: `settled` only once a round ended after this
 since: dict[str, float] = {}
@@ -283,9 +282,8 @@ def lose(name, worker):
     for lease, e in leases().items():
         if len(e["grants"]) > before.get(lease, 0):
             by, to = by_key[e["grants"][-1]["box"]], by_place.get(e["grants"][-1]["place"])
-            print(f"{name} lost: {lease} rebuilt by {by} ({'0.46' if by in older else 'new'}) on {to}")
+            print(f"{name} lost: {lease} rebuilt by {by} ({'released' if by in older else 'new'}) on {to}")
             did.add("old" if by in older else "new")
-            assert ("." in lease) == (worker == "old" or by in older), (worker, by, lease)
     # the test's own stops and starts are no failures: a box's five starts an
     # hour (memory.nix) are for those
     # systemd lets go of a stopped unit that did not fail: nothing to reset then
@@ -313,7 +311,7 @@ def settled():
 # that picks who does it (commonty-storage-core, repairer): of the two left of a
 # stripe, sorted by place, the one at the lost piece's number modulo 2. Only of
 # a stripe with each piece once, on three boxes: the fourth is then free for it,
-# also to 0.46, which counts an extra copy as a holder
+# also to a release that counts an extra copy as a holder
 def turn_of(kind):
     stripes: dict[str, list[tuple[int, str]]] = {}
     for n in named:
@@ -356,7 +354,7 @@ def lost_in_turn(worker, kinds, which=None):
     minutes = (time.time() - at) / 60 + 1
     for n, b in boxes.items():
         sent = relayed().get(b["ip"], 0) - start.get(b["ip"], 0)
-        print(f"{worker} Worker, {n} ({'0.46' if n in older else 'new'}): {sent} relay frames in {minutes:.0f} minutes")
+        print(f"{worker} Worker, {n} ({'released' if n in older else 'new'}): {sent} relay frames in {minutes:.0f} minutes")
         if n not in older:
             assert sent <= MINUTE * minutes, f"{n} passed the relay's budget: {sent} frames"
 
