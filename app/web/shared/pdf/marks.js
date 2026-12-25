@@ -290,7 +290,9 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       if (tool === "draw") {
         [down.lastX, down.lastY] = [e.clientX, e.clientY];
         down.line ??= [point(down.from)];
-        for (const c of e.getCoalescedEvents?.() ?? [e]) {
+        // the moves the browser took together; some say none
+        const all = e.getCoalescedEvents?.() ?? [];
+        for (const c of all.length ? all : [e]) {
           const [x, y] = point(at(c)), [lx, ly] = down.line.at(-1);
           if (Math.hypot(x - lx, y - ly) >= 0.7) down.line.push([x, y]);
         }
