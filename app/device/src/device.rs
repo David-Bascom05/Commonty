@@ -2535,6 +2535,31 @@ pub(crate) mod tests {
     // of the first
     // the test device is unix's (testing.rs)
     #[cfg(unix)]
+    // Settings, Apps: what a service runs is listed by its app, and stopped there
+    #[test]
+    fn what_an_app_runs_is_listed_and_stopped_there() {
+        struct Runs(std::sync::Mutex<Vec<String>>);
+        impl crate::hooks::Service for Runs {
+            fn forget(&self, _: &Device, _: u64) {}
+            fn running(&self, _: &Device) -> Vec<serde_json::Value> {
+                self.0.lock().unwrap().iter().map(|id| serde_json::json!({ "id": id, "name": "craft" })).collect()
+            }
+            fn stop(&self, _: &Device, ids: &[String]) -> Result<(), String> {
+                self.0.lock().unwrap().retain(|id| !ids.contains(id));
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let d = device(dir.path());
+        crate::hooks::register("runs", Box::leak(Box::new(Runs(std::sync::Mutex::new(vec!["a1".into()])))));
+        assert_eq!(crate::hooks::running(&d)["runs"], serde_json::json!([{ "id": "a1", "name": "craft" }]));
+        crate::hooks::stop_running(&d, "runs", &["a1".into()]).unwrap();
+        assert!(!crate::hooks::running(&d).contains_key("runs"));
+        assert!(crate::hooks::stop_running(&d, "nothing", &[]).is_err());
+    }
+
+    // the test device is unix's (testing.rs)
+    #[cfg(unix)]
     #[test]
     fn an_app_is_told_of_its_own_files_a_sync_changed_or_deleted() {
         use std::collections::BTreeSet;
