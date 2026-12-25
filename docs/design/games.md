@@ -297,16 +297,20 @@ fast it ran. The look is kept, in the app (a Games tile on Home), and it
 stays instant.
 
 - The library: a grid of covers with the game's name under each, a search
-  that filters as you type, and a Wine tag where it applies. Until its cover
-  arrives, and for a game Steam has none for, a game is its name on a tile
-  coloured from the app's palette by its id: never a blank grid.
-- Covers come from Steam on demand: the game's own store id's 600x900
-  library art from `cdn.cloudflare.steamstatic.com`, fetched by the app
-  itself, never the page (the page's CSP names no outside host), and kept
-  on the device within Keep recently viewed (Settings, 200 MB unless
-  changed), the budget Photos, Movies, the map and Git share, least
-  recently used first. A cover fades in over its tile when it arrives; one
-  kept on the device shows at once. The ribbon's cover is the same.
+  that filters as you type, and a Wine tag where it applies. No game is a
+  bare colour.
+- Steam's covers: the game's own store id's 600x900 library art from
+  `cdn.cloudflare.steamstatic.com`, fetched by the app itself, never the
+  page (the page's CSP names no outside host), and kept on the device within
+  Keep recently viewed (Settings, 200 MB unless changed), the budget Photos,
+  Movies, the map and Git share, least recently used first. While Home is up
+  and Games is on, all of them are asked for ahead, 6 to 9 MB the first
+  time, so Games opens with its covers there.
+- They are not shipped with the app: the art is the publishers', and the
+  Steam Subscriber Agreement (2.G) forbids distributing Steam's content
+  without Valve's written consent. For the games Steam has no cover for
+  the app ships our own drawings (`screens/games/art/`), of no game's logo,
+  character or texture.
 - A server no box has room for is refused in numbers, by the controller: what
   it needs, the most a box that may run it has free, and whether something
   running there holds it. The card keeps the words by its button.

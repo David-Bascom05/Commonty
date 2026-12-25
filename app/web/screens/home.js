@@ -73,8 +73,8 @@ export const home = {
       const all = inHomeOrder(catalog).map((a) => a.key);
       setHomeOrder(all.map((k) => (keys.includes(k) ? keys[i++] : k))).catch(fail);
     });
-    // the games library is part of the app: read while Home is up, so Games opens drawn
-    if (shown.some((a) => a.key === "games")) import("./games/games.js").then((g) => g.loadLibrary()).catch(() => {});
+    // the games library and its covers, read while Home is up, so Games opens drawn
+    if (shown.some((a) => a.key === "games")) import("./games/games.js").then((g) => g.warm()).catch(() => {});
     // and Photos' first screen, so it opens drawn (photos.js, warm)
     if (shown.some((a) => a.key === "photos")) import("./photos/photos.js").then((p) => p.warm()).catch(() => {});
     if (shown.some((a) => a.key === "mail")) {
