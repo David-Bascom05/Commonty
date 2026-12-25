@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(s.total, objects);
         assert!(s.cut().is_none());
         let mut cuts = 0;
-        for to in (0..pack.len() + 64).step_by(pack.len() / 60) {
+        for to in (0..pack.len()).step_by(pack.len() / 60).chain([pack.len()]) {
             let before = s.objects;
             s.read_to(to).unwrap();
             assert!(s.got.len() <= to.max(12), "read {} of {to}", s.got.len());
