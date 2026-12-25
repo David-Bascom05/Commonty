@@ -11,6 +11,7 @@ commonty-accounts = { path = "../../accounts/client" }
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-buckets = { path = "../../buckets" }
 commonty-compute-core = { path = "../../compute/core" }
+commonty-site-names = { path = "../names" }
 commonty-sites = { path = ".." }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }

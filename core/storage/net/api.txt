@@ -316,6 +316,7 @@ crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, Part
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub domain: String
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub doors: PathBuf
+crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub front: Option<String>
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct MemberSites :: pub local: String
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site
 crate::copies: #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)] pub struct Site :: pub hosts: Vec<String>
@@ -444,12 +445,14 @@ crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Des
 crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub copy: String
 crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub here: bool
 crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub mine_only: bool
+crate::front: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Door :: pub names: Vec<String>
 crate::front: #[derive(Default)] pub struct Doors
 crate::front: impl Door
 crate::front: impl Doors
 crate::front: pub async fn answer(copies: Arc<Copies>, conn: Conn)
 crate::front: pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream)
 crate::front: pub async fn listen(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>)
+crate::front: pub async fn listen_sites(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>)
 crate::front: pub const ALPN: &[u8]
 crate::front: pub fn answerer(label: &str, key: &[u8; 32]) -> String
 crate::front: pub fn host_of(head: &[u8]) -> Option<String>

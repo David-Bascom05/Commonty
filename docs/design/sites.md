@@ -141,7 +141,7 @@ Decided 2026-12-24 (David): members' boxes answer, not Cloudflare's hosting.
 Decided 2026-12-24 (David): Cloudflare Tunnel. It costs nothing, needs no
 open port, and shows no home's address to visitors.
 
-- **One wildcard name, one rule.** The box finds the site by its host name, so
+- **One wildcard name.** The box finds the site by its host name, so
   a new site needs no DNS record and no rule. Cloudflare's limits, read
   2026-12-24: [1,000 tunnels an account, 25 connected boxes a tunnel, 1 MB of
   rules a tunnel](https://developers.cloudflare.com/cloudflare-one/account-limits/);
@@ -215,7 +215,7 @@ read 2026-12-24:
   DNS flattens a CNAME; else `www` and a redirect.
 - The names come to one fallback address of ours, a proxied record to the
   tunnel. The visitor's host name is the member's, which the wildcard rule does
-  not match: the tunnel's last rule must lead to the box too. Read, not tried.
+  not match, so the tunnel has one rule for any name. Read, not tried.
 
 The member types `www.example.com` or `example.com` on the Site tab, which shows the
 DNS records to add and then, by itself, that the domain works.
@@ -264,8 +264,17 @@ DNS records to add and then, by itself, that the domain works.
 - **The names lead** to `domains.` under the sites' domain, which is Cloudflare's
   fallback address and goes over to a new tunnel with the sites' own name.
 
-**Not built yet:** the word on a box and in its front door, the site's first
-address naming the domain as canonical, the Site tab.
+- **On a box** the member's device puts the words beside the site
+  (`sites/<label>/names/`), on every box, since any may be a visitor's door. The
+  box's program reads them all and writes the names into the front door's file.
+- **The sites' tunnel has a front door of its own** (port 7498), for any name may
+  be made to lead there. It shows members' sites, by address or by a domain there
+  is a word on, and 404 for the rest: never what the box serves for Commonty,
+  which the other front door (7495) gives any name.
+- **The site's first address** goes on working and names the domain as canonical,
+  so search engines keep one of the two.
+
+**Not built yet:** the Site tab.
 
 **Not tried:** anything at Cloudflare. Its names, statuses and calls are as its
 published API client has them (7.5.0, read 2026-12-25). Its

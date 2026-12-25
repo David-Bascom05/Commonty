@@ -15,8 +15,9 @@ pub const DOORS: usize = 25;
 pub const DOOR: &str = "sites:door";
 /// What such a box, and no other, is told when it should ask again
 pub const HINT: &str = "sites-v1";
-/// Where the tunnel goes on a box: its front door (commonty_storage_net::front)
-pub const PORT: u16 = 7495;
+/// Where the tunnel goes on a box: its front door for sites alone
+/// (commonty_storage_net::front, `listen_sites`)
+pub const PORT: u16 = 7498;
 /// A box not heard of for a day gives its place to another, if one waits.
 /// Silence alone never sends a door away: after a restart the controller
 /// knows only to the hour when it heard of a box, and would send them all.
@@ -44,7 +45,7 @@ impl Sites {
     pub fn target(&self) -> String {
         format!("domains.{}", self.domain)
     }
-    /// Every site's name, in DNS and in the tunnel's one rule
+    /// Every site's name in DNS
     pub fn name(&self) -> String {
         format!("*.{}", self.domain)
     }

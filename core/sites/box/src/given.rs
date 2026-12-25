@@ -1,7 +1,8 @@
 //! The device's side: a box as a [`Host`], reached as the member's space
 //! there. Every write is one the box's store checks as the member's.
 
-use crate::{deployment, live, part, placed, service, PART, SITES};
+use crate::{deployment, live, named, part, placed, service, PART, SITES};
+use commonty_site_names::{Signed as Named, Word};
 use commonty_sites::host::{Host, Told};
 use commonty_sites::record::{Live, Signed};
 use commonty_storage::boxes::PieceStore;
@@ -112,6 +113,26 @@ impl OnBox {
         let name = placed(label, p.gen);
         self.0.put(&name, p.to_json().to_string().as_bytes()).map_err(said)?;
         self.drop_older(label, "placed", &name)
+    }
+
+    /// The domains that show the site from now on, by the controller's words
+    /// on them; one not among them shows it no more.
+    pub fn name(&self, label: &str, words: &[Named]) -> Result<(), String> {
+        let mut keep = BTreeSet::new();
+        for w in words {
+            let word: Word = serde_json::from_str(&w.word).map_err(|e| e.to_string())?;
+            keep.insert(named(label, &word));
+        }
+        let had = self.under(label, "names")?;
+        for (w, name) in words.iter().filter_map(|w| Some((w, named(label, &serde_json::from_str(&w.word).ok()?)))) {
+            if !had.iter().any(|n| name.ends_with(&format!("/names/{n}"))) {
+                self.0.put(&name, &serde_json::to_vec(w).map_err(|e| e.to_string())?).map_err(said)?;
+            }
+        }
+        for n in had.iter().map(|n| format!("{SITES}{label}/names/{n}")).filter(|n| !keep.contains(n)) {
+            self.0.delete(&n).map_err(said)?;
+        }
+        Ok(())
     }
 
     /// Takes the site off this box.

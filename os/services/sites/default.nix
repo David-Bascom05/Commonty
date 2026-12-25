@@ -23,6 +23,7 @@ let
       users_owner = fleet.usersOwner or null;
       names_key = fleet.usersNamesKey or null;
       admins = fleet.adminKeys or [ ];
+      control_key = fleet.controlKey or null;
     }
   );
 in

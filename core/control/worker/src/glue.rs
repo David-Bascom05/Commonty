@@ -1536,7 +1536,11 @@ impl CfApi {
         }
         let made = cf(&self.token, Method::Post, &account, Some(serde_json::json!({ "name": name, "config_src": "cloudflare" }))).await?;
         let id = made["id"].as_str().ok_or_else(|| fault("a tunnel without an id"))?.to_string();
-        set_ingress(&self.token, &account, &id, &sites.name(), crate::doors::PORT).await?;
+        // whatever name it comes by: a member's own domain is not under the
+        // sites', and the box knows which there are
+        cf(&self.token, Method::Put, &format!("{account}/{id}/configurations"), Some(serde_json::json!({ "config": { "ingress": [
+            { "service": format!("http://127.0.0.1:{}", crate::doors::PORT) },
+        ] } }))).await?;
         Ok(id)
     }
     async fn sites_count(&self, id: &str) -> Result<usize> {

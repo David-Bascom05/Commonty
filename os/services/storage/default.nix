@@ -450,6 +450,8 @@ in
             inherit (sites) domain;
             local = "127.0.0.1:${toString sites.port}";
             doors = "/run/commonty-sites/doors.json";
+            # the sites' tunnel comes in here, and to nothing else of the box
+            front = "127.0.0.1:7498";
           };
         };
       defaultText = lib.literalMD "git and mail as this box runs them, members' sites, the front door on 127.0.0.1:7495";

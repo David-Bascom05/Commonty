@@ -7,6 +7,7 @@ use commonty_accounts::transport::{safe_url, Http};
 use commonty_accounts::Users;
 use commonty_buckets::public::{Chunk, Chunks};
 use commonty_compute_core::sites::parse;
+use commonty_site_names::{Signed as Named, Word};
 use commonty_sites::bundle::starts;
 use commonty_sites::record::{site_ok, Live, Signed};
 use commonty_sites::serve::{router, Sites, Taken};
@@ -28,6 +29,8 @@ type Key = [u8; 32];
 /// its memory.
 pub const MOST_SITES: usize = 100;
 pub const MOST_LISTS: usize = 64 << 20;
+/// Words on domains read of one site.
+const MOST_NAMES: usize = 16;
 
 struct Held {
     owner: Key,
@@ -45,6 +48,10 @@ pub struct Shown {
     admins: Vec<String>,
     /// The version of the list of what is suspended, once one look read it.
     suspended: Mutex<Option<u64>>,
+    /// Whose word a domain is served by. None: no domains.
+    controller: Option<Key>,
+    /// The words of the last look, with the member each lay with.
+    words: Mutex<Vec<(Key, Word)>>,
 }
 
 fn space(data: &Arc<dyn PieceStore>, owner: &Key) -> Scoped {
@@ -60,8 +67,8 @@ fn newest<'a>(all: &'a [String], label: &str, dir: &str) -> Vec<&'a String> {
 }
 
 impl Shown {
-    pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>) -> Shown {
-        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), admins, suspended: Mutex::default() }
+    pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>, controller: Option<Key>) -> Shown {
+        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), admins, suspended: Mutex::default(), controller, words: Mutex::default() }
     }
 
     // what admins suspended, as this box's store has it. One that cannot be
@@ -92,10 +99,13 @@ impl Shown {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         let mut doors = BTreeMap::new();
         let mut keep = HashSet::new();
+        let mut words = Vec::new();
+        let mut before = self.words.lock().unwrap_or_else(PoisonError::into_inner);
         for (name, owner) in members {
             let space = space(&self.data, owner);
             let Ok(all) = space.list(SITES) else {
                 keep.extend(last.iter().filter(|(_, (o, _))| o == owner).map(|(l, _)| l.clone()));
+                words.extend(before.iter().filter(|(o, _)| o == owner).cloned());
                 continue;
             };
             let mut labels: Vec<&str> = all.iter().filter_map(|n| n.strip_prefix(SITES)?.split('/').next()).collect();
@@ -117,21 +127,49 @@ impl Shown {
                     (p.sig_ok() && signers.accepts(&p.signer) && p.owner == *owner && p.service == service(label)).then_some(p)
                 });
                 self.newest_live(&space, owner, label, &all, &mut last);
+                words.extend(self.words(&space, owner, label, &all).into_iter().map(|w| (*owner, w)));
                 if let Some(p) = placed {
                     let door = Door {
                         copy: hex::encode(copy_id(owner, &p.service)),
                         boxes: p.boxes.iter().map(hex::encode).collect(),
                         mine_only: p.mine_only,
                         here: last.get(label).is_some_and(|(o, _)| o == owner),
+                        names: vec![],
                     };
                     doors.insert(label.to_string(), door);
                 }
             }
         }
+        // of all there are on one name the last word holds, whoever's space
+        // it lies in: a domain that changed hands is the later member's
+        let mut names: BTreeMap<String, &Word> = BTreeMap::new();
+        for (_, w) in &words {
+            if names.get(&w.name).is_none_or(|n| n.number < w.number) {
+                names.insert(w.name.clone(), w);
+            }
+        }
+        for (name, w) in &names {
+            if let Some(d) = doors.get_mut(&w.site) {
+                d.names.push(name.clone());
+            }
+        }
+        self.sites.name(names.into_iter().map(|(n, w)| (n, (w.site.clone(), w.to.clone()))).collect());
+        *before = words;
+        drop(before);
         self.sites.keep_only(&keep);
         last.retain(|l, _| keep.contains(l));
         self.held.write().unwrap_or_else(PoisonError::into_inner).retain(|(l, _), _| keep.contains(l));
         doors
+    }
+
+    // the controller's words on domains for this site of this member
+    fn words(&self, space: &Scoped, owner: &Key, label: &str, all: &[String]) -> Vec<Word> {
+        let Some(controller) = &self.controller else { return vec![] };
+        let read = |name: &String| {
+            let word = serde_json::from_slice::<Named>(&space.get(name).ok()?).ok()?.open(controller)?;
+            (word.site == label && word.owner == hex::encode(owner)).then_some(word)
+        };
+        newest(all, label, "names").into_iter().take(MOST_NAMES).filter_map(read).collect()
     }
 
     // the newest record that is whole here; one still arriving waits
@@ -206,6 +244,9 @@ pub struct Config {
     pub users_owner: String,
     pub names_key: String,
     pub admins: Vec<String>,
+    /// The controller's key, which signs whose a domain is.
+    #[serde(default)]
+    pub control_key: Option<String>,
     /// Where the front door reads which boxes hold which site.
     pub doors: PathBuf,
     /// Seconds between looks at the store.
@@ -241,7 +282,7 @@ pub async fn run(c: Config) -> Result<(), String> {
     let users = Users::new(Box::new(Http::new(&c.users_url)), key(&c.users_owner)?, c.admins.clone());
     users.set_names_key(Some(key(&c.names_key)?));
     let data = Arc::new(DirStore::reading(&c.data).map_err(|e| e.to_string())?);
-    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone()));
+    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone(), c.control_key.as_deref().map(key).transpose()?));
     let listener = tokio::net::TcpListener::bind(c.listen).await.map_err(|e| e.to_string())?;
     let (checking, domain, doors) = (shown.clone(), c.domain.clone(), c.doors.clone());
     std::thread::spawn(move || crate::checks::run(&checking, &domain, &doors));

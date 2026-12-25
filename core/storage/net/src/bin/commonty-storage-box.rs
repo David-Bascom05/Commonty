@@ -805,10 +805,15 @@ fn run(cli: Cli) -> Result<(), Error> {
                     extra.push((commonty_storage_net::replica::ALPN, Arc::new(move |conn| Box::pin(replicas.clone().answer(conn)))));
                     let c2 = c.clone();
                     extra.push((commonty_storage_net::front::ALPN, Arc::new(move |conn| Box::pin(commonty_storage_net::front::answer(c2.clone(), conn)))));
-                    if let Some(at) = c.cfg.front.clone() {
+                    let sites = c.cfg.member_sites.as_ref().and_then(|m| m.front.clone());
+                    for (at, of_sites) in c.cfg.front.clone().into_iter().map(|a| (a, false)).chain(sites.map(|a| (a, true))) {
                         let (c3, t3) = (c.clone(), t.clone() as Arc<dyn commonty_transport::Transport>);
                         rt.spawn(async move {
                             match tokio::net::TcpListener::bind(&at).await {
+                                Ok(l) if of_sites => {
+                                    eprintln!("front door for sites on {at}");
+                                    commonty_storage_net::front::listen_sites(l, c3, Some(t3)).await
+                                }
                                 Ok(l) => {
                                     eprintln!("front door on {at}");
                                     commonty_storage_net::front::listen(l, c3, Some(t3)).await

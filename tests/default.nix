@@ -645,6 +645,10 @@ in
     assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
     assert front.member_sites.domain == settings.domain && front.member_sites.doors == settings.doors;
     assert front.front == "127.0.0.1:7495";
+    # the sites' tunnel reaches the front door for sites alone, and a member's
+    # own domain is served by the controller's word
+    assert front.member_sites.front == "127.0.0.1:7498";
+    assert settings.control_key == box.commonty.fleet.controlKey;
     assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
     assert box.networking.firewall.allowedTCPPorts == without.networking.firewall.allowedTCPPorts;

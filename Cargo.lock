@@ -2922,6 +2922,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-buckets",
  "commonty-compute-core",
+ "commonty-site-names",
  "commonty-sites",
  "commonty-storage",
  "commonty-storage-net",

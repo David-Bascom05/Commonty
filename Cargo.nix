@@ -11141,6 +11141,10 @@ rec {
             packageId = "commonty-compute-core";
           }
           {
+            name = "commonty-site-names";
+            packageId = "commonty-site-names";
+          }
+          {
             name = "commonty-sites";
             packageId = "commonty-sites";
           }

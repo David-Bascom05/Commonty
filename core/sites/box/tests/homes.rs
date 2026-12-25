@@ -1,6 +1,7 @@
 //! Sites on boxes as a visitor meets them: put there by a member's device,
 //! asked for at any box's front door, over the in-memory transport.
 
+use commonty_site_names::{Signed as Named, Word};
 use commonty_sites::bundle::Writer;
 use commonty_sites::host::bring;
 use commonty_sites::pack::Pack;
@@ -30,6 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 const ANN: u8 = 30;
 const BOB: u8 = 31;
+const CONTROLLER: u8 = 32;
 const SITE: &str = "blog--ann";
 
 fn key(n: u8) -> SigningKey {
@@ -57,6 +59,8 @@ struct Home {
     /// Where its program answers.
     local: String,
     front: SocketAddr,
+    /// Where the sites' tunnel comes in.
+    tunnel: SocketAddr,
     program: tokio::task::JoinHandle<()>,
 }
 
@@ -72,7 +76,13 @@ impl Home {
     }
 
     async fn get(&self, host: &str, path: &str) -> String {
-        let mut s = TcpStream::connect(self.front).await.unwrap();
+        ask(self.front, host, path).await
+    }
+}
+
+async fn ask(at: SocketAddr, host: &str, path: &str) -> String {
+    {
+        let mut s = TcpStream::connect(at).await.unwrap();
         s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: keep-alive\r\n\r\n").as_bytes()).await.unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
@@ -91,13 +101,13 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         let at = dir.join(format!("box{b}"));
         std::fs::create_dir_all(&at).unwrap();
         let store: Arc<dyn PieceStore> = Arc::new(DirStore::create(&at.join("data")).unwrap());
-        let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()]));
+        let shown = Arc::new(Shown::new(store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()], Some(public(CONTROLLER))));
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = l.local_addr().unwrap().to_string();
         let app = router(shown.sites.clone(), shown.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let program = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         let doors = at.join("doors.json");
-        let member_sites = Some(MemberSites { domain: "sites.example".into(), local: local.clone(), doors: doors.clone() });
+        let member_sites = Some(MemberSites { domain: "sites.example".into(), local: local.clone(), doors: doors.clone(), front: None });
         let cfg = CopiesConfig { room: Some((4000, 8 << 30)), member_sites, ..CopiesConfig::default() };
         let owners = if b <= hers { vec![public(ANN)] } else { vec![] };
         let copies = Copies::new(Arc::new(key(b)), Arc::new(Listed::default()), cfg, owners, None);
@@ -110,8 +120,11 @@ async fn homes(dir: &Path, n: u8, hers: u8) -> Vec<Home> {
         });
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let front = l.local_addr().unwrap();
-        tokio::spawn(front::listen(l, copies.clone(), Some(t)));
-        out.push(Home { store, shown, copies, doors, local, front, program });
+        tokio::spawn(front::listen(l, copies.clone(), Some(t.clone())));
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tunnel = l.local_addr().unwrap();
+        tokio::spawn(front::listen_sites(l, copies.clone(), Some(t)));
+        out.push(Home { store, shown, copies, doors, local, front, tunnel, program });
     }
     out
 }
@@ -381,7 +394,7 @@ async fn an_admin_suspends_a_site_and_a_box_that_starts_again_still_knows() {
         assert!(h.get("blog--ann.sites.example", "/").await.starts_with("HTTP/1.1 451"));
     }
     // started again: nothing is served while the list does not open
-    let again = || Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()]);
+    let again = || Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()], Some(public(CONTROLLER)));
     let status = |s: &Shown| s.sites.serve(&commonty_buckets::public::Request { method: "GET", host: "blog--ann.sites.example", path: "/", query: "", headers: &[], address: [127, 0, 0, 1].into() }).status;
     let new = again();
     assert!(new.look(&members()).is_empty());
@@ -406,4 +419,104 @@ async fn a_file_across_parts_arrives_whole() {
     let Body::Chunks(all_chunks) = a.body else { panic!("{}", a.status) };
     let got: usize = all_chunks.iter().map(|(c, from, to)| checked(all[0].shown.as_ref(), c, *from, *to).expect("each chunk is what the member signed").len()).sum();
     assert_eq!(got, 9 << 20);
+}
+
+/// The controller's word, by default that Ann's blog is at `name`.
+fn word(name: &str, number: u64, to: Option<&str>) -> Word {
+    Word { name: name.into(), owner: hex::encode(public(ANN)), site: SITE.into(), number, to: to.map(String::from) }
+}
+
+fn signed(words: &[Word]) -> Vec<Named> {
+    words.iter().map(|w| w.sign(&key(CONTROLLER))).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_own_domain_shows_their_site_at_any_door() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 3, 3).await;
+    place(&[&all[0]], &all, SITE, 1, false);
+    show(&[&all[0]], 1, &make(dir.path(), ANN, SITE, "hello"));
+    all.iter().for_each(Home::look);
+    for h in &all {
+        // a name nobody has the word on shows nothing
+        let page = ask(h.tunnel, "www.example.com", "/").await;
+        assert!(page.starts_with("HTTP/1.1 404") && page.ends_with("no site here\n"), "{page}");
+    }
+    let words = signed(&[word("www.example.com", 1, None), word("example.com", 2, Some("www.example.com"))]);
+    let name = |words: &[Named]| {
+        all.iter().for_each(|h| h.given(ANN).name(SITE, words).unwrap());
+        all.iter().for_each(Home::look);
+    };
+    name(&words);
+    for h in &all {
+        let page = ask(h.tunnel, "WWW.example.com:443", "/").await;
+        assert!(page.starts_with("HTTP/1.1 200") && page.ends_with("hello"), "{page}");
+        assert!(!page.contains("canonical"));
+        // the other name leads to the same page there
+        let moved = ask(h.tunnel, "example.com", "/a/b?c=d").await;
+        assert!(moved.starts_with("HTTP/1.1 308") && moved.contains("location: https://www.example.com/a/b?c=d\r\n"), "{moved}");
+        // its first address goes on, and says which is the site's
+        let first = ask(h.tunnel, "blog--ann.sites.example", "/").await;
+        assert!(first.ends_with("hello") && first.contains("link: <https://www.example.com/>; rel=\"canonical\"\r\n"), "{first}");
+        for no in ["git.example.com", "a.www.example.com", "example.org", "sites.example"] {
+            assert!(ask(h.tunnel, no, "/").await.starts_with("HTTP/1.1 404"), "{no}");
+        }
+    }
+    // the first one stopped working: the other shows the site itself
+    name(&signed(&[word("www.example.com", 1, None), word("example.com", 3, None)]));
+    assert!(ask(all[2].tunnel, "example.com", "/").await.ends_with("hello"));
+    // taken away
+    name(&[]);
+    for h in &all {
+        assert!(ask(h.tunnel, "www.example.com", "/").await.starts_with("HTTP/1.1 404"));
+        assert!(!ask(h.tunnel, "blog--ann.sites.example", "/").await.contains("canonical"));
+        assert_eq!(h.store.list("").unwrap().iter().filter(|n| n.contains("/names/")).count(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_shows_their_site_at_anothers_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    let h = &all[0];
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "Ann's"));
+    let host = "www.example.com";
+    let bobs = |number| Word { owner: hex::encode(public(BOB)), site: "shop--bob".into(), ..word(host, number, None) };
+    let shows = |page: &str| page.ends_with("Ann's");
+    // Ann's words, but signed by herself, of Bob's, or lying with him
+    h.given(ANN).name(SITE, &[word(host, 9, None).sign(&key(ANN))]).unwrap();
+    h.look();
+    assert!(!shows(&ask(h.tunnel, host, "/").await), "not the controller's word");
+    h.given(ANN).name(SITE, &signed(&[bobs(9)])).unwrap();
+    h.look();
+    assert!(!shows(&ask(h.tunnel, host, "/").await), "another's word");
+    h.given(ANN).name(SITE, &signed(&[word(host, 1, None)])).unwrap();
+    h.given(BOB).name("shop--bob", &signed(&[word(host, 9, None)])).unwrap();
+    h.look();
+    assert!(shows(&ask(h.tunnel, host, "/").await), "hers, whatever he puts beside it");
+    // the domain is Bob's now: her old word, which her device never took
+    // off, says nothing any more
+    h.given(BOB).name("shop--bob", &signed(&[bobs(2)])).unwrap();
+    h.look();
+    let page = ask(h.tunnel, host, "/").await;
+    assert!(!shows(&page), "{page}");
+    // a box that knows no controller serves no domain
+    let none = Shown::new(h.store.clone(), "sites.example", vec![admin().public_key().to_openssh().unwrap()], None);
+    assert!(none.look(&members()).values().all(|d| d.names.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_site_is_down_at_its_domains_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = homes(dir.path(), 1, 1).await;
+    let h = &all[0];
+    place(&[h], &all, SITE, 1, false);
+    show(&[h], 1, &make(dir.path(), ANN, SITE, "a trap"));
+    h.given(ANN).name(SITE, &signed(&[word("www.example.com", 1, None), word("example.com", 2, Some("www.example.com"))])).unwrap();
+    h.look();
+    h.shown.sites.suspend(BTreeSet::from([SITE.to_string()]), BTreeSet::new());
+    for host in ["www.example.com", "example.com"] {
+        assert!(ask(h.tunnel, host, "/").await.starts_with("HTTP/1.1 451"), "{host}");
+    }
 }

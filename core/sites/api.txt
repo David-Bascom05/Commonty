@@ -180,6 +180,7 @@ crate::serve: impl Sites :: pub fn add(&self, label: &str, owner: [u8; 32], keys
 crate::serve: impl Sites :: pub fn keep_only(&self, labels: &HashSet<String>)
 crate::serve: impl Sites :: pub fn live(&self) -> Vec<String>
 crate::serve: impl Sites :: pub fn may_show(&self, label: &str) -> Vec<Arc<Deployment>>
+crate::serve: impl Sites :: pub fn name(&self, names: BTreeMap<String, (String, Option<String>)>)
 crate::serve: impl Sites :: pub fn new(domain: &str) -> Sites
 crate::serve: impl Sites :: pub fn serve(&self, req: &Request) -> Answer
 crate::serve: impl Sites :: pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>)
