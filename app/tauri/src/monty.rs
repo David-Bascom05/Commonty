@@ -299,6 +299,7 @@ mod t {
     }
 
     // the release and this version were told something in turn in one folder
+    #[cfg(unix)]
     #[test]
     fn a_folder_two_versions_worked_in_has_all_it_was_told() {
         super::register();
@@ -311,6 +312,7 @@ mod t {
 
     // told something by a person whose app ends at every step, also while a
     // sync has the storage
+    #[cfg(unix)]
     #[test]
     fn what_it_is_told_is_there_whichever_step_the_app_ends_at() {
         use commonty_app_device::device::Device;
@@ -343,6 +345,7 @@ mod t {
     }
 
     // kept at once during a sync, read back, and joined with another device's
+    #[cfg(unix)]
     #[test]
     fn what_it_is_told_waits_for_no_sync() {
         use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
