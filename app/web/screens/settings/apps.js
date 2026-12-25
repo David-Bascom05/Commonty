@@ -4,7 +4,7 @@
 // hides it and stops its background work; nothing is deleted
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { toast, fail } from "../../app.js";
 import { spaceList } from "../../space.js";
 import { built, mineOn, hiddenIn, setHidden, SPACE_APPS, setMine, running, stop } from "../../apps.js";

@@ -1,4 +1,4 @@
-// What app/web/kit/markdown.js makes of text anyone may have written (a
+// What app/web/shared/kit/markdown.js makes of text anyone may have written (a
 // repository's README, an issue, a comment), on a stand-in for the page:
 // nothing but plain elements, links only to the web or mail, and a long text
 // of any shape drawn quickly.
@@ -23,7 +23,7 @@ globalThis.document = {
   createTextNode: (data) => Object.assign(new Node("#text"), { data }),
   createDocumentFragment: () => new Node("#fragment"),
 };
-const { markdown } = await import("../../app/web/kit/markdown.js");
+const { markdown } = await import("../../app/web/shared/kit/markdown.js");
 
 const TAGS = ["A", "BLOCKQUOTE", "BR", "CODE", "DEL", "DIV", "EM", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "INPUT", "LI",
   "OL", "P", "PRE", "SPAN", "STRONG", "TABLE", "TBODY", "TD", "TH", "THEAD", "TR", "UL"];

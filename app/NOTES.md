@@ -173,7 +173,7 @@ not wiped. A native prompt would avoid the page but not the toolkit's own
 buffers; it is not built.
 
 A new PIN is exactly 6 digits: the page's field takes digits only, 6 at
-most, and its form does not submit short (`kit/pin.js`); the app refuses
+most, and its form does not submit short (`shared/kit/pin.js`); the app refuses
 anything else when it makes the device key (`devkey::check_new_pin`). An
 existing key opens with the PIN it was made with, whatever its length.
 
@@ -431,7 +431,7 @@ wrong name is a box this device never reaches, and is removed like any.
 ## The page
 
 Plain HTML, CSS and JavaScript modules, no build step: `index.html` (the
-shell and the one mail frame), `app.js` (screens and calls), `kit/` (the
+shell and the one mail frame), `app.js` (screens and calls), `shared/kit/` (the
 palette as CSS variables and one custom element per component),
 `screens/`, and `fonts/` (Public Sans and IBM Plex Mono, OFL). `--walk`
 (`tauri/src/walk.rs`, run by the app check under Xvfb) clicks through the
@@ -496,7 +496,7 @@ setting. Home, Files and Git show the current space's services; organisations
 own no files or repositories yet, so theirs show the empty states, and there
 is no Photos screen. Search looks everywhere, each result marked with its
 space, with a filter to one. The header's switcher is built
-(`kit/header.js`, `switcher`) and held off (`SWITCHER` in `app.js`) until
+(`shared/kit/header.js`, `switcher`) and held off (`SWITCHER` in `app.js`) until
 its look is chosen.
 
 ## Apps on and off

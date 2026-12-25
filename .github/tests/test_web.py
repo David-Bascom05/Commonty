@@ -19,7 +19,7 @@ RULES = {
     "dropped": ("*.js", re.compile(r"catch\s*(\(\w*\))?\s*\{\s*\}|(\.catch\(|, )\(\w*\) => (\{\s*\}|null|undefined|\[\])\)"),
                 "an error dropped without a word: show it"),
     "made": ("*.js", re.compile(r"""el\("(button|input|select|textarea|dialog)\""""),
-             "a control made by hand: c-button, c-field, c-select, c-check, c-search or another of app/web/kit"),
+             "a control made by hand: c-button, c-field, c-select, c-check, c-search or another of app/web/shared/kit"),
     "colour": ("*.css", re.compile(DECLARED + r"(#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\()"), "a colour of its own: one of kit.css (var(--ink), var(--panel), ...)"),
     "size": ("*.css", re.compile(r"\bfont(-size)?\s*" + DECLARED + r"\d(px|r?em)"), "a font size of its own: one of kit.css (var(--t), var(--t-sm), ...)"),
 }
@@ -68,6 +68,9 @@ class Web(unittest.TestCase):
     def test_the_example_screen(self):
         self.run_node("tests/web/example_screen.test.mjs")
 
+    def test_the_example_of_a_shared_part(self):
+        self.run_node("tests/web/example_shared.test.mjs")
+
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
 
@@ -80,7 +83,7 @@ class Web(unittest.TestCase):
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
     def test_the_start_reads_no_late_part(self):
-        kit = ROOT / "app/web/kit"
+        kit = ROOT / "app/web/shared/kit"
         late = {kit / m for m in ("late.js", "menu.js", "layer.js")}
         late |= {(kit / m).resolve() for m in IMPORT.findall((kit / "late.js").read_text())}
         read = at_start()

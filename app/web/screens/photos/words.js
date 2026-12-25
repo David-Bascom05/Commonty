@@ -1,7 +1,7 @@
 // Words on a photo, as its export draws them (photos-render, text.rs).
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail } from "../../app.js";
 
 // Words on a photo drawn by this device's renderer (photos-render, layer),

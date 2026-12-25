@@ -5,8 +5,8 @@
 // work (core/projects): this page only draws and sends small commands
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { popup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { popup } from "../../shared/kit/popup.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 import { timeline } from "./timeline.js";
 import { drawCalendar, forgetCalendar } from "./calendar.js";

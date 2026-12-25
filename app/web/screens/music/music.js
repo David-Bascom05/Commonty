@@ -7,8 +7,8 @@
 // app's (Rust), this page only asks it and shows what it says.
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { failure, says } from "../../kit/failure.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { failure, says } from "../../shared/kit/failure.js";
 import { invoke, go, fail } from "../../app.js";
 
 const scheme = (() => {

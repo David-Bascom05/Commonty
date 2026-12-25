@@ -3,9 +3,9 @@
 // from the last answer at once, asked again behind; a change painted at once
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
-import { extraSections } from "../projects/settings-extras.js";
+import { extraSections } from "./projects-extras.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;

@@ -2,8 +2,8 @@
 # which boxes serve at /_/ (docs/design/git.md, Pages)
 { runCommand }:
 runCommand "commonty-git-site" { } ''
-  mkdir -p $out/screens
-  cp -r ${./web/kit} $out/kit
+  mkdir -p $out/screens $out/shared
+  cp -r ${./web/shared/kit} $out/shared/kit
   cp -r ${./web/fonts} $out/fonts
   cp -r ${./web/screens/git} $out/screens/git
   cp -r ${./site} $out/site

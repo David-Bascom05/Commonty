@@ -2,8 +2,10 @@
 // already in, the recovery key shown once, and the lock screen
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, $, take, status, go, refresh, toast } from "../../app.js";
+import { lockCard } from "../../shared/lock/lock.js";
+import { drawQr } from "../../shared/qr/qr.js";
 
 // the logo, a card, and what goes below it
 function gate(card, below = [], wide = false) {
@@ -214,22 +216,6 @@ export const login = {
     return gate(card(f), [out]);
   },
 };
-
-export function drawQr(canvas, rows) {
-  const scale = window.devicePixelRatio || 1;
-  canvas.width = canvas.height = Math.round(220 * scale);
-  const n = rows.length + 2;
-  const cell = canvas.width / n;
-  const g = canvas.getContext("2d");
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = "#16304F";
-  rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === "1") g.fillRect(Math.floor((x + 1) * cell), Math.floor((y + 1) * cell), Math.ceil(cell), Math.ceil(cell));
-    }
-  });
-}
 
 // a new device waits for one already in to let it in
 let polling = 0;
@@ -483,37 +469,6 @@ export const recoveryCheck = {
   },
 };
 
-// The lock card: the person, what is locked, the device PIN and Unlock.
-// Commonty's own lock screen and Passwords' unlock (over the page) are this
-// one card. `unlock(pin)` gets the PIN taken from the field (emptied before
-// it is awaited, so nothing in the page keeps it) and throws to show why
-// not; `below` are links under the button
-export function lockCard({ id, state, unlock, below = [], action = "Unlock" }) {
-  const who = status?.username ?? "";
-  const problem = el("c-notice", { tone: "warn", hidden: true });
-  const f = el("form", { noValidate: true },
-    needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
-    el("c-button", { label: action, type: "submit", full: true, autofocus: !needsPin() }),
-    problem,
-    ...below);
-  f.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    problem.hidden = true;
-    const call = unlock(status.needsPin ? take(id) : null);
-    try {
-      await call;
-    } catch (err) {
-      problem.failure = err;
-      problem.hidden = false;
-    }
-  });
-  return el("div", { className: "card-in" },
-    el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
-    el("div", { className: "who" }, el("h1", { text: who }),
-      el("span", { className: "state" }, icon("lock"), state)),
-    f);
-}
-
 export const locked = {
   frame: "locked",
   render() {
@@ -524,6 +479,8 @@ export const locked = {
       : null;
     return el("div", { className: "locked" }, lockCard({
       id: "pin",
+      who: status?.username ?? "",
+      needsPin,
       state: "Locked",
       below: [
         ended.length ? el("c-notice", { tone: "warn", text: `Commonty closed itself because ${ended.join(" and ")} did not finish locking. Your changes are kept.` }) : null,

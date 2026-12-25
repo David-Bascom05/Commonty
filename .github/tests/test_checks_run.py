@@ -71,8 +71,8 @@ FILES = {
     ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
-    "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
-    "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
+    "app/web/shared/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/shared/kit/monty.test.mjs}"),
+    "app/web/shared/kit/within.test.mjs": ("tests/default.nix", "${../app/web/shared/kit/within.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
@@ -90,6 +90,7 @@ FILES = {
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
+    "tests/web/example_shared.test.mjs": (".github/tests/test_web.py", "tests/web/example_shared.test.mjs"),
     "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),

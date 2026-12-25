@@ -3,20 +3,20 @@
 // key and talks to nothing else
 "use strict";
 
-import "./kit/logo.js";
-import "./kit/button.js";
-import "./kit/field.js";
-import "./kit/steps.js";
-import "./kit/notice.js";
-import "./kit/codebox.js";
-import "./kit/pin.js";
-import "./kit/header.js";
-import "./kit/tabs.js";
-import "./kit/row.js";
-import "./kit/badge.js";
-import "./kit/toggle.js";
-import "./kit/stage.js";
-import { el } from "./kit/dom.js";
+import "./shared/kit/logo.js";
+import "./shared/kit/button.js";
+import "./shared/kit/field.js";
+import "./shared/kit/steps.js";
+import "./shared/kit/notice.js";
+import "./shared/kit/codebox.js";
+import "./shared/kit/pin.js";
+import "./shared/kit/header.js";
+import "./shared/kit/tabs.js";
+import "./shared/kit/row.js";
+import "./shared/kit/badge.js";
+import "./shared/kit/toggle.js";
+import "./shared/kit/stage.js";
+import { el } from "./shared/kit/dom.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
@@ -39,11 +39,11 @@ import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./spac
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
-import { confirmPopup, popup } from "./kit/popup.js";
-import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
-import { within } from "./kit/within.js";
+import { confirmPopup, popup } from "./shared/kit/popup.js";
+import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./shared/kit/failure.js";
+import { within } from "./shared/kit/within.js";
 import * as monty from "./monty/monty.js";
-import { cornerState } from "./kit/monty.js";
+import { cornerState } from "./shared/kit/monty.js";
 
 // An answer that is an error is a failure (kit/failure.js): what was asked,
 // by the names of its fields and never what was in them, and from where. Each
@@ -139,7 +139,8 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
-  current?.screen.leave?.();
+  // told where to: a screen drawn again in its place (a space added) is not left
+  current?.screen.leave?.(name);
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
   const header = $("header");
@@ -159,7 +160,7 @@ export function go(name, params = {}) {
   const first = view.querySelector("[autofocus]");
   first?.focus();
   if (screen.frame === "app") askCrash(invoke, status, toast);
-  import("./kit/late.js");
+  import("./shared/kit/late.js");
 }
 
 export function here() { return current?.name; }
@@ -457,7 +458,7 @@ export async function toast(text, tone = "") {
   // the lock screen is what says so
   if (tone === "error" && !opened && String(text) === "locked") return;
   const what = tone === "error" ? keep(failure(text)) : text, mine = locks;
-  toasts ??= await import("./kit/toast.js");
+  toasts ??= await import("./shared/kit/toast.js");
   // not on a lock that came meanwhile
   if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { ms: tone === "long" ? 12000 : 4000 });
 }

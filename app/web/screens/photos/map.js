@@ -6,7 +6,7 @@
 // clusters: a tap zooms in, or opens the photos once they no longer split.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileBase } from "./photos.js";
 

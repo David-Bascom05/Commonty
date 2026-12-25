@@ -1,7 +1,7 @@
 // A page's icon: the button that shows it, and the picker it opens
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { search } from "./iconsearch.js";
 
 // current: the page's icon; used(): the icons the person's pages have;

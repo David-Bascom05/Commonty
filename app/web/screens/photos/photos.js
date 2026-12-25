@@ -6,38 +6,23 @@
 // what opens already decoded. Nothing on screen waits on the network.
 "use strict";
 
-import "../../kit/pin.js";
-import { el, icon } from "../../kit/dom.js";
+import "../../shared/kit/pin.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
-
-// a shared change that is made and seen, of which this device kept no copy
-const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
-import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "../../shared/video/video.js";
+import { base, ready as photoReady, opened, forget, tileUrl } from "../../shared/photo/photo.js";
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { photoEdit } from "./editor.js";
 
-// where the `photo:` scheme answers on this system (photo://localhost/ on
-// Linux and Mac, http://photo.localhost/ on Windows and Android), under this
-// unlocking's token: after a lock no old address shows anything
-const scheme = (() => {
-  try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
-})();
-let base = null;
-let session = null;
-export function ready() {
-  session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
-  return session;
-}
-export function forgetSession() { letVideosGo(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
-const hi = devicePixelRatio > 1.5;
+// a shared change that is made and seen, of which this device kept no copy
+const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
+
+export const ready = () => photoReady(() => invoke("photos", { action: { do: "session" } }));
+export function forgetSession() { letVideosGo(); forget(); warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
-export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
-export const screenUrl = (id) => `${base}s/${id}`;
-// a piece of a photo's original at its own size, for a zoomed view (look.js)
-export const deepUrl = (id, level, c, r) => `${base}d/${level}/${c}-${r}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;
@@ -279,7 +264,7 @@ export function warm() {
   if (performance.now() - warmedAt < 60_000) return;
   warmedAt = performance.now();
   invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }).then((o) => {
-    if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
+    opened(o.token);
     const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
     const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
     const px = tilePx(Math.floor((innerWidth - 4 * (cols - 1)) / cols));
@@ -616,7 +601,7 @@ export const photos = {
     // whenever the device answers with another
     let shown = "";
     const show = (o) => {
-      if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
+      opened(o.token);
       const key = JSON.stringify(o.summary);
       if (key === shown) return;
       shown = key;

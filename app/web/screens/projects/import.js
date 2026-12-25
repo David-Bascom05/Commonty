@@ -6,7 +6,7 @@
 // device; nothing goes through a box
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, bar } from "./extras.js";
 

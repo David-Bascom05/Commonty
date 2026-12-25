@@ -11,7 +11,7 @@ The three biggest holes:
 2. The app is not started on Android by any check. Android is
    linted, and its emulator walk (`android-vm`) runs in no workflow.
 3. Little feeds the edges random input or order. Built: the agent's socket,
-   and the text others wrote that the page draws (`kit/markdown.js`).
+   and the text others wrote that the page draws (`shared/kit/markdown.js`).
 
 ## 1. Promises
 

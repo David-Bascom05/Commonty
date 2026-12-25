@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { settled } from "./page.mjs";
 
-await import("../../app/web/kit/check.js");
-const { el } = await import("../../app/web/kit/dom.js");
+await import("../../app/web/shared/kit/check.js");
+const { el } = await import("../../app/web/shared/kit/dom.js");
 const changes = [["disabled", true], ["disabled", false], ["label", "Every folder"], ["line", "Also the new ones"]];
 // as a person's click, or the browser for the others of a group
 const tick = (c, on) => { c.input.checked = on; c.input.indeterminate = false; if (on || !c.group) c.input.dispatchEvent(new Event("change")); };

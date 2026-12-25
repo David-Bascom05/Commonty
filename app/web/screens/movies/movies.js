@@ -6,12 +6,12 @@
 // mp4box.js, a MediaSource), and what Play would start is held ready.
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { failure, says } from "../../kit/failure.js";
-import "../../kit/button.js";
-import { popup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { failure, says } from "../../shared/kit/failure.js";
+import "../../shared/kit/button.js";
+import { popup } from "../../shared/kit/popup.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
+import { play as playVideo, hold, takeHeld, letGo, release } from "../../shared/video/video.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
@@ -183,7 +183,7 @@ function draw(page, l) {
   if (tab !== "films") parts.push(shelf("Shows", shows.map((t) => card(t, "poster")), "posters"));
   if (tab !== "shows") parts.push(shelf("Films", films.map((t) => card(t, "poster")), "posters"));
   if (!films.length && !shows.length && l.space?.ready !== false && !l.pending) {
-    import("../../kit/empty.js");
+    import("../../shared/kit/empty.js");
     parts.push(el("c-empty", { icon: "film", title: "Nothing here yet", line: l.space?.write === false ? "" : "Import films and shows." }));
   }
   if (l.credit) parts.push(el("p", { className: "mv-tmdb" }, el("span", { className: "mv-tmdb-mark", text: "TMDB" }), "This product uses the TMDB API but is not endorsed or certified by TMDB."));
@@ -209,7 +209,8 @@ export const movies = {
     load(page, here);
     return page;
   },
-  leave() { closeRibbon(); closeImport(); },
+  // the player is over the page, not in it: it ends here, unless Movies is only drawn again
+  leave(to) { if (to !== "movies") stopPlaying(false); closeRibbon(); closeImport(); },
   // another device changed the library or the person's places (the change
   // feed): read again and drawn in place, the player left playing
   changed(services) {
@@ -414,7 +415,7 @@ function downloadButton(show, videos, season) {
 // What this device holds for offline, and whether a watched download goes
 // (and the next episodes come) by itself
 async function downloadsDialog(l) {
-  const [r] = await Promise.all([ask({ do: "downloads" }).catch(fail), import("../../kit/check.js")]);
+  const [r] = await Promise.all([ask({ do: "downloads" }).catch(fail), import("../../shared/kit/check.js")]);
   if (!r) return;
   const name = (vid) => {
     for (const t of Object.values(l.titles)) { const v = l.next?.[t.id]?.id === vid ? l.next[t.id] : l.film?.[t.id]?.id === vid ? l.film[t.id] : null; if (v) return t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name; }

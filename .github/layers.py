@@ -4,8 +4,9 @@
 # uses only what is below it, and one app never uses another.
 # And how an app starts work of its own: only for a sitting, by the device's
 # `behind` (app/device/src/sitting.rs), so that a lock ends it.
+# And the same for the window's pages (app/web): what each file loads.
 # Tests, with the lists of what is still wrong or rightly so: .github/tests/test_layers.py
-#   layers.py   print the dependencies that break the rule now
+#   layers.py   print the dependencies and the loads that break the rule now
 import os
 import re
 
@@ -14,11 +15,12 @@ import units
 RULES = "rules"    # core's pure decisions, the ones proofs/code proves
 CORE = "core"      # what boxes and Workers stand on: storage, accounts, transport, updates, control
 DEVICE = "device"  # the app's own core: its key, sign-in, lock, sync, updates, what programs may ask
+SHARED = "shared"  # what two or more apps use, and which knows none of them: app/shared
 SHELL = "shell"    # what puts the apps together
 TESTS = "tests"    # test fleets: they use anything, and only tests use them
 # any other layer is an app, by its name
-ORDER = {RULES: 0, CORE: 1, DEVICE: 2, SHELL: 4}
-APP = 3
+ORDER = {RULES: 0, CORE: 1, DEVICE: 2, SHARED: 3, SHELL: 5}
+APP = 4
 
 # folder -> layer; the longest one that holds the crate counts. A folder of
 # core/ that is not here has no layer: say which when adding one
@@ -56,6 +58,7 @@ LAYERS = {
     "app/agent": DEVICE,
     "app/updater": DEVICE,
     "app/org": DEVICE,
+    "app/shared": SHARED,
     "app/tauri": SHELL,
     # the box's program for computers, with the games on them
     "core/compute/program": SHELL,
@@ -160,14 +163,14 @@ def statics(text):
 
 
 def in_window(ships, layer_of=layer):
-    """The apps' crates that run in the app's process, the window's, and WATCHED"""
+    """The apps' crates that run in the app's process, what they share, the window's, and WATCHED"""
     seen, todo = set(), [WINDOW]
     while todo:
         d = todo.pop()
         if d not in seen:
             seen.add(d)
             todo += ships.get(d, [])
-    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP or d in WATCHED)
+    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= ORDER[SHARED] or d in WATCHED)
 
 
 def sources(see, root=units.ROOT, dirs=None):
@@ -198,6 +201,79 @@ def keeps(root=units.ROOT, dirs=None):
     return sources(statics, root, dirs)
 
 
+# The window's pages. From below: the kit (small controls), the shared parts
+# (whole viewers), the apps (a folder of screens/ each), and the window, which
+# puts them together and alone knows every app
+WEB = "app/web"
+KIT = "kit"
+GIVEN = "given"  # the window's own that it gives every app: calls, words, the space
+MATERIAL = "material"  # fonts and libraries, which load nothing of ours
+GIVES = ("app.js", "apps.js", "space.js", "screens/monty-w9.js")
+ONE_APP = {"images": "computers"}  # two folders of screens, one app (units.py, SCREENS)
+
+
+def page_layer(f):
+    """The layer of a file, by its path in app/web"""
+    top, _, rest = f.partition("/")
+    folder, _, inner = rest.partition("/")
+    if top in ("vendor", "fonts", "licences"):
+        return MATERIAL
+    if top == "shared":
+        return KIT if folder == "kit" and inner else SHARED
+    if f in GIVES:
+        return GIVEN
+    return ONE_APP.get(folder, folder) if top == "screens" and inner else SHELL
+
+
+def may_load(a, b):
+    """Whether a file of page layer a may load one of layer b"""
+    if a == b or b == MATERIAL or a in (SHELL, GIVEN):
+        return True
+    return b in {KIT: (), SHARED: (KIT,), MATERIAL: ()}.get(a, (KIT, SHARED, GIVEN))
+
+
+# `import x from`, `export x from`, `import "x"`, `import("x")`, a worker's or a file's `new URL("x", import.meta.url)`
+LOADS = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*(["'])([./][^"'\n]*)\1|\bnew URL\(\s*(["'`])([^"'`\n]*)\3\s*,\s*import\.meta\.url""")
+# one whose name is worked out as it runs, which no check can follow
+UNREAD = re.compile(r"""\bimport\(\s*(?!["'\s])|\bnew URL\(\s*(?!["'`\s])[^()\n]*,\s*import\.meta\.url|\bimport\.meta\.resolve\b""")
+STYLES = re.compile(r"""(?:@import\s+(?:url\(\s*)?|\burl\(\s*)["']?((?!data:|#)[^"')\s]+)""")
+WORKED_OUT = "a name worked out as it runs"
+
+
+def loads(f, text):
+    """What the page file f loads, by its path in app/web"""
+    if f.endswith(".css"):
+        names, out = STYLES.findall(text), set()
+    else:
+        names = [a or b for _, a, _, b in LOADS.findall(text)]
+        out = {WORKED_OUT} if UNREAD.search(text) or any("${" in n for n in names) else set()
+    for n in names:
+        path = n.split("?")[0].split("#")[0]
+        out.add(os.path.normpath(path.lstrip("/") if path.startswith("/") else os.path.join(os.path.dirname(f), path)))
+    return out
+
+
+def page_wrong(files):
+    """[(file, what it must not load)], sorted. files: {path in app/web: text}"""
+    return sorted((f, to) for f, text in files.items() for to in loads(f, text)
+                  if to == WORKED_OUT or not may_load(page_layer(f), page_layer(to)))
+
+
+def page_files(root=units.ROOT):
+    """The window's own scripts and styles: {path in app/web: text}"""
+    out, web = {}, os.path.join(root, WEB)
+    for top, dirs, files in os.walk(web):
+        dirs[:] = [d for d in dirs if d != "vendor"]
+        for f in files:
+            if f.endswith((".js", ".mjs", ".css")):
+                path = os.path.join(top, f)
+                with open(path, encoding="utf-8") as r:
+                    out[os.path.relpath(path, web).replace(os.sep, "/")] = r.read()
+    return out
+
+
 if __name__ == "__main__":
+    for a, b in page_wrong(page_files()):
+        print(f"{WEB}/{a} -> {b}")
     for a, b, kind in now():
         print(f"{a} -> {b} ({kind})")

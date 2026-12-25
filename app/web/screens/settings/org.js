@@ -5,10 +5,10 @@
 // what was last read, and read again side by side
 "use strict";
 
-import "../../kit/choice.js";
-import "../../kit/chips.js";
-import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import "../../shared/kit/choice.js";
+import "../../shared/kit/chips.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { says } from "../../shared/kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
 

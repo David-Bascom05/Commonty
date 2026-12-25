@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "between", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -47,9 +47,14 @@ SCREENS = {
     "app/web/screens/games": ["games"],
     "app/web/screens/git": ["git"],
     "app/web/screens/mail": ["mail"],
-    "app/web/screens/movies": ["movies"],
-    "app/web/screens/pages": ["pages"],
-    "app/web/screens/photos": ["photos"],
+    "app/web/screens/movies": ["movies", "between"],
+    "app/web/screens/pages": ["pages", "between"],
+    "app/web/screens/photos": ["photos", "between"],
+    "app/web/shared/key": ["files", "settings"],
+    "app/web/shared/lock": ["shell", "passwords", "settings"],
+    "app/web/shared/qr": ["shell", "settings"],
+    "app/web/shared/photo": ["photos", "pages", "between"],
+    "app/web/shared/video": ["photos", "movies", "between"],
     "app/web/screens/music": ["music"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
@@ -58,6 +63,7 @@ SCREENS = {
     "app/web/screens/settings/pages.js": ["settings", "pages"],
     "app/web/screens/settings/music.js": ["settings", "music"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
+    "app/web/screens/settings/projects-extras.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
@@ -76,7 +82,7 @@ WALK_FILES = {
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
-WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
+WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/tauri/src/walk_between.js", "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
 
 # files outside a crate that crates read: the units they touch
@@ -250,8 +256,8 @@ def plan(files, names, deps):
 # in one whole walk, to share them out evenly; only the balance depends on these
 SHARDS = 3
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
-# projects and music: guesses from their steps (47 and 15, about 1.7 s each as
+           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30, "between": 45}
+# projects, music and between: guesses from their steps (47, 15 and 3 long ones, about 1.7 s each as
 # Passwords' were), not measured yet
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}

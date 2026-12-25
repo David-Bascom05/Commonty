@@ -5,7 +5,7 @@
 // their own file, never in a team's records
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { when } from "../../app.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }

@@ -72,6 +72,11 @@ class Units(unittest.TestCase):
         self.assertEqual(p["sections"], ["shell", "git"])
         self.assertEqual(plan("app/web/screens/settings/org.js")["sections"], ["shell", "org"])
 
+    def test_a_shared_part_walks_the_apps_that_use_it(self):
+        self.assertEqual(plan("app/web/shared/video/video.js")["sections"], ["shell", "photos", "movies", "between"])
+        self.assertEqual(plan("app/web/shared/photo/photo.js")["sections"], ["shell", "photos", "pages", "between"])
+        self.assertEqual(plan("app/web/shared/kit/dom.js")["sections"], units.SECTIONS)
+
     def test_shared_pages_walk_everything(self):
         p = plan("app/web/app.js")
         self.assertEqual(p["sections"], units.SECTIONS)

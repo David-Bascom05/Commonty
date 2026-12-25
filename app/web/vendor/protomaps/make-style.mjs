@@ -1,7 +1,7 @@
 // node make-style.mjs <@protomaps/basemaps package dir> <lang> > style-<lang>.json
 const [dir, lang] = process.argv.slice(2);
 const { layers, namedFlavor } = await import(dir + "/dist/esm/index.js");
-// the light flavour in Commonty's palette (app/web/kit/kit.css)
+// the light flavour in Commonty's palette (app/web/shared/kit/kit.css)
 const flavor = {
   ...namedFlavor("light"),
   background: "#EEF1F5", earth: "#F4F6F9", water: "#C9D7E6",

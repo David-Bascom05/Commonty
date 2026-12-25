@@ -1,0 +1,14 @@
+/* The lock card on navy, and over a page */
+
+.locked { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: var(--navy); }
+.locked .card-in { width: 400px; max-width: 100%; background: var(--paper); border-radius: 20px; padding: 36px 32px; display: flex; flex-direction: column; align-items: center; gap: 18px; box-shadow: 0 24px 60px rgba(5, 15, 30, .35); }
+.locked .avatar { width: 64px; height: 64px; font-size: 26px; }
+.locked .who { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.locked h1 { font-size: 22px; font-weight: 700; }
+.locked .state { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-4); }
+.locked .state .icon { width: 14px; height: 14px; }
+.locked c-pin, .locked c-button, .locked c-notice { align-self: stretch; }
+/* the same card over a page (Passwords' unlock): the page dimmed behind it */
+.locked.over { position: fixed; inset: 0; z-index: 60; background: rgba(15, 31, 51, .55); }
+.locked form { align-self: stretch; display: flex; flex-direction: column; gap: 18px; align-items: center; }
+.locked form { display: contents; }

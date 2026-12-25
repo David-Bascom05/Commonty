@@ -2,7 +2,7 @@
 // every device of the account, and Back to Pages
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail, go } from "../../app.js";
 
 const ask = (action) => invoke("pages", { action });

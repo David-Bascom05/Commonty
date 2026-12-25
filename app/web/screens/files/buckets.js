@@ -3,31 +3,12 @@
 // its secret is shown once
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { confirmPopup } from "../../kit/popup.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { confirmPopup } from "../../shared/kit/popup.js";
 import { invoke, go, fail, when } from "../../app.js";
+import { MAY, keyRow } from "../../shared/key/key.js";
 
 const ask = (action) => invoke("buckets", { action });
-
-const MAY = [
-  { value: "read", label: "Read" },
-  { value: "add", label: "Read and add" },
-  { value: "change", label: "Read, add and replace" },
-  { value: "everything", label: "Everything, delete too" },
-];
-
-const may = (actions) => MAY[[3, 4, 5, 6].indexOf(actions.length)]?.label ?? "";
-
-// a key's row: what it may, when it was used, replaced or stopped in one press
-export function keyRow(k, done, secret) {
-  const used = k.last_used ? `used ${when(k.last_used)}` : "never used";
-  const row = el("c-row", { icon: "key", title: k.name, action: "Stop", danger: true, action2: "Replace",
-    confirm: `Programs using ${k.name} will stop working.`,
-    meta: `${k.bucket ?? ""} · ${may(k.actions)} · ${used} · ends ${when(k.ends, false)}` });
-  row.onaction = async () => { try { done(await ask({ do: "stop", id: k.id })); } catch (e) { fail(e); } };
-  row.onaction2 = async () => { try { const v = await ask({ do: "replace", id: k.id }); done(v); secret?.(v.made); } catch (e) { fail(e); } };
-  return row;
-}
 
 function secretCard(address, made) {
   const line = (label, value) => el("div", { className: "bucket-line" }, el("span", { text: label }), el("c-codebox", { value }));
@@ -128,7 +109,7 @@ export const buckets = {
           danger: true, confirm: "Its keys stop and it is no longer public. Its files are kept." });
         forget.onaction = async () => { try { draw(await ask({ do: "forget", name })); } catch (e) { fail(e); } };
         return el("section", { className: "sect" },
-          el("div", { className: "card rows" }, forget, ...keys.map((k) => keyRow(k, draw))),
+          el("div", { className: "card rows" }, forget, ...keys.map((k) => keyRow(k, { ask, done: draw, when, fail }))),
           keyForm(name, draw),
           publicCard(name, shown, draw));
       });
@@ -145,7 +126,7 @@ export const buckets = {
         ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
     };
-    import("../../kit/empty.js");
+    import("../../shared/kit/empty.js");
     page.replaceChildren(el("c-empty", { icon: "folder", title: "Buckets" }));
     ask({ do: "list" }).then(draw).catch(fail);
     return page;

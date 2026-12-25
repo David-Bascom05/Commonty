@@ -4,7 +4,7 @@
 // pointer shows them, the one that would be taken in its middle.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke } from "../../app.js";
 import { pixelAt } from "./frame.js";
 import { hex, seenPixels, turnedBy } from "./pixels.js";

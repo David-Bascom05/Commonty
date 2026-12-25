@@ -263,7 +263,7 @@ Browsing), and the walk keeps the variable set.
 
 Every error the app shows (a toast, a notice, a field, a page that did not
 load) has a small Copy details button, and the last 20 are in the person's
-menu under Recent errors until the lock. One way for all: `app/web/kit/failure.js`.
+menu under Recent errors until the lock. One way for all: `app/web/shared/kit/failure.js`.
 
 - Copied, as plain text: the message, an id, the time, the app's version and
   commit, the system, the screen, the command with the names of its fields,
@@ -292,14 +292,14 @@ Not yet: the app's log, with the error's id in its line.
 
 ## One look
 
-Every screen is built from `app/web/kit`: its parts, its colours and its font
+Every screen is built from `app/web/shared/kit`: its parts, its colours and its font
 sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
 colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
 
 Every script read before login makes the start slower. The parts no first
-screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
+screen needs are in `shared/kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.
 
 ## Crash reports

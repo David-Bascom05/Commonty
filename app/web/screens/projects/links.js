@@ -4,7 +4,7 @@
 // make them. Drawn from the last answer, asked again behind
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 
 let ctx = null; // { ask, picker, draw, refresh, fail, toast }
 const issueLinks = new Map();

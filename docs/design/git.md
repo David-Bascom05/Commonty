@@ -946,7 +946,7 @@ of the GETs above.
 The pages are one set of screens (`app/web/screens/git/`), drawn in the app
 from the `git` command and on `git.commonty.org` from the HTTP API. The kit
 pieces they add (repository header, file tree, code with line numbers, diff,
-Markdown) are in `app/web/kit/` for any service.
+Markdown) are in `app/web/shared/kit/` for any service.
 
 The site: every GET that is not `/api/`, `/_/` or a `.git` address answers
 the page (`app/site/git.html`), which draws the screen its address names:

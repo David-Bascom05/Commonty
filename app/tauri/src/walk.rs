@@ -1169,6 +1169,9 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 // the page's layout check (walk_layout.js)
 const LAYOUT: &str = include_str!("walk_layout.js");
 
+// from app to app: what one leaves behind (BetweenApps)
+const BETWEEN_START: &str = concat!(include_str!("walk_between.js"), "\n__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh()).then(() => window.__between.start())");
+
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
@@ -2019,6 +2022,12 @@ fn desktop() -> Vec<Step> {
         s("PagesProblems", "__w.world({ pagesProblems: true }).then(() => import('./app.js')).then((m) => m.go('pages', {}))", "=document.querySelector('.psaid summary')?.textContent === '1 change from another device could not be taken'"),
         // the world's Pages set back; Pages stays on Home, as every app does
         s("PagesOff", "__w.world({ pages: false, pagesProblems: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", "=document.querySelectorAll('.apps .app').length > 0 && Boolean(document.querySelector('.apps .app[data-key=pages]'))"),
+        // from app to app and back, each left while it plays: nothing stays
+        // behind, and each is drawn as on the first visit (walk_between.js).
+        // The last step does the harm itself, and must see it
+        s("BetweenApps", BETWEEN_START, "=window.__between?.report.done && (window.__note = window.__between.said()) && !window.__between.report.wrong.length"),
+        s("BetweenAppsAgain", "window.__between.again()", "=window.__between.report.done !== null && (window.__note = window.__between.said()) && window.__between.report.done > 0 && !window.__between.report.wrong.length"),
+        s("BetweenAppsSeen", "window.__between.spoilt()", "=window.__between.report.done && ((w) => ['a video plays on', 'more resize listener on window', 'more repeating timer', 'Pages: '].every((x) => w.some((y) => y.includes(x))))(window.__between.report.wrong)"),
         // Passwords (docs/design/passwords.md): on Home from the start, before it is turned on; its first
         // use sets it up in the app (the PIN, then the list, with a one-time code read off the page); its
         // settings are its own page (no tab in Settings, the old link opens it); turning it off here
@@ -2147,7 +2156,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "between", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -2165,6 +2174,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("ProjectsMine", "projects"),
     ("Computers", "computers"),
     ("PagesOn", "pages"),
+    ("BetweenApps", "between"),
     ("PasswordsOff", "passwords"),
     ("Locked", "shell"),
 ];

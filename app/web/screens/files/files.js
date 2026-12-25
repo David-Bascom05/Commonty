@@ -2,11 +2,11 @@
 // One file opens in the app, as text when it is text
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail, size, when } from "../../app.js";
 
 // what this screen is made of beside what every screen has, asked for as it opens
-const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
+const parts = () => Promise.all([import("../../shared/kit/table.js"), import("../../shared/kit/search.js")]);
 
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {

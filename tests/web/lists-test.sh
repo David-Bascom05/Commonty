@@ -1,6 +1,6 @@
 # Long lists in a real Chromium (the engine of Android's WebView and Windows'
 # WebView2): only the rows near the view are laid out, and all of them are
-# there to find, to focus and to scroll to (app/web/kit/rows.js).
+# there to find, to focus and to scroll to (app/web/shared/kit/rows.js).
 #   lists-test.sh <this folder> <app/web> <chromium> <tests/photos/serve.py>
 set -eu
 here=$1 web=$2 chromium=$3 serve=$4

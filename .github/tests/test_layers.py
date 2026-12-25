@@ -16,6 +16,8 @@ import units  # noqa: E402
 # Wrong today, and what takes each away. This list only gets shorter: never add
 # to it, and delete a line with the change that ends its dependency
 STILL_WRONG = {}
+# The same for the window's pages: (file, what it loads) in app/web
+PAGE_STILL_WRONG = {}
 
 
 def said(edges):
@@ -46,6 +48,54 @@ class Layers(unittest.TestCase):
     def test_the_list_only_gets_shorter(self):
         now = layers.now()
         self.assertEqual(said(e for e in STILL_WRONG if e not in now), [], "fixed: delete these from STILL_WRONG")
+
+
+class Screens(unittest.TestCase):
+    """What the window's pages load: app, then shared, then the kit, never back"""
+    maxDiff = None
+
+    def test_no_page_loads_what_it_must_not(self):
+        now = layers.page_wrong(layers.page_files())
+        self.assertEqual([f"{a} -> {b}" for a, b in now if (a, b) not in PAGE_STILL_WRONG], [],
+                         "no app loads another, a shared part no app, the kit neither (docs/design/layers.md, Shared by apps)")
+        self.assertEqual([e for e in PAGE_STILL_WRONG if e not in now], [], "fixed: delete these from PAGE_STILL_WRONG")
+
+    def test_a_shared_part_walks_every_app_that_loads_it(self):
+        files = layers.page_files()
+        for f, text in files.items():
+            for to in layers.loads(f, text):
+                if layers.page_layer(to) == layers.SHARED and layers.page_layer(f) not in (layers.SHELL, layers.SHARED):
+                    walked = units.SCREENS.get(os.path.dirname("app/web/" + to), [])
+                    app = units.SCREENS.get("app/web/" + os.path.dirname(f), [layers.page_layer(f)])
+                    self.assertLessEqual(set(app), set(walked), f"{to} is used by {f}: say so in SCREENS (.github/units.py)")
+
+    def wrong(self, f, text):
+        return [to for _, to in layers.page_wrong({f: text})]
+
+    def test_the_order(self):
+        app, video, kit, window = "screens/movies/movies.js", "shared/video/video.js", "shared/kit/dom.js", "screens/home.js"
+        given, other = "app.js", "screens/photos/photos.js"
+        may = {app: {app, video, kit, given}, video: {video, kit}, kit: {kit}, window: {app, video, kit, window, given, other}}
+        for a, fine in may.items():
+            for b in (app, video, kit, window, given, other):
+                self.assertEqual(self.wrong(a, f'import "/{b}";'), [] if b in fine else [b], (a, b))
+            self.assertEqual(self.wrong(a, 'import x from "/vendor/mp4box/mp4box.js";'), [], a)
+        self.assertEqual(self.wrong("screens/images/images.js", 'import "../computers/computers.js";'), [], "one app")
+
+    def test_every_way_to_load_is_seen(self):
+        for line in ('import { a } from "../photos/photos.js";', "import{a}from'../photos/photos.js'", 'import {\n  a,\n} from "../photos/photos.js";',
+                     'import "../photos/photos.js";', 'export * from "../photos/photos.js";', 'const m = await import("../photos/photos.js");',
+                     'import( \'../photos/photos.js\' )', 'new Worker(new URL("../photos/photos.js", import.meta.url))',
+                     'import "../photos/photos.js?x";', 'import "../../screens/photos/photos.js";'):
+            self.assertEqual(self.wrong("screens/movies/movies.js", line), ["screens/photos/photos.js"], line)
+        for line in ('@import "../photos/photos.css";', "@import url(../photos/photos.css);", 'a { background: url("../photos/photos.css") }'):
+            self.assertEqual(self.wrong("screens/movies/movies.css", line), ["screens/photos/photos.css"], line)
+
+    def test_a_load_no_one_can_read_is_refused(self):
+        for line in ("import(name)", "import(`../${app}/x.js`)", "new URL(name, import.meta.url)", "new URL(`../${app}/x.js`, import.meta.url)"):
+            self.assertIn(layers.WORKED_OUT, self.wrong("screens/movies/movies.js", line), line)
+        for line in ("new URL(href, origin)", 'new URL("./tiles.js", import.meta.url)', "// important (as ever)", 'a { background: url(data:x) }'):
+            self.assertEqual(self.wrong("screens/movies/movies.js", line), [], line)
 
 
 class Page(unittest.TestCase):
@@ -185,7 +235,7 @@ class Threads(unittest.TestCase):
 
 class Rule(unittest.TestCase):
     PLACED = {"plan": layers.RULES, "store": layers.CORE, "device": layers.DEVICE, "mail": "mail", "mail-ui": "mail",
-              "photos": "photos", "window": layers.SHELL, "fleet": layers.TESTS}
+              "photos": "photos", "viewer": layers.SHARED, "window": layers.SHELL, "fleet": layers.TESTS}
 
     def wrong(self, a, b):
         """(refused in what ships, refused in tests)"""
@@ -193,7 +243,7 @@ class Rule(unittest.TestCase):
         return got[0] == [(a, b, "ships")], got[1] == [(a, b, "tests")]
 
     def test_nothing_uses_what_is_above_it(self):
-        up = ["plan", "store", "device", "mail", "window"]
+        up = ["plan", "store", "device", "viewer", "mail", "window"]
         for i, low in enumerate(up):
             for high in up[i + 1:]:
                 self.assertEqual(self.wrong(low, high), (True, True), (low, high))
@@ -214,6 +264,7 @@ class Rule(unittest.TestCase):
         self.assertEqual(layers.layer("core/storage/net"), layers.CORE)
         self.assertEqual(layers.layer("core/git/testing"), layers.TESTS)
         self.assertEqual(layers.layer("app/music"), "music")
+        self.assertEqual(layers.layer("app/shared/video"), layers.SHARED)
         self.assertIsNone(layers.layer("core/new"))
         self.assertIsNone(layers.layer("core/storages/x"))
 

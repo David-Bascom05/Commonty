@@ -22,7 +22,7 @@ IMAGES = {".png", ".ico", ".icns", ".bmp", ".svg", ".jpg", ".jpeg", ".webp", ".g
 # systems' marks on the download page, maps, libraries, design mockups and
 # tests' material
 NOT_THE_LOGO = (
-    "app/web/kit/icons/",
+    "app/web/shared/kit/icons/",
     "app/web/vendor/",
     # Monty's own drawings: his marks, arrow and costumes
     "app/web/monty/",

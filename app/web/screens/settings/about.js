@@ -3,7 +3,7 @@
 // licences), and the bug report is text the person reads, adds to and copies.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { status, fail, toast } from "../../app.js";
 import { parseNotes, reportText } from "./about-text.js";
 

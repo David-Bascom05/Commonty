@@ -43,7 +43,7 @@ Develop against `mock::MockApp` and the fixture registries
 `monty-debug` tool prints what a registry publishes and the "Monty can see"
 chip: `cargo run -p commonty-monty-api --bin monty-debug -- files+git+settings chip`.
 
-8. On the screen (`app/web/kit/monty.js`): mark each published control with
+8. On the screen (`app/web/shared/kit/monty.js`): mark each published control with
    `mark(element, "files.share-button")` (it sets `data-monty` and refuses a
    bad id), and register the page's state with `monty.state(() => ({...}))`;
    keep the returned function and call it when the screen goes away. The shell

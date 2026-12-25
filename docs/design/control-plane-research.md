@@ -86,7 +86,7 @@ The implementation supports that separation:
   main window. `app/core/src/audit.rs` rejects remote capabilities, remote
   page configuration and policy changes outside the expected restrictions.
 - `app/tauri/src/git.rs` validates window actions and reads repository data
-  through Rust. `app/web/kit/markdown.js` constructs elements/text instead
+  through Rust. `app/web/shared/kit/markdown.js` constructs elements/text instead
   of executing repository HTML. Private data is handled on the client.
 
 Do not replace this with a Cloudflare-hosted private webpage or a trusted

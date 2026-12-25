@@ -12,7 +12,7 @@ let
   window = lib.fileset.toSource {
     root = ../../../app/web;
     fileset = lib.fileset.unions [
-      ../../../app/web/kit/sidenav.js
+      ../../../app/web/shared/kit/sidenav.js
       ../../../app/web/screens/files/files.js
       ../../../app/web/screens/movies/movies.js
       ../../../app/web/screens/photos/editor.js

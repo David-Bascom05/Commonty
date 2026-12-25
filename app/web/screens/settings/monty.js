@@ -2,7 +2,7 @@
 // monty.md, Memory). Text is the member's own words, drawn as text.
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { invoke, fail } from "../../app.js";
 
 export function montyTab() {

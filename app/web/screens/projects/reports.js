@@ -5,7 +5,7 @@
 // report's table exports as CSV
 "use strict";
 
-import { el } from "../../kit/dom.js";
+import { el } from "../../shared/kit/dom.js";
 import { ask, x, bar, loading, save } from "./extras.js";
 import { reportView } from "./charts.js";
 

@@ -5,15 +5,15 @@
 // shows it. Game servers are VMs too, but Games shows them, never this page
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { popup, confirmPopup } from "../../kit/popup.js";
-import { LESS_SECURE } from "../../kit/words.js";
+import { el, icon } from "../../shared/kit/dom.js";
+import { popup, confirmPopup } from "../../shared/kit/popup.js";
+import { LESS_SECURE } from "../../shared/kit/words.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 
 const ask = (action) => invoke("computers", { action });
 // the menu's own file is read when a computer is first opened, after its button's
 const withMenu = (button, ...menu) => {
-  import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
+  import("../../shared/kit/iconbutton.js").then(() => import("../../shared/kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
   return button;
 };
 // the last answer, so the page draws at once

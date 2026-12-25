@@ -3,12 +3,13 @@
 // from photos.js, which this file is only loaded by.
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el, icon } from "../../shared/kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
-import { play as playVideo, takeHeld as takeVideo } from "./video.js";
+import { play as playVideo, takeHeld as takeVideo } from "../../shared/video/video.js";
 import { viewer } from "../../shared/photo/viewer.js";
 import { iconButton as act } from "../../shared/photo/parts.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { deepUrl } from "../../shared/photo/photo.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
