@@ -103,14 +103,17 @@ test("bytes that are not text, and a sequence cut anywhere", () => {
 // what the machine may ask, and nothing it said among the answers: what is
 // answered is typed at its prompt, so a file shown with cat could type there
 test("an answer is only ever fixed words and numbers", () => {
-  const ANSWERS = /^(\x1b\[\?62;22c|\x1b\[>0;0;0c|\x1b\[0n|\x1b\[\d+;\d+R|\x1b\[\?\d+;[012]\$y)*$/;
+  const ANSWERS = /^(\x1b\]1[01];rgb:[0-9a-f/]{14}\x1b\\|\x1b\[\?62;22c|\x1b\[>0;0;0c|\x1b\[0n|\x1b\[\d+;\d+R|\x1b\[\?\d+;[012]\$y)*$/;
   const r = made(20, 5, "\x1b]2;rm -rf ~\n\x07\x1b[c\x1b[>c\x1b[5n\x1b[3;4H\x1b[6n\x1b[?25$p\x1b[?9999$p");
   assert.equal(r.take(), "\x1b[?62;22c\x1b[>0;0;0c\x1b[0n\x1b[3;4R\x1b[?25;1$y\x1b[?9999;0$y");
   assert.equal(r.take(), "", "once");
   // the title, a setting, a colour, the clipboard, the window's size, a
   // termcap, the version: asked for, and not answered
-  for (const ask of ["\x1b[21t", "\x1b[20t", "\x1b[18t", "\x1b[14t", "\x1bP$qm\x1b\\", "\x1bP+q544e\x1b\\", "\x1b]10;?\x07", "\x1b]11;?\x1b\\", "\x1b]4;1;?\x07",
+  for (const ask of ["\x1b[21t", "\x1b[20t", "\x1b[18t", "\x1b[14t", "\x1bP$qm\x1b\\", "\x1bP+q544e\x1b\\", "\x1b]10;red\x07", "\x1b]11;?;x\x07", "\x1b]12;?\x07", "\x1b]4;1;?\x07",
     "\x1b]52;c;?\x07", "\x1b[>q", "\x1b[?u", "\x05", "\x1bZ", "\x1b[x"]) assert.equal(made(20, 5, "\x1b]2;evil\x07", ask).take(), "", JSON.stringify(ask));
+  // its own two colours, whatever was printed: a program asks if it is dark
+  r.write(bytes("\x1b]11;#ffffff\x07\x1b[47m\x1b]10;?\x07\x1b]11;?\x1b\\"));
+  assert.equal(r.take(), "\x1b]10;rgb:d4d4/d4d4/d4d4\x1b\\\x1b]11;rgb:1010/1212/1414\x1b\\");
   r.write(bytes("\x1b[6n".repeat(100_000)));
   const said = r.take();
   assert.ok(said.length <= LIMITS.answers && ANSWERS.test(said));
