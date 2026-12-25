@@ -9,8 +9,8 @@ mod e2e_album;
 #[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
-#[cfg(test)]
-mod no_wait;
+#[cfg(all(test, unix))]
+mod e2e_no_wait;
 pub mod photos;
 pub mod photos_agent;
 pub mod photos_albums;

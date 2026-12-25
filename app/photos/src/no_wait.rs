@@ -12,9 +12,7 @@ fn an_album_is_made_while_a_sync_waits_for_a_box() {
     slow.hold();
     let syncing = d.clone();
     let sync = std::thread::spawn(move || syncing.sync_now());
-    while slow.waiting() == 0 {
-        std::thread::yield_now();
-    }
+    commonty_app_device::testing::until_a_sync_waits(&d, &slow);
     let began = Instant::now();
     d.photos(&json!({ "do": "albumNew", "album": "0123456789abcdef0123456789abcdef", "name": "Summer" })).unwrap();
     assert!(began.elapsed() < Duration::from_secs(4), "waited {:?}", began.elapsed());

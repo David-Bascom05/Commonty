@@ -3,7 +3,7 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod no_wait;
 pub mod movies;
 pub mod movies_airplay;

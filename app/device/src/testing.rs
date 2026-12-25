@@ -373,6 +373,15 @@ pub fn that_knows(dir: &Path, how: Known) -> Device {
     d
 }
 
+/// Waits until a sync has the client and the box is asked. The box alone does
+/// not tell: a sync that ended has its keep records looked at behind it, which
+/// asks the box too, with nobody kept from the client
+pub fn until_a_sync_waits(d: &Device, slow: &Slow) {
+    while !(d.inner().away && slow.waiting() > 0) {
+        std::thread::yield_now();
+    }
+}
+
 /// Synced until a sync was whole: what gave way before goes on
 pub fn until_whole(d: &Device) {
     for _ in 0..100 {

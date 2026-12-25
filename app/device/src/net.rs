@@ -1812,6 +1812,7 @@ mod reach_tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_call_under_way_is_left_for_who_waits_and_a_write_after_it_waits_for_its_end() {
         let slow = Arc::new(crate::testing::Slow::default());
@@ -1852,6 +1853,7 @@ mod reach_tests {
         assert!(g.gave_way() && !g.gave_way());
     }
 
+    #[cfg(unix)]
     #[test]
     fn after_five_passes_that_gave_way_a_short_call_is_let_end() {
         let slow = Arc::new(crate::testing::Slow::default());
