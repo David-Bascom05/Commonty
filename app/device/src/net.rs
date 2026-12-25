@@ -936,7 +936,9 @@ impl Net {
             let told = leaving(move || Worker::new(&at, signer).account(&bytes)).unwrap_or_else(|e| Err(e.to_string()));
             match told {
                 Ok(()) => {
-                    if let Some(t) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&base) {
+                    // only for the list that was sent: a newer one may have
+                    // taken its place while this answer was on its way
+                    if let Some(t) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&base).filter(|t| t.account == encoded) {
                         t.took = true;
                         now_taken = true;
                     }
@@ -1306,6 +1308,98 @@ mod tests {
         std::thread::sleep(Duration::from_millis(400));
         assert!(net.tell(&laptop), "not told of the new device");
         assert_eq!(asked.load(Ordering::SeqCst), answers.len() + 1);
+    }
+
+    // A list told late must not stand for a newer one whose own telling
+    // failed, and neither does the Worker's "try again": the newer one is
+    // sent until the Worker takes it
+    #[test]
+    fn a_late_answer_for_an_older_account_leaves_the_newer_one_to_be_told() {
+        use std::io::{Read, Write};
+        use std::sync::mpsc;
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let worker = format!("http://{}", listener.local_addr().unwrap());
+        let (arrived, asked) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let mut held = Some(held);
+            let mut later = [
+                ("503 Service Unavailable", "away"),
+                ("409 Conflict", "the account here changed meanwhile: try again"),
+            ]
+            .into_iter();
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { continue };
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && c.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let length = head.lines().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<u64>().ok()).flatten()
+                });
+                let mut body = String::new();
+                let _ = (&mut c).take(length.unwrap_or(0)).read_to_string(&mut body);
+                if !head.starts_with("POST /storage/account") {
+                    continue;
+                }
+                let _ = arrived.send(body);
+                let answer = move |mut c: std::net::TcpStream, status: &str, said: &str| {
+                    let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{said}", said.len());
+                };
+                match held.take() {
+                    // the first answer waits for the test
+                    Some(held) => {
+                        std::thread::spawn(move || {
+                            let _ = held.recv();
+                            answer(c, "200 OK", "ok");
+                        });
+                    }
+                    None => {
+                        let (status, said) = later.next().unwrap_or(("200 OK", "ok"));
+                        answer(c, status, said);
+                    }
+                }
+            }
+        });
+        let (mut laptop, recovery) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let direct = serve(&rt, &tmp.path().join("box"), laptop.owner());
+        let (key, mut routes) = parse_spec(&direct).unwrap();
+        routes.push(Route::Relay(worker));
+        let mut phone = Client::create(&tmp.path().join("phone"), "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        for c in [&mut laptop, &mut phone] {
+            add(c, &direct);
+            assert_eq!(Net::default().connect(c), 1);
+            c.sync().unwrap();
+            // the Worker's route only now: connecting tells it too
+            add(c, &spec(&key, &routes));
+        }
+        // the laptop has not read of the phone yet: the older list
+        assert_ne!(laptop.account().encode(), phone.account().encode());
+        let net = Arc::new(Net::default());
+        net.tell_first_ms.store(5, std::sync::atomic::Ordering::SeqCst);
+        let older = {
+            let net = net.clone();
+            std::thread::spawn(move || net.tell(&laptop))
+        };
+        let wait = Duration::from_secs(20);
+        let first = asked.recv_timeout(wait).unwrap();
+        assert!(!net.tell(&phone), "a Worker that is away took nothing");
+        let second = asked.recv_timeout(wait).unwrap();
+        assert_ne!(first, second);
+        release.send(()).unwrap();
+        assert!(!older.join().unwrap(), "the older list's answer counted for the newer");
+        let began = std::time::Instant::now();
+        while !net.tell(&phone) {
+            assert!(began.elapsed() < wait, "the newer list was never taken");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // once more after "try again", then taken
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), [second.clone(), second]);
     }
 
     #[test]
