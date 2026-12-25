@@ -420,6 +420,14 @@ impl PhotosAlbumsExt for Device {
             }
         }
         drop(one);
+        // members read from the boxes: what was added a moment ago, and is
+        // still waiting on this device, goes up first
+        if adding {
+            self.with_client_mut(|c| c.seal_open().map_err(|e| e.to_string()))?;
+            while let Some(up) = self.with_client_mut(|c| Ok(c.take_upload()))? {
+                crate::photos::send(self, up)?;
+            }
+        }
         self.with_shared_client(ns.clone(), true, |c, client, device| {
             let way = Speak(device.as_ref());
             // the readers' phones told how many were added, signed by this

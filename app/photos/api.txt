@@ -30,6 +30,11 @@ crate::map: pub fn weekly(device: &Device, now: u64)
 crate::map: pub fn world_tile(path: &str) -> Result<Vec<u8>, String>
 crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub const DECODER_RANKS: &str
 crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn decoders_first()
+crate::photos: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Keep
+crate::photos: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Keep :: Boxes
+crate::photos: #[derive(Clone, Copy, PartialEq, Eq)] pub enum Keep :: Here
+crate::photos: impl Asked<'_>
+crate::photos: impl Blobs for Asked<'_>
 crate::photos: impl Blobs for Sending<'_>
 crate::photos: impl Blobs for Store<'_>
 crate::photos: impl Drop for Open
@@ -65,7 +70,7 @@ crate::photos: pub trait PhotosExt :: fn photo_bytes(&self, path: &str) -> Resul
 crate::photos: pub trait PhotosExt :: fn photos(&self, action: &Value) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>
-crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>
+crate::photos: pub trait PhotosExt :: fn photos_bring(&self, files: Vec<Bring>, keep: Keep) -> Result<Brought, String>
 crate::photos: pub trait PhotosExt :: fn photos_close_hidden(&self) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn photos_prefetch(&self, action: &Value)

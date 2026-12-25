@@ -146,6 +146,11 @@ Version one imports:
   it reads each source again a few minutes later and refuses one that
   changed (the import screen lists it); nothing is stored half. An account
   with no boxes yet keeps files in the device's cache, as every save does.
+- Adding photos (the window's Add, a program's `photos add`) never waits for
+  a box: each file is kept on the device, sealed, and the add answers; the
+  next sync sends it, and once the boxes are checked to hold it the copy
+  leaves the device's cache. It needs that room here meanwhile. Imports and
+  backups, which run behind, send straight to the boxes as above.
 
 ## Browsing
 

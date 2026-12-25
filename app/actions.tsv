@@ -366,7 +366,7 @@ passwords	status	unproven	no test yet
 passwords	trust	unproven	no test yet
 passwords	turn	unproven	no test yet
 passwords	unlock	unproven	no test yet
-photos	add	unproven	no test yet
+photos	add	ok
 photos	ahead	ok
 photos	albumAdd	ok
 photos	albumDelete	ok
