@@ -1002,6 +1002,18 @@ in
         cat log
         mv log $out
       '';
+  # a tooltip in a real Chromium: only of what is cut off, never the system's
+  # own, and in the way of no click (tests/window/tips.mjs)
+  tips-window =
+    pkgs.runCommand "tips-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/tips.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share

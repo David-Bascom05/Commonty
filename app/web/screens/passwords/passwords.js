@@ -162,7 +162,7 @@ function sidebar(page) {
   const folders = (data?.folders ?? []).map((f) => ({ id: f.id, name: f.name, count: items.filter((r) => r.folderId === f.id).length }));
   const sects = sections({ counts, folders, trash: everyItem().filter((r) => r.deletedDate).length, links: sends?.available ? sends.sends.length : null });
   const nav = el("c-sidenav", { className: "strong", label: "Passwords", tabs: sects.map((x) => ({ key: x.key, label: x.label, icon: x.icon, count: x.count })), active: kind });
-  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; picked = null; endEdit(); query = ""; redraw(page); nav.focusActive?.(); });
+  nav.addEventListener("change", async (e) => { if (!(await settleEdits())) { redraw(page); return; } kind = e.detail; endEdit(); query = ""; picked = kind === "links" ? null : inView()[0]?.id ?? null; redraw(page); nav.focusActive?.(); });
   const settings = el("c-button", { label: "Passwords settings", variant: "quiet", onclick: () => go("passwordsSettings") });
   settings.classList.add("pw-settings");
   return [nav, settings];
@@ -173,17 +173,19 @@ function listPane(page) {
   const search = el("c-search", { id: "pw-search", label: "Search (press /)", value: query, wait: 0, size: "small" });
   search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
   const add = async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); };
-  const top = el("div", { className: "pw-top" }, search, el("c-button", { label: "New", onclick: add }));
+  // in Shared links the new thing is a link (a Send), everywhere else an entry
+  const addLink = async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); };
+  const top = el("div", { className: "pw-top" }, search, el("c-button", { label: kind === "links" ? "New link" : "New", onclick: kind === "links" ? addLink : add }));
   return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page, add))];
 }
 
 function listRows(page, add) {
   if (!data) return [];
-  if (kind === "links") return (sends?.sends ?? []).map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
+  if (kind === "links" && sends?.sends?.length) return sends.sends.map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
   const q = query.trim().toLowerCase();
   const rows = inView().filter((r) => !q || [r.name, r.login?.username, ...(r.login?.uris ?? []).map((u) => u.uri)].filter(Boolean).join(" ").toLowerCase().includes(q));
   if (!live().length && !query && kind === "all") return [];
-  const none = emptyList({ category: kind, query, rows: rows.length });
+  const none = emptyList({ category: kind, query, rows: kind === "links" ? 0 : rows.length });
   if (none) {
     const act = none.does === "clear" ? () => { query = ""; redraw(page); } : none.does === "add" ? add : none.does === "share" ? async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); } : null;
     return [el("c-empty", { className: "quiet", title: none.line, action: none.action && act ? el("c-button", { label: none.action, variant: "secondary", onclick: act }) : undefined, quiet: true })];
@@ -462,7 +464,8 @@ function firstView(page) {
 
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
-  if (editing) return editor(page, editing);
+  // an entry kept while another app was shown is drawn when the vault is read again
+  if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
   if (data && !live().length && !query && kind === "all") return firstView(page);
   const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
