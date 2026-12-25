@@ -27,7 +27,7 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
-use drive::is_folder_entry;
+pub(crate) use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again

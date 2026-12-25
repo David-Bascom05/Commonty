@@ -9,7 +9,7 @@ use super::*;
 
 // a folder's own entry: its path with a slash after it, so it never shares
 // a path with a file and plain listings pass it over
-pub(super) fn is_folder_entry(path: &[u8]) -> bool {
+pub(crate) fn is_folder_entry(path: &[u8]) -> bool {
     path.last() == Some(&b'/')
 }
 
