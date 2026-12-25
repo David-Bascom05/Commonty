@@ -10,6 +10,7 @@ use commonty_sites::bundle::{Bundle, Writer};
 use commonty_sites::detect::{detect, Not};
 use commonty_sites::host::{bring, Host, Told};
 use commonty_sites::pack::Pack;
+use commonty_sites::preview;
 use commonty_sites::record::{Build, Choice, Deployment, Live, Record, Signed, RECENT};
 use commonty_sites::rules::{Header, Redirect, Rules};
 use commonty_sites::serve::{router, Sites, Taken, Takedown};
@@ -652,4 +653,62 @@ fn redirects_and_headers_are_read_from_the_built_folder_and_not_served() {
         assert!(e.starts_with(&format!("{name}, line 2: ")), "{text:?}: {e}");
     }
     assert!(add(&mut Pack::new(TUNNEL), "_headers", "  X-One: 1").is_err(), "a header of no path");
+}
+
+// a deployment opened on the member's device (preview.rs)
+
+fn preview_asked(address: &str, host: &str, path: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    let port: u16 = address.trim_end_matches('/').rsplit(':').next()?.parse().ok()?;
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    write!(s, "GET {path} HTTP/1.1\r\nhost: {host}:{port}\r\nconnection: close\r\n\r\n").ok()?;
+    let mut out = String::new();
+    s.read_to_string(&mut out).ok()?;
+    Some(out)
+}
+
+fn previewed(unused: std::time::Duration, stands: Arc<std::sync::atomic::AtomicBool>) -> String {
+    let stored = Stored::default();
+    let cors = Header { on: "/*".into(), name: "Access-Control-Allow-Origin".into(), value: "*".into() };
+    let rules = Rules { hashed: vec!["assets/".into()], headers: vec![cors], ..Rules::default() };
+    let d = stored.deployment(&[("index.html", "a draft"), ("assets/a.js", "1")], rules);
+    let d: Deployment = serde_json::from_slice(&d.bytes).unwrap();
+    preview::open(d, Arc::new(stored), &[5; 32], unused, move || stands.load(std::sync::atomic::Ordering::Relaxed)).unwrap()
+}
+
+fn closes(address: &str, host: &str) {
+    let began = std::time::Instant::now();
+    while preview_asked(address, host, "/").is_some_and(|a| !a.is_empty()) {
+        assert!(began.elapsed().as_secs() < 30, "still open");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks() {
+    let on = Arc::new(true.into());
+    let address = previewed(preview::UNUSED, Arc::clone(&on));
+    let host = address.strip_prefix("http://").unwrap().split(':').next().unwrap().to_string();
+    assert!(host.starts_with("blog--ann.") && host.ends_with(".localhost") && host.len() == "blog--ann..localhost".len() + 32, "{host}");
+    let a = preview_asked(&address, &host, "/").unwrap();
+    assert!(a.starts_with("HTTP/1.1 200") && a.ends_with("a draft"), "{a}");
+    // what the browser would keep, tell others or let them read
+    for path in ["/", "/assets/a.js"] {
+        let a = preview_asked(&address, &host, path).unwrap().to_ascii_lowercase();
+        assert!(a.contains("cache-control: no-store") && !a.contains("immutable"), "{a}");
+        assert!(a.contains("referrer-policy: same-origin") && a.contains("cross-origin-resource-policy: same-origin"), "{a}");
+        assert!(!a.contains("access-control-"), "{a}");
+    }
+    // who only found the port
+    for guess in ["127.0.0.1", "localhost", "blog--ann.localhost", "blog--ann.sites.example", &format!("blog--ann.{}.localhost", "0".repeat(32))] {
+        let a = preview_asked(&address, guess, "/").unwrap();
+        assert!(a.starts_with("HTTP/1.1 404") && !a.contains("a draft"), "{guess}: {a}");
+    }
+    on.store(false, std::sync::atomic::Ordering::Relaxed);
+    closes(&address, &host);
+}
+
+#[test]
+fn a_preview_nobody_looks_at_closes() {
+    closes(&previewed(std::time::Duration::from_millis(1), Arc::new(true.into())), "nobody");
 }

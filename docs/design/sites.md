@@ -46,7 +46,29 @@ Rules that follow:
   stranger's page would stand at a member's address.
 - A preview is only for members until its site's previews are opened. Till then
   it is not in the live record and no box is given it, since anyone could then
-  fetch it: the app opens it on the member's device.
+  fetch it: the app opens it on the member's device (Previews only for
+  members).
+
+## Previews only for members
+
+**Open** beside a deployment on the Site tab shows it in the member's own
+browser: a pull request's preview, or an earlier version before going back to
+it. No box, tunnel or domain has a part in it (`core/sites/src/preview.rs`).
+
+- The app fetches and decrypts the deployment as it does the repository, and
+  serves it on this device's loopback addresses alone. Its files have no name
+  on the disk while it is open.
+- The address is `name--member.<128 random bits>.localhost` on a random port,
+  new each time. Another account of the computer, or a page in the same
+  browser, can reach the port but gets 404 without that name. Each address is
+  a site of its own to the browser, so it shares no cookie with another.
+- It is not cached, and tells the sites it links to nothing. A site's own
+  `Access-Control` headers are left out.
+- It closes when the app locks, or an hour after it was last asked for.
+- Chrome, Edge and Firefox take every `.localhost` name to be this computer.
+  A browser that asks the system instead may not find it.
+- Only the owner's devices open one so far: a person a repository is shared
+  with cannot.
 
 ## Who answers
 
@@ -243,6 +265,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
 | A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
 | A hostile box or door serves something else | **not stopped**: the member's devices check at random and say so; no box is taken out by itself yet (A box is not trusted) | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
+| Another account of the computer, or a web page, reads a preview open on it | the address has 128 random bits, and any other name gets 404 | `a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks` |
 | A device taken off the account deploys | a box takes only the keys the account has now | `any_device_of_the_member_deploys_and_a_lost_one_no_longer` |
 | Two devices deploy at once, or a run is read twice | live is worked out from all builds; one run is one deployment | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 
@@ -250,8 +273,8 @@ The cookie is David's to decide; no site goes live before.
 
 ## Built and not yet
 
-Built: everything under From a push to a page, On a box and Serving, but
-members-only previews. A passed run's files become a deployment and go to the
+Built: everything under From a push to a page, On a box and Serving, and
+Previews only for members. A passed run's files become a deployment and go to the
 boxes where the repository has a site. The Site tab and `commonty site` set one
 up, go back, open previews, choose My hardware only and take the site down. The
 tab shows, and a site can be set up, only once `fleet/fleet.json` names
@@ -268,7 +291,7 @@ CI's VM.
 
 Not yet: checks by other boxes, taking a lying box out by itself, the tunnel's
 wildcard route, the users Worker's order for withdrawals, the check on the pull
-request, members-only previews, reports and automatic scanning, own domains, a
+request, reports and automatic scanning, own domains, a
 list of all sites, and a build's log on the Site tab. Each deployment keeps all
 its files, also those the last one had, and a box's store keeps deleted ones as
 long as it keeps any.

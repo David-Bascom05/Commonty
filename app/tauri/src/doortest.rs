@@ -398,6 +398,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("onFailure", ""),
         repo("site", ""),
         repo("site", r#","change":{"to":"remove"}"#),
+        repo("site", &format!(r#","open":"{}""#, "a".repeat(64))),
         repo("queue", r#","number":1,"on":true"#),
         repo("queuePass", ""),
         repo("queueSetting", r#","on":true"#),

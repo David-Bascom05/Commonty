@@ -1737,6 +1737,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "zeroize",
 ]

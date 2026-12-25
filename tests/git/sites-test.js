@@ -14,6 +14,7 @@ let now = { ...base, site: null };
 const answers = {
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: true }),
   site: async () => { if (now.id) throw now; return now; },
+  openDeployment: async (r, id) => { asked.push(`open ${id}`); },
   changeSite: async (r, what) => {
     asked.push(Object.values(what).join(" "));
     if (what.name === "Gar den") throw failure("use lower-case letters");
@@ -62,7 +63,8 @@ try {
   await press(".site-form button", "Make the site");
 
   is([...work.querySelectorAll(".site-row b")].map((b) => b.textContent).join(), "Second,First,Beans", "the deployments and the preview");
-  is([...work.querySelectorAll(".site-row")].map((r) => r.querySelectorAll("c-button").length).join(), "0,1,0", "only what is not live can be gone back to");
+  is([...work.querySelectorAll(".site-row")].map((r) => r.querySelectorAll("c-button").length).join(), "1,2,1", "each can be opened, and only what is not live gone back to");
+  await press(".site-row:first-child button", "Open");
   await press(".site-row button", "Go back to this");
   await press(".c-popup-foot button", "Go back");
   await press(".site-row button", "Delete the deployment First");
@@ -71,7 +73,7 @@ try {
   await press(".danger-zone button", "Take down");
   await press(".c-popup-foot button", "Take down");
   is(Boolean($(".site-form")), true, "it can be set up again");
-  is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; live a true; forget a; mineOnly true; remove", "what was asked for");
+  is(asked.join("; "), "setUp Gar den npm ci npm run build dist; setUp garden npm ci npm run build dist; open b; live a true; forget a; mineOnly true; remove", "what was asked for");
 
   now = failure("no box answered");
   await page(to.site("david", "garden"));

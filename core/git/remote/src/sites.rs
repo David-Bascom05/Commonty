@@ -10,7 +10,7 @@ use crate::repo::{area, locate, Fresh};
 use crate::signed::{self, Record};
 use crate::storage::Storage;
 use commonty_sites::build::ARTIFACT;
-use commonty_sites::bundle::Writer;
+use commonty_sites::bundle::{Bundle, Writer};
 use commonty_sites::host::{bring, Host};
 use commonty_sites::pack::Pack;
 use commonty_sites::record::{site_ok, Build, Choice, Deployment, Live, Record as _, Signed};
@@ -453,6 +453,24 @@ pub fn tell(c: &mut dyn Storage, repo: &str, host: &dyn Host) -> Result<Live, St
     };
     bring(host, &at.live, &signed, &mut fetch)?;
     Ok(at.live)
+}
+
+/// A kept deployment to look at on this device: its list, and its files'
+/// bytes. Their file has no name any more when this
+/// returns, so nothing of it stays on the disk.
+pub fn one(c: &mut dyn Storage, repo: &str, id: &str) -> Result<(Deployment, Bundle), String> {
+    let at = need(c, repo)?;
+    let (_, public) = locate(c, repo);
+    let d = at.deployments.iter().find(|d| d.id == id);
+    let (list, bytes) = d.and_then(|d| d.kept.as_ref()).ok_or("that deployment is not kept any more")?;
+    let (l, b) = (Scratch::new(c, "deployment")?, Scratch::new(c, "bundle")?);
+    let mut a = area(c, repo, public);
+    a.lfs_get(&list.oid, list.size, &l.0)?;
+    a.lfs_get(&bytes.oid, bytes.size, &b.0)?;
+    let signed = Signed::from_file(&std::fs::read(&l.0).map_err(|e| e.to_string())?).filter(|s| s.id() == id).ok_or("not a deployment")?;
+    // held open while its name goes with `b`
+    let bundle = Bundle::open(&b.0).map_err(|e| e.to_string())?;
+    Ok((serde_json::from_slice(&signed.bytes).map_err(|e| e.to_string())?, bundle))
 }
 
 /// The kept deployments the site's address may show, what is live first; none

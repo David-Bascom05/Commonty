@@ -14,6 +14,7 @@ export function siteData(call, k, at, me) {
   const key = (r) => at(me(), r, "site");
   return {
     site: (r) => k.read(key(r), () => call({ do: "site", repo: r })),
+    openDeployment: (r, id) => call({ do: "site", repo: r, open: id }),
     // answered with the site as it is after it
     changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
   };
@@ -81,6 +82,13 @@ export function sitePage(p, host, main, show) {
     };
     const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
       el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d)), el("span", { className: "end" }, ...end));
+    const open = (d) => {
+      const b = button("Open", () => {
+        b.disabled = true;
+        host.data.openDeployment(p.repo, d.id).catch(host.fail).finally(() => { b.disabled = false; });
+      });
+      return b;
+    };
     const drop = (d) => el("c-iconbutton", { icon: "trash", label: `Delete the deployment ${d.summary}`, onclick: () => confirmPopup({
       title: "Delete this deployment?", text: "Its files leave your boxes. You cannot go back to it.", yes: "Delete", onyes: () => change({ to: "forget", id: d.id }, "Deleted") }) });
     const toggle = (title, text, on, what) => {
@@ -96,11 +104,11 @@ export function sitePage(p, host, main, show) {
         note(live ? `Shows “${live.summary || "a commit"}”, pushed to ${site.branch}.` : `Nothing is live yet. The first push to ${site.branch} that builds goes live.`),
         live ? null : link(show.actions, { text: "See the build" })),
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
-      el("div", { className: "card rrows" }, ...(pushes.length ? pushes.map((d) => row(d, ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
+      el("div", { className: "card rrows" }, ...(pushes.length ? pushes.map((d) => row(d, open(d), ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
         : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
-      previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
-      toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, previews are only kept.", site.openPreviews, (open) => ({ to: "previews", open })),
+      previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
       toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Take this site down" }),
         button("Take down", () => confirmPopup({ title: "Take this site down?", text: "Its deployments are deleted. The repository stays, and so does site.yml in it.", yes: "Take down",
