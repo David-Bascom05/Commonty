@@ -11,6 +11,11 @@ import { LESS_SECURE } from "../../kit/words.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 
 const ask = (action) => invoke("computers", { action });
+// the menu's own file is read when a computer is first opened, after its button's
+const withMenu = (button, ...menu) => {
+  import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, ...menu)).catch(fail);
+  return button;
+};
 // the last answer, so the page draws at once
 let known = null;
 let room = null;
@@ -199,43 +204,35 @@ export function imagePicker(list, value, onchange) {
   return wrap;
 }
 
-function segmented(name, options, value, onchange) {
-  const wrap = el("div", { className: "cp-seg", role: "radiogroup", ariaLabel: name });
-  wrap.value = value;
-  const draw = () => wrap.replaceChildren(...options.map(([v, t]) => el("button", { type: "button", role: "radio", ariaChecked: String(v === wrap.value),
-    text: t, onclick: () => { wrap.value = v; draw(); onchange(v); } })));
-  draw();
-  return wrap;
-}
-
 // a slider and a number kept together, any value from min to max in steps
 function amount(label, unit, { min, max, step, value }, onchange) {
-  const range = el("input", { type: "range", min: String(min), max: String(max), step: String(step), value: String(value), ariaLabel: label });
-  const num = el("input", { type: "number", className: "mono", min: String(min), max: String(max), step: String(step), value: String(value), ariaLabel: `${label} in ${unit}` });
+  const range = el("c-slider", { bare: true, label, min, max, step, value });
+  const num = el("c-field", { bare: true, mono: true, type: "number", min, max, step, value, label: `${label} in ${unit}` });
   const field = el("div", { className: "cp-amount" },
     el("div", { className: "cp-amount-head" }, el("span", { className: "lab", text: label }),
       el("span", { className: "cp-num" }, num, el("span", { className: "unit", text: unit }))),
     range);
-  const fix = (v) => Math.min(Number(range.max), Math.max(Number(range.min), Math.round(v / step) * step));
-  field.set = (v, quiet) => { const f = fix(v); range.value = String(f); num.value = String(f); field.value = f; if (!quiet) onchange(); };
-  field.limit = (mx) => { const m = Math.max(min, Math.floor(mx / step) * step); range.max = String(m); num.max = String(m); field.set(Math.min(field.value, m), true); };
-  range.oninput = () => field.set(Number(range.value));
-  num.onchange = () => field.set(Number(num.value) || min);
+  let most = max;
+  const fix = (v) => Math.min(most, Math.max(min, Math.round(v / step) * step));
+  field.set = (v, quiet) => { const f = fix(v); range.value = f; num.value = String(f); field.value = f; if (!quiet) onchange(); };
+  field.limit = (mx) => { most = Math.max(min, Math.floor(mx / step) * step); range.max = most; num.max = most; field.set(Math.min(field.value, most), true); };
+  range.addEventListener("input", () => field.set(range.value));
+  num.addEventListener("change", () => field.set(Number(num.value) || min));
   field.value = value;
   return field;
 }
 
 // a new computer, in a popup over the list
 function newComputer() {
-  const name = el("input", { type: "text", name: "name", required: true, maxLength: 40, autocomplete: "off", spellcheck: false,
-    pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?", placeholder: "dev", autofocus: true, className: "mono" });
+  const name = el("c-field", { className: "cp-newname", label: "Name", mono: true, maxlength: 40, placeholder: "dev", oninput: () => { if (name.error) name.error = null; } });
   const image = imagePicker(images, images[0]?.id, () => sum());
   const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: 2 }, () => sum());
   const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: 4 }, () => sum());
   const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: 32 }, () => sum());
   const limit = el("p", { className: "cp-limit mono" });
   const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
-  const where = segmented("Runs on", [["any", "Any box"], ["mine", "My hardware only"]], "any", () => fit());
+  const where = el("c-choice", { ariaLabel: "Runs on", value: "any", options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  where.addEventListener("change", () => fit());
   const line = el("p", { className: "cp-foot-sum mono" });
   const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
   function fit() {
@@ -257,7 +254,7 @@ function newComputer() {
   }
   const field = (label, ...kids) => el("div", { className: "cp-field" }, el("span", { className: "lab", text: label }), ...kids);
   const body = el("form", { className: "cp-new", onsubmit: (e) => { e.preventDefault(); create(); } },
-    field("Name", name),
+    name,
     field("Image", image),
     el("div", { className: "cp-pair" }, cores, memory),
     limit,
@@ -267,7 +264,8 @@ function newComputer() {
   const p = popup({ title: "New computer", className: "cp-pop", body,
     foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
   async function create() {
-    if (!name.checkValidity()) { name.reportValidity(); return; }
+    name.error = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name.value) ? null : "Lowercase letters, digits and dashes, a letter or digit at each end";
+    if (name.error) { name.focus(); return; }
     make.disabled = true;
     try {
       const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value });
@@ -293,7 +291,7 @@ export const computers = {
     const error = el("c-notice", { tone: "warn", className: "cp-error", hidden: true });
     const said = () => {
       error.hidden = !listError;
-      error.text = listError ? `${known ? "The list may be out of date" : "The list did not come"}: ${listError}` : "";
+      if (listError) error.failure = `${known ? "The list may be out of date" : "The list did not come"}: ${listError}`;
     };
     const draw = (list) => {
       said();
@@ -369,24 +367,6 @@ function activityPanel(now) {
       : el("p", { className: "cp-quiet", text: "Nothing yet" }));
 }
 
-function menu(items) {
-  const list = el("div", { className: "cp-menu", role: "menu", hidden: true });
-  const button = el("button", { type: "button", className: "c-btn quiet cp-more", ariaLabel: "More", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("more", 18));
-  const shut = () => { list.hidden = true; button.ariaExpanded = "false"; document.removeEventListener("mousedown", away, true); };
-  const away = (e) => { if (!wrap.contains(e.target)) shut(); };
-  button.onclick = () => {
-    if (!list.hidden) { shut(); return; }
-    list.hidden = false;
-    button.ariaExpanded = "true";
-    document.addEventListener("mousedown", away, true);
-    list.querySelector("button")?.focus();
-  };
-  list.append(...items.map(([label, fn, danger]) => el("button", { type: "button", role: "menuitem", className: danger ? "danger" : "", text: label,
-    onclick: () => { shut(); fn(); } })));
-  const wrap = el("div", { className: "cp-menu-wrap", onkeydown: (e) => { if (e.key === "Escape") { shut(); button.focus(); } } }, button, list);
-  return wrap;
-}
-
 // Open terminal: busy while the device finds and starts one (it waits a
 // moment to see the terminal did not fail), and what went wrong said
 function terminalButton(c) {
@@ -423,19 +403,19 @@ export const computer = {
       const actions = gone(c) ? [] : [
         on ? act("Restart", "restart") : null,
         on ? act("Stop", "stop") : act("Start", "start", "primary"),
-        menu([
-          ["Reset system, keep my files", () => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
+        withMenu(el("c-iconbutton", { className: "cp-more", icon: "more", label: "More" }), [
+          { label: "Reset system, keep my files", onpick: () => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
             text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
-            onyes: () => ask({ do: "rebuild", id: c.id }).then(refresh, (e) => { fail(e); throw e; }) })],
-          ["Delete", () => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
-            onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) }), true],
-        ]),
+            onyes: () => ask({ do: "rebuild", id: c.id }).then(refresh, (e) => { fail(e); throw e; }) }) },
+          { label: "Delete", danger: true, onpick: () => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
+            onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) }) },
+        ], { align: "end" }),
       ];
       parts.pill = pill(c, now);
       parts.now = nowPanel(c, now);
       parts.activity = activityPanel(now);
       root.replaceChildren(el("div", { className: "cp-one" },
-        el("button", { type: "button", className: "cp-back", onclick: () => go("computers") }, icon("back", 16), "Computers"),
+        el("c-button", { className: "cp-back", variant: "secondary", size: "tiny", icon: "back", label: "Computers", onclick: () => go("computers") }),
         el("div", { className: "cp-hero" },
           el("span", { className: "cp-tile big" }, icon("terminal", 40)),
           el("div", { className: "cp-hero-body" },

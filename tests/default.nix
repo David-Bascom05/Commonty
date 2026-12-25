@@ -357,6 +357,8 @@ in
           pkgs.python3
           pkgs.curl
         ];
+        # a dropdown is measured in a system font, and Chromium ends without one
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
@@ -377,6 +379,37 @@ in
       ''
         bash ${./photos/video-test.sh} ${./photos} ${../app/web} ${pkgs.chromium}/bin/chromium ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
         cat log
+        mv log $out
+      '';
+
+  # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
+  long-lists =
+    pkgs.runCommand "long-lists"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
+        cat log
+        mv log $out
+      '';
+
+  # every error the app shows can be copied, without what a person wrote
+  # (tests/errors/errors.sh)
+  app-errors =
+    pkgs.runCommand "app-errors"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        bash ${./errors/errors.sh} ${./errors} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
         mv log $out
       '';
 
@@ -417,7 +450,7 @@ in
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
-    shellcheck --shell=bash ${./git/site-test.sh} ${./kit/icon-lines.sh}
+    shellcheck --shell=bash ${./git/site-test.sh} ${./errors/errors.sh} ${./kit/icon-lines.sh} ${./web/lists-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
@@ -1240,18 +1273,20 @@ in
   ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { helpers = [ ./ci/attempt.py ]; timeout = 2400; script = "ci-vm"; };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
-  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
+  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { inherit inputs; };
   # the remote computers' NixOS image, as a box that hosts computers builds
   # it (os/services/compute/images.nix, from core/compute/images/pin.json)
-  compute-image-nixos = pkgs.callPackage ../core/compute/images { };
+  compute-image-nixos = pkgs.callPackage ../core/compute/images { inherit inputs; };
   # a game server's: the game guest on a computer's image
-  compute-image-games = pkgs.callPackage ../core/compute/images { os = "games"; };
+  compute-image-games = pkgs.callPackage ../core/compute/images { inherit inputs; os = "games"; };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;
     name = "commonty-ci-commonty";
   };
   ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/ubuntu.nix;
     diskSize = 20480;
     name = "commonty-ci-ubuntu-slim";
@@ -1278,6 +1313,7 @@ in
   # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
   ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { lean = false; }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
+    inherit inputs;
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
     name = "commonty-ci-android";

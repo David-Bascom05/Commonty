@@ -1,7 +1,8 @@
-# The kernel of a box, its installer and the tests' machines. Before 6.18.53,
-# two modules loaded at the same moment could crash it, as every boot does
-# (CVE-2026-97942). It is taken built from a newer nixpkgs; its ZFS module is
-# made from the ZFS the tools are
+# The kernel of a box, its installer, its guests (CI jobs, members' computers,
+# game servers) and the tests' machines. Before 6.18.53, two modules loaded at
+# the same moment could crash it, as every boot does (CVE-2026-97942). It is
+# taken built from a newer nixpkgs; its ZFS module is made from the ZFS the
+# tools are
 {
   config,
   inputs,
