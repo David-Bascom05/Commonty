@@ -198,13 +198,13 @@ pub(crate) fn try_lock(file: &File) -> io::Result<bool> {
 // Let go by itself, not by closing the file: a program this one is starting
 // has a copy of it for a moment (from fork to exec), and with it the lock
 #[cfg(unix)]
-fn unlock(file: &File) {
+pub(crate) fn unlock(file: &File) {
     let _ = rustix::fs::flock(file, rustix::fs::FlockOperation::Unlock);
 }
 
 // Windows lets go of a closed file's locks when it comes to it
 #[cfg(windows)]
-fn unlock(file: &File) {
+pub(crate) fn unlock(file: &File) {
     use std::os::windows::io::AsRawHandle;
     // SAFETY: the file owns this valid handle; the byte is the one locked
     unsafe { windows_sys::Win32::Storage::FileSystem::UnlockFile(file.as_raw_handle(), 0, 0, 1, 0) };
