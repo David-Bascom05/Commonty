@@ -582,7 +582,9 @@ export const files = {
       else if (ctrl && e.key === "v" && mine && view === "mine" && copied.length) {
         const there = new Set((store.list()?.things ?? []).map((t) => t.name)), dirs = store.list()?.folders ?? [];
         const still = copied.filter((t) => !(t.folder && (folder === t.name || folder.startsWith(`${t.name}/`))) && (there.has(t.name) || (t.folder && (dirs.includes(t.name) || [...there, ...dirs].some((n) => n.startsWith(`${t.name}/`))))));
-        if (still.length) copyTo(still, folder);
+        // the clipboard's own files come first: its event follows this key
+        const to = folder, at = performance.now();
+        if (still.length) setTimeout(() => { if (pastedAt < at && this.leave) copyTo(still, to); }, 30);
       }
       else if (ctrl && e.key === "z" && mine && store.undoable()) store.undo();
       else if (e.key === "Escape") { picked.clear(); moving = null; mark(); }
@@ -607,7 +609,17 @@ export const files = {
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
+    // files from the clipboard; none in it: what was copied here (Ctrl+V below)
+    let pastedAt = -1;
+    const pasted = (e) => {
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (!mine || view !== "mine" || !files.length || e.target.closest?.("input, textarea")) return;
+      e.preventDefault();
+      pastedAt = performance.now();
+      store.paste(files, folder);
+    };
+    document.addEventListener("paste", pasted);
+    this.leave = () => { unwatch(); unnamed(); pictures.stop(); letGo.abort(); removeEventListener("commonty-drop", dropped); document.removeEventListener("paste", pasted); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });

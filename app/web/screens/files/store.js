@@ -35,7 +35,7 @@ addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = 
 // a change the device has not answered would be lost, and so would what is
 // still to come in or go out: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
-export const holds = () => asked.size > 0 || Boolean(sending?.active || sending?.down?.active);
+export const holds = () => asked.size > 0 || pasting > 0 || Boolean(sending?.active || sending?.down?.active);
 export const settled = async () => { while (asked.size) await line; };
 hold("files", holds);
 const held = () => tellApp(invoke, fail);
@@ -179,6 +179,21 @@ function sent(u) {
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); }
 export function upload(action) { return ask(action).then(sent, fail); }
 
+const data = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+// one after another: each is whole in the page's memory on its way
+let pasting = 0;
+export async function paste(files, to) {
+  pasting++; held();
+  for (const f of files) {
+    try {
+      if (f.size > 100 * 2 ** 20) throw new Error(`${f.name}: too large to paste`);
+      sent(await ask({ do: "paste", to, name: f.name || "Pasted", data: await data(f) }));
+    } catch (e) { fail(e); }
+  }
+  pasting--; held();
+  // in before it was answered: the counts may look as after the last
+  if (!sending?.active) read();
+}
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);

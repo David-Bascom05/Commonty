@@ -46,6 +46,9 @@ pub enum Action {
     Pick { to: String, folders: bool },
     /// what the person dropped on the window, into `to`
     Dropped { to: String },
+    /// a file pasted into `to`, its bytes in base64: they come from the
+    /// clipboard, which gives no path
+    Paste { to: String, name: String, data: String },
     /// one whose name is taken, or none for all that ask
     Answer { id: Option<u64>, how: crate::uploads::How },
     Retry { id: u64 },
@@ -388,6 +391,7 @@ impl Device {
         match action {
             Action::Uploads {} => return self.uploads(),
             Action::Dropped { to } => return self.upload_take_dropped(to),
+            Action::Paste { to, name, data } => return self.upload_pasted(name, data, to),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
