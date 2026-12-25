@@ -3,6 +3,7 @@
 // names the threats these hold.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { Bad, num } from "../../app/web/shared/preview/read/bytes.js";
 import { stl } from "../../app/web/shared/preview/read/stl.js";
 import { threemf } from "../../app/web/shared/preview/read/threemf.js";
@@ -271,4 +272,63 @@ test("what is handed to the page is handed over once", () => {
   const pieces = drawing(m.parts, [here, here, here]);
   assert.equal(pieces.length, 3);
   assert.equal(memory([...pieces, ...pieces]).length, 3); // its corners, normals and edges
+});
+
+// a reader is given bytes and answers with a picture or a sentence: neither
+// it nor anything it is made of can reach the network, the app, what the
+// browser keeps, or code that is not here (app/core/src/audit.rs lists it)
+const HERE = new URL("../../app/web/shared/preview/", import.meta.url);
+const REACHES = /\b(fetch|fetchLater|XMLHttpRequest|WebSocket|WebSocketStream|WebTransport|EventSource|BroadcastChannel|MessageChannel|SharedWorker|Worker|importScripts|eval|Function|caches|indexedDB|navigator|location|globalThis|ipc|invoke|__TAURI\w*)\b|\bimport\s*(\(|\.)|(\.|["'`])\s*constructor\b|\bself\b(?!\.onmessage = )/;
+function reaches(name, text, read = (n) => readFileSync(new URL(n, HERE), "utf8")) {
+  const bad = [], seen = new Set();
+  const look = (at, code) => {
+    if (seen.has(at)) return;
+    seen.add(at);
+    const word = REACHES.exec(code);
+    if (word) bad.push(`${at} uses ${word[0]}`);
+    // every import and "export from", whatever names it brings; an import
+    // written any other way is none of ours
+    const from = [...code.matchAll(/\b(import\s*(?:[\w\s{},*$]*?\bfrom\s*)?|export\s*[\w\s{},*$]*?\bfrom\s*)(["'`])([^"'`]*)\2/g)];
+    if (from.filter(([, how]) => how.startsWith("import")).length !== code.match(/\bimport\b/g)?.length && /\bimport\b/.test(code)) bad.push(`${at} imports in a way not known`);
+    for (const [, , , from_] of from) {
+      const to = new URL(from_, new URL(at, "file:///")).pathname.slice(1);
+      if (!/^\.{1,2}\/[\w./-]+$/.test(from_) || !/^read\/[\w-]+\.js$/.test(to)) bad.push(`${at} imports ${from_}`);
+      else look(to, read(to));
+    }
+  };
+  look(name, text);
+  return { bad, seen };
+}
+
+test("a reader reaches nothing but the files it is made of", () => {
+  const readers = readdirSync(HERE).filter((n) => /worker\.js$/.test(n));
+  assert.ok(readers.includes("worker.js"));
+  // no worker is started from a file that is not looked at here
+  for (const n of readdirSync(HERE).filter((n) => n.endsWith(".js"))) {
+    for (const [, from] of readFileSync(new URL(n, HERE), "utf8").matchAll(/new Worker\(([^)]*)/g)) assert.match(from, /^new URL\("\.\/([\w-]*worker\.js)", import\.meta\.url$/, n);
+  }
+  for (const n of readers) {
+    const { bad, seen } = reaches(n, readFileSync(new URL(n, HERE), "utf8"));
+    assert.deepEqual(bad, []);
+    assert.ok(seen.size > 1, n);
+  }
+  const none = () => "";
+  for (const code of ['fetch("/x");', "new XMLHttpRequest();", "new WebSocket(u);", "new EventSource(u);", 'importScripts("x");', 'await import("./read/stl.js");', 'eval("1");', 'new Function("1")();', "caches.open(1);", 'indexedDB.open("x");', "ipc.postMessage(1);", 'self["fe" + "tch"]();', "globalThis.x;", "(() => 1).constructor(\"1\")();", '(() => 1)["constructor"]("1")();', '1; import/**/"../../app.js";',
+    'import "../../app.js";', 'import { a } from "./open.js";', 'import {\n  a,\n} from "../kit/dom.js";', 'export { a } from "./read/../open.js";', 'import a from "https://example.com/a.js";', "import a from '/kit/dom.js';"]) {
+    assert.notDeepEqual(reaches("worker.js", code, none).bad, [], code);
+  }
+  // nor by a file it is made of
+  assert.notDeepEqual(reaches("worker.js", 'import { a } from "./read/a.js";', () => "fetch(1);").bad, []);
+  assert.notDeepEqual(reaches("worker.js", 'import { a } from "./read/a.js";', () => 'import "../open.js";').bad, []);
+});
+
+test("a kind of file no reader is there for gets the plain sentence", async () => {
+  const said = [];
+  globalThis.self = {};
+  globalThis.postMessage = (what) => said.push(what);
+  try {
+    await import("../../app/web/shared/preview/worker.js");
+    for (const kind of ["dwg", "constructor", "toString", "__proto__", "hasOwnProperty", undefined]) await self.onmessage({ data: { kind, now: new ArrayBuffer(4) } });
+    assert.deepEqual(said, Array(6).fill({ is: "bad", why: "This file can't be read." }));
+  } finally { delete globalThis.self; delete globalThis.postMessage; }
 });

@@ -23,6 +23,7 @@ function bytesOf(from) {
 async function read(kind, from) {
   const b = bytesOf(from);
   if (b.length > MOST_BYTES) throw new Bad("This file is too large to be shown here.");
+  if (!Object.hasOwn(READ, kind)) throw new Bad("This file can't be read.");
   const found = await READ[kind](b);
   return { ...found, ...gathered(found) };
 }

@@ -19,7 +19,8 @@ type that has a viewer has a visual change too.
 - The app's window asks for a file's bytes with Git's `bytes` action
   (core/git/remote/src/app.rs): the device's own copy, the object itself for
   one kept with Git LFS, at most 64 MiB, in pieces of 3 MiB so that no answer
-  holds the page.
+  holds the page. Only the member's own repositories: the public site's
+  files are not read by the window (`public_ok`), and show as text.
 
 Everything is our own JavaScript, with no library, WebAssembly, `eval` or
 inline script, so the public pages' content policy can take it as it is.
@@ -76,6 +77,8 @@ and `tests/window/previews.mjs` (a real browser).
 | limits got round by spreading or repeating | one budget for the whole file: over all files of a package, and a part counts each time it is placed; checked again where every reader's parts meet (`gathered`) | a part placed again and again; objects spread over many files |
 | parts made of parts without end | depth 32, places counted | an object made of itself; ten to the thirtieth parts |
 | XML that grows or fetches | no document type, no entities of a file's own, nothing is fetched | entities of a file's own mean nothing |
+| a file that takes its reader over | the reader is given bytes and a kind out of its own table, and is made of nothing but `read/`: no network, app, storage or other code in it; its calls to and from the page are counted by the page's audit | "a reader reaches nothing but the files it is made of"; a kind no reader is there for; `the_app_has_no_worker_of_its_own_unreviewed` |
+| an answer that comes after its reader was ended | only the present reader is heard | a late answer draws nothing over the text |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
 | a file seen after the app is locked, or its repository gone | the app holds the file it hands over in pieces for its sitting only, and not past its last piece, a move, rename or delete of any repository, or 10 s with nobody asking on; the page ends the reader, the picture and the element at the lock, and 1 s after the file is left | `a_file_in_pieces_is_not_held_past_a_lock`; nothing held after a lock, once left, or locked while it is read (tests/window/previews.mjs) |

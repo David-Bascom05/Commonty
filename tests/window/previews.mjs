@@ -117,6 +117,19 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.close();
 }
 {
+  // a reader's answer that comes once the text stands in its place
+  const p = await open({ width: 1000, height: 700 }, `window.told = [];
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.is === "done") told.push([this, data]); }); } }; }`);
+  await p.show("plate.stl");
+  await p.run("p.view.lose().loseContext()");
+  await p.until("p.dataset.state === 'plain'", "the text stands in the picture's place");
+  const shown = await p.run("p.innerHTML");
+  await p.run("told[0][0].dispatchEvent(new MessageEvent('message', { data: told[0][1] })), told[0][0].dispatchEvent(new ErrorEvent('error', { message: 'late' }))");
+  await p.rest();
+  hold(shown.includes("the text of plate.stl") && await p.run("p.innerHTML") === shown && await p.run("p.dataset.state") === "plain", "a late answer draws nothing over the text");
+  await p.close();
+}
+{
   const p = await open({ width: 1000, height: 700 }, "HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { return kind.startsWith('webgl') ? null : real.call(this, kind, ...a); })(HTMLCanvasElement.prototype.getContext);");
   await p.show("plate.stl");
   hold(await p.run("p.innerText") === "This device can't draw 3D here.\nthe text of plate.stl", "without WebGL the text is shown");

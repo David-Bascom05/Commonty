@@ -156,8 +156,10 @@ export function open(root, of) {
     try { worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" }); } catch (e) { console.error("preview:", e); plainly("This device can't show this file."); return; }
     late = setTimeout(() => (eye ? stop() : plainly("This file takes too long to draw.")), LONGEST);
     try { canvas(); } catch (e) { console.error("preview:", e); plainly("This device can't draw 3D here."); return; }
-    worker.onmessage = heard;
-    worker.onerror = (e) => { console.error("preview:", e.message); if (!eye) plainly("This file can't be read."); };
+    // only the present reader is heard: one that was ended may have spoken before
+    const reader = worker;
+    reader.onmessage = (e) => { if (reader === worker) heard(e); };
+    reader.onerror = (e) => { if (reader !== worker) return; console.error("preview:", e.message); if (!eye) plainly("This file can't be read."); };
     const all = old !== undefined && now !== undefined ? { old, now } : { now: now ?? old };
     // a file in pieces goes over in pieces: the page is never held for long
     for (const [to, bytes] of Object.entries(all)) {

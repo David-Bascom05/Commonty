@@ -426,7 +426,7 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
     let shape = match parts.as_slice() {
         ["repos", o, r] => owner_ok(o) && repo_ok(r),
         ["repos", o, r, what] => {
-            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages")
+            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages")
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
         ["users", o, "repos"] => owner_ok(o),
@@ -436,7 +436,7 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
     shape
         && query.len() <= 8
         && query.iter().all(|(k, v)| {
-            matches!(k.as_str(), "ref" | "path" | "from" | "limit" | "after" | "q" | "page" | "owner" | "repo") && v.len() <= 4096
+            matches!(k.as_str(), "ref" | "path" | "limit" | "after" | "q" | "page" | "owner" | "repo") && v.len() <= 4096
         })
 }
 
