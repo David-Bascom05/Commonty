@@ -184,7 +184,10 @@ let
         tc=${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin
         export CC_${under}=$tc/${target}28-clang CXX_${under}=$tc/${target}28-clang++ AR_${under}=$tc/llvm-ar
         export CARGO_TARGET_${env}_LINKER=$tc/${target}28-clang
-        export CMAKE_TOOLCHAIN_FILE_${under}=${ndk}/build/cmake/android.toolchain.cmake ANDROID_ABI=${abi} ANDROID_PLATFORM=android-28
+        # the NDK's toolchain takes its ABI as a CMake setting, never from the environment
+        mkdir -p $TMPDIR/cmake
+        printf 'set(ANDROID_ABI ${abi})\nset(ANDROID_PLATFORM android-28)\ninclude(${ndk}/build/cmake/android.toolchain.cmake)\n' > $TMPDIR/cmake/android.toolchain.cmake
+        export CMAKE_TOOLCHAIN_FILE_${under}=$TMPDIR/cmake/android.toolchain.cmake
         # libopus asks for a CMake older than 3.5, which CMake 4 refuses without this
         export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
