@@ -743,6 +743,20 @@ pub struct Quiet {
     refused: Mutex<BTreeMap<String, String>>,
 }
 
+// Another box's words as they may be kept and printed: on one line, nothing in
+// them a terminal acts on, at most 200 bytes
+fn said(words: &str) -> String {
+    let mut out = String::new();
+    for c in words.chars() {
+        let c = if matches!(c, '\'' | '"') { c.to_string() } else { c.escape_debug().to_string() };
+        if out.len() + c.len() > 200 {
+            break;
+        }
+        out += &c;
+    }
+    out
+}
+
 // a holder not asked about for this long has gone (rebuilt elsewhere, or its
 // stripe deleted): its clock is dropped
 const QUIET_FORGOTTEN: u64 = 4 * WEEK;
@@ -803,7 +817,7 @@ impl Quiet {
         m.get(key).map_or(0, |(first, last)| last.saturating_sub(*first).saturating_mul(self.scale))
     }
 
-    // whether this refusal of a stripe's piece is news
+    // whether this refusal of a stripe's piece is news; `why` as `said` made it
     fn refused(&self, stripe: String, why: String) -> bool {
         let mut m = self.refused.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() >= 4096 && !m.contains_key(&stripe) {
@@ -1473,8 +1487,9 @@ pub fn run_box_names(
                             return false;
                         }
                         target.put(&pname, &file).inspect_err(|e| {
-                            if e.kind() == std::io::ErrorKind::PermissionDenied && quiet.refused(Quiet::key(&owner.owner, 0, &st, 0), e.to_string()) {
-                                eprintln!("commonty-storage: place {} refused {pname}: {e}", t.target);
+                            let why = said(&e.to_string());
+                            if e.kind() == std::io::ErrorKind::PermissionDenied && quiet.refused(Quiet::key(&owner.owner, 0, &st, 0), why.clone()) {
+                                eprintln!("commonty-storage: place {} refused {pname}: {why}", t.target);
                             }
                         }).is_ok()
                     });
@@ -2194,6 +2209,19 @@ mod tests {
                 assert!(sum <= 6000 + 100 * g.0, "budget broken at {}: {sum}", g.0);
             }
         }
+    }
+
+    #[test]
+    fn another_boxs_words_are_short_and_on_one_line() {
+        use super::said;
+        assert_eq!(said("this box's room is \"full\": é"), "this box's room is \"full\": é");
+        assert_eq!(said("a\nb\r\x1b[2J\0\u{202e}"), "a\\nb\\r\\u{1b}[2J\\0\\u{202e}");
+        assert_eq!(said(&"x".repeat(1 << 20)), "x".repeat(200));
+        // cut between two characters, not inside one or its escape
+        assert_eq!(said(&"é".repeat(300)), "é".repeat(100));
+        assert_eq!(said(&"\n".repeat(300)), "\\n".repeat(100));
+        assert_eq!(said(&("x".repeat(199) + "é")).len(), 199);
+        assert_eq!(said(&("x".repeat(197) + "\x1b")).len(), 197);
     }
 
     #[test]

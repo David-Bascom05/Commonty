@@ -11,6 +11,7 @@ use commonty_storage::stripe::{
     keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
 };
 use commonty_storage_core::order::Hash;
+use commonty_storage_core::ratio::valid_ratio;
 use ed25519_dalek::SigningKey;
 use std::collections::{HashMap, HashSet, BTreeMap};
 use std::fs;
@@ -253,7 +254,8 @@ pub struct PieceServer {
     log_reads: Mutex<(u64, u64, HashMap<Key, u64>)>,
 }
 
-// a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
+// a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>", of a stripe
+// there can be: whoever sends a piece picks the numbers in its name
 pub fn parse_piece_name(name: &str) -> Option<(Hash, u32, u32, u32)> {
     let rest = name.strip_prefix("pieces/")?;
     let (_, file) = rest.split_once('/')?;
@@ -266,7 +268,8 @@ pub fn parse_piece_name(name: &str) -> Option<(Hash, u32, u32, u32)> {
         m.parse().ok()?,
         index.parse().ok()?,
     );
-    (piece_name(&bundle, k, m, index) == name).then_some((bundle, k, m, index))
+    let can_be = valid_ratio(k as u64, m as u64) && index < k + m;
+    (can_be && piece_name(&bundle, k, m, index) == name).then_some((bundle, k, m, index))
 }
 
 // the fingerprint a whole piece file carries, if its blocks match its header
@@ -1844,6 +1847,26 @@ mod staged_tests {
         assert_eq!(s.expire_staged_after(Duration::ZERO), 1);
         assert!(waiting(&s).is_empty());
         assert_eq!(send(&s, 1), Status::Ok);
+    }
+
+    #[test]
+    fn a_piece_of_no_stripe_there_can_be_has_no_name() {
+        let parses = |k, m, i| parse_piece_name(&piece_name(&[7; 32], k, m, i)) == Some(([7; 32], k, m, i));
+        assert!(parses(1, 0, 0) && parses(2, 1, 2) && parses(254, 1, 254) && parses(255, 0, 254));
+        assert!(!parses(0, 1, 0) && !parses(0, 0, 0));
+        assert!(!parses(2, 1, 3) && !parses(1, 0, 1) && !parses(2, 1, u32::MAX));
+        assert!(!parses(255, 1, 0) && !parses(256, 0, 0) && !parses(1, 255, 0));
+        assert!(!parses(u32::MAX, 1, 0) && !parses(1, u32::MAX, 0) && !parses(u32::MAX, u32::MAX, 0));
+        // nor does a box take one under such a name
+        let dir = tempfile::tempdir().unwrap();
+        let s = server(dir.path());
+        let owner = [3; 32];
+        for (k, m, i) in [(2, u32::MAX - 2, 0), (2, 1, 3), (0, 3, 0)] {
+            let inner = piece_name(&[7; 32], k, m, i);
+            let (body, _) = piece::make(&[7; 32], i, k, m, &[1; 4096]);
+            assert_eq!(s.put_from_box([9; 32], Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status, Status::Refused);
+        }
+        assert!(waiting(&s).is_empty());
     }
 
     // a piece there was no room for keeps no other box's piece out
