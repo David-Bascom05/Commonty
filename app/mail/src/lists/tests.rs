@@ -302,7 +302,7 @@ fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
     assert!(!said.contains("mail/") && !said.contains(&first.hash), "{said}");
     let mut new = first.clone();
     (new.id, new.received) = ("new".into(), 9);
-    hold(&d[0], &file, [new]);
+    assert!(hold(&d[0], &file, [new]));
     assert_eq!(shown(&d[0], &file).0.entries.len(), 2);
     assert!(caught_up(&mut d[0], &file).is_err());
     assert_eq!(d[0].get(INDEX).unwrap(), b"not here yet", "not written over");
@@ -329,7 +329,7 @@ fn what_is_held_shows_though_the_list_is_in_memory() {
     change(&d, |i| { i.add(entry(1)); Ok(()) }).unwrap();
     assert_eq!((ids(), ids()), (1, 1));
     assert!(Arc::ptr_eq(&here(&d, &file).unwrap().0, &here(&d, &file).unwrap().0), "read again with nothing changed");
-    d.with_client(|c| { hold_here(&d, c, &file, [entry(2)]); Ok(()) }).unwrap();
+    d.with_client(|c| { assert!(hold_here(&d, c, &file, [entry(2)])); Ok(()) }).unwrap();
     assert_eq!((ids(), ids()), (2, 2));
     change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = true; Ok(()) }).unwrap();
     let list = here(&d, &file).unwrap().0;
@@ -386,7 +386,7 @@ fn the_sealed_copy_follows_the_list() {
     for n in 6..12 {
         change(&d, |i| { i.get_mut(&format!("{:032x}", 1)).unwrap().read = n % 2 == 0; Ok(()) }).unwrap();
         here(&d, &file).unwrap();
-        d.with_client(|c| { hold_here(&d, c, &file, [entry(n)]); Ok(()) }).unwrap();
+        d.with_client(|c| { assert!(hold_here(&d, c, &file, [entry(n)])); Ok(()) }).unwrap();
         assert_eq!(here(&d, &file).unwrap().0.0.entries.len(), n as usize);
     }
     assert_eq!(copy().pending.len(), 6);
