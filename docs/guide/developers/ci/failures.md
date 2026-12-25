@@ -1,7 +1,5 @@
 ---
 title: Workflows
-section: Git
-order: 10
 description: How Commonty runs your repository's workflows, what a failed job does to the others, and CI secrets.
 ---
 

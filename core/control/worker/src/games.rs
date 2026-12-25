@@ -287,7 +287,7 @@ impl Computers {
                 why = "no box that may run it has the games image ready".into();
                 continue;
             }
-            let used = self.running_on(b.id);
+            let used = self.running_on(b.id).add(b.jobs);
             if !used.add(need).within(cap) {
                 let free = cap.less(used).less(Res { cpu_millis: 0, memory: OVERHEAD });
                 if short.is_none_or(|(f, ..)| (free.memory, free.cpu_millis) > (f.memory, f.cpu_millis)) {
@@ -434,8 +434,8 @@ impl Computers {
     /// Whether `k` (as it would be) may run on its box now: room there
     /// beside the rest, and on other people's boxes the allowance
     fn admit_game(&self, id: &str, k: &Kept, boxes: &[Candidate], policy: &Policy) -> Result<(), String> {
-        if let Some(cap) = boxes.iter().find(|b| b.id == k.box_id).and_then(Candidate::capacity) {
-            let mut used = self.running_on(k.box_id);
+        if let Some((cap, jobs)) = boxes.iter().find(|b| b.id == k.box_id).and_then(|b| Some((b.capacity()?, b.jobs))) {
+            let mut used = self.running_on(k.box_id).add(jobs);
             if let Some(old) = self.kept.get(id).filter(|o| o.running && o.trashed == 0) {
                 used = used.less(Res { cpu_millis: old.held().cpu_millis, memory: old.held().memory + OVERHEAD });
             }
@@ -646,7 +646,29 @@ mod tests {
             capabilities: vec!["compute".into(), "compute-cpu:16000".into(), "compute-memory:65536".into()],
             kvm: true,
             images: vec!["games".into(), "nixos".into()],
+            jobs: Default::default(),
         }
+    }
+
+    // a game server is not placed, started or resized onto memory CI jobs
+    // hold
+    #[test]
+    fn a_game_server_never_takes_what_ci_jobs_hold() {
+        let p = Policy::default();
+        let free = cand(1, true, false);
+        let mut busy = free.clone();
+        busy.capabilities.push("compute-shared".into());
+        busy.jobs = Res { cpu_millis: 1000, memory: 63 * GIB };
+        let mut c = Computers::default();
+        let ask = ask("0123456789abcdef", "craft");
+        assert_eq!(c.choose_game(&hex::encode(A), &ask, std::slice::from_ref(&busy), &p).map(|b| b.id), Err("no box that may run it has room for it now".into()));
+        c.create_game(&A, "alice", &ask, &free, 100).unwrap();
+        let id = "0123456789abcdef";
+        let mut change = |what: &str, size, on: &Candidate| c.change_game(&A, "alice", id, what, size, std::slice::from_ref(on), &p, 101).map(|_| ());
+        assert_eq!(change("resize", Some((1000, 4 * GIB, 16 * GIB)), &busy), Err("its box has no room for it now".into()));
+        change("stop", None, &free).unwrap();
+        assert_eq!(change("start", None, &busy), Err("its box has no room for it now".into()));
+        change("start", None, &free).unwrap();
     }
 
     fn orders(c: &Computers, box_id: u64, after: u64) -> Vec<(u64, serde_json::Value)> {
