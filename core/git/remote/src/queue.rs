@@ -50,6 +50,10 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
     let public = repo::locate(c, repo).1;
     let signers = c.signers();
     let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username)).results();
+    // a branch or tag that is gone has no workflow left to be wrong
+    for (gone, _, _) in pushed.iter().filter(|(_, _, after)| after == commonty_ci_workflow::event::ZERO) {
+        queue.runs().looked(repo, gone, "", &[]);
+    }
     for event in events {
         let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
         // every action the workflows use pinned, imported on first use; a
@@ -80,7 +84,9 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
                 }
             }
         }
-        for (path, why) in failed.into_iter().chain(invalid) {
+        let invalid: Vec<(String, String)> = failed.into_iter().chain(invalid).collect();
+        queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
+        for (path, why) in invalid {
             eprintln!("git: {repo}: {path}: {why}");
         }
     }

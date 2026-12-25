@@ -464,6 +464,15 @@ fn checks(repo: &str, commit: &str) -> Result<(), String> {
     Ok(())
 }
 
+// one run of the list, a line; `-` where it has no id: a run still going, or
+// a workflow file that could not start, whose line says why
+fn run_line(r: &Value) -> String {
+    let s = |k: &str| safe(r[k].as_str().unwrap_or(""));
+    let id = r["run"].as_str().unwrap_or("-");
+    let last = if r["why"].is_string() { s("why").replace('\n', " ") } else { s("job") };
+    format!("{id}  {}  {}  {last}", s("conclusion"), s("workflow"))
+}
+
 // a repository's CI runs, newest first: id, conclusion, workflow and job,
 // then each output
 fn runs(repo: &str) -> Result<(), String> {
@@ -471,15 +480,10 @@ fn runs(repo: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     let mut list: Vec<&Value> = v.as_array().into_iter().flatten().collect();
-    list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
+    // what has no record yet comes first, in the app's order
+    list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(if r["live"] == true { u64::MAX } else { 0 })));
     for r in list {
-        println!(
-            "{}  {}  {}  {}",
-            r["run"].as_str().unwrap_or(""),
-            r["conclusion"].as_str().unwrap_or(""),
-            r["workflow"].as_str().unwrap_or(""),
-            r["job"].as_str().unwrap_or("")
-        );
+        println!("{}", run_line(r));
         for o in r["outputs"].as_array().into_iter().flatten() {
             println!("    {:>12}  {}", o["size"].as_u64().unwrap_or(0), o["name"].as_str().unwrap_or(""));
         }
@@ -1204,6 +1208,14 @@ mod tests {
         assert!(talk_actions("issue", &words("merge tool 4")).is_err());
         assert!(Request::GitTalk { action: json!({ "do": "delete", "repo": "tool" }) }.check().is_err());
         assert!(Request::GitTalk { action: json!({ "do": "comment", "repo": "../x" }) }.check().is_err());
+    }
+
+    #[test]
+    fn a_run_is_one_line_and_a_workflow_that_could_not_start_says_why() {
+        let ran = json!({ "run": "ab", "conclusion": "success", "workflow": ".commonty/workflows/ci.yml", "job": "test" });
+        assert_eq!(run_line(&ran), "ab  success  .commonty/workflows/ci.yml  test");
+        let bad = json!({ "conclusion": "invalid", "workflow": ".commonty/workflows/ci.yml", "job": null, "why": "a job\nwithout\u{1b}[2J steps", "live": true });
+        assert_eq!(run_line(&bad), "-  invalid  .commonty/workflows/ci.yml  a job without\u{fffd}[2J steps");
     }
 
     #[test]

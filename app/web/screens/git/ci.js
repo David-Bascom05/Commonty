@@ -18,8 +18,15 @@ export function ciData(call, wrote) {
   };
 }
 
-// a run not yet over: it has no record to read or delete
+// a run not yet over, or a workflow file that could not start and why: it
+// has no record to read or delete
 export function liveRun(run, commitLink) {
+  if (run.conclusion === "invalid") {
+    return el("div", { className: "rrow" },
+      el("div", { className: "what" },
+        el("span", { className: "head" }, el("c-badge", { text: "Could not start", tone: "red" }), el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
+        el("span", { className: "by" }, commitLink, el("span", { className: "why", text: run.why }))));
+  }
   const failed = run.conclusion !== "running";
   return el("div", { className: "rrow" },
     el("div", { className: "what" },

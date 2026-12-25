@@ -77,6 +77,9 @@ class Web(unittest.TestCase):
     def test_the_screen_a_state_gives_and_the_settings_race(self):
         self.run_node("tests/web/app.test.mjs")
 
+    def test_the_runs_of_a_repositorys_page(self):
+        self.run_node("tests/web/git_runs.test.mjs")
+
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
     def test_the_start_reads_no_late_part(self):

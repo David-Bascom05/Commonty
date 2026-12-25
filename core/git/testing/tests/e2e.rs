@@ -586,3 +586,29 @@ fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
     assert_eq!(refs.len(), 1, "the ordinary update must not run after cancellation");
     assert_eq!(refs[0], serde_json::json!([tip, "refs/heads/main"]));
 }
+
+// a workflow file that does not read is in the list `commonty git runs` and
+// the repository's page show, with why, and gone once a push mends it
+#[test]
+fn a_mistake_in_a_workflow_is_in_the_run_list_until_it_is_mended() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    std::fs::create_dir_all(w.p("a/.commonty/workflows")).unwrap();
+    let wrong = w.commit("laptop", "a", ".commonty/workflows/ci.yml", b"on: push\njobs:\n  test: [\n");
+    w.git("laptop", "a", &["remote", "add", "origin", "commonty://ann/runs"]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    let runs = || w.ask("laptop", Request::GitRuns { repo: "runs".into() }).unwrap();
+    let listed = runs();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!((&listed[0]["conclusion"], &listed[0]["workflow"], &listed[0]["commit"]), (&"invalid".into(), &".commonty/workflows/ci.yml".into(), &wrong.into()));
+    assert!(listed[0]["why"].as_str().is_some_and(|y| y.len() > 5), "{listed}");
+    let page = commonty_git::app::Local::new(&w.p("laptop/agent-git"), "ann");
+    let mut c = commonty_git_testing::open(&w.p("laptop")).unwrap();
+    assert_eq!(page.run(&mut c, commonty_git::app::Action::Runs { repo: "runs".into() }).unwrap(), listed, "the page has the same");
+    drop(c);
+    w.commit("laptop", "a", ".commonty/workflows/ci.yml", b"on: pull_request\njobs: {test: {runs-on: nixos, steps: [{run: make}]}}\n");
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    assert_eq!(runs(), serde_json::json!([]));
+}

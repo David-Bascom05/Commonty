@@ -435,7 +435,9 @@ gollum, discussion, discussion_comment, page_build
   GitHub's (`opened`, `synchronize`, `reopened` for pull requests). Cron
   lines in UTC, five minutes apart at least. `workflow_dispatch` inputs are
   typed and checked (string, boolean, number, choice, environment).
-- An invalid workflow is listed with why; it stops nothing else.
+- An invalid workflow is listed with why, first in the run list of the
+  device that took the push, until its branch is pushed again; it stops
+  nothing else.
 
 ### Who may trigger
 

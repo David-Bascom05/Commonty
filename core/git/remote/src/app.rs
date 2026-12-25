@@ -1141,12 +1141,14 @@ impl Local {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::rename(c, &repo, &to, &fresh)?;
                 self.forget(&repo);
+                crate::dispatch::Queue::at(&self.dir).runs().forget(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
                 to_json(self.mirror(c, &to)?.0)
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
                 let deleted = repo::delete(c, &repo)?;
+                crate::dispatch::Queue::at(&self.dir).runs().forget(&repo);
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }

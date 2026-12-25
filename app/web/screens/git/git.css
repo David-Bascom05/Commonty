@@ -256,6 +256,7 @@ c-repohead .forked a { color: var(--link); }
 .git .rrow .head c-badge { height: 22px; padding: 0 9px; }
 .git .rrow .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .rrow .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .rrow .by .why { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .git .rrow .id { font: 500 13px var(--mono); color: var(--link); }
 .git .rrow .outs { display: flex; flex-wrap: wrap; gap: 8px; }
 .git .rrow .out { font: 13px var(--mono); color: var(--link); background: none; border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 2px 8px; cursor: pointer; text-decoration: none; }

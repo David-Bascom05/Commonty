@@ -237,6 +237,7 @@ pub fn queue(
             }
         }
         let (specs, invalid) = dispatch(&d, &files, &event, &queue)?;
+        queue.runs().looked(repo, &event.git_ref, &event.sha, &invalid);
         for (path, why) in invalid {
             eprintln!("git: {repo}: {path}: {why}");
         }

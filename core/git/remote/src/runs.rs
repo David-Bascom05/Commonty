@@ -76,14 +76,51 @@ impl Live {
     }
 }
 
-/// The runs still going, as entries of a repository's run list
+/// What a repository's run list starts with, neither of them a run with a
+/// record: the workflow files that could not start, then the runs still going
 pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
-    crate::dispatch::Queue::at(dir)
-        .runs()
+    let runs = crate::dispatch::Queue::at(dir).runs();
+    let mistakes = runs
+        .mistakes()
+        .unwrap_or_else(|e| {
+            eprintln!("git: {repo}: the workflows that could not start are not listed: {e}");
+            Vec::new()
+        })
+        .into_iter()
+        .rev()
+        .filter(|m| m.repo == repo)
+        .map(|m| serde_json::json!({ "commit": m.commit, "workflow": m.workflow, "job": null, "conclusion": INVALID, "why": m.why, "live": true }));
+    let going = runs
         .live(repo)
-        .iter()
-        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
-        .collect()
+        .into_iter()
+        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }));
+    mistakes.chain(going).collect()
+}
+
+/// The conclusion of a workflow file that could not start
+pub const INVALID: &str = "invalid";
+
+/// A workflow file that could not start, and why: in the run list until its
+/// branch is looked at again
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mistake {
+    pub repo: String,
+    /// github.ref of the event that read it
+    pub reference: String,
+    pub commit: String,
+    pub workflow: String,
+    pub why: String,
+}
+
+const MISTAKES: &str = "mistakes.json";
+const MOST_MISTAKES: usize = 50;
+// a reason may quote the file
+const MOST_WHY: usize = 500;
+
+// a branch stays until it is pushed or deleted; a tag, a pull request and a
+// queue's candidate have no such later moment
+fn lasts(reference: &str) -> bool {
+    reference.starts_with("refs/heads/") && !reference.starts_with("refs/heads/queue/")
 }
 
 /// A run that failed, kept for the notification
@@ -403,6 +440,57 @@ impl Runs {
         std::fs::read(self.dir.with_file_name(NOTICES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
+    /// The workflow files that could not start, newest last. A list that is
+    /// damaged starts again: the next push of each branch fills it
+    pub fn mistakes(&self) -> Result<Vec<Mistake>, String> {
+        let kept = commonty_storage::kept::read(&self.dir.with_file_name(MISTAKES)).map_err(|e| e.to_string())?;
+        Ok(kept.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+    }
+
+    /// The workflow files at `commit` were read for an event of `reference`:
+    /// `invalid` could not start, with why. What was said of the reference
+    /// before goes, and a branch takes with it what no later event would. A
+    /// list that cannot be kept is said here and stops no job
+    pub fn looked(&self, repo: &str, reference: &str, commit: &str, invalid: &[(String, String)]) {
+        let kept = self.mistakes().and_then(|before| self.keep_mistakes(&before, &Self::after(&before, repo, reference, commit, invalid)));
+        if let Err(e) = kept {
+            eprintln!("git: {repo}: the workflows that could not start were not kept: {e}");
+        }
+    }
+
+    fn after(before: &[Mistake], repo: &str, reference: &str, commit: &str, invalid: &[(String, String)]) -> Vec<Mistake> {
+        let mut all = before.to_vec();
+        all.retain(|m| m.repo != repo || (m.reference != reference && (!lasts(reference) || lasts(&m.reference))));
+        for (workflow, why) in invalid {
+            // a pull request of a branch already said to be wrong adds nothing
+            if !all.iter().any(|m| m.repo == repo && m.commit == commit && &m.workflow == workflow) {
+                let why = why.chars().take(MOST_WHY).collect();
+                all.push(Mistake { repo: repo.into(), reference: reference.into(), commit: commit.into(), workflow: workflow.clone(), why });
+            }
+        }
+        all.drain(..all.len().saturating_sub(MOST_MISTAKES));
+        all
+    }
+
+    /// A repository deleted or renamed: nothing is said under its old name
+    pub fn forget(&self, repo: &str) {
+        let kept = self.mistakes().and_then(|before| {
+            let all: Vec<Mistake> = before.iter().filter(|m| m.repo != repo).cloned().collect();
+            self.keep_mistakes(&before, &all)
+        });
+        if let Err(e) = kept {
+            eprintln!("git: {repo}: its run list was not tidied: {e}");
+        }
+    }
+
+    fn keep_mistakes(&self, before: &[Mistake], all: &[Mistake]) -> Result<(), String> {
+        if before == all {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        commonty_storage::kept::write(&self.dir.with_file_name(MISTAKES), &serde_json::to_vec(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+
     fn noticed(&self, spec: &JobSpec) -> bool {
         self.notices().iter().any(|n| n.repo == spec.repo && n.commit == spec.commit && n.workflow == spec.workflow)
     }
@@ -504,6 +592,39 @@ jobs:
     runs-on: nixos
     steps: [{run: done}]
 "#;
+
+    // the run list says a file could not start until its branch is looked at
+    // again, and nothing of another repository's
+    #[test]
+    fn a_mistake_is_listed_until_its_branch_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runs = Queue::at(tmp.path()).runs();
+        let bad = |w: &str| vec![(w.to_string(), "no jobs".to_string())];
+        let listed = |repo: &str| cards(tmp.path(), repo).iter().map(|c| (c["commit"].as_str().unwrap().to_string(), c["workflow"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        let at = |c: &str, w: &str| (c.to_string(), w.to_string());
+        runs.looked("tool", "refs/heads/main", "c1", &bad("ci.yml"));
+        runs.looked("tool", "refs/heads/fix", "c2", &bad("ci.yml"));
+        runs.looked("other", "refs/heads/main", "c3", &[]);
+        assert_eq!(listed("tool"), [at("c2", "ci.yml"), at("c1", "ci.yml")], "newest first");
+        assert_eq!(cards(tmp.path(), "tool")[0]["why"], "no jobs");
+        assert!(listed("other").is_empty());
+        // its pull request says no more than the branch did; a tag's own is
+        // said until the next push of a branch
+        runs.looked("tool", "refs/pull/1/merge", "c2", &bad("ci.yml"));
+        runs.looked("tool", "refs/tags/v1", "c4", &bad("release.yml"));
+        assert_eq!(listed("tool"), [at("c4", "release.yml"), at("c2", "ci.yml"), at("c1", "ci.yml")]);
+        runs.looked("tool", "refs/heads/main", "c5", &[]);
+        assert_eq!(listed("tool"), [at("c2", "ci.yml")]);
+        runs.forget("tool");
+        assert!(listed("tool").is_empty());
+        // kept short, however many and however long
+        for n in 0..60 {
+            runs.looked("tool", &format!("refs/heads/b{n}"), &format!("d{n}"), &[("ci.yml".into(), "é".repeat(5000))]);
+        }
+        let kept = runs.mistakes().unwrap();
+        assert_eq!(kept.len(), 50);
+        assert_eq!(kept[0].why.chars().count(), 500);
+    }
 
     fn start(dir: &Path) -> (Queue, Vec<JobSpec>) {
         let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
