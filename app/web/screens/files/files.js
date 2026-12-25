@@ -4,6 +4,12 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, size, when } from "../../app.js";
+import { mountPdf } from "../../shared/pdf/pdf.js";
+
+// where the `pdf:` scheme answers on this system (pdf://localhost/ on Linux and Mac, http://pdf.localhost/ on Windows and Android)
+function pdfBase() {
+  try { return window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { return "pdf://localhost/"; }
+}
 
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
@@ -90,10 +96,20 @@ export const file = {
     const folder = cut > 0 ? name.slice(0, cut) : "";
     const up = () => go("files", { folder });
     const main = el("main");
-    invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
+    const card = () => invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
       main.replaceChildren(v.text !== null ? el("div", { className: "page", text: v.text })
         : el("div", { className: "opaque" }, icon("file"), el("span", { text: `${size(v.size)}, not text` })));
     }).catch((e) => { fail(e); up(); });
+    // a PDF is shown by the shared viewer; one that cannot be shown is its file card
+    if (/\.pdf$/i.test(name) && !p.namespace) {
+      invoke("open_pdf", { name }).then((session) => {
+        mountPdf(main, {
+          session, title: name.slice(cut + 1), onClose: up,
+          call: (action) => invoke("pdf", { action }),
+          tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}`,
+        });
+      }).catch(() => card());
+    } else card();
     this.up = up;
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },

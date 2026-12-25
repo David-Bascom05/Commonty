@@ -11,6 +11,8 @@ pub const COMMANDS: &[&str] = &[
     "status",
     "list_things",
     "open_thing",
+    "open_pdf",
+    "open_mail_pdf",
     "unlock",
     "lock",
     "leave",
@@ -38,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     "movies",
     "music",
     "pages",
+    "pdf",
     "apps",
     "games",
     "guests",
@@ -722,6 +725,7 @@ mod tests {
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"music"));
         assert!(COMMANDS.contains(&"pages"));
+        assert!(COMMANDS.contains(&"pdf"));
         assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"games"));
         assert!(COMMANDS.contains(&"control"));

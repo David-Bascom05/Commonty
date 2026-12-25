@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { mountPdf } from "../../shared/pdf/pdf.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -309,6 +310,19 @@ function drawReader() {
       el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
       el("span", { className: "fname", text: a.name, title: `${a.name} (${a.mime})` }),
       el("span", { className: "fsize", text: size(a.size) }),
+      ...((a.ext || "").toLowerCase() === "pdf" ? [el("button", { type: "button", text: "View", onclick: async () => {
+        try {
+          const session = await invoke("open_mail_pdf", { id: e.id, index: a.index });
+          const over = el("div", { className: "pdf-over" });
+          document.querySelector(".mail")?.append(over);
+          let base; try { base = window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { base = "pdf://localhost/"; }
+          mountPdf(over, {
+            session, title: a.name, onClose: () => over.remove(),
+            call: (action) => invoke("pdf", { action }),
+            tileUrl: (s, page, scale) => `${base}${s}/${page}/${scale}`,
+          });
+        } catch (err) { fail(err); }
+      } })] : []),
       el("button", { type: "button", text: "Save", onclick: async () => {
         try {
           const done = await invoke("mail", { action: { do: "save", id: e.id, index: a.index } });

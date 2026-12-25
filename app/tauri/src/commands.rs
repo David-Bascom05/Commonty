@@ -34,6 +34,25 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// A file of this device shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then shows the file card). Only the person's own files; a shared
+/// space's file is shown as its card until it is read here the same way
+#[tauri::command(async)]
+pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> {
+    if device.settings().space.is_some() { return Err("not shown here".into()); }
+    let bytes = device.get_file(&name)?;
+    crate::pdf::open(&device, bytes)
+}
+
+/// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then offers only Save)
+#[tauri::command(async)]
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> {
+    device.activity();
+    let (_, bytes) = device.attachment(&id, index)?;
+    crate::pdf::open(&device, bytes)
+}
+
 #[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
@@ -768,6 +787,15 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     }
     Ok(out)
 })}
+
+/// The PDF viewer's door (docs/design/pdf.md): what the window asks of a PDF
+/// an app opened with `pdf::open`. It holds nothing of any app; the pictures
+/// come by the `pdf:` scheme (lib.rs), not through here
+#[tauri::command(async)]
+pub fn pdf(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    crate::pdf::handle(&device, &action)
+}
 
 /// A sync in a couple of seconds, one at a time however many saves come
 /// before it: what was just saved leaves the device behind the window's call
