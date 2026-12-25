@@ -956,9 +956,35 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 - **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
   capital, a stop and no filler is final. Otherwise the clean-up model runs behind the typing, and what it makes of the text (if the guard passes it) replaces it
   **in history only**: what is typed is never overwritten, because the person may have written on.
-- **Words while speaking.** Once a second the recorder asks the engine for the words of the last stretch said, and the bar shows them. A computer where one pass
-  takes more than 1.1 s shows none (and keeps the engine for the sentence itself): on this processor a pass of the whole is 1.4 s, so none; on a graphics card
-  (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.
+- **Words while speaking: the streaming recogniser** (X-ASR zh-en, chunks of 480 ms, the one of the live translator, `libcommonty_listen`
+  over ONNX Runtime; one library for both apps, opened at run time, never copied here). The recorder feeds it the sound as it comes, a few
+  tenths of a second at a time; the words are shown as they are written, and when the person stops the sentence is final in a third of a
+  second: the recogniser only has to give what it held back. Qwen3-ASR then hears the whole sentence again **behind**, in memory only (the
+  sound is zeroed after), and the clean-up model after it; what they make **replaces the history entry**, never what was typed: the person
+  may have written on, and an app that cannot be asked cannot be corrected. A second look that is not about as long as the first (it ran on,
+  or heard something else) is not believed.
+  - **Measured through the recorder** (a recording played in real time, four cores, no graphics card, 20 sentences: the 10 shortest, 1.6 to 2.7 s, and
+    the 10 longest, 10.8 to 29.4 s):
+
+    | | median | worst |
+    |---|---|---|
+    | first words after the speech began, short | 0.87 s | 1.15 s |
+    | first words after the speech began, long | 0.93 s | 1.31 s |
+    | final text after the end, short | 0.31 s | 0.35 s |
+    | final text after the end, long | 0.33 s | 0.40 s |
+
+    A sentence of 1.6 s showed no words before its end (its words were written by the last call, 0.30 s after). Word errors on 73 LibriSpeech
+    utterances: 5.8 % (Qwen3-ASR: 4.35 %). The recogniser opens in 2.5 to 14 s, once, behind, at unlock. The first-words time is not under
+    a second for every sentence on this processor (worst 1.31 s): the recogniser writes in chunks of 480 ms and the first needs the sound
+    after it.
+  - **Only English and Chinese.** For any other language the person pins in Settings, or a computer without the library or the four files
+    (0.62 GB, an optional download, "words while you speak"), Qwen3-ASR hears the sentence after the end, as before. A person who speaks
+    another language with no language pinned and has the download gets English-sounding words: pin the language.
+  - **Where the library comes from.** `libcommonty_listen` is built by the live translator's stack (core/translate, native/listen.cpp);
+    this feature finds it by name and needs nothing else of it. It was measured here from that file built against nixpkgs' ONNX Runtime.
+  - **When it does not answer.** Each call is a tenth of a second of work; the end waits for it three seconds, then gives it up for the
+    sentence (Qwen3-ASR does it) and loads it again for the next. One that fails is dropped and loaded again.
+  - Where a graphics card is there and the recogniser is not, the recorder asks Qwen3-ASR once a second instead (a pass under 1.1 s).
 - **Graphics cards.** The engine is built with ggml's Vulkan backend when the build has Vulkan's headers and `glslc` (Nix: `shaderc`, `vulkan-headers`), and opens the
   system's Vulkan loader at run time (`native/vk_shim.cpp`), so that a computer without a loader or a card starts and uses the processor. The device is the strongest by
   memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.

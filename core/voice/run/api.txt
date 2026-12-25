@@ -13,13 +13,18 @@ crate: impl Pair
 crate: impl Pair :: pub fn new(ears: Ears, load_brain: impl FnOnce() -> Option<Ggml> + Send + 'static) -> Arc<Pair>
 crate: impl Recorder
 crate: impl Recorder :: pub fn cancel(&self)
+crate: impl Recorder :: pub fn forget_second(&self)
 crate: impl Recorder :: pub fn has_kept(&self) -> bool
+crate: impl Recorder :: pub fn hear_with(&self, files: [std::path::PathBuf; 4], library: Option<std::path::PathBuf>)
+crate: impl Recorder :: pub fn hear_with_listener(&self, l: listen::Listener)
 crate: impl Recorder :: pub fn heard(&self) -> String
 crate: impl Recorder :: pub fn hint(&self, languages: Vec<String>, context: Vec<String>)
 crate: impl Recorder :: pub fn level(&self) -> f32
 crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn retry(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
+crate: impl Recorder :: pub fn second_look(&self, dir: &Path, device: &Device, vocab: &Vocabulary) -> Option<String>
+crate: impl Recorder :: pub fn second_text(&self, dir: &Path, t: &dictate::Tidy, better: &str) -> Option<String>
 crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<(), String>
 crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: impl Recorder :: pub fn supervise(&self, dir: &Path, command: Arc<dyn Fn() -> Command + Send + Sync>)
@@ -32,6 +37,7 @@ crate: pub enum Finished
 crate: pub enum Finished :: Dictation(Box<Dictated>)
 crate: pub enum Finished :: Meeting(Meeting)
 crate: pub fn serve_worker() -> i32
+crate: pub mod listen
 crate: pub mod worker
 crate: pub struct Context<'a>
 crate: pub struct Context<'a> :: pub account: &'a Account
@@ -57,6 +63,16 @@ crate: pub trait Capture: Send :: fn level(&self) -> f32
 crate: pub trait Source: Send + Sync
 crate: pub trait Source: Send + Sync :: fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>
 crate: pub type Sink = Box<dyn FnMut(&[f32]) + Send>
+crate::listen: impl Drop for Listener
+crate::listen: impl Listener
+crate::listen: impl Listener :: pub fn finish(&mut self) -> Result<String, String>
+crate::listen: impl Listener :: pub fn hear(&mut self, pcm: &[f32]) -> Result<String, String>
+crate::listen: impl Listener :: pub fn open(files: &[std::path::PathBuf; 4], library: Option<&Path>) -> Result<Listener, String>
+crate::listen: impl Listener :: pub unsafe fn from_functions(model: *mut c_void, hear: Hear, close: Close) -> Listener
+crate::listen: pub struct Listener
+crate::listen: pub type Close = unsafe extern "C" fn(*mut c_void)
+crate::listen: pub type Hear = unsafe extern "C" fn(*mut c_void, *const i16, usize, c_int, *mut c_char, usize) -> c_int
+crate::listen: unsafe impl Send for Listener
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub brain: bool
 crate::worker: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Init :: pub dir: String
