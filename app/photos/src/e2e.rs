@@ -516,6 +516,59 @@ fn photos_marks_and_albums_wait_for_no_sync() {
     assert_eq!(stored, 1);
 }
 
+// Each kind of change, by an app that ends at every step; a star also while
+// a sync has the storage
+#[test]
+fn photos_a_change_is_there_whichever_step_the_app_ends_at() {
+    use commonty_app_device::device::Device;
+    use commonty_app_device::testing::{ended_at_every_step, hold_client};
+    crate::register();
+    let (old, new) = ("a".repeat(32), "b".repeat(32));
+    let ids = |d: &Device| {
+        let mut all: Vec<String> = vec![];
+        for view in ["timeline", "trash"] {
+            d.photos(&serde_json::json!({ "do": "open", "view": view })).unwrap();
+            for m in d.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap() {
+                for e in d.photos(&serde_json::json!({ "do": "month", "month": m["month"] })).unwrap().as_array().unwrap() {
+                    all.push(format!("{view} {}", e["id"].as_str().unwrap()));
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let first = |d: &Device| ids(d).iter().find_map(|i| i.strip_prefix("timeline ").map(String::from)).unwrap();
+    let shows = |d: &Device| {
+        let all = ids(d);
+        let details: Vec<String> = all.iter().map(|i| {
+            let one = d.photos(&serde_json::json!({ "do": "details", "id": i.split_once(' ').unwrap().1 })).unwrap();
+            format!("{} {}", one["favourite"], one["caption"])
+        }).collect();
+        let albums = d.photos(&serde_json::json!({ "do": "albums" })).unwrap();
+        let albums: Vec<String> = albums.as_array().unwrap().iter().map(|a| format!("{} {}", a["name"], a["count"])).collect();
+        format!("{all:?} {details:?} {albums:?}")
+    };
+    let before = |d: &Device| {
+        d.photos_add((0..2).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
+        d.photos(&serde_json::json!({ "do": "albumNew", "album": old, "name": "Old" })).unwrap();
+    };
+    let ask = |d: &Device, v: serde_json::Value| d.photos(&v).map(drop);
+    type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+    let star: Step = &|d| ask(d, serde_json::json!({ "do": "favourite", "id": first(d), "on": true }));
+    let changes: [Step; 7] = [
+        star,
+        &|d| { let id = first(d); let _sync = hold_client(d); ask(d, serde_json::json!({ "do": "favourite", "id": id, "on": true })) },
+        &|d| ask(d, serde_json::json!({ "do": "caption", "id": first(d), "text": "the lake" })),
+        &|d| ask(d, serde_json::json!({ "do": "trash", "id": first(d), "on": true })),
+        &|d| ask(d, serde_json::json!({ "do": "albumNew", "album": new, "name": "New" })),
+        &|d| ask(d, serde_json::json!({ "do": "albumAdd", "album": old, "ids": [first(d)] })),
+        &|d| ask(d, serde_json::json!({ "do": "albumDelete", "album": old })),
+    ];
+    for change in changes {
+        ended_at_every_step(&before, change, &shows);
+    }
+}
+
 // Backup from this computer: new photos in a watched folder go up once; a
 // touched file with the same bytes is not sent again; a changed one is; a
 // file still being written waits; a deleted one stays in Photos

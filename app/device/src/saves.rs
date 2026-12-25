@@ -32,7 +32,7 @@
 //! }
 //! ```
 use crate::device::Device;
-use commonty_storage::boxes::atomic_write;
+use commonty_storage::boxes::{atomic_write, Faults};
 use commonty_storage::client::Client;
 use commonty_storage::codec::{Reader, Writer};
 use commonty_storage::keys::{seal_to, Ring};
@@ -463,6 +463,8 @@ pub struct Folder {
     most: (u64, usize),
     // how long the client is kept for one round (`give_round`)
     round: Duration,
+    /// where the tests end the app
+    pub(crate) faults: OnceLock<Arc<Faults>>,
 }
 
 /// The saves under `dir`, a device's storage folder
@@ -506,7 +508,7 @@ struct Given<'a>(Vec<(Busy<'a>, String, Kept)>);
 
 impl Folder {
     fn new(dir: &Path) -> Folder {
-        Folder { dir: dir.into(), state: Default::default(), moved: Condvar::new(), most: (MOST_WAITING_BYTES, MOST_WAITING_NAMES), round: ROUND }
+        Folder { dir: dir.into(), state: Default::default(), moved: Condvar::new(), most: (MOST_WAITING_BYTES, MOST_WAITING_NAMES), round: ROUND, faults: OnceLock::new() }
     }
 
     fn kept(&self, file: &str) -> Result<Option<Kept>, Error> {
@@ -593,7 +595,7 @@ impl Folder {
     }
 
     fn write(&self, file: &str, k: &Kept) -> Result<(), NotSaved> {
-        atomic_write(&self.dir, file, &k.encode(), None).map_err(|e| match e.kind() {
+        atomic_write(&self.dir, file, &k.encode(), self.faults.get().map(|f| &**f)).map_err(|e| match e.kind() {
             std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => NotSaved::DiskFull,
             _ => NotSaved::Refused(e.to_string()),
         })?;
@@ -606,6 +608,7 @@ impl Folder {
     }
 
     fn unlink(&self, file: &str) -> Result<(), String> {
+        self.faults.get().map_or(Ok(()), |f| f.step()).map_err(|e| e.to_string())?;
         std::fs::remove_file(self.dir.join(file)).map_err(|e| e.to_string())?;
         self.held(&mut guard(&self.state)).remove(file);
         Ok(())
