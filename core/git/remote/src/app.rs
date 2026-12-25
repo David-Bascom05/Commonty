@@ -348,23 +348,47 @@ const MOST_SHOWN: u64 = 64 << 20;
 const PIECE: usize = 3 << 20;
 const TOO_LARGE: &str = "it is too large to be shown here";
 
-// The file being handed over in pieces, so that the later ones are not read
-// from the repository anew: one, until its last piece is taken, its repository
-// moves, is renamed or deleted, nobody asks on for IDLE, or a lock
-static HANDED: Held<Option<Handed>> = Held::new(None);
-const IDLE: std::time::Duration = std::time::Duration::from_secs(10);
-
-struct Handed {
+/// The file being handed over in pieces, so that the later ones are not read
+/// from the repository anew
+#[derive(Clone)]
+pub struct Handed {
     which: String,
     // which bytes these are: the page puts no two versions together
     id: String,
     bytes: std::sync::Arc<Vec<u8>>,
-    asked: std::time::Instant,
+    // `ANEW` when it was read
+    since: u64,
 }
 
-// whatever is being handed over is read anew: some repository changed
+impl Handed {
+    pub fn read(which: &str, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Handed, String> {
+        use sha2::Digest;
+        let since = ANEW.load(std::sync::atomic::Ordering::SeqCst);
+        let b = all()?;
+        if b.len() as u64 > MOST_SHOWN {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(Handed { which: which.into(), id: crate::record::hex(&sha2::Sha256::digest(&b)[..16]), bytes: std::sync::Arc::new(b), since })
+    }
+
+    // no repository moved since
+    fn stands(&self) -> bool {
+        self.since == ANEW.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Where it is held between them, one at a time: whoever runs `Local` says
+/// for how long, and lets go of it at a lock
+pub trait Pieces: Send + Sync {
+    fn held(&self) -> Option<Handed>;
+    fn hold(&self, file: Option<Handed>);
+}
+
+// how often some repository moved, was renamed or deleted: what was read
+// before is not handed on
+static ANEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn hand_over_anew() {
-    HANDED.forget(u64::MAX);
+    ANEW.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 // What the mirror does to its bare repository: by git where git is
@@ -475,7 +499,6 @@ pub fn forget_all(ended: u64) {
     listed.0 += 1;
     listed.1.clear();
     MIRRORED.forget(ended);
-    HANDED.forget(ended);
 }
 
 // The git folders whose copies' cards in MIRRORED are every repository the
@@ -563,6 +586,7 @@ pub struct Local {
     // the number of the sitting this is for while it stands (the app's); a command's
     // own process has none, and holds what it holds until it ends
     still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    pieces: Option<std::sync::Arc<dyn Pieces>>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -600,67 +624,23 @@ impl Local {
     // a piece of the file `which` names, whose bytes `all` reads
     fn piece(&self, which: String, from: u64, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String> {
         use base64::Engine;
-        use sha2::Digest;
-        let had = HANDED.with(|| (self.still)(), |h| {
-            let h = h.as_mut().filter(|h| from > 0 && h.which == which)?;
-            h.asked = std::time::Instant::now();
-            Some((h.id.clone(), h.bytes.clone()))
-        });
-        let (fresh, (id, b)) = match had.flatten() {
-            Some(had) => (None, had),
-            None => {
-                let moves = MOVED.lock().unwrap_or_else(|e| e.into_inner()).0;
-                let b = all()?;
-                if b.len() as u64 > MOST_SHOWN {
-                    return Err(TOO_LARGE.into());
-                }
-                (Some(moves), (crate::record::hex(&sha2::Sha256::digest(&b)[..16]), std::sync::Arc::new(b)))
-            }
+        let held = || self.pieces.as_ref().and_then(|p| p.held()).filter(|h| h.which == which);
+        let h = match held().filter(|h| from > 0 && h.stands()) {
+            Some(h) => h,
+            None => Handed::read(&which, all)?,
         };
-        let at = usize::try_from(from).unwrap_or(usize::MAX).min(b.len());
-        let end = b.len().min(at + PIECE);
-        let answer = json!({ "size": b.len(), "id": id, "data": base64::engine::general_purpose::STANDARD.encode(&b[at..end]) });
-        if end == b.len() {
-            HANDED.with(|| (self.still)(), |h| {
-                if h.as_ref().is_some_and(|h| h.which == which) {
-                    *h = None;
-                }
-            });
-        } else if let Some(moves) = fresh {
-            let kept = HANDED.with(|| (self.still)(), |h| {
-                // one that moved while it was read is not kept
-                let stands = MOVED.lock().unwrap_or_else(|e| e.into_inner()).0 == moves;
-                if stands {
-                    *h = Some(Handed { which, id, bytes: b.clone(), asked: std::time::Instant::now() });
-                }
-                stands
-            });
-            if kept == Some(true) {
-                self.let_go_when_idle(std::sync::Arc::downgrade(&b), IDLE);
+        let at = usize::try_from(from).unwrap_or(usize::MAX).min(h.bytes.len());
+        let end = h.bytes.len().min(at + PIECE);
+        let answer = json!({ "size": h.bytes.len(), "id": h.id, "data": base64::engine::general_purpose::STANDARD.encode(&h.bytes[at..end]) });
+        if let Some(p) = &self.pieces {
+            // its last piece taken; one that moved while it was read is not kept
+            if end < h.bytes.len() && h.stands() {
+                p.hold(Some(h));
+            } else if held().is_some() {
+                p.hold(None);
             }
         }
         Ok(answer)
-    }
-
-    // the file held, let go once nobody has asked on for `idle`
-    fn let_go_when_idle(&self, b: std::sync::Weak<Vec<u8>>, idle: std::time::Duration) {
-        let still = self.still.clone();
-        std::thread::spawn(move || {
-            let mut wait = Some(idle);
-            while let Some(w) = wait {
-                std::thread::sleep(w);
-                wait = HANDED
-                    .with(|| still(), |h| {
-                        let held = h.as_ref().filter(|h| std::ptr::eq(std::sync::Arc::as_ptr(&h.bytes), b.as_ptr()))?;
-                        let left = idle.checked_sub(held.asked.elapsed()).filter(|l| !l.is_zero());
-                        if left.is_none() {
-                            *h = None;
-                        }
-                        left
-                    })
-                    .flatten();
-            }
-        });
     }
 
     pub fn new(dir: &Path, username: &str) -> Local {
@@ -674,7 +654,14 @@ impl Local {
             names_key: None,
             names: None,
             still: std::sync::Arc::new(|| Some(0)),
+            pieces: None,
         }
+    }
+
+    /// where a file in pieces is held; without it each piece reads the file anew
+    pub fn with_pieces(mut self, pieces: std::sync::Arc<dyn Pieces>) -> Local {
+        self.pieces = Some(pieces);
+        self
     }
 
     // for one sitting of the app: nothing is held in memory past it
@@ -1984,19 +1971,24 @@ mod tests {
         assert!(local.kept("late-orchard").join("card.json").exists());
     }
 
-    // A file handed over in pieces is held for its sitting only, and no longer
-    // than somebody asks on for it
+    // A file in pieces is read once for all of them, and let go of with its
+    // last piece or once its repository moved
     #[test]
-    fn a_file_in_pieces_is_not_held_past_a_lock() {
-        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-        // HANDED is one for the whole process: no other test here asks for pieces
+    fn a_file_in_pieces_is_read_once_and_let_go() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct One(std::sync::Mutex<Option<Handed>>);
+        impl Pieces for One {
+            fn held(&self) -> Option<Handed> {
+                self.0.lock().unwrap().clone()
+            }
+            fn hold(&self, file: Option<Handed>) {
+                *self.0.lock().unwrap() = file;
+            }
+        }
         let tmp = tempfile::tempdir().unwrap();
-        let sitting = std::sync::Arc::new(AtomicU64::new(1));
-        let local = |n: u64| {
-            let now = sitting.clone();
-            Local::new(tmp.path(), "david").within(move || (now.load(Ordering::SeqCst) == n).then_some(n))
-        };
-        let holds = |n: u64| HANDED.with(|| Some(n), |h| h.is_some()).unwrap();
+        let one = std::sync::Arc::new(One::default());
+        let local = Local::new(tmp.path(), "david").with_pieces(one.clone());
         let read = AtomicUsize::new(0);
         let whole: Vec<u8> = (0..PIECE * 2 + 5).map(|i| (i % 251) as u8).collect();
         let ask = |l: &Local, from: usize| {
@@ -2010,62 +2002,41 @@ mod tests {
             use base64::Engine;
             base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().unwrap()).unwrap()
         };
-        // Another test's repository may move at any moment, and that lets go
-        // of it too: asked again until it is held
-        let begin = |l: &Local, n: u64| {
+        // another test's repository may move at any moment, and that has it
+        // read again too: until none did
+        let once = || {
             for _ in 0..1000 {
-                let first = ask(l, 0);
-                if holds(n) {
-                    return first;
+                let (before, moves) = (read.load(Ordering::SeqCst), ANEW.load(Ordering::SeqCst));
+                let got: Vec<Value> = (0..3).map(|i| ask(&local, PIECE * i)).collect();
+                if ANEW.load(Ordering::SeqCst) == moves {
+                    return (got, read.load(Ordering::SeqCst) - before);
                 }
             }
-            panic!("the file is never held");
+            panic!("some repository moves all the time");
         };
-
-        let one = local(1);
-        let first = begin(&one, 1);
-        assert_eq!(data(&first), whole[..PIECE]);
-        // locked: nothing is held, and what the ended sitting still asks is not kept
-        sitting.store(0, Ordering::SeqCst);
-        forget_all(1);
-        assert!(!holds(1));
-        ask(&one, 0);
-        assert!(!holds(1));
-
-        // unlocked: asked on, it is read again, and is the same file
-        sitting.store(2, Ordering::SeqCst);
-        let two = local(2);
-        let before = read.load(Ordering::SeqCst);
-        let on = ask(&two, PIECE);
-        assert_eq!((read.load(Ordering::SeqCst), data(&on)), (before + 1, whole[PIECE..PIECE * 2].to_vec()));
-        assert_eq!(on["id"], first["id"]);
-        // its last piece taken
-        assert_eq!(data(&ask(&two, PIECE * 2)), whole[PIECE * 2..]);
-        assert!(!holds(2));
-        // a repository moved, was renamed or deleted
-        for gone in [&(|| tell_moved("orchard")) as &dyn Fn(), &|| changed_here("orchard"), &|| two.forget("orchard")] {
-            begin(&two, 2);
+        let (got, reads) = once();
+        assert_eq!(got.iter().flat_map(data).collect::<Vec<u8>>(), whole);
+        assert_eq!((reads, got[0]["id"] == got[2]["id"]), (1, true));
+        assert!(one.held().is_none(), "its last piece taken");
+        // a repository moved, was renamed or deleted: read again
+        for gone in [&(|| tell_moved("orchard")) as &dyn Fn(), &|| changed_here("orchard"), &|| local.forget("orchard")] {
+            ask(&local, 0);
+            let before = read.load(Ordering::SeqCst);
             gone();
-            assert!(!holds(2));
+            ask(&local, PIECE);
+            assert_eq!(read.load(Ordering::SeqCst), before + 1);
         }
-        // it moved while it was read
-        two.piece("large".into(), 0, || {
+        // it moved while it was read: not kept
+        one.hold(None);
+        local.piece("large".into(), 0, || {
             changed_here("orchard");
             Ok(whole.clone())
         })
         .unwrap();
-        assert!(!holds(2));
-        // nobody asks on
-        begin(&two, 2);
-        let held = HANDED.with(|| Some(2), |h| h.as_ref().map(|h| std::sync::Arc::downgrade(&h.bytes))).unwrap();
-        if let Some(held) = held {
-            two.let_go_when_idle(held, Duration::from_millis(1));
-        }
-        let began = std::time::Instant::now();
-        while holds(2) {
-            assert!(began.elapsed() < Duration::from_secs(9), "still held");
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        assert!(one.held().is_none());
+        // held nowhere: each piece is the file read anew, and the same
+        let bare = Local::new(tmp.path(), "david");
+        assert_eq!((0..3).flat_map(|i| data(&ask(&bare, PIECE * i))).collect::<Vec<u8>>(), whole);
     }
 
     // Git's home takes its fresh look after a restart (GitColdRestartNew)
