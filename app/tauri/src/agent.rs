@@ -818,6 +818,32 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     Ok(agent.state(app))
 }
 
+#[cfg(all(test, unix))]
+mod while_a_sync_is_held {
+    use super::*;
+    use commonty_app_device::testing::{alone, during_a_held_sync};
+
+    #[test]
+    fn what_each_file_request_of_a_program_does_while_a_sync_is_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = alone(&tmp.path().join("laptop"));
+        device.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        device.with_client_mut(|c| c.put("notes.txt", b"a note").map(drop).map_err(|e| e.to_string())).unwrap();
+        let new = tmp.path().join("new.txt");
+        std::fs::write(&new, b"new").unwrap();
+        let (device, new) = (&device, new.as_path());
+        during_a_held_sync(device, &["door"], |does| {
+            let mut ask = |name: &str, request: Request| {
+                does.act("door", name, move || files(device, request, Some(new)).map(drop));
+            };
+            ask("files.list", Request::FilesList { prefix: None });
+            ask("files.get", Request::FilesGet { name: "notes.txt".into() });
+            ask("files.put", Request::FilesPut { name: "new.txt".into(), size: 3 });
+            ask("files.delete", Request::FilesDelete { name: "notes.txt".into() });
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

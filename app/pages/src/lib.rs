@@ -260,6 +260,8 @@ pub mod prelude {
 mod e2e_hold;
 #[cfg(test)]
 mod e2e_open_page;
+#[cfg(all(test, unix))]
+mod e2e_nowait;
 
 #[cfg(test)]
 mod tests {
