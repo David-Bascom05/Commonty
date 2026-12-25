@@ -20,7 +20,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-    libtss2-dev libssl-dev libudev-dev patchelf
+    libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
   LINUX_MEDIA: >-
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     gstreamer1.0-libav gstreamer1.0-vaapi
