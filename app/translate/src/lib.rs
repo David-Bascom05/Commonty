@@ -308,8 +308,8 @@ impl Translate {
                 if talk.id != id {
                     continue;
                 }
-                if let Event::Translated { line, lang, ref solid, .. } = event {
-                    self.queue(line, lang, solid, talk.behind);
+                if let Event::Translated { line, lang, ref solid, after_ms, .. } = event {
+                    self.queue(line, lang, solid, talk.behind, after_ms);
                 }
                 talk.take(event);
             }
@@ -326,14 +326,14 @@ impl Translate {
     }
 
     // committed words of a translation into `lang`, for whoever reads it
-    fn queue(&self, line: u64, lang: Lang, solid: &str, behind: bool) {
+    fn queue(&self, line: u64, lang: Lang, solid: &str, behind: bool, after_ms: u64) {
         let mut speech = lock(&self.speech);
         // taken whether it is said or not: switching the voice on reads
         // nothing back
         let Some(mut text) = speech.piece(line, solid) else { return };
         let c = self.choices();
         if let Some(out) = self.out(&c, lang).filter(|_| c.speak && !behind && self.running()) {
-            speech.add(out, text, lang, Instant::now());
+            speech.add(out, text, lang, Instant::now(), after_ms);
         } else {
             text.zeroize();
         }
@@ -360,6 +360,8 @@ impl Translate {
         let ready = lock(&self.speech).ready(Instant::now());
         for mut u in ready {
             if self.running() {
+                // the delay's parts, and no word: the voice tells its own
+                eprintln!("translate: piece {}: final {} ms after the first of its sound, waited {} ms", u.id, u.after_ms, u.waited_ms);
                 self.host.voice().say(&u);
             }
             u.text.zeroize();

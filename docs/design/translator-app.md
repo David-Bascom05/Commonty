@@ -63,6 +63,12 @@ our own voice can take its place. Off until the person turns Speak on.
 - Only voices that work without a network. A language with none is named,
   with a button to Android's voice settings.
 - Committed words only, in the pieces the engine gives, queued, none twice.
+- Played as it is made: the first sound of a piece is heard while the rest of
+  it is still spoken by the engine. The silence at a piece's ends is cut to
+  0.04 s (`VoiceEnds.kt`).
+- Each piece leaves two lines in the phone's log, numbers only: how long after
+  the first of its sound its words were final and how long they waited, and how
+  long the voice took to be heard, the output's own delay in it.
 - Your language goes to your earbuds, theirs to the phone's speaker. Without
   earbuds, yours is text only unless you allow the speaker. Listen only never
   uses the speaker.

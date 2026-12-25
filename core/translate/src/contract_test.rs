@@ -311,3 +311,27 @@ fn dropping_it_waits_for_nothing() {
     drop(engine);
     assert!(from.elapsed() < Duration::from_millis(500), "{:?}", from.elapsed());
 }
+
+#[test]
+fn solid_words_say_how_long_after_their_sound_they_came() {
+    let slow = 200;
+    let engine = Engine::stand_in(Plan { slow: Duration::from_millis(slow), ..Plan::default() }).unwrap();
+    let events = engine.start(TALK, &thread).unwrap();
+    // at the pace of speech: sound is dated by its length
+    for _ in 0..40 {
+        engine.feed(&[0; SECOND / 10]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    engine.stop();
+    let events: Vec<Event> = events.iter().collect();
+    let mut had = String::new();
+    let mut told = 0;
+    for e in &events {
+        let Event::Translated { line: 0, solid, after_ms, .. } = e else { continue };
+        assert_eq!(*after_ms > 0, solid.len() > had.len(), "{e:?}");
+        assert!(*after_ms == 0 || *after_ms >= slow, "a translation's time is in it: {e:?}");
+        told += usize::from(*after_ms > 0);
+        had.clone_from(solid);
+    }
+    assert!(told > 0);
+}

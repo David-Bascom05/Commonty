@@ -38,6 +38,9 @@ pub enum Event {
         lang: Lang,
         solid: String,
         open: String,
+        /// new solid words: how long ago the first sound since the solid
+        /// words before them was fed. Else 0
+        after_ms: u64,
     },
     /// the line is over: all of it is solid, and no more events have its number
     Done { line: u64 },

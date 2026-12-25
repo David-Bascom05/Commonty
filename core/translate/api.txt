@@ -34,7 +34,7 @@ crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event 
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Done { line: u64 }
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Failed { error: Error, say: String }
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Heard { line: u64, lang: Lang, solid: String, open: String }
-crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String}
+crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String, after_ms: u64}
 crate::engine: impl Drop for Engine
 crate::engine: impl Engine
 crate::engine: impl Engine :: pub fn abandon(&self)

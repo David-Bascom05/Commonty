@@ -1,6 +1,7 @@
 // The translator's voice: Android's own text-to-speech, only with a voice
 // that needs no network. The speech is taken as sound in memory (the file it
-// would be written to is /dev/null) and played on the output the app names:
+// would be written to is /dev/null) and played, as it is made, on the output
+// the app names:
 // the earbuds or the phone's speaker. What was meant for earbuds never plays
 // on the speaker. The app queues and routes (app/translate/src/voice.rs)
 package org.commonty.app
@@ -14,7 +15,9 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTimestamp
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -22,12 +25,14 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 object TranslateVoice {
     private const val EARBUDS = "earbuds"
@@ -35,6 +40,9 @@ object TranslateVoice {
     // our own echo canceller has this long after the speaker stops
     private const val TAIL_MS = 300L
     private const val LOOK_MS = 2000L
+
+    // an engine silent for so long in the middle of a piece has given up
+    private const val STUCK_MS = 5000L
 
     private var tts: TextToSpeech? = null
 
@@ -53,9 +61,17 @@ object TranslateVoice {
     private var earGeneration = 0
 
     private class Saying(val id: Long, val out: String, val generation: Int, val earGeneration: Int) {
+        val asked = System.nanoTime()
+
+        // set before the first sound
         var rate = 0
         var channels = 1
-        val sound = ByteArrayOutputStream()
+
+        // made and not yet played; an empty one is the end
+        val sound = LinkedBlockingQueue<ByteArray>()
+        var begun = false
+
+        fun end() = sound.put(ByteArray(0))
     }
 
     private val saying = ConcurrentHashMap<String, Saying>()
@@ -168,23 +184,28 @@ object TranslateVoice {
             s.channels = channelCount
         }
 
+        // played from here on, while the rest is still made
         override fun onAudioAvailable(utteranceId: String, audio: ByteArray) {
-            saying[utteranceId]?.sound?.write(audio)
+            val s = saying[utteranceId] ?: return
+            if (s.rate == 0 || audio.isEmpty()) return
+            s.sound.put(audio)
+            if (!s.begun) {
+                s.begun = true
+                player(s.out).post { play(s) }
+            }
         }
 
-        override fun onDone(utteranceId: String) {
-            val s = saying.remove(utteranceId) ?: return
-            player(s.out).post { play(s) }
-        }
+        override fun onDone(utteranceId: String) = over(utteranceId)
 
         @Deprecated("the older form")
-        override fun onError(utteranceId: String) {
-            saying.remove(utteranceId)?.let { said(it.id) }
+        override fun onError(utteranceId: String) = over(utteranceId)
+
+        private fun over(utteranceId: String) {
+            val s = saying.remove(utteranceId) ?: return
+            if (s.begun) s.end() else said(s.id)
         }
 
-        override fun onStop(utteranceId: String, interrupted: Boolean) {
-            saying.remove(utteranceId)
-        }
+        override fun onStop(utteranceId: String, interrupted: Boolean) = over(utteranceId)
     }
 
     @Synchronized
@@ -196,9 +217,8 @@ object TranslateVoice {
         val ears = s.out == EARBUDS
         val dropped = { s.generation != generation || (ears && s.earGeneration != earGeneration) }
         val device = if (ears) earbud() else speaker()
-        val sound = s.sound.toByteArray()
-        if (dropped() || device == null || s.rate == 0 || sound.isEmpty()) {
-            sound.fill(0)
+        if (dropped() || device == null) {
+            forget(s)
             said(s.id)
             return
         }
@@ -212,32 +232,68 @@ object TranslateVoice {
         // refused: not played anywhere else
         if (!track.setPreferredDevice(device)) {
             track.release()
-            sound.fill(0)
+            forget(s)
             said(s.id)
             return
         }
+        // else it waits until its whole buffer is full
+        if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(s.rate / 25)
         if (!ears) playing(true, true)
+        var heard = 0L
+        var frames = 0
+        val frame = 2 * s.channels
         try {
             track.play()
-            val step = s.rate / 10 * 2 * s.channels
-            var at = 0
             val off = { dropped() || (ears && track.routedDevice?.let { isEarbud(it) } == false) }
-            while (at < sound.size && !off()) {
-                val n = track.write(sound, at, minOf(step, sound.size - at))
-                if (n <= 0) break
-                at += n
+            val stamp = AudioTimestamp()
+            // when its first sound left the phone, the output's own delay in it
+            val look = {
+                if (heard == 0L && track.getTimestamp(stamp) && stamp.framePosition > 0) {
+                    heard = stamp.nanoTime - stamp.framePosition * 1_000_000_000L / s.rate
+                }
             }
-            val frames = at / 2 / s.channels
-            var waited = 0
+            // a tenth of a second at a time, so that it falls silent at once
+            val write = { sound: ByteArray, from: Int, to: Int ->
+                var at = from
+                while (at < to && !off()) {
+                    val n = track.write(sound, at, minOf(s.rate / 10 * frame, to - at))
+                    if (n <= 0) break
+                    at += n
+                    look()
+                }
+                (at - from) / frame
+            }
+            val ends = VoiceEnds(s.rate, s.channels) { sound, from, to -> frames += write(sound, from, to) }
+            var waited = 0L
+            while (!off() && waited < STUCK_MS) {
+                val sound = s.sound.poll(100, TimeUnit.MILLISECONDS)
+                if (sound == null) {
+                    waited += 100
+                    continue
+                }
+                if (sound.isEmpty()) break
+                waited = 0
+                ends.take(sound)
+                sound.fill(0)
+            }
+            ends.end()
+            // a last bit shorter than the buffer would not be played: silence
+            // after it pushes it out
+            val push = ByteArray(track.bufferSizeInFrames * frame)
+            write(push, 0, push.size)
+            waited = 0
             while (!off() && track.playbackHeadPosition < frames && waited < 3000) {
                 Thread.sleep(20)
                 waited += 20
+                look()
             }
             track.pause()
             track.flush()
         } finally {
             track.release()
-            sound.fill(0)
+            forget(s)
+            // how long each part took, and no word of what was said
+            if (heard != 0L) Log.i("Commonty", "translate: piece ${s.id}: heard ${(heard - s.asked) / 1_000_000} ms after it was asked, ${frames * 1000L / s.rate} ms long")
             if (!ears) {
                 Thread.sleep(TAIL_MS)
                 playing(true, false)
@@ -246,9 +302,16 @@ object TranslateVoice {
         }
     }
 
+    // what was made and is not played
+    private fun forget(s: Saying) {
+        while (true) (s.sound.poll() ?: return).fill(0)
+    }
+
     fun hush() {
         generation++
         tts?.stop()
+        // a player waiting for more need not
+        saying.values.forEach { it.end() }
         saying.clear()
     }
 
