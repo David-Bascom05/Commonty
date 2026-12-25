@@ -1,5 +1,6 @@
 //! The app's Mail (docs/design/email.md): the inbox opened on this device,
-//! member mail sealed here, addresses and aliases
+//! member mail sealed here, drafts, addresses and aliases
+mod drafts;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e_mail;
