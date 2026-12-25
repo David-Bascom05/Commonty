@@ -141,4 +141,44 @@ async function run() {
   await until("Mail: drawn again under an open message", () => !row.isConnected);
   check("Mail: a change closed the open message", document.querySelector(".mail.reading .reader-in") && document.querySelector(".msg.on")?.dataset.id === row.dataset.id);
 }
-addEventListener("load", () => run().catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
+// a list drawn before its screen's styles came (a slow start): its rows are
+// measured too low, then grow. A far row focused and the list changed: the
+// focused row and every row in view are there in the frame the change is
+// drawn in, whatever the first guess was
+async function lateStyles() {
+  const { go } = await import("/app.js");
+  go("files", { folder: "Work" });
+  await until("away from Mail", () => !document.querySelector(".items"));
+  const late = Object.assign(document.createElement("style"), {
+    textContent: ".msg { height: 35px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden !important; }" });
+  document.head.append(late);
+  go("mail");
+  await until("Mail: drawn with the early styles", () => all(".msg").length > 0);
+  const box = document.querySelector(".items");
+  const short = all(".msg")[1].getBoundingClientRect().height;
+  // someone scrolled down when the styles come: the row at the top of the view stays
+  box.scrollTop = box.scrollHeight / 3;
+  await frame(); await frame();
+  const pinned = all(".msg").find((r) => r.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 1);
+  const stood = pinned.getBoundingClientRect().top;
+  late.remove();
+  await frame(); await frame();
+  check(`Mail: the row at the top of the view moved by ${Math.round(pinned.getBoundingClientRect().top - stood)} when the styles came`,
+    pinned.isConnected && Math.abs(pinned.getBoundingClientRect().top - stood) < 2);
+  const tall = all(".msg")[1].getBoundingClientRect().height;
+  said["Mail, a row before and after its styles came"] = `${Math.round(short)} -> ${Math.round(tall)} px`;
+  check(`Mail: the late styles did not change a row's height (${short} -> ${tall})`, tall > short + 10);
+  await until("Mail: every row after the styles came", () => all(".msg").length >= MAILS);
+  const far = all(".msg")[Math.floor(MAILS / 2)];
+  far.focus();
+  await frame(); await frame();
+  const id = far.dataset.id;
+  mails = [{ ...mails[1], id: `late${mails.length}`, subject: "Late" }, ...mails];
+  changed("mail");
+  await until("Mail: drawn again after the styles came", () => !far.isConnected);
+  const now = document.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+  check(`Mail: the focused row ${id} is not there in the frame the change is drawn in`, Boolean(now));
+  check("Mail: no row in view in the frame the change is drawn in", all(".msg").some((r) => inView(r, box)));
+  check("Mail: the focused row is out of view after the change", Boolean(now) && inView(now, box));
+}
+addEventListener("load", () => run().then(lateStyles).catch((e) => bad.push(String(e?.stack ?? e))).then(() => fetch("/results", { method: "POST", body: JSON.stringify({ bad, said }) })));
