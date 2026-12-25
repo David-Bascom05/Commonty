@@ -43,6 +43,7 @@ import { confirmPopup, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
 import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
+import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
 
@@ -100,7 +101,7 @@ const screens = {
   locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
-  files: files.files, file: files.file, buckets: buckets.buckets,
+  files: files.files, file: files.file, filesSettings: files.filesSettings, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
@@ -117,6 +118,7 @@ const screens = {
   ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  docs: docsScreens.docs,
 };
 
 let current = null;
@@ -176,7 +178,7 @@ installMontyW9(go, hasScreen);
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -534,6 +536,10 @@ header.addEventListener("search", (e) => {
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));
+// Docs keeps where the person was, for its Back
+header.addEventListener("docs", () => {
+  if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
+});
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");

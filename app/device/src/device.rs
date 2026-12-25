@@ -617,6 +617,7 @@ impl Device {
             unread_saves_unknown: files.unread.is_none(),
             unread_saves: files.unread.flatten().map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
             crash_waiting,
+            files_folder: serde_json::Value::Null,
         }
     }
 

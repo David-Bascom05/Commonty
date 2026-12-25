@@ -34,6 +34,8 @@ NOT_THE_LOGO = (
     "docs/design/",
     # the games' covers, 300 by 450, not icons
     "app/web/screens/games/art/",
+    # the user guide's pictures are screenshots of the app, not icons
+    "docs/guide/",
     "app/core/src/message/fixtures/",
     "core/photos/codecs/tests/",
     "core/photos/render/tests/",
