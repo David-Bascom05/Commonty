@@ -123,9 +123,14 @@
 .games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
 .games-page .addmember c-field { flex: 1; min-width: 0; }
 .games-page .row.known { margin-top: 0; }
-.games-page pre.log { margin: 0; padding: 14px 16px; background: var(--navy-deep); color: #d7e3ea; border-radius: var(--r-sm); font-family: var(--mono);
-  font-size: 12.5px; line-height: 1.45; height: 420px; overflow: auto; white-space: pre-wrap; }
+/* a terminal: black, mono, the command line inside it, its text the person's
+   to select */
+.games-page .term { background: #101214; color: #d4d4d4; border: 1px solid #2c2f33; border-radius: var(--r-sm); overflow: hidden; font: var(--t-sm)/1.5 var(--mono); } /* a terminal is black: kit.css has no such colour */
+.games-page pre.log { margin: 0; padding: 10px 14px; height: clamp(200px, 45vh, 420px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: inherit; user-select: text; -webkit-user-select: text; cursor: text; }
+.games-page .term-note { margin: 0; padding: 4px 14px; color: #9aa0a6; } /* a terminal is black: kit.css has no such colour */
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
+.games-page .cmdline c-field { flex: 1; min-width: 0; }
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } }
 .games-page .check .mins { width: 84px; flex: none; }
 .games-page .secrets .copy c-field { width: 260px; }
