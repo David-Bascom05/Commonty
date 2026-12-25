@@ -192,6 +192,7 @@ mod tests {
             ("head_branch", json!("queue/7")),
             ("head_branch", json!("app-v0.14")),
             ("display_title", json!(format!("app queue/base {}", "a".repeat(40)))),
+            ("display_title", json!("app by hand storage-mixed")),
             ("head_repository", json!({ "full_name": "someone/Commonty" })),
             ("path", json!(".github/workflows/other.yml")),
         ] {

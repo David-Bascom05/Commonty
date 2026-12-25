@@ -60,6 +60,9 @@ class Gate(unittest.TestCase):
             f = facts()
             f["runs"][0].update(over)
             self.assertIn("app: no complete run", gate.judge(f, REV), over)
+        f = facts()
+        f["runs"][-1].update(display_title="vm by hand storage-mixed")
+        self.assertIn("vm: no complete run", gate.judge(f, REV))
 
     def test_only_a_commit_on_a_protected_main(self):
         for over in ({"compared": {"status": "diverged"}}, {"compared": {"status": "behind"}}, {"compared": {}},
