@@ -3,8 +3,16 @@
 "use strict";
 
 import { invoke, status, go, toast, fail } from "../../app.js";
-import { render, to, up, appData, redrawn } from "./git.js";
+import { el } from "../../shared/kit/dom.js";
 import { currentSpace } from "../../space.js";
+
+// git.js, the largest of the screens, is loaded once Home has drawn (home.js)
+// or with the first page of Git, whichever is first; not at the app's start
+let page = null, own = null, loading = null;
+export const ready = () => (loading ??= import("./git.js").then((m) => {
+  own = m.appData((action) => invoke("git", { action }), me, redraw);
+  page = m;
+}, (e) => { loading = null; throw e; }));
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
 // an answer that changed behind a page draws it again in place, unless
@@ -17,18 +25,17 @@ function redraw() {
   if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
-  const next = redrawn(() => render(at, host));
+  const next = page.redrawn(() => page.render(at, host));
   shown.replaceWith(next);
   shown = next;
   if (view) view.scrollTop = top;
 }
-const own = appData((action) => invoke("git", { action }), me, redraw);
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
-window.addEventListener("commonty-git-forget", () => own.forget());
+window.addEventListener("commonty-git-forget", () => own?.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again
-window.addEventListener("commonty-git-moved", (e) => own.moved(String(e.detail ?? "")));
+window.addEventListener("commonty-git-moved", (e) => own?.moved(String(e.detail ?? "")));
 // a sync brought something of Git
-window.addEventListener("commonty-changed", (e) => { if ((e.detail?.services ?? []).includes("git")) own.synced(); });
+window.addEventListener("commonty-changed", (e) => { if ((e.detail?.services ?? []).includes("git")) own?.synced(); });
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)
@@ -49,12 +56,14 @@ export const git = {
   sub: (p) => (p.to ?? "/") !== "/",
   render(p) {
     at = p.to ?? "/";
-    shown = render(at, host);
-    return shown;
+    if (page) return (shown = page.render(at, host));
+    const wait = el("div", {});
+    ready().then(() => { if (shown === wait && wait.isConnected) wait.replaceWith(shown = page.render(at, host)); }, fail);
+    return (shown = wait);
   },
-  onSearch(q) { go("git", { to: to.search(q), query: q }); },
+  onSearch(q) { ready().then(() => go("git", { to: page.to.search(q), query: q })).catch(fail); },
   back() {
-    const parent = up(at);
+    const parent = page?.up(at);
     if (!parent) return false;
     go("git", { to: parent });
     return true;
