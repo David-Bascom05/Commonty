@@ -5,7 +5,7 @@
 //! `tests/data/back` is a folder `fill` made, which the version before then
 //! opened, worked in and locked: `write.md` there says how
 use crate::device::Device;
-use crate::hooks::{register, Service};
+use crate::example_app::register_mail;
 use crate::saves::{folder, FOLDER};
 use crate::testing::{again, alone, hold_client, PIN};
 use commonty_app_core::lock::Why;
@@ -18,11 +18,6 @@ const GONE: &str = "mail/drafts/gone";
 const WORDS: &str = "mail/words";
 const HIDDEN: &str = ".commonty/mail/written";
 const ONCE: &str = "mail/once";
-
-struct Mail;
-impl Service for Mail {
-    fn forget(&self, _: &Device, _: u64) {}
-}
 
 fn give(d: &Device) {
     d.with_client_mut(|c| Ok(folder(&d.storage_dir()).give(c, true))).unwrap();
@@ -53,7 +48,7 @@ fn words(d: &Device) -> Option<String> {
 
 // Every kind of save there is, waiting: a sync has the client, then the lock
 fn fill(dir: &Path) {
-    register("mail", &Mail);
+    register_mail();
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     let s = d.saves("mail");
@@ -120,7 +115,7 @@ fn what_waits_is_all_there_at_the_next_start() {
 
 #[test]
 fn going_back_to_the_version_before_with_saves_waiting_loses_nothing() {
-    register("mail", &Mail);
+    register_mail();
     let tmp = tempfile::tempdir().unwrap();
     crate::e2e_upgrade::copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/back/data"), tmp.path());
     let d = again(tmp.path());
