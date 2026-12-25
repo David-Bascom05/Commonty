@@ -253,6 +253,15 @@ pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Val
     })
 }
 
+/// Someone may still join `thing` by the records: an invite list's members or
+/// managers, or a guest's grant
+fn people_left(src: &dyn Source, thing: &str) -> bool {
+    let listed = src.invites(thing)
+        .and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok())
+        .is_some_and(|l| !l.invited.is_empty() || !l.managers.is_empty());
+    listed || !src.players_of(thing).is_empty()
+}
+
 /// A network name for a new server of game `g` none of `taken` has
 pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
     let mut base = label(&g.id);
@@ -1040,8 +1049,20 @@ impl Games {
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let id = hex::encode(id);
         let mut tries = 0;
+        let account = src.me()?.1;
+        let mut left = 0;
         let c = loop {
             let name = new_name(g, &taken);
+            // the records still hold who could join an earlier server of this
+            // name: a new one by it would let them in
+            if people_left(&**src, &commonty_accounts_guests::game_thing(&account, &name)) {
+                left += 1;
+                if left > 100 {
+                    return Err("could not find a name nobody is invited to".into());
+                }
+                taken.insert(name);
+                continue;
+            }
             match src.controller("game-create", &create_ask(&id, &name, g, a["placement"].as_str().unwrap_or("any"), &key)) {
                 // a name a computer of theirs has, which this list does not show
                 Err(e) if e.contains("by that name already") && tries < 4 => {
@@ -1662,6 +1683,11 @@ mod tests {
         signed: Mutex<Vec<[u8; 32]>>,
         managing: Mutex<Vec<[u8; 32]>>,
         unheld: std::sync::atomic::AtomicBool,
+        // names a gone server left people on, by the invite list or a guest's
+        // grant, and the name the controller was last asked for
+        listed: Mutex<Vec<String>>,
+        granted: Mutex<Vec<String>>,
+        asked_name: Mutex<String>,
     }
 
     impl Fake {
@@ -1682,7 +1708,10 @@ mod tests {
 
     impl Source for Fake {
         fn me(&self) -> Result<(String, [u8; 32]), String> { Ok(("ann".into(), [1; 32])) }
-        fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
+        fn controller(&self, _: &str, p: &Value) -> Result<Value, String> {
+            if let Some(n) = p["name"].as_str() {
+                *self.asked_name.lock().unwrap() = n.into();
+            }
             self.at("controller");
             self.did.lock().unwrap().push("controller".into());
             if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1714,8 +1743,16 @@ mod tests {
         fn invited(&self) -> Vec<Invited> { vec![] }
         fn names(&self) -> BTreeMap<String, String> { self.members() }
         fn members(&self) -> BTreeMap<String, String> { [1u8, 3, 4].iter().map(|n| (hex::encode([*n; 32]), format!("m{n}"))).collect() }
-        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> { self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect() }
+        fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
+            if self.granted.lock().unwrap().iter().any(|t| t == thing) {
+                return vec![("9".into(), "gil".into(), true)];
+            }
+            self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect()
+        }
         fn invites(&self, thing: &str) -> Option<Value> {
+            if self.listed.lock().unwrap().iter().any(|t| t == thing) {
+                return Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": [], "invited": [hex::encode([3u8; 32])] }).to_string() }));
+            }
             let signed = self.signed.lock().unwrap();
             if signed.is_empty() || self.unheld.load(std::sync::atomic::Ordering::SeqCst) {
                 return None;
@@ -1809,6 +1846,21 @@ mod tests {
     // A box that hangs up, one that never answers, one whose game did not
     // stop: the server goes on until the person says to end it anyway. One
     // that saved ends at once, and one let go of never by a late answer
+    #[test]
+    fn a_new_server_takes_no_name_an_earlier_one_left_people_on() {
+        let (g, f, src) = fake(1_000);
+        let thing = |n: &str| commonty_accounts_guests::game_thing(&[1; 32], n);
+        let asked = |id: &str| {
+            let _ = g.handle(src.clone(), &json!({ "do": "create", "game": id, "settings": {} }));
+            f.asked_name.lock().unwrap().clone()
+        };
+        let game = "valheim";
+        assert_eq!(asked(game), "valheim");
+        f.listed.lock().unwrap().push(thing("valheim"));
+        f.granted.lock().unwrap().push(thing("valheim-2"));
+        assert_eq!(asked(game), "valheim-3", "no one invited before is on the new server");
+    }
+
     #[test]
     fn a_server_ends_unasked_only_when_its_game_has_saved() {
         let (g, f, src) = fake(1_000);
