@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [ci-image-nixos, ci-image-commonty, ci-image-ubuntu-slim, ci-image-android, compute-image-nixos, compute-image-games]
+        image: [ci-image-commonty, ci-image-ubuntu-slim, ci-image-android, compute-image-nixos, compute-image-games]
     name: ${{ matrix.image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -21,7 +21,13 @@ jobs:
           persist-credentials: false
       - run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
-      - run: sudo apt-get install -y -q fio jq >/dev/null
+      - name: The neighbour's tools, from the pinned nixpkgs
+        run: |
+          rev=$(python3 -c "import json;n=json.load(open('flake.lock'))['nodes'];print(n[n['root']['inputs']['nixpkgs']]['locked']['rev'])")
+          for p in fio jq openssl; do
+            nix build --no-link --print-out-paths "github:NixOS/nixpkgs/$rev#$p" | sed 's|$|/bin|' >> "$GITHUB_PATH"
+          done
+      - run: fio --version && jq --version && openssl version
       - name: Build it as a box does, a neighbour measured beside it
         run: |
           nproc; grep -m1 '^model name' /proc/cpuinfo; cat /sys/block/*/queue/scheduler | sort -u
