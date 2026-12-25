@@ -5,15 +5,51 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Signers;
-use commonty_storage::repair::{good_piece, missing, run_box, Arbiter, Lease, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle};
+use commonty_storage::repair::{good_piece, missing, run_box, Arbiter, Lease, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Receipt, Report, Throttle};
 use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::repair::URGENT_AFTER;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::SeqCst;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
+
+// the local arbiter, noting which box was given a claim and which gave it back
+struct Noted {
+    inner: LocalArbiter,
+    claimed: Mutex<Vec<(Lease, u64)>>,
+    released: Mutex<Vec<(Lease, u64)>>,
+}
+
+impl Noted {
+    fn new() -> Noted {
+        Noted { inner: LocalArbiter::from_seed([5; 32]), claimed: Mutex::default(), released: Mutex::default() }
+    }
+}
+
+impl Arbiter for Noted {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool {
+        let given = self.inner.claim(lease, by, target, seen_gen, now);
+        if given {
+            self.claimed.lock().unwrap().push((*lease, by));
+        }
+        given
+    }
+
+    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt> {
+        self.inner.commit(lease, by, now)
+    }
+
+    fn release(&self, lease: &Lease, by: u64) {
+        self.released.lock().unwrap().push((*lease, by));
+        self.inner.release(lease, by);
+    }
+
+    fn trusts(&self, r: &Receipt) -> bool {
+        self.inner.trusts(r)
+    }
+}
 
 struct World {
     _dir: TempDir,
@@ -21,7 +57,7 @@ struct World {
     boxes: Vec<Arc<MemStore>>,
     st: Stripe,
     owner: Signers,
-    arbiter: LocalArbiter,
+    arbiter: Noted,
     throttle: Throttle,
     quiet: Quiet,
     silent: BTreeMap<u64, u64>,
@@ -63,7 +99,7 @@ fn world() -> World {
         s.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
     }
     let owner = c.signers();
-    World { _dir: dir, c, boxes, st, owner, arbiter: LocalArbiter::from_seed([5; 32]), throttle: Throttle::new(1 << 30), quiet: Quiet::default(), silent: BTreeMap::new() }
+    World { _dir: dir, c, boxes, st, owner, arbiter: Noted::new(), throttle: Throttle::new(1 << 30), quiet: Quiet::default(), silent: BTreeMap::new() }
 }
 
 impl World {
@@ -332,7 +368,7 @@ impl World {
             }
         }
         self.silent.clear();
-        self.arbiter = LocalArbiter::from_seed([5; 32]);
+        self.arbiter = Noted::new();
         self.throttle = Throttle::new(1 << 30);
         self.quiet = Quiet::default();
     }
@@ -467,7 +503,7 @@ fn a_stop_before_the_record_comes_to_rest() {
                 }
             }
             if !receipt {
-                w.arbiter = LocalArbiter::from_seed([5; 32]);
+                w.arbiter = Noted::new();
             }
             let again: usize = (0..3).map(|_| w.round(&order)).sum();
             assert!(again <= !receipt as usize, "receipt {receipt}, {order:?}");
@@ -520,8 +556,14 @@ fn a_rebuild_that_could_not_write_gives_its_claim_back() {
     for s in &w.boxes {
         s.fail_puts.store(true, SeqCst);
     }
+    // the claims of the setting up are not this round's
+    w.arbiter.claimed.lock().unwrap().clear();
+    w.arbiter.released.lock().unwrap().clear();
     assert_eq!(w.round(&[1, 3, 4]), 0);
     let lease = Lease::of(w.owner.owner, &w.st, 1).unwrap();
+    let claimed = w.arbiter.claimed.lock().unwrap().clone();
+    assert!(claimed.iter().any(|(l, _)| *l == lease), "no box claimed the lost piece");
+    assert_eq!(*w.arbiter.released.lock().unwrap(), claimed, "every claim given is given back, by its holder");
     // whichever box wrote nothing, a box that is not that one is not refused
     assert!(w.arbiter.claim(&lease, 9, 1, 0, 2_000_000), "another holds the claim");
 }
