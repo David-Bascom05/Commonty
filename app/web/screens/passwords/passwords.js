@@ -267,7 +267,10 @@ export async function settleEdits() {
   const what = dirtyItem() ? "entry" : dirtySend() ? "Send" : null;
   // the draft of an entry just saved or discarded is gone before Passwords closes or locks, or it would come
   // back as unfinished; a device that does not answer holds nobody up
-  if (!what) { await within(draftCalls.done(), 2000).catch(() => {}); return true; }
+  if (!what) {
+    await within(draftCalls.done(), 2000).catch(() => {}); // not answered in time: the draft shows as Unfinished, to discard there
+    return true;
+  }
   const answer = await question(what);
   if (answer === "keep") return false;
   if (answer === "discard") {
