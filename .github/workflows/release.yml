@@ -22,8 +22,8 @@
 name: release
 
 on:
-  # every merge: main runs no CI, the queue's run of the merged tree finished
-  # before the merge, and gate.py reads it (docs/design/ci.md)
+  # every merge; gate.py lets it go on only for a commit whose complete run
+  # passed (docs/design/repository-ci.md, The gate)
   push:
     branches: [main]
   # each hour from 23:15 to 02:15 in New York, before the boxes' 3-5 am
@@ -287,7 +287,7 @@ jobs:
       CARGO_TERM_COLOR: always
       LINUX_DEPS: >-
         libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-        libtss2-dev libssl-dev libudev-dev patchelf
+        libtss2-dev libssl-dev libudev-dev libasound2-dev patchelf
       LINUX_MEDIA: >-
         gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
         gstreamer1.0-libav gstreamer1.0-vaapi

@@ -336,8 +336,6 @@ Open:
 - VM tests are not a required check yet: they run on GitHub's own runners
   (#311), and `vm-required` becomes required once every test passes on Intel
   and AMD.
-- Disk to clean by hand: `/home/david-bascom/data/retc-load` (about 4 GB) and
-  `/home/david-bascom/data/ret-h-artifact` (about 760 MB).
 
 ## Mechanisms
 

@@ -9,6 +9,7 @@ crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
 crate: pub mod org
+crate: pub mod phrases
 crate: pub mod recovery_schedule
 crate: pub mod release
 crate: pub mod settings
@@ -40,12 +41,14 @@ crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>
+crate::apps: pub fn hidden_from_files(name: &str) -> bool
 crate::apps: pub fn known(app: &str) -> bool
 crate::apps: pub fn merge(a: &Choices, b: &Choices) -> Choices
 crate::apps: pub fn merge_order(a: &Order, b: &Order) -> Order
 crate::apps: pub fn on(choices: &Choices, app: &str) -> bool
 crate::apps: pub fn order_bytes(o: &Order) -> Vec<u8>
 crate::apps: pub fn order_of(keys: &[String], at: u64) -> Order
+crate::apps: pub fn own_file(name: &str) -> bool
 crate::apps: pub fn parse(bytes: &[u8], now: u64) -> Choices
 crate::apps: pub fn parse_order(bytes: &[u8], now: u64) -> Order
 crate::apps: pub type Choices = BTreeMap<String, Choice>
@@ -563,6 +566,16 @@ crate::org: pub fn role_ok(s: &str) -> bool
 crate::org: pub fn rung_ok(s: &str) -> bool
 crate::org: pub fn service_ok(s: &str) -> bool
 crate::org: pub fn team_name_ok(s: &str) -> bool
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained :: pub at: String
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained :: pub causes: Vec<String>
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained :: pub plain: String
+crate::phrases: impl Phrase
+crate::phrases: impl Phrases
+crate::phrases: impl Phrases :: pub fn explain(&self, message: &str) -> Option<Explained>
+crate::phrases: impl Phrases :: pub fn read(table: &str) -> Self
+crate::phrases: pub fn collect(root: &Path) -> String
+crate::phrases: pub struct Phrases(Vec<Phrase>)
 crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle :: pub fn due(&self, now:u64) -> bool
