@@ -722,6 +722,9 @@ impl RootSource for UsersLog {
 }
 
 impl RootSource for std::sync::Arc<UsersLog> {
+    fn sooner(&self) {
+        self.as_ref().sooner()
+    }
     fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String> {
         self.as_ref().allows(storage, purpose, now)
     }
@@ -1240,7 +1243,8 @@ mod tests {
             }
         });
         let now = crate::wire::now();
-        let gate = RootGate::new(Box::new(UsersLog::new(&base, fleet, admins).early_floor(Duration::ZERO)), LOG_EVERY);
+        // shared, as the box itself has it
+        let gate = RootGate::new(Box::new(std::sync::Arc::new(UsersLog::new(&base, fleet, admins).early_floor(Duration::ZERO))), LOG_EVERY);
         assert!(!gate.member(&storage, now));
         *served.lock().unwrap() = u.records();
         assert!(gate.member(&storage, now + RETRY), "the new member waits for the box's next read");
