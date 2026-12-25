@@ -77,7 +77,7 @@ impl<F: FnMut(&[f32])> Feed<F> {
 
 /// The names of the input devices, for Settings' microphone choice.
 pub fn devices() -> Vec<String> {
-    cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+    cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect()).unwrap_or_default()
 }
 
 pub struct Mic {
@@ -94,21 +94,21 @@ impl Mic {
             Some(name) => host
                 .input_devices()
                 .map_err(|_| Error::NoDevice)?
-                .find(|d| d.name().is_ok_and(|n| n == name))
+                .find(|d| d.description().is_ok_and(|n| n.name() == name))
                 .ok_or(Error::NoDevice)?,
             None => host.default_input_device().ok_or(Error::NoDevice)?,
         };
         let cfg = dev.default_input_config().map_err(|e| Error::Config(e.to_string()))?;
         let level = Arc::new(AtomicU32::new(0));
-        let (rate, channels) = (cfg.sample_rate().0, cfg.channels() as usize);
+        let (rate, channels) = (cfg.sample_rate(), cfg.channels() as usize);
         let mut feed = Feed::new(rate, channels, level.clone(), sink);
         let err = |e| eprintln!("microphone: {e}");
         let stream_cfg = cfg.config();
         let stream = match cfg.sample_format() {
-            SampleFormat::F32 => dev.build_input_stream(&stream_cfg, move |d: &[f32], _| feed.f32(d), err, None),
-            SampleFormat::I16 => dev.build_input_stream(&stream_cfg, move |d: &[i16], _| feed.convert(d), err, None),
-            SampleFormat::U16 => dev.build_input_stream(&stream_cfg, move |d: &[u16], _| feed.convert(d), err, None),
-            SampleFormat::I32 => dev.build_input_stream(&stream_cfg, move |d: &[i32], _| feed.convert(d), err, None),
+            SampleFormat::F32 => dev.build_input_stream(stream_cfg, move |d: &[f32], _| feed.f32(d), err, None),
+            SampleFormat::I16 => dev.build_input_stream(stream_cfg, move |d: &[i16], _| feed.convert(d), err, None),
+            SampleFormat::U16 => dev.build_input_stream(stream_cfg, move |d: &[u16], _| feed.convert(d), err, None),
+            SampleFormat::I32 => dev.build_input_stream(stream_cfg, move |d: &[i32], _| feed.convert(d), err, None),
             other => return Err(Error::Config(format!("sample format {other:?}"))),
         }
         .map_err(|e| Error::Stream(e.to_string()))?;

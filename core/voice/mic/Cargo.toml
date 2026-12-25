@@ -8,4 +8,4 @@ rust-version = "1.91"
 
 [dependencies]
 commonty-voice = { path = ".." }
-cpal = "0.16"
+cpal = "0.18"

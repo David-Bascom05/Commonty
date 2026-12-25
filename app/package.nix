@@ -13,17 +13,14 @@
   pkg-config,
   openssl,
   tpm2-tss,
-  # the microphone (cpal) and the ggml engine's CMake build (Dictation)
-  alsa-lib,
-  cmake,
-  shaderc,
-  vulkan-headers,
-  vulkan-loader,
-  spirv-headers,
+  # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
   libx11,
   libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
+  # Music's player: the sound output (cpal) and the Opus decoder
+  alsa-lib,
+  libopus,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -53,37 +50,7 @@
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
-  crate =
-    dir:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions [
-        (dir + "/Cargo.toml")
-        (dir + "/src")
-      ];
-    };
-  pure =
-    (import ../Cargo.nix {
-      inherit pkgs;
-      defaultCrateOverrides = pkgs.defaultCrateOverrides // {
-        commonty-app-core = _: { src = crate ./core; };
-        commonty-app-keystore = _: { src = crate ./keystore; };
-        tss-esapi-sys = _: {
-          nativeBuildInputs = [ pkg-config ];
-          buildInputs = [ tpm2-tss ];
-        };
-        alsa-sys = _: {
-          nativeBuildInputs = [ pkg-config ];
-          buildInputs = [ alsa-lib ];
-        };
-        commonty-ai-engine = _: {
-          # glslc and Vulkan's headers: the graphics card's backend is built when they are here (core/ai/engine/native/CMakeLists.txt)
-          nativeBuildInputs = [ cmake shaderc ];
-          buildInputs = [ vulkan-headers vulkan-loader spirv-headers ];
-          dontUseCmakeConfigure = true;
-        };
-      };
-    }).workspaceMembers;
+  pure = (rust.workspace { }).workspaceMembers;
 
   # the workspace, the window's build script, configuration and icons, its
   # pages and isolation frame, fleet.json and the export renderer's font
@@ -102,10 +69,6 @@ let
     ./dictation/build.rs
     ./passwords/build.rs
     ./updater/build.rs
-    # the ggml engine: its build script, C layers and vendored whisper.cpp and llama.cpp
-    ../core/ai/engine/build.rs
-    ../core/ai/engine/native
-    ../core/ai/engine/vendor
     ./tauri/tauri.conf.json
     ./tauri/capabilities
     ./tauri/icons
@@ -159,7 +122,11 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-music"
+      "-p"
       "commonty-app-pages"
+      "-p"
+      "commonty-app-projects"
       "-p"
       "commonty-app-mail"
       "-p"
@@ -199,15 +166,14 @@ let
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
-      cmake
       copyDesktopItems
     ];
-    dontUseCmakeConfigure = true;
     buildInputs = [
       openssl
-      alsa-lib
       tpm2-tss
       udev
+      alsa-lib
+      libopus
       webkitgtk_4_1
       libsoup_3
       gtk3
@@ -253,7 +219,15 @@ if runTests then
   pkgs.linkFarm "commonty-app-tests" [
     {
       name = "core";
-      path = (rust.tested pure.commonty-app-core).test;
+      # its configuration test reads these beside the crate
+      path =
+        ((rust.tested pure.commonty-app-core).override {
+          testPreRun = ''
+            set -o pipefail
+            export COMMONTY_APP_TAURI=${./tauri} COMMONTY_APP_WEB=${./web}
+            export COMMONTY_APP_ISOLATION=${./isolation} COMMONTY_FLEET=${../fleet/fleet.json}
+          '';
+        }).test;
     }
     {
       name = "keystore";

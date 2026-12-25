@@ -90,6 +90,10 @@ THREADS = {
     "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
     "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
     "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
+    # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
+    "app/music/src/music_cast_serve.rs": (2, "yes: the song to the one speaker cast to, until the cast ends, which every lock and `revoked` do"),
+    "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
+    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -110,7 +114,15 @@ KEEPS = {
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
+    "app/git/src/git.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "app/tauri/src/webprocess.rs": (["ENDS"], "no: when the page's own process ended, to load it again only so often"),
+    "core/git/remote/src/device.rs": (["ONE"], "no: a turn, and nothing in it"),
+    "core/git/remote/src/notify.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
+                               "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
+                               "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),
+    "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, while the player's queue is alive (`Alive`)"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
@@ -129,8 +141,8 @@ KEEPS = {
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
     "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
     # what stays after a lock
-    "core/git/remote/src/app.rs": (["LISTED", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
-                                   "yes: PUSHES and MOVED, the names of repositories pushed to; the others are emptied or hold no name"),
+    "core/git/remote/src/app.rs": (["LISTED", "LOCKS", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
+                                   "yes: PUSHES and MOVED, the names of repositories pushed to; LOCKS, turns by a number made anew at each start; the others are emptied or hold no name"),
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own

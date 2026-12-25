@@ -29,8 +29,11 @@ commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
+commonty-app-music = { path = "../music" }
+commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-projects = { path = "../projects" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
@@ -88,6 +91,8 @@ commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
 # the walk's game servers stand in for the real ones (walk_games.rs)
 commonty-games-core = { path = "../../core/games/core" }
+# the walk's Projects (walk_projects.rs)
+commonty-projects = { path = "../../core/projects" }
 commonty-monty = { path = "../../core/monty" }
 commonty-monty-all = { path = "../../core/monty/all" }
 # its fallback socket at the storage Worker, when no box answers
@@ -119,6 +124,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# the page's process ending (src/webprocess.rs): the crate the window's own
+# is made of (wry's, the same version and features, nothing new in the tree)
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
@@ -151,6 +159,8 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# the certificate trusted from inside the app (nsstest.rs)
+commonty-loopback = { path = "../../core/loopback" }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
 rcgen = "0.14"
 rsa = "0.10"

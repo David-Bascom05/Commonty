@@ -308,7 +308,11 @@ impl Client {
             if let Some(r) = d.files.iter().flat_map(|f| &f.refs).find(|r| !self.has_chunk(&r.id)) {
                 return Err(Error::NotUploaded(hex(&r.id)[..12].to_string()));
             }
-            d.files.into_iter().map(|f| self.commit(&f.path, f.refs, f.size, false)).collect()
+            // all of them or none
+            let added = d.files.into_iter().map(|f| self.add_version(&f.path, f.refs, f.size, false, Base::Head)).collect::<Vec<_>>();
+            let new: Vec<VersionId> = added.iter().filter(|(_, new)| *new).map(|(id, _)| *id).collect();
+            if new.is_empty() { self.settle()? } else { self.commit_new(&new)? }
+            Ok(added.into_iter().map(|(id, _)| id).collect())
         })();
         self.unpin(&pinned);
         let versions=out?;
