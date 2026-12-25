@@ -58,6 +58,8 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-first p { color: var(--ink-4); margin: 0; }
 
 /* the list */
+/* a list or board not shown stays, out of sight (putAway in projects.js) */
+.pj-list.away, .pj-board.away { position: absolute; height: 0; padding: 0; overflow: hidden; }
 .pj-list { padding-bottom: var(--s10); }
 .pj-group { position: sticky; top: 57px; z-index: 1; display: flex; align-items: center; gap: var(--s2); padding: 8px var(--s6); background: var(--bar); border-bottom: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .pj-group .n { font: 600 12px var(--mono); color: var(--ink-5); }
@@ -71,6 +73,10 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-row.cursor { background: var(--bar); box-shadow: inset 2px 0 0 var(--ink-4); }
 .pj-row.picked { background: var(--picked); }
 .pj-row:focus { outline: none; }
+.pj-row.dragging { opacity: .4; }
+.pj-row.drop-above::before, .pj-row.drop-below::before { content: ""; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--navy); }
+.pj-row.drop-below::before { inset: auto 0 -1px; }
+.pj-group.drop-in { background: var(--picked); }
 /* a box to pick a row with the mouse, in the row's margin */
 .pj-row { position: relative; }
 .pj-pick-box { position: absolute; left: 3px; top: 8px; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: var(--paper); color: transparent; opacity: 0; cursor: pointer; }
@@ -114,7 +120,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-cell-col { min-height: 80px; background: var(--panel); border-radius: var(--r-md); padding: var(--s2); display: flex; flex-direction: column; gap: var(--s2); }
 .pj-cell-col.over { box-shadow: inset 0 0 0 2px var(--warn-bg); }
 .pj-card { background: var(--paper); border: 1px solid var(--line-soft); border-radius: var(--r); padding: var(--s2) var(--s3); box-shadow: 0 1px 2px rgba(22, 48, 79, .06); cursor: grab; display: flex; flex-direction: column; gap: 6px; }
-.pj-card { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.pj-cell-col .rows-block { display: flex; flex-direction: column; gap: var(--s2); contain-intrinsic-size: auto calc(var(--rows) * 84px - 8px); overflow-clip-margin: 4px; }
 .pj-card:hover { border-color: var(--edge); }
 .pj-card.cursor { border-color: var(--navy-2); box-shadow: 0 0 0 2px var(--picked); }
 .pj-card.picked { background: #DCE7F3; }
@@ -176,22 +182,30 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-chip .v { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-weight: 600; }
 .pj-issue-desc { min-height: 140px; font: 15px/1.55 var(--sans); border: 1px solid transparent; border-radius: var(--r); padding: var(--s2); resize: vertical; color: var(--ink-2); }
 .pj-issue-desc:hover { border-color: var(--line-soft); }
+/* what someone wrote, as it reads (written.js), and the field under it */
+.pj-desc { position: relative; display: flex; flex-direction: column; }
+.pj-desc > .pj-written { min-height: 72px; padding: calc(var(--s2) + 1px) 44px calc(var(--s2) + 1px) calc(var(--s2) + 1px); color: var(--ink-2); cursor: text; }
+.pj-desc-pen { position: absolute; top: 2px; right: 2px; }
+.pj-written { gap: var(--s2); min-width: 0; }
+.pj-written h1, .pj-written h2 { font-size: var(--t-md); } .pj-written h3 { font-size: var(--t); }
+.pj-written > ul { list-style: disc; } .pj-written blockquote > * { margin: 0; }
+.pj-written li.task li.task { margin-left: 0; } .pj-written li.task input:enabled { cursor: pointer; }
 .pj-issue-desc:focus { border-color: var(--line); outline: none; }
-.pj-issue h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); margin: var(--s3) 0 var(--s2); }
+.pj-issue h3:not(.pj-written h3) { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); margin: var(--s3) 0 var(--s2); }
 .pj-subs .pj-row { padding: 0 var(--s2); }
 .pj-rel { display: flex; align-items: center; gap: var(--s2); padding: 4px 0; font-size: 14px; }
 .pj-rel .kind { color: var(--ink-5); min-width: 96px; font-size: 13px; }
 .pj-link { border: 0; background: none; color: var(--link); cursor: pointer; padding: 0; font: inherit; text-align: left; }
 .pj-x { border: 0; background: none; color: var(--ink-off); cursor: pointer; padding: 3px; border-radius: 5px; }
 .pj-x:hover { color: var(--danger); background: var(--del-bg); }
-.pj-thread ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.pj-thread > ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .pj-act-line { font-size: 13px; color: var(--ink-4); padding-left: 32px; }
 .pj-act-line time, .pj-comment time { margin-left: 6px; color: var(--ink-off); font-size: 12px; }
 .pj-comment { border: 1px solid var(--line-soft); border-radius: var(--r); padding: var(--s2) var(--s3); background: var(--paper); }
 .pj-comment .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); font-size: 13px; }
 .pj-comment .who .pj-x { margin-left: auto; }
 .pj-comment .edited { font-size: 11px; color: var(--ink-off); }
-.pj-comment p { margin: var(--s1) 0 0 32px; white-space: pre-wrap; }
+.pj-comment .pj-written, .pj-comment p.gone { margin: var(--s1) 0 0 32px; }
 .pj-comment p.gone { color: var(--ink-off); font-style: italic; }
 .pj-comment-box { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-end; margin-top: var(--s3); }
 .pj-comment-in { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: var(--r); padding: var(--s2) var(--s3); resize: vertical; }
@@ -230,7 +244,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-mile .date { color: var(--ink-4); font-size: 13px; }
 .pj-update { padding: var(--s2) 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .pj-update time { color: var(--ink-off); font-size: 12px; }
-.pj-update p { flex-basis: 100%; margin: 0; white-space: pre-wrap; color: var(--ink-2); }
+.pj-update .pj-written { flex-basis: 100%; color: var(--ink-2); }
 
 .pj-tl { display: grid; grid-template-columns: 220px minmax(0, 1fr); padding: 0 0 var(--s10); }
 .pj-tl-names { border-right: 1px solid var(--line-soft); padding-top: 32px; min-width: 0; }

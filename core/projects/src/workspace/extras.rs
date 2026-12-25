@@ -772,7 +772,7 @@ impl Workspace {
         Ok(json!({ "id": id }))
     }
 
-    fn set_custom(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+    pub(super) fn set_custom(&mut self, a: &Value, now: i64) -> Result<Value, String> {
         let field = s(a, "field");
         let ids = Self::ids(a)?;
         let raw = a.get("value").cloned().unwrap_or(Value::Null);
