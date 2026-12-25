@@ -41,12 +41,14 @@ crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>
+crate::apps: pub fn hidden_from_files(name: &str) -> bool
 crate::apps: pub fn known(app: &str) -> bool
 crate::apps: pub fn merge(a: &Choices, b: &Choices) -> Choices
 crate::apps: pub fn merge_order(a: &Order, b: &Order) -> Order
 crate::apps: pub fn on(choices: &Choices, app: &str) -> bool
 crate::apps: pub fn order_bytes(o: &Order) -> Vec<u8>
 crate::apps: pub fn order_of(keys: &[String], at: u64) -> Order
+crate::apps: pub fn own_file(name: &str) -> bool
 crate::apps: pub fn parse(bytes: &[u8], now: u64) -> Choices
 crate::apps: pub fn parse_order(bytes: &[u8], now: u64) -> Order
 crate::apps: pub type Choices = BTreeMap<String, Choice>
@@ -525,10 +527,11 @@ crate::message: pub fn text_of(raw: &[u8]) -> String
 crate::message: pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>)
 crate::names: pub const KEEPS: &[(&str, &[&str])]
 crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
-crate::names: pub fn keeper(path: &str) -> Option<&'static str>
-crate::names: pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)> + Clone>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T>
+crate::names: pub fn keeper(name: &str) -> Option<&'static str>
+crate::names: pub fn numbered(name: &str, n: usize) -> String
+crate::names: pub fn persons<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> impl Iterator<Item = Option<String>>
 crate::names: pub fn place(shown: &str) -> String
-crate::names: pub fn shown(stored: &str, there: impl Fn(&str) -> bool) -> String
+crate::names: pub fn shown(stored: &str) -> String
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Everything
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Service(String)

@@ -2,19 +2,18 @@
 //! person's own names are kept apart from the apps' (docs/design/files.md,
 //! Names). The apps and the person share one flat set of names, so:
 //!
-//! - an app writes only under its own folder, and only the names it says in
-//!   [`KEEPS`];
-//! - a person's folder called like an app's is kept under a reserved name, a
-//!   `~` before it (`photos/cat.jpg` at `~photos/cat.jpg`), and shown without;
-//! - a file under an app's plain folder that is none of the app's names is
-//!   the person's: a device of an earlier version wrote it there. It is shown,
-//!   and stays where it lies, one file for every device.
-use crate::apps;
+//! - an app writes only the names it says in [`KEEPS`], each of an exact
+//!   shape: those are its own, and nothing else is;
+//! - any other name is the person's, wherever it lies: a folder of theirs
+//!   called `photos` or `music` is an ordinary folder;
+//! - a person's file whose name would be an app's is kept under a reserved
+//!   one, a `~` before it (`mail/a.txt` at `~mail/a.txt`), and shown without.
 use std::collections::BTreeSet;
 
 /// Every name the apps keep in the account's storage: the one list of them.
 /// An app that keeps files adds its lines here. In a line, `{n}` is a number,
-/// `{hex32}` that many hex digits, `{id}` an id (letters, digits, - and _),
+/// `{hex32}` that many hex digits, `{made}` 16 to 128 of
+/// them, `{mbid}` 36 hex digits and -, `{month}` like `2026-12`, `{id}` an id (letters, digits, - and _),
 /// and `**` at the end everything below. `**` only for a folder no version
 /// ever let a person write in: elsewhere it would take a person's files.
 pub const KEEPS: &[(&str, &[&str])] = &[
@@ -53,6 +52,27 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "movies/v/{hex32}",
         ],
     ),
+    (
+        "music",
+        &[
+            "music/settings",
+            "music/t/{made}",
+            "music/l/{made}",
+            "music/art/{made}",
+            "music/o/{made}",
+            "music/c/{made}",
+            "music/gone/{made}",
+            "music/m/{mbid}",
+            "music/p/podcasts",
+            "music/p/servers",
+            "music/p/radio",
+            "music/p/settings",
+            "music/p/queue",
+            "music/p/pl/{made}",
+            "music/p/marks/{id}",
+            "music/p/h/{id}/{month}",
+        ],
+    ),
 ];
 
 const MARK: char = '~';
@@ -72,7 +92,11 @@ fn part(said: &str, is: &str) -> bool {
         },
         None => (is, true),
     };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     next && match kind {
+        "made" => (16..=128).contains(&this.len()) && hex(this, this.len()),
+        "mbid" => this.len() == 36 && this.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
+        "month" => this.split_once('-').is_some_and(|(y, m)| y.len() == 4 && m.len() == 2 && digits(y) && digits(m)),
         "n" => !this.is_empty() && this.len() <= 20 && this.bytes().all(|b| b.is_ascii_digit()),
         "id" => !this.is_empty() && this.len() <= 64 && this.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
         _ => kind.strip_prefix("hex").and_then(|n| n.parse().ok()).is_some_and(|n| hex(this, n)),
@@ -86,33 +110,29 @@ fn matches(line: &str, name: &str) -> bool {
     line.split('/').count() == name.split('/').count() && line.split('/').zip(name.split('/')).all(|(l, n)| part(l, n))
 }
 
-/// The app a stored file belongs to; None: it is the person's. By its path,
-/// never by the name a conflict copy is shown under
-pub fn keeper(path: &str) -> Option<&'static str> {
-    KEEPS.iter().find(|(_, lines)| lines.iter().any(|l| matches(l, path))).map(|(app, _)| *app)
+/// The app a stored file belongs to; None: it is the person's. A copy that
+/// two devices left of an app's file is the app's too
+pub fn keeper(name: &str) -> Option<&'static str> {
+    let of = |n: &str| KEEPS.iter().find(|(_, lines)| lines.iter().any(|l| matches(l, n))).map(|(app, _)| *app);
+    of(name).or_else(|| {
+        let (base, from) = name.split_once(" (conflict from ")?;
+        of(base).filter(|_| from.ends_with(')') && !from.contains('/'))
+    })
 }
 
-// a folder at the top that is an app's: any app's, whether it keeps files or not
-fn an_apps(folder: &str) -> bool {
-    apps::known(folder) || KEEPS.iter().any(|(app, lines)| *app == folder || lines.iter().any(|l| l.split('/').next() == Some(folder)))
+// a name that is an app's once the marks before it are gone
+fn meets(name: &str) -> bool {
+    keeper(name.trim_start_matches(MARK)).is_some()
 }
 
-// the first folder without the marks before it, if it is an app's
-fn first(name: &str) -> Option<&str> {
-    name.split_once('/').map(|(f, _)| f).filter(|f| an_apps(f.trim_start_matches(MARK)))
-}
-
-/// Where a person's new file is kept: a folder called like an app's at its
-/// reserved name, anything else as it is called
+/// Where a person's new file is kept: as it is called, or at its reserved
+/// name where that would be an app's
 pub fn place(shown: &str) -> String {
-    match first(shown) {
-        Some(_) => format!("{MARK}{shown}"),
-        None => shown.to_string(),
-    }
+    if meets(shown) { format!("{MARK}{shown}") } else { shown.to_string() }
 }
 
-// "a/cat.jpg" as "a/cat (2).jpg"
-fn numbered(name: &str, n: usize) -> String {
+/// "a/cat.jpg" as "a/cat (2).jpg"
+pub fn numbered(name: &str, n: usize) -> String {
     let at = name.rfind('/').map_or(0, |i| i + 1);
     match name[at..].rfind('.').filter(|i| *i > 0) {
         Some(dot) => format!("{} ({n}){}", &name[..at + dot], &name[at + dot..]),
@@ -120,24 +140,10 @@ fn numbered(name: &str, n: usize) -> String {
     }
 }
 
-// the name `numbered` made `name` of
-fn unnumbered(name: &str) -> Option<String> {
-    let at = name.rfind('/').map_or(0, |i| i + 1);
-    let dot = name[at..].rfind('.').filter(|i| *i > 0).map_or(name.len(), |i| at + i);
-    let (stem, n) = name[..dot].strip_suffix(')')?.rsplit_once(" (")?;
-    n.parse::<usize>().ok().filter(|n| *n > 1)?;
-    Some(format!("{stem}{}", &name[dot..]))
-}
-
-/// The name a person's file at `stored` is shown under. `there`: whether a
-/// file is stored under a name. One left at an app's plain folder while
-/// another is at the reserved place is "name (2)": both are shown
-pub fn shown(stored: &str, there: impl Fn(&str) -> bool) -> String {
-    match first(stored) {
-        Some(f) if f.starts_with(MARK) => stored[MARK.len_utf8()..].to_string(),
-        Some(_) if there(&place(stored)) => {
-            (2..).map(|n| numbered(stored, n)).find(|c| !there(c) && !there(&place(c))).unwrap_or_else(|| stored.to_string())
-        }
+/// The name a person's file at `stored` is shown under
+pub fn shown(stored: &str) -> String {
+    match stored.strip_prefix(MARK) {
+        Some(name) if meets(name) => name.to_string(),
         _ => stored.to_string(),
     }
 }
@@ -145,24 +151,13 @@ pub fn shown(stored: &str, there: impl Fn(&str) -> bool) -> String {
 /// The stored name of the person's file shown as `name`, or None where there
 /// is none. `path`: the path of the file stored under a name. Never an app's
 pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let persons = |stored: &str| path(stored).is_some_and(|p| keeper(&p).is_none());
-    let at = place(name);
-    if persons(&at) {
-        return Some(at);
-    }
-    if persons(name) && first(name).is_none_or(|f| !f.starts_with(MARK)) {
-        return Some(name.to_string());
-    }
-    let plain = unnumbered(name)?;
-    (first(&plain).is_some_and(|f| !f.starts_with(MARK)) && persons(&plain) && shown(&plain, |n| path(n).is_some()) == name).then_some(plain)
+    Some(place(name)).filter(|at| path(at).is_some_and(|p| keeper(&p).is_none()))
 }
 
 /// The person's files among those stored, each with the name it is shown
 /// under: `files` as (stored name, path)
-pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)> + Clone>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T> {
-    // only names in an app's folder can meet another
-    let there: BTreeSet<&str> = files.clone().map(|(n, _)| n).filter(|n| first(n).is_some()).collect();
-    files.map(move |(name, path)| keeper(path).is_none().then(|| shown(name, |n| there.contains(n))))
+pub fn persons<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> impl Iterator<Item = Option<String>> {
+    files.map(|(name, path)| keeper(path).is_none().then(|| shown(name)))
 }
 
 #[cfg(test)]
@@ -177,30 +172,32 @@ mod tests {
         find(name, |n| stored.contains(&n).then(|| n.to_string()))
     }
 
+    // the folder is an ordinary one, but for the very names an app writes
     #[test]
-    fn a_folder_called_like_any_app_is_never_that_apps() {
-        let mut folders: Vec<&str> = apps::APPS.to_vec();
-        folders.extend(KEEPS.iter().flat_map(|(app, lines)| [*app, lines[0].split('/').next().unwrap()]));
-        for f in folders {
-            // also the very names an app writes
-            for rest in ["cat.jpg", "state", "index.json", "e/x", &format!("o/{}", "a".repeat(64))] {
+    fn a_folder_called_like_any_app_is_the_persons() {
+        for f in ["photos", "movies", "music", "games", "projects"] {
+            for rest in ["cat.jpg", "2026/a.jpg", "index.json", "e/x", "o/holiday", "t/notes.txt", "gone/list"] {
                 let name = format!("{f}/{rest}");
-                let at = place(&name);
-                assert_eq!(at, format!("~{name}"));
-                assert_eq!(keeper(&at), None, "{at}");
-                assert_eq!(all(&[&at]), [Some(name.clone())]);
-                assert_eq!(found(&[&at], &name), Some(at));
+                assert_eq!((place(&name), keeper(&name)), (name.clone(), None));
+                assert_eq!(found(&[&name], &name), Some(name));
             }
+        }
+        let id = "a".repeat(64);
+        for name in ["photos/state", "movies/marks", "music/settings", "mail/a.txt", "git/a/b", ".commonty/x", &format!("photos/o/{id}"), &format!("music/t/{id}")] {
+            let at = place(name);
+            assert_eq!((at.as_str(), keeper(&at)), (format!("~{name}").as_str(), None));
+            assert_eq!(all(&[&at]), [Some(name.to_string())]);
+            assert_eq!(found(&[name, &at], name), Some(at), "never the app's");
         }
     }
 
     #[test]
     fn every_name_comes_back_as_it_was_given() {
-        for name in ["notes.txt", "photos", "Photos/a.jpg", "~photos/a", "~~git/a", "~a/b", "~", "a/photos/b", "photos/", "my photos/a", "photosx/a"] {
+        for name in ["notes.txt", "photos/state", "~photos/state", "~~mail/a", "~mail", "photos", "Photos/a.jpg", "~photos/a", "~~git/a", "~a/b", "~", "a/photos/b", "photos/", "my photos/a", "photosx/a"] {
             assert_eq!(all(&[&place(name)]), [Some(name.to_string())], "{name}");
         }
         // two names never share a place
-        let names = ["photos/a", "~photos/a", "~~photos/a"];
+        let names = ["mail/a", "~mail/a", "~~mail/a"];
         assert_eq!(names.iter().map(|n| place(n)).collect::<BTreeSet<_>>().len(), 3);
     }
 
@@ -210,6 +207,8 @@ mod tests {
         let own = [
             "photos/state".into(), format!("photos/a/{h32}"), format!("photos/o/{h64}"), "photos/p/g2/202512-0".into(),
             "movies/marks".into(), format!("movies/art/{h24}"), format!("movies/h/{h32}-0"), format!("movies/s/{h32}/12"), format!("movies/p/me/{h32}"),
+            "music/settings".into(), format!("music/t/{h32}"), format!("music/art/{h24}"), "music/m/01234567-89ab-cdef-0123-456789abcdef".into(),
+            "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(), format!("music/t/{h32} (conflict from desk)"),
             "mail/index.json".into(), "git/notes/tips/x".into(), ".commonty/apps".to_string(),
         ];
         for n in &own {
@@ -220,23 +219,13 @@ mod tests {
 
     #[test]
     fn a_file_an_earlier_version_put_in_an_apps_folder_is_the_persons() {
-        for n in ["photos/2026/a.jpg", "photos/a/x.jpg", "photos/o/holiday", "photos/e/ABCDEF", "movies/film.mkv", "movies/o/film.mkv", "movies/s/a/1", "games/a.txt", "photos/p/g/a-b"] {
+        for n in ["photos/2026/a.jpg", "photos/a/x.jpg", "photos/o/holiday", "photos/e/ABCDEF", "movies/film.mkv", "movies/o/film.mkv", "movies/s/a/1", "games/a.txt", "photos/p/g/a-b",
+            "music/song.mp3", "music/t/notes.txt", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3", "music/art/cover", "music/settings.txt",
+            "music/song (conflict from desk).mp3", "music/p/h/desk/2026-123"] {
             assert_eq!(keeper(n), None, "{n}");
             assert_eq!(all(&[n]), [Some(n.to_string())]);
             assert_eq!(found(&[n], n).as_deref(), Some(n));
         }
-    }
-
-    #[test]
-    fn one_at_each_place_are_both_shown_and_found() {
-        let stored = ["photos/cat.jpg", "~photos/cat.jpg", "~photos/cat (2).jpg"];
-        let shown: Vec<String> = all(&stored).into_iter().flatten().collect();
-        assert_eq!(shown, ["photos/cat (3).jpg", "photos/cat.jpg", "photos/cat (2).jpg"]);
-        for (at, name) in stored.iter().zip(&shown) {
-            assert_eq!(found(&stored, name).as_deref(), Some(*at), "{name}");
-        }
-        assert_eq!(found(&stored, "photos/cat (4).jpg"), None);
-        assert_eq!(found(&stored, "~photos/cat.jpg"), None, "a stored name is not a shown one");
     }
 
     // an app's conflict copy is shown under a name of its own; its path says whose it is
