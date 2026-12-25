@@ -207,8 +207,7 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
     if (!p?.slices) return;
     p.images = [];
     for (const src of p.slices) {
-      const image = new Image();
-      image.src = src;
+      const image = el("img", { src });
       await image.decode();
       await new Promise((r) => setTimeout(r, 0)); // each is read by the browser in one go: the page has its turn between
       if (over) return;
