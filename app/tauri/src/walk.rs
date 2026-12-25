@@ -2086,6 +2086,7 @@ fn phone() -> Vec<Step> {
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
+        s("PhonePhotos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile:has(canvas, img)')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < innerHeight && r.height > 0; }).length; window.__note = `${on} photos in the window, the grid ${Math.round(v.height)} high from ${Math.round(v.top)}`; return on > 2 && v.height > innerHeight / 2; })()"),
         s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".files-page .pick"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
@@ -2186,6 +2187,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
 const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneHome", "shell"),
     ("PhoneMail", "mail"),
+    ("PhonePhotos", "photos"),
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
     ("PhoneSettings", "settings"),

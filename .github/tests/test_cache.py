@@ -144,11 +144,18 @@ class Grow(unittest.TestCase):
 
 
 class Prune(unittest.TestCase):
-    def test_what_no_run_reads_goes_and_the_executables_stay(self):
+    def test_what_no_run_reads_goes_and_the_programs_stay(self):
         with tempfile.TemporaryDirectory() as d:
             target = os.path.join(d, "target")
             files = ["debug/deps/walls-0123", "debug/incremental/x/a.o", "quick/bundle/deb/a.deb",
                      "debug/build/bundle-0123/output"]
+            # a unit's folder: a test's executable goes, a program's and what clippy says of a test stay
+            units = {"walls/aaaa": ("test-lib-walls", 200_000), "app/bbbb": ("bin-app", 200_000), "walls/cccc": ("test-lib-walls", 0)}
+            for unit, (said, size) in units.items():
+                for part in ("fingerprint", "out"):
+                    os.makedirs(os.path.join(target, "debug/build", unit, part))
+                pathlib.Path(target, "debug/build", unit, "fingerprint", said).write_text("x")
+                pathlib.Path(target, "debug/build", unit, "out", "made").write_bytes(b"x" * size)
             for name in files:
                 p = os.path.join(target, name)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -157,6 +164,7 @@ class Prune(unittest.TestCase):
             os.environ.setdefault("GITHUB_SHA", "0" * 40)
             cache.prune(target)
             self.assertEqual([os.path.exists(os.path.join(target, n)) for n in files], [True, False, False, True])
+            self.assertEqual([os.path.exists(os.path.join(target, "debug/build", u, "out/made")) for u in units], [False, True, True])
 
 
 class Times(unittest.TestCase):
