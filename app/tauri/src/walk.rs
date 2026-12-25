@@ -1689,7 +1689,7 @@ fn desktop() -> Vec<Step> {
         // added, then closed: the upload goes on, its progress on the covers
         s("MoviesImportAdding", "__w.click('.mv-pop .c-popup-foot button', 'Add 2 films')", "=!document.querySelector('.mv-pop') && document.querySelectorAll('.mv-shelf.adding .mv-card.adding .mv-progress i').length === 2"),
         s("MoviesImportProgress", "", "=(() => { const w = [...document.querySelectorAll('.mv-card.adding .mv-progress i')].map((i) => parseFloat(i.style.width)); return w.length === 2 && w.every((x) => x > 10); })()"),
-        s("MoviesImportDone", "", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
+        s("MoviesImportDone", "__w.world({ moviesArrived: true })", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
         // a title's ribbon over the library: the same veil, below the header
         s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && getComputedStyle(document.querySelector('.mv-main')).filter.includes('blur') && document.querySelector('.mv-title'); })()"),
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),

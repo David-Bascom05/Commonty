@@ -19,10 +19,12 @@ static EMPTY: AtomicBool = AtomicBool::new(false);
 static OPEN_MS: AtomicU64 = AtomicU64::new(0);
 static OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 static TMDB_DOWN: AtomicBool = AtomicBool::new(false);
-// Add to Movies: two films picked, then going up for UPLOAD_MS
+// Add to Movies: two films picked, then going up over UPLOAD_MS, held short of
+// the end until a step lets them arrive, however long its pictures take
 static PICKED: AtomicBool = AtomicBool::new(false);
 static STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 const UPLOAD_MS: u128 = 6000;
+static ARRIVED: AtomicBool = AtomicBool::new(false);
 const PICKS: [(&str, u32, &str, u64); 2] = [("Sintel", 2010, "Sintel.2010.1080p.mkv", 1_100_000_000), ("Charade", 1963, "Charade (1963).mp4", 1_600_000_000)];
 
 fn import_state() -> Value {
@@ -31,8 +33,8 @@ fn import_state() -> Value {
             "files": [{ "name": file, "season": null, "episode": null, "size": size }] })).collect()
     } else { Vec::new() };
     let started = *STARTED.lock().unwrap_or_else(|e| e.into_inner());
-    let gone = started.map_or(0, |t| t.elapsed().as_millis());
-    let running = started.is_some() && gone < UPLOAD_MS;
+    let gone = started.map_or(0, |t| t.elapsed().as_millis()).min(UPLOAD_MS * 9 / 10);
+    let running = started.is_some() && !ARRIVED.load(Ordering::SeqCst);
     let adding: Vec<Value> = if running {
         PICKS.iter().map(|(name, _, _, size)| json!({ "name": name, "of": size, "done": (*size as u128 * gone / UPLOAD_MS) as u64 })).collect()
     } else { Vec::new() };
@@ -60,6 +62,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["moviesEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesOpenMs"].as_u64() { OPEN_MS.store(ms, Ordering::SeqCst); }
     if let Some(n) = v["moviesUnread"].as_u64() { UNREAD.store(n, Ordering::SeqCst); }
+    if let Some(on) = v["moviesArrived"].as_bool() { ARRIVED.store(on, Ordering::SeqCst); }
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
@@ -260,7 +263,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "importPick" | "importDropped" => { PICKED.store(true, Ordering::SeqCst); Ok(import_state()) }
-        "importRun" => { PICKED.store(false, Ordering::SeqCst); *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); Ok(json!({ "ok": true })) }
+        "importRun" => { PICKED.store(false, Ordering::SeqCst); ARRIVED.store(false, Ordering::SeqCst); *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); Ok(json!({ "ok": true })) }
         "importState" => Ok(import_state()),
         _ => Ok(json!({ "ok": true })),
     }
