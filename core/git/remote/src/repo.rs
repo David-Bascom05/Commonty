@@ -1967,6 +1967,10 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String> {
         m = Fresh::sync(c, m.seq - 1).record(c, m)?;
     }
     let seq = (m.seq / AFTER + 1) * AFTER;
+    // filed under its id, which no later repository of the name has
+    if let Some(rid) = m.rid {
+        crate::environments::forget(c, &rid)?;
+    }
     c.put(&format!("{DELETED}{key}/order-{seq}"), b"")?;
     // a purge of its public copy still written down is this one now
     let _ = std::fs::remove_file(purges_dir(c).join(&key));
@@ -2011,9 +2015,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     fresh.none_unseen(c, to)?;
     // read while the old name still has its record
-    let environments = crate::environments::list(c, repo)?;
-    let names: Vec<String> = environments.iter().map(|e| e.name.clone()).collect();
-    let secrets = crate::secrets::held(c, repo, &names)?;
+    let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
@@ -2101,9 +2103,6 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         let mut a = area(c, to, false);
         a.put_all(None, &private_runs)?;
         a.done()?;
-    }
-    for environment in environments {
-        crate::environments::set(c, to, environment)?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
     if on_failure.is_some() {

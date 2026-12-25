@@ -1,9 +1,11 @@
 // A repository's environments (docs/design/git.md, Environments): one signed
-// record a name, beside its secrets in the owner's private storage. The
-// device that sends a job asks them, not the workflow and not the box.
+// record a name, in the owner's private storage, filed under the repository's
+// own id and not its name, so that a rename or making it public, by an older
+// app too, leaves them where they are. The device that sends a job asks them,
+// not the workflow and not the box.
 
 use crate::area::{Area, Private};
-use crate::repo::locate;
+use crate::repo::{locate, Fresh};
 use crate::storage::Storage;
 use commonty_ci_workflow::glob;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -29,7 +31,8 @@ pub struct Environment {
 #[serde(deny_unknown_fields)]
 struct Record {
     account: [u8; 32],
-    repo: String,
+    /// the repository's id
+    rid: [u8; 16],
     environment: Environment,
     signer: [u8; 32],
     signature: String,
@@ -38,7 +41,7 @@ struct Record {
 impl Record {
     fn message(&self) -> Vec<u8> {
         let mut m = DOMAIN.to_vec();
-        m.extend(serde_json::to_vec(&(&self.account, &self.repo, &self.environment, &self.signer)).unwrap_or_default());
+        m.extend(serde_json::to_vec(&(&self.account, &self.rid, &self.environment, &self.signer)).unwrap_or_default());
         m
     }
 
@@ -74,22 +77,42 @@ fn owned(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     locate(c, repo).0.map(|_| ()).ok_or_else(|| "no such repository".into())
 }
 
+/// Where a repository's environments and their secrets are filed; none until
+/// it has an id, which the first environment gives it
+pub(crate) fn home(c: &mut dyn Storage, repo: &str) -> Result<Option<String>, String> {
+    let (_, meta) = locate(c, repo).0.ok_or("no such repository")?;
+    Ok(meta.rid.map(|rid| folder(&rid)))
+}
+
+fn folder(rid: &[u8; 16]) -> String {
+    format!(".rid-{}", crate::record::hex(rid))
+}
+
+/// The environments of a repository being deleted, and their secrets
+pub(crate) fn forget(c: &mut dyn Storage, rid: &[u8; 16]) -> Result<(), String> {
+    let under = format!("git/{}/", folder(rid));
+    let paths: Vec<String> = c.list().into_iter().map(|l| l.path).filter(|p| p.starts_with(&under)).collect();
+    for path in paths {
+        c.delete(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The environment of that name; one that cannot be read, or is not signed by
 /// one of the owner's devices for this repository, is an error, never "open"
 pub fn get(c: &mut dyn Storage, repo: &str, name: &str) -> Result<Option<Environment>, String> {
-    owned(c, repo)?;
-    if !name_ok(name) {
-        return Ok(None);
-    }
+    let (_, meta) = locate(c, repo).0.ok_or("no such repository")?;
+    let Some(rid) = meta.rid.filter(|_| name_ok(name)) else { return Ok(None) };
     let owner = c.owner();
     let signers = c.signers();
-    let mut a = Private::new(c, repo);
+    let home = folder(&rid);
+    let mut a = Private::new(c, &home);
     if !a.names(DIR).iter().any(|n| n.eq_ignore_ascii_case(name)) {
         return Ok(None);
     }
     let record: Record = serde_json::from_slice(&a.get(&path(name))?).map_err(|e| format!("the environment {name}: {e}"))?;
     let ours = record.account == owner
-        && commonty_git_core::name::same_repo(&record.repo, repo)
+        && record.rid == rid
         && record.environment.name.eq_ignore_ascii_case(name)
         && signers.accepts(&record.signer)
         && record.signed_by_its_signer();
@@ -100,8 +123,8 @@ pub fn get(c: &mut dyn Storage, repo: &str, name: &str) -> Result<Option<Environ
 }
 
 pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Environment>, String> {
-    owned(c, repo)?;
-    let mut names = Private::new(c, repo).names(DIR);
+    let Some(home) = home(c, repo)? else { return Ok(Vec::new()) };
+    let mut names = Private::new(c, &home).names(DIR);
     names.sort();
     let mut out = Vec::new();
     for name in names {
@@ -110,7 +133,7 @@ pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Environment>, String>
     Ok(out)
 }
 
-pub fn set(c: &mut dyn Storage, repo: &str, environment: Environment) -> Result<(), String> {
+pub fn set(c: &mut dyn Storage, repo: &str, environment: Environment, fresh: &Fresh) -> Result<(), String> {
     owned(c, repo)?;
     if !name_ok(&environment.name) {
         return Err("an environment's name is letters, digits, -, _ and ., at most 64".into());
@@ -121,15 +144,17 @@ pub fn set(c: &mut dyn Storage, repo: &str, environment: Environment) -> Result<
     for pattern in &environment.branches {
         glob::check(pattern)?;
     }
-    let held = Private::new(c, repo).names(DIR);
+    let rid = crate::talk::ensure_rid(c, repo, fresh)?;
+    let home = folder(&rid);
+    let held = Private::new(c, &home).names(DIR);
     if held.len() >= MOST && !held.iter().any(|n| n.eq_ignore_ascii_case(&environment.name)) {
         return Err("a repository has at most 32 environments".into());
     }
     let signer = c.device_key();
-    let mut record = Record { account: c.owner(), repo: repo.into(), environment, signer: signer.public(), signature: String::new() };
+    let mut record = Record { account: c.owner(), rid, environment, signer: signer.public(), signature: String::new() };
     record.signature = crate::record::hex(&signer.sign(&record.message()));
     let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
-    let mut a = Private::new(c, repo);
+    let mut a = Private::new(c, &home);
     a.put_all(None, &[(path(&record.environment.name), bytes)])?;
     a.done()
 }
@@ -140,7 +165,8 @@ pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
         return Err("no such environment".into());
     }
     crate::secrets::delete_environment(c, repo, name)?;
-    let mut a = Private::new(c, repo);
+    let home = home(c, repo)?.ok_or("no such environment")?;
+    let mut a = Private::new(c, &home);
     a.delete(&path(name))?;
     a.done()
 }

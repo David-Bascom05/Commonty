@@ -26,6 +26,15 @@ fn folder(environment: Option<&str>) -> Result<String, String> {
     }
 }
 
+// where the secrets are filed, and the name their records are signed for: the
+// repository's own, or for an environment's the place its id gives
+fn filed(c: &mut dyn Storage, repo: &str, environment: Option<&str>) -> Result<String, String> {
+    match environment {
+        None => Ok(repo.into()),
+        Some(_) => crate::environments::home(c, repo)?.ok_or_else(|| "no such environment".into()),
+    }
+}
+
 fn scope(repo: &str, environment: Option<&str>) -> Scope {
     match environment {
         None => Scope::Repository(repo.into()),
@@ -75,16 +84,24 @@ fn owned(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
 fn read(c: &mut dyn Storage, repo: &str, environment: Option<&str>) -> Result<Vec<Kept>, String> {
     owned(c, repo)?;
     let dir = folder(environment)?;
+    let filed = match environment {
+        None => repo.to_string(),
+        // a repository with no id has no environment, and so none of their secrets
+        Some(_) => match crate::environments::home(c, repo)? {
+            Some(home) => home,
+            None => return Ok(Vec::new()),
+        },
+    };
     let owner = c.owner();
     let signers = c.signers();
-    let mut a = Private::new(c, repo);
+    let mut a = Private::new(c, &filed);
     let mut out = Vec::new();
     for name in a.names(&dir).into_iter().filter(|n| name_ok(n)).take(MOST) {
         let Ok(kept) = serde_json::from_slice::<Kept>(&a.get(&format!("{dir}/{name}"))?) else { continue };
         let r = &kept.record;
         let here = match (&r.scope, environment) {
-            (Scope::Repository(n), None) => commonty_git_core::name::same_repo(n, repo),
-            (Scope::Environment(n, e), Some(want)) => commonty_git_core::name::same_repo(n, repo) && e.eq_ignore_ascii_case(want),
+            (Scope::Repository(n), None) => commonty_git_core::name::same_repo(n, &filed),
+            (Scope::Environment(n, e), Some(want)) => commonty_git_core::name::same_repo(n, &filed) && e.eq_ignore_ascii_case(want),
             _ => false,
         };
         if here && r.name == name && r.account == owner && !r.deleted && r.verify() && signers.accepts(&r.signer) {
@@ -101,13 +118,14 @@ fn write(c: &mut dyn Storage, repo: &str, kept: &Kept) -> Result<(), String> {
         _ => None,
     };
     let dir = folder(environment)?;
-    let mut a = Private::new(c, repo);
+    let filed = filed(c, repo, environment)?;
+    let mut a = Private::new(c, &filed);
     a.put_all(None, &[(format!("{dir}/{}", kept.record.name), bytes)])?;
     a.done()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn seal(c: &dyn Storage, repo: &str, environment: Option<&str>, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<Kept, String> {
+fn seal(c: &dyn Storage, filed: &str, environment: Option<&str>, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<Kept, String> {
     if branches.len() > 32 || workflows.len() > 32 || branches.iter().chain(workflows).any(|p| p.is_empty() || p.len() > 1024) {
         return Err("at most 32 branches and 32 workflows".into());
     }
@@ -117,7 +135,7 @@ fn seal(c: &dyn Storage, repo: &str, environment: Option<&str>, name: &str, valu
     let secret = SecretKey::from(random()?);
     let signer = c.device_key();
     let throwaway = ed25519_dalek::SigningKey::from_bytes(&random()?);
-    let mut record = SecretRecord::seal(c.owner(), scope(repo, environment), name, now, value, &[secret.public_key().to_bytes()], &throwaway)?;
+    let mut record = SecretRecord::seal(c.owner(), scope(filed, environment), name, now, value, &[secret.public_key().to_bytes()], &throwaway)?;
     record.branches = branches.to_vec();
     record.workflows = workflows.to_vec();
     let record = record.signed_by(signer.public(), &|m| signer.sign(m));
@@ -174,7 +192,8 @@ pub fn set_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str, va
     if held.len() >= MOST && !held.iter().any(|k| k.record.name == name) {
         return Err("an environment holds at most 100 secrets".into());
     }
-    let kept = seal(c, repo, Some(environment), name, value, &[], &[], now)?;
+    let filed = filed(c, repo, Some(environment))?;
+    let kept = seal(c, &filed, Some(environment), name, value, &[], &[], now)?;
     write(c, repo, &kept)
 }
 
@@ -188,7 +207,8 @@ pub fn delete_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str)
 
 pub(crate) fn delete_environment(c: &mut dyn Storage, repo: &str, environment: &str) -> Result<(), String> {
     let dir = folder(Some(environment))?;
-    for name in Private::new(c, repo).names(&dir) {
+    let filed = filed(c, repo, Some(environment))?;
+    for name in Private::new(c, &filed).names(&dir) {
         remove(c, repo, Some(environment), &name)?;
     }
     Ok(())
@@ -200,7 +220,8 @@ fn remove(c: &mut dyn Storage, repo: &str, environment: Option<&str>, name: &str
     if !name_ok(name) {
         return Err("no such secret".into());
     }
-    let mut a = Private::new(c, repo);
+    let filed = filed(c, repo, environment)?;
+    let mut a = Private::new(c, &filed);
     if !a.names(&dir).iter().any(|n| n == name) {
         return Err("no such secret".into());
     }
@@ -273,33 +294,29 @@ pub fn values(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSe
     held.into_iter().filter(|k| names.contains(&k.record.name)).map(|k| k.record.open(&SecretKey::from(k.key))).collect()
 }
 
-/// The secrets of a repository being renamed, and of its environments, sealed
-/// and signed again for its new name, and the old ones gone
+/// The secrets of a repository being renamed, sealed and signed again for its
+/// new name, and the old ones gone (its environments' stay: they are filed
+/// under its id)
 pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String> {
     for h in held {
-        let environment = h.2.as_deref();
-        let kept = seal(c, to, environment, &h.0.name, &h.1, &h.0.branches, &h.0.workflows, h.0.set)?;
+        let kept = seal(c, to, None, &h.0.name, &h.1, &h.0.branches, &h.0.workflows, h.0.set)?;
         write(c, to, &kept)?;
-        let dir = folder(environment)?;
         let mut a = Private::new(c, repo);
-        a.delete(&format!("{dir}/{}", h.0.name))?;
+        a.delete(&format!("{DIR}/{}", h.0.name))?;
         a.done()?;
     }
     Ok(())
 }
 
-pub struct Held(Named, Zeroizing<String>, Option<String>);
+pub struct Held(Named, Zeroizing<String>);
 
-/// Read before the old name's records go (rename); `environments`: its
-/// environments' names
-pub fn held(c: &mut dyn Storage, repo: &str, environments: &[String]) -> Result<Vec<Held>, String> {
+/// Read before the old name's records go (rename)
+pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String> {
     let mut out = Vec::new();
-    for environment in std::iter::once(None).chain(environments.iter().map(|e| Some(e.as_str()))) {
-        for k in read(c, repo, environment)? {
-            let value = k.record.open(&SecretKey::from(k.key))?;
-            let named = Named { name: k.record.name, branches: k.record.branches, workflows: k.record.workflows, set: k.record.seq };
-            out.push(Held(named, value, environment.map(str::to_string)));
-        }
+    for k in read(c, repo, None)? {
+        let value = k.record.open(&SecretKey::from(k.key))?;
+        let named = Named { name: k.record.name, branches: k.record.branches, workflows: k.record.workflows, set: k.record.seq };
+        out.push(Held(named, value));
     }
     Ok(out)
 }

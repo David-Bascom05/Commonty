@@ -1425,7 +1425,8 @@ impl Local {
                 Ok(Value::Array(all))
             }
             Action::EnvironmentSet { repo, name, branches, approve } => {
-                crate::environments::set(c, &repo, crate::environments::Environment { name, branches, approve })?;
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
+                crate::environments::set(c, &repo, crate::environments::Environment { name, branches, approve }, &fresh)?;
                 Ok(Value::Null)
             }
             Action::EnvironmentDelete { repo, name } => {

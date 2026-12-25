@@ -519,8 +519,10 @@ group runs, one more waits and takes the place of any that waited before, and
 `cancel-in-progress` stops the running one, the new one starting once its boxes
 have stopped. A replaced run that had not started leaves no record. Groups are
 kept by the device that queues the runs, so runs raised on two devices are not
-grouped together. A job that is never sent (one with OIDC, today) or waits for
-approval keeps its group.
+grouped together. A job nothing can be sent to (no runner for it, an OIDC
+token) holds no group, nor does one not yet let run; one that waits for
+approval keeps its group. A run whose record on the device cannot be read is
+not sent and says so on its repository's page; it holds nothing else.
 
 #### Environments
 
@@ -544,8 +546,10 @@ The device that sends the job decides, before anything leaves it
 - a job naming an environment that has no record fails, rather than run as if
   it were guarded; one whose record cannot be read waits.
 
-A renamed repository keeps its environments and their secrets; a deleted one
-loses them.
+Both are filed under the repository's own id, not its name, so a rename or
+making it public keeps them, by an older app too; a deleted repository loses
+them. Without approval, anyone who may push to an allowed branch can use its
+secrets.
 
 Not yet: waiting for a change without polling (the change feed), logs and
 re-runs of a job by these commands, and use without the app unlocked (Limited

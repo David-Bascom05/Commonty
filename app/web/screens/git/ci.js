@@ -160,6 +160,7 @@ function environmentsCard(p, host) {
       load();
     } catch (err) { said.textContent = String(err); }
   } }, name, branches, approve,
+    el("p", { className: "note", text: "Without approval, anyone who may push to an allowed branch can use its secrets." }),
     el("div", { className: "buttons" }, el("c-button", { type: "submit", label: "Save environment" })), said);
   load();
   return el("section", { className: "card set ci-secrets" }, el("h2", { text: "Environments" }),
