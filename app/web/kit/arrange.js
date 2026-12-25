@@ -1,19 +1,22 @@
-// Arranging a row of tiles by hand (Home's apps): pressed and dragged with a
+// Arranging a row of tiles by hand (Home's apps, a PDF's pages): pressed and dragged with a
 // mouse or a pen, or, with a finger, held a moment first so the page still
-// scrolls; the others move aside as it passes. From the keyboard, a tile
+// scrolls; the others move aside as it passes, and what they are in scrolls
+// when it is held near the edge. From the keyboard, a tile
 // focused and Alt with an arrow key moves it one place; the arrows alone
 // move between tiles. `done(keys)` gets the new order, once it changed.
 "use strict";
 
 const HOLD = 350;
 const SLOP = 6;
+const EDGE = 48;      // this near the top or bottom, it scrolls
+const FAST = 14;      // pixels a frame, at most
 
 export function arrange(row, done) {
   const tiles = () => [...row.children].filter((c) => c.dataset.key);
   const keys = () => tiles().map((t) => t.dataset.key);
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const said = document.createElement("span");
-  said.className = "said";
+  said.className = "sr";
   said.ariaLive = "polite";
   // inside the row, which is not in the page yet when this runs (no tile)
   row.append(said);
@@ -27,6 +30,8 @@ export function arrange(row, done) {
       if (t === skip) continue;
       const a = before.get(t);
       const b = t.getBoundingClientRect();
+      // a move nobody sees
+      if (!a || (Math.min(a.top, b.top) > innerHeight || Math.max(a.bottom, b.bottom) < 0)) continue;
       const dx = a.left - b.left;
       const dy = a.top - b.top;
       if (dx || dy) t.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
@@ -63,15 +68,49 @@ export function arrange(row, done) {
     tile.style.transform = `translate(${x - drag.gx - b.x}px, ${y - drag.gy - b.y}px)`;
   };
 
+  // where the row's corner is, on the screen and in the tiles' coordinates
+  const corner = () => {
+    const r = row.getBoundingClientRect();
+    drag.rowX = r.left - row.offsetLeft;
+    drag.rowY = r.top - row.offsetTop;
+  };
+
+  // what scrolls around the row, and where its edges are
+  const around = () => {
+    for (let n = row; n && n !== document.body; n = n.parentElement) {
+      if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) {
+        const r = n.getBoundingClientRect();
+        return { n, top: Math.max(0, r.top), bottom: Math.min(innerHeight, r.bottom) };
+      }
+    }
+    return null;
+  };
+  const pull = () => {
+    const a = drag.around;
+    if (!a) return 0;
+    const over = Math.min(1, Math.max(0, (a.top + EDGE - drag.y) / EDGE)) - Math.min(1, Math.max(0, (drag.y - a.bottom + EDGE) / EDGE));
+    return -Math.round(over * FAST);
+  };
+  const creep = () => {
+    if (!drag?.started) return;
+    drag.frame = 0;
+    const by = pull();
+    if (!by) return;
+    const was = drag.around.n.scrollTop;
+    drag.around.n.scrollTop = was + by;
+    if (drag.around.n.scrollTop === was) return;
+    corner();
+    follow(drag.x, drag.y);
+    drag.frame = requestAnimationFrame(creep);
+  };
+
   const begin = () => {
     drag.started = true;
     dragged = true;
     // the row, which never moves, keeps the pointer while tiles move in it
     try { row.setPointerCapture(drag.id); } catch { /* the pointer is gone */ }
-    // where the row's corner is, on the screen and in the tiles' coordinates
-    const r = row.getBoundingClientRect();
-    drag.rowX = r.left - row.offsetLeft;
-    drag.rowY = r.top - row.offsetTop;
+    corner();
+    drag.around = around();
     measure();
     row.classList.add("arranging");
     drag.tile.classList.add("dragging");
@@ -80,8 +119,9 @@ export function arrange(row, done) {
 
   const end = (keep) => {
     if (!drag) return;
-    const { tile, started, before, timer } = drag;
+    const { tile, started, before, timer, frame } = drag;
     clearTimeout(timer);
+    cancelAnimationFrame(frame);
     drag = null;
     if (!started) return;
     if (!keep) flip(() => before.forEach((t) => row.append(t)), null);
@@ -99,7 +139,7 @@ export function arrange(row, done) {
     if (!tile || drag || (e.pointerType === "mouse" && e.button !== 0)) return;
     const r = tile.getBoundingClientRect();
     dragged = false;
-    drag = { tile, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, started: false, before: tiles(), touch: e.pointerType === "touch", timer: 0 };
+    drag = { tile, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, started: false, before: tiles(), around: null, frame: 0, touch: e.pointerType === "touch", timer: 0 };
     if (drag.touch) drag.timer = setTimeout(() => { if (drag && !drag.started) begin(); }, HOLD);
   });
   row.addEventListener("pointermove", (e) => {
@@ -114,7 +154,10 @@ export function arrange(row, done) {
       return;
     }
     follow(e.clientX, e.clientY);
+    if (!drag.frame && pull()) drag.frame = requestAnimationFrame(creep);
   });
+  // scrolled by a wheel while it is held
+  addEventListener("scroll", () => { if (drag?.started && !drag.frame) { corner(); follow(drag.x, drag.y); } }, { capture: true, passive: true });
   row.addEventListener("pointerup", (e) => { if (drag && e.pointerId === drag.id) end(true); });
   row.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.id) end(false); });
   // while dragging with a finger the page stays where it is

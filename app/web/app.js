@@ -41,7 +41,7 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
-import { holdsAny } from "./leaving.js";
+import { hold, holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
@@ -93,7 +93,8 @@ export let status = null;
 
 // Each screen: { frame: "gate" | "locked" | "app", service, search,
 // placeholder, sub (or sub(params)), render(params) -> element, leave(),
-// back(), onSearch(text) for a search of its own }
+// back(), onSearch(text) for a search of its own, unsaved() while it has changes
+// not saved: the person is asked before it is left }
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
@@ -134,11 +135,16 @@ function syncMonty() {
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
-export function go(name, params = {}) {
+export function go(name, params = {}, sure = false) {
   let screen = screens[name];
   if (!screen) throw new Error(`no screen ${name}`);
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
+  }
+  if (!sure && screen.frame === "app" && current?.screen.unsaved?.()) {
+    confirmPopup({ title: "Discard your changes?", text: "You changed something here and have not saved it.", yes: "Discard",
+      onyes: async () => go(name, params, true) });
+    return;
   }
   current?.screen.leave?.();
   current = { name, screen, params };
@@ -423,6 +429,9 @@ function renderBanner() {
   }
 }
 
+const unsaved = () => Boolean(current?.screen.unsaved?.());
+hold("screen", unsaved);
+
 // locking, closing or quitting while something typed is not saved. An entry or a Send
 // in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
 // no page took goes only on the person's yes (the app asks the same way, leaving.rs)
@@ -432,14 +441,15 @@ async function askLeaving(what, go) {
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
   }
-  if (!pagesScreens.holds()) {
+  if (!pagesScreens.holds() && !unsaved()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: "Something you typed is not saved",
-    text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
+  const own = !pagesScreens.holds();
+  confirmPopup({ title: own ? "Your changes are not saved" : "Something you typed is not saved",
+    text: `${own ? "You changed something here and have not saved it." : "Pages could not save it on this device."} If you ${word} now, it is gone.`,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });

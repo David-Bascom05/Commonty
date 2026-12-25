@@ -2900,6 +2900,7 @@ name = "commonty-shared-pdf"
 version = "0.1.0"
 dependencies = [
  "commonty-pdf",
+ "commonty-pdf-edit",
  "serde_json",
 ]
 

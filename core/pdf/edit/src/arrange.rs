@@ -25,6 +25,13 @@ impl Arrangement {
     pub fn of(count: usize) -> Arrangement {
         Arrangement { of: count, pages: (0..count).map(|page| Placed { page, quarters: 0 }).collect() }
     }
+    /// Pages chosen somewhere else (a window). None when a page is not one of
+    /// the file's `count`, is there twice, or none is left
+    pub fn placed(count: usize, pages: Vec<Placed>) -> Option<Arrangement> {
+        let mut seen = HashSet::new();
+        let fits = !pages.is_empty() && pages.iter().all(|p| p.page < count && p.quarters < 4 && seen.insert(p.page));
+        fits.then_some(Arrangement { of: count, pages })
+    }
     pub fn pages(&self) -> &[Placed] {
         &self.pages
     }
@@ -52,6 +59,13 @@ impl Arrangement {
         }
         can
     }
+}
+
+/// Whether `save` takes this file at all: asked before anyone arranges its
+/// pages for nothing. A page that cannot be written anew is still found at the save
+pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), Refused> {
+    may_append(doc)?;
+    whole_tree(doc, cancel).map(drop)
 }
 
 /// `doc` with its pages as `to` has them, already read back: its `data()` is
