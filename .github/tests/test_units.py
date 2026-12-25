@@ -72,6 +72,14 @@ class Units(unittest.TestCase):
         self.assertEqual(p["sections"], ["shell", "git"])
         self.assertEqual(plan("app/web/screens/settings/org.js")["sections"], ["shell", "org"])
 
+    def test_the_pages_start_app_cores_audits_not_its_walk(self):
+        names, deps = dict(NAMES, **{"app/core": "commonty-app-core"}), dict(DEPS, **{"app/core": set()})
+        p = units.plan(["app/web/kit/tip.js"], names, deps)
+        self.assertIn("commonty-app-core", p["units"])
+        p = units.plan(["app/web/screens/git/git.js"], names, deps)
+        self.assertEqual(p["units"], ["commonty-app-core"])
+        self.assertEqual(p["sections"], ["shell", "git"])
+
     def test_shared_pages_walk_everything(self):
         p = plan("app/web/app.js")
         self.assertEqual(p["sections"], units.SECTIONS)
