@@ -81,6 +81,7 @@ door	git.releaseDownload	unproven	no test yet
 door	git.releasePublish	unproven	no test yet
 door	git.releases	unproven	no test yet
 door	git.repos	unproven	no test yet
+door	git.rerun	unproven	no test yet
 door	git.runDelete	unproven	no test yet
 door	git.runOutput	unproven	no test yet
 door	git.runs	unproven	no test yet
@@ -88,6 +89,7 @@ door	git.secretDelete	unproven	no test yet
 door	git.secretSet	unproven	no test yet
 door	git.secrets	unproven	no test yet
 door	git.talk	unproven	no test yet
+door	git.wait	unproven	no test yet
 door	mail.list	unproven	no test yet
 door	mail.read	unproven	no test yet
 door	mail.send	unproven	no test yet
@@ -424,6 +426,7 @@ photos	timeline	unproven	no test yet
 photos	trash	ok
 photos	trashDays	ok
 projects	importApi	unproven	no test yet
+projects	openSite	unproven	no test yet
 projects	save	unproven	no test yet
 remove_box	-	unproven	no test yet
 rename_box	-	unproven	no test yet
