@@ -64,8 +64,8 @@ impl Meanwhile<'_> {
             }
             let _ = done.send(());
         });
-        if is_done.recv_timeout(Duration::from_secs(10)).is_err() {
-            eprintln!("the app waited on a box call:\n{}", std::backtrace::Backtrace::force_capture());
+        if let Err(e) = is_done.recv_timeout(Duration::from_secs(10)) {
+            eprintln!("the app waited on a box call, or could not write ({e}):\n{}", std::backtrace::Backtrace::force_capture());
             std::process::abort();
         }
     }
@@ -198,4 +198,72 @@ fn what_is_written_during_any_box_call_is_kept() {
         assert_eq!(all(&open(&dir.path().join("a"), 11)), wrote, "every {every}");
     }
     assert!(checked > 0, "no device ever had all it wrote on the box");
+}
+
+/// A device goes on writing while it moves to a new log: one set aside for its
+/// silence, and one whose folder was copied. No write waits or is refused
+#[test]
+fn a_device_joining_again_never_stops_the_app() {
+    const LONG: u64 = 1000 * 24 * 60 * 60 * 1000;
+    for every in 1..=5 {
+        for copied in [false, true] {
+            let case = format!("every {every}, copied {copied}");
+            let dir = tempfile::TempDir::new().unwrap();
+            let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+            let quiet = |name: &str, who: u8| open(&dir.path().join(name), who);
+            let (mut a, mut b) = (quiet("a", 11), quiet("b", 12));
+            a.sync(&[&place]).unwrap();
+            b.sync(&[&place]).unwrap();
+            a.sync(&[&place]).unwrap();
+            add(&mut b, "sent before".into());
+            b.sync(&[&place]).unwrap();
+            let old = b.store().unwrap().log();
+            add(&mut b, "not sent".into());
+            let mut wrote: BTreeSet<String> = ["sent before".into(), "not sent".into()].into();
+            if copied {
+                drop(b);
+                copy_files(&dir.path().join("b"), &dir.path().join("older"));
+                let mut first = quiet("b", 12);
+                add(&mut first, "the first copy".into());
+                first.sync(&[&place]).unwrap();
+                wrote.insert("the first copy".into());
+                b = quiet("older", 12);
+                add(&mut b, "the older copy".into());
+                wrote.insert("the older copy".into());
+            } else {
+                for now in [1, LONG, 2 * LONG] {
+                    a.syncer().unwrap().sync_at(&[&place], now).unwrap();
+                }
+            }
+            let syncing = Meanwhile { inner: &place, app: Arc::new(Mutex::new(App { db: b, every, calls: 0, wrote: BTreeSet::new(), name: "meanwhile" })) };
+            for _ in 0..3 {
+                let syncer = syncing.app.lock().unwrap().db.syncer().unwrap();
+                syncer.sync(&[&syncing]).unwrap_or_else(|e| panic!("{case}: {e}"));
+                let mut app = syncing.app.lock().unwrap();
+                app.db.refresh().unwrap();
+                // all it wrote is in sight the whole time
+                let has = all(&app.db);
+                let lost: Vec<_> = wrote.iter().chain(&app.wrote).filter(|w| !has.contains(*w)).cloned().collect();
+                assert!(lost.is_empty(), "{case}: out of sight {lost:?}");
+            }
+            let mut app = syncing.app.lock().unwrap();
+            app.every = 0;
+            wrote.extend(app.wrote.clone());
+            assert_ne!(app.db.store().unwrap().log(), old, "{case}: did not join again");
+            for _ in 0..3 {
+                app.db.sync(&[&place]).unwrap();
+                a.sync(&[&place]).unwrap();
+            }
+            let lost: Vec<_> = wrote.difference(&all(&a)).cloned().collect();
+            assert!(lost.is_empty(), "{case}: lost {lost:?}");
+            assert!(app.db.unsent().is_empty() && app.db.not_on_boxes() == 0, "{case}");
+        }
+    }
+}
+
+fn copy_files(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap().map(Result::unwrap).filter(|f| f.path().is_file()) {
+        std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+    }
 }

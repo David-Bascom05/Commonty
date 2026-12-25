@@ -388,9 +388,15 @@ it. A crash before the upload leaves the old batches or the new, never a mix.
 **No app waits for a sync.** `db.syncer()` gives a handle another thread syncs
 with. It lets the store go around every call to a box, so the app reads and
 writes while the network is waited for, and waits at most for the store's own
-work; `db.refresh()` then shows what arrived. Joining again with a new log is
-the one step kept whole, box calls and all, so that nothing is written into a
-log being left. `db.sync()` is the same with the caller waiting.
+work; `db.refresh()` then shows what arrived. `db.sync()` is the same with the
+caller waiting.
+
+Joining again with a new log waits for no box either. What the boxes hold is
+fetched with the old log left as it is: the app writes on into it, a log set
+aside included, and batches that would fork it are not taken in. Then one local
+step begins the new log, stands it on what was fetched, and makes again what was
+not sent, the latest writes among it. The next steps of the sync close the old
+log and admit the new one.
 
 ## What we took from others
 

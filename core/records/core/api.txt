@@ -160,6 +160,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn gather(&mut self, from: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn keep_own(&mut self, keep: bool)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
@@ -182,6 +183,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self,
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
 crate::replica: pub struct Cleaned

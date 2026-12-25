@@ -77,6 +77,14 @@ pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
 const CHECKPOINT_BATCHES: usize = 256;
 const CHECKPOINT_BYTES: usize = 1 << 20;
 
+/// What the boxes held, fetched for a new log
+#[derive(Default)]
+pub(crate) struct There {
+    /// settled checkpoints, whose pages are here
+    pub(crate) heads: Vec<Vec<u8>>,
+    pub(crate) batches: Vec<(LogId, u64, Vec<u8>)>,
+}
+
 pub struct Store {
     pub(crate) state: State,
     pub replica: Replica<Journal, Keys>,
@@ -98,6 +106,8 @@ pub struct Store {
     /// sends a batch for each change, as versions before joining did: for tests
     #[doc(hidden)]
     pub one_by_one: bool,
+    /// the sync under way reaches the box that can close a log
+    closing: bool,
     /// a sync is under way: what it fetched is not yet all stood on
     pub(crate) syncing: bool,
     /// held while the store is open: one program writes a journal
@@ -223,7 +233,7 @@ impl Store {
         let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, syncing: false, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, one_by_one: false, closing: false, syncing: false, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         store.finish_recovery()?;
@@ -242,6 +252,13 @@ impl Store {
     /// too, and what it wrote counts from its first sync
     pub fn admitted(&self) -> bool {
         self.chain.access.upto(&self.replica.log) == u64::MAX
+    }
+
+    /// A log set aside goes on being written until the next sync has pulled
+    /// what there is and switches to a new one, in one step with no box asked
+    pub(crate) fn keep_writing(&mut self) {
+        let aside = self.set_aside_itself();
+        self.replica.keep_own(aside);
     }
 
     /// Writes one batch: on this device when it returns, on the boxes at the
@@ -273,6 +290,7 @@ impl Store {
         self.links.push(plain);
         self.save_links()?;
         self.keys.expect(&self.chain, self.replica.log);
+        self.keep_writing();
         self.replica.set_access(own(&self.chain, self.replica.log));
         Ok(())
     }
@@ -530,6 +548,7 @@ impl Syncing<'_> {
         // who may write is one list: it is added to on the first box alone, so
         // that no two boxes ever take different links under one number
         let first = kept.first().filter(|(i, _)| *i == 0).map(|(_, b)| *b);
+        self.closing = first.is_some();
         let able: Vec<&dyn PieceStore> = kept.into_iter().map(|(_, b)| b).collect();
         if able.is_empty() {
             return Err(failed.unwrap_or(Error::NoBox));
@@ -542,15 +561,16 @@ impl Syncing<'_> {
         let mut moved = false;
         loop {
             let moving = self.set_aside_itself() || (self.fork().is_some() && listed);
-            // a copy that cannot join yet goes on with a new log at once: what
-            // it wrote stays in sight, and it goes on writing
-            if first.is_none() && moving {
-                self.move_on(true)?;
+            // what is there is pulled first, so that what was not sent is made
+            // again where it can be told what changed meanwhile. The app goes
+            // on writing into the old log until the switch, which takes it all
+            if moving {
+                let there = self.fetch(&able)?;
+                let closing = self.closing;
+                self.move_on(true, closing, there)?;
             }
+            // a copy that cannot join yet goes on with its new log as it is
             if let Some(first) = first {
-                if moving {
-                    self.rejoin(&able)?;
-                }
                 if self.chain.access.cut(&self.replica.log).is_none() {
                     self.admit(first)?;
                 }
@@ -688,10 +708,14 @@ impl Syncing<'_> {
             }
         }
         let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
-        let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+        // its own last, when what others did is in
+        let mine = self.replica.log;
+        let mut logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+        logs.sort_by_key(|log| *log == mine);
         for log in logs {
             // a second batch under a number already read is read too
             let from = self.replica.settled().and_then(|c| c.frontier.get(&log).map(|h| h.count)).unwrap_or(0);
+            let mut fetched = Vec::new();
             for name in {
                 let dir = self.keys.log_dir(&log);
                 self.away(|| names(b, &dir))
@@ -699,9 +723,24 @@ impl Syncing<'_> {
                 let Some(n) = number(&name) else { continue };
                 if n >= from && !held.contains(&name) {
                     if let Some(bytes) = self.away(|| get(b, &name))? {
-                        self.replica.receive(log, n, &bytes);
+                        match log == mine {
+                            true => fetched.push((n, bytes)),
+                            false => drop(self.replica.receive(log, n, &bytes)),
+                        }
                     }
                 }
+            }
+            // its own under a number held here, or two under one: taken in,
+            // they would stop it writing. It goes on as it is until the sync
+            // has fetched what there is and switches to a new log
+            let mut at = BTreeSet::new();
+            let twice = fetched.iter().map(|x| x.0).filter(|n| !at.insert(*n) || self.replica.batches().any(|x| x.0 == log && x.1 == *n)).min();
+            if let Some(n) = twice.filter(|_| (self.accepts)(&self.keys.device.public()) == Standing::Now) {
+                self.note_fork(n)?;
+                fetched.retain(|x| x.0 < n);
+            }
+            for (n, bytes) in fetched {
+                self.replica.receive(log, n, &bytes);
             }
         }
         // the checkpoint being agreed, if this device has none yet to agree to
@@ -715,6 +754,50 @@ impl Syncing<'_> {
             }
         }
         Ok(())
+    }
+
+    /// All the boxes hold that a new log must be judged against, with nothing
+    /// here changed by it: the app writes on meanwhile
+    fn fetch(&mut self, able: &[&dyn PieceStore]) -> Result<There, Error> {
+        let mut there = There::default();
+        let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        for &b in able {
+            let mut settled = self.settled(b)?;
+            while let Some((_, log, name)) = settled.pop() {
+                let Some((plain, signer)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+                if self.chain.signers.get(&log) != Some(&signer) {
+                    continue;
+                }
+                let keys = self.keys.clone();
+                let mut page = move |hash: &commonty_records::Hash| {
+                    let name = keys.page_name(hash);
+                    get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+                };
+                // its pages are kept here: none is asked for twice
+                if let Some((root, list_keys, pages)) = self.replica.list_under(&plain) {
+                    if !self.away(|| commonty_records::checkpoint::gather(&root, &list_keys, &*pages, Some(&mut page))) {
+                        continue;
+                    }
+                }
+                there.heads.push(plain);
+                break;
+            }
+            let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+            for log in logs {
+                for name in {
+                    let dir = self.keys.log_dir(&log);
+                    self.away(|| names(b, &dir))
+                }? {
+                    let Some(n) = number(&name) else { continue };
+                    if !held.contains(&name) {
+                        if let Some(bytes) = self.away(|| get(b, &name))? {
+                            there.batches.push((log, n, bytes));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(there)
     }
 
     fn push(&mut self, b: &dyn PieceStore) -> Result<(), Error> {

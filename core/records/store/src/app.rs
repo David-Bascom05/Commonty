@@ -289,6 +289,13 @@ impl Syncer {
         Syncing::shared(&self.store).sync(boxes)
     }
 
+    /// [`Store::sync_at`]
+    #[doc(hidden)]
+    pub fn sync_at(&self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        Syncing::shared(&self.store).sync_at(boxes, now)
+    }
+
     /// [`Store::checkpoint`]
     pub fn checkpoint(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
         let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
