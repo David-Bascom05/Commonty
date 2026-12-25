@@ -123,3 +123,26 @@ fn going_back_to_the_version_before_with_saves_waiting_loses_nothing() {
     // with what was changed there meanwhile
     whole(&d, "before stored waiting");
 }
+
+// A text, a removal, a record and a file, each by an app that ends at every step
+#[test]
+fn a_save_is_there_whichever_step_the_app_ends_at() {
+    register_mail();
+    let before = |d: &Device| {
+        let s = d.saves("mail");
+        s.save(TYPED, b"Dear", None).unwrap();
+        s.write(HIDDEN, b"one").unwrap();
+        add(d, "stored");
+    };
+    let shows = |d: &Device| format!("{:?} {:?} {:?}", text(d, TYPED), text(d, HIDDEN), words(d));
+    let changes: [&(dyn Fn(&Device) -> Result<(), String> + Sync); 5] = [
+        &|d| { let s = d.saves("mail"); s.save(TYPED, b"Dear Bob", s.stamp(TYPED)?).map(drop).map_err(|e| e.to_string()) },
+        &|d| { let s = d.saves("mail"); s.remove(TYPED, s.stamp(TYPED)?.unwrap()).map_err(|e| e.to_string()) },
+        &|d| d.saves("mail").update_joined(WORDS, join, &mut |now| Ok(join(None, now.unwrap_or_default(), b"new"))).map(drop),
+        &|d| d.saves("mail").write(HIDDEN, b"two"),
+        &|d| d.saves("mail").delete(HIDDEN),
+    ];
+    for change in changes {
+        crate::testing::ended_at_every_step(&before, change, &shows);
+    }
+}
