@@ -18,6 +18,7 @@ crate: impl Passwords :: pub fn approve(&self, id: &str, minutes: u32, check: im
 crate: impl Passwords :: pub fn attach(&self, host: Arc<dyn Host>)
 crate: impl Passwords :: pub fn authority_pem(&self) -> Option<String>
 crate: impl Passwords :: pub fn close(&self)
+crate: impl Passwords :: pub fn dir(&self) -> &Path
 crate: impl Passwords :: pub fn locked(&self)
 crate: impl Passwords :: pub fn new(dir: &Path, cert: Arc<Certificate>) -> Passwords
 crate: impl Passwords :: pub fn open(&self, kept_keys: Option<&[u8]>, minutes: u32) -> Result<Option<Vec<u8>>, String>
@@ -43,6 +44,7 @@ crate: pub mod hub
 crate: pub mod icons
 crate: pub mod import
 crate: pub mod keys
+crate: pub mod recent
 crate: pub mod sends
 crate: pub mod sharing
 crate: pub mod sso
@@ -56,6 +58,7 @@ crate::api: impl Api :: pub fn close(&self)
 crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn empty_trash(&self)
 crate::api: impl Api :: pub fn is_open(&self) -> bool
+crate::api: impl Api :: pub fn made(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
 crate::api: impl Api :: pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String>
 crate::api: impl Api :: pub fn open_now(&self) -> bool
@@ -329,6 +332,10 @@ crate::keys: pub struct DeviceKeys :: pub stamp: String
 crate::keys: pub struct DeviceKeys :: pub token: Zeroizing<[u8; 32]>
 crate::keys: pub struct DeviceKeys :: pub user: String
 crate::keys: pub struct DeviceKeys :: pub user_key: SymKey
+crate::recent: pub const MOST: usize
+crate::recent: pub fn drop_all(dir: &Path)
+crate::recent: pub fn keep(dir: &Path, user: &SymKey, password: &str) -> Result<(), String>
+crate::recent: pub fn read(dir: &Path, user: &SymKey) -> Result<Vec<Value>, String>
 crate::sends: pub const MOST_FILE: usize
 crate::sends: pub const MOST_TEXT: usize
 crate::sends: pub fn open(body: &Value, user: &SymKey, old: Option<&Value>) -> Result<Value, String>

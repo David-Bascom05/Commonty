@@ -26,6 +26,9 @@ impl Service for Passwords {
     fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
+    fn revoked(&self) {
+        passwords::left();
+    }
     // a sync or a change of the member's own space: the open index reads its records again
     fn records_changed(&self, device: &Device) {
         passwords::synced(&device.dir);
