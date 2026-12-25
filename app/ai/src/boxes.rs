@@ -2,7 +2,7 @@
 //! them answer, their model's download, and an answer by one. A box is asked
 //! only when the account's own sealed records say it is this person's
 //! (`Device::my_boxes`), and it answers only its owner's devices.
-use crate::{tell, APP};
+use crate::{tell, AiDevice, APP};
 use commonty_ai::attest::Proof;
 use commonty_ai::engine::Ran;
 use commonty_ai::provenance::ModelRef;

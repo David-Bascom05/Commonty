@@ -12,6 +12,7 @@ crate: pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<C
 crate: pub fn handle(d: &Device, action: &Value) -> Result<Value, String>
 crate: pub fn register()
 crate: pub fn tell_through(tell: Tell)
+crate: pub mod boxes
 crate: pub mod endpoint
 crate: pub struct AppRunner<'a>
 crate: pub struct AppRunner<'a> :: pub device: &'a Device
@@ -23,8 +24,10 @@ crate: pub type Tell = Box<dyn Fn(&Value) + Send + Sync>
 crate: pub use local::
 crate::boxes: impl Mine
 crate::boxes: impl OfSitting for Known
+crate::boxes: pub fn ask_own(s: &Sitting, id: &str, what: &Value, line: &mut dyn FnMut(&Value) -> Flow) -> Result<Value, String>
 crate::boxes: pub fn candidates(d: &Device) -> Vec<Candidate>
 crate::boxes: pub fn model(d: &Device, id: &str, what: &str) -> Result<Value, String>
+crate::boxes: pub fn own(s: &Sitting) -> Option<String>
 crate::boxes: pub fn run(d: &Device, on: &Candidate, job: &Job, remember: bool, out: &mut dyn FnMut(Event) -> Flow) -> Result<(Done, Ran), String>
 crate::boxes: pub fn state(d: &Device) -> Value
 crate::boxes: pub fn wait_for(s: &Sitting, go: &dyn Fn() -> bool)

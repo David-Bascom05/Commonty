@@ -392,7 +392,7 @@ mod t {
             .collect();
         table.sort();
         let live = commonty_monty_all::live().unwrap();
-        let mut places: Vec<String> = live.available(&commonty_monty_all::space()).places.iter().filter(|p| p.params.is_empty()).map(|p| p.id.clone()).collect();
+        let mut places: Vec<String> = live.available(&commonty_monty_all::space()).places.iter().filter(|(_, p)| p.params.is_empty()).map(|(_, p)| p.id.clone()).collect();
         places.retain(|p| !["passwords.trash", "passwords.generator"].contains(&p.as_str()));
         places.sort();
         assert_eq!(table, places);
