@@ -498,7 +498,8 @@ device.
 On per project, each its own switch.
 
 - Time tracking: a person logs hours against an issue for a day, or starts
-  a timer (kept on their device, logged when stopped). Hours are in the
+  a timer (kept on their device, logged when stopped or when one starts on
+  another issue; hours that cannot be logged stay with it). Hours are in the
   boundary's `issues` document: everyone who reads the project sees them.
 - Costs need more secrecy than hours: a person's hourly rate is not every
   teammate's business. So rates, cost entries (materials, travel, fixed
