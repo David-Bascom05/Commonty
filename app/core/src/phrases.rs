@@ -183,8 +183,11 @@ fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 // a source's texts and their lines. Rust's end at `#[cfg(test)]` before a
-// module; a page's `${..}` is a hole like Rust's `{..}`
+// module; a page's `${..}` is a hole like Rust's `{..}`. A checkout with
+// Windows line endings reads the same: the lines are taken without them
 fn texts(source: &str, rust: bool) -> Vec<(usize, String)> {
+    let unix;
+    let source = if source.contains("\r\n") { unix = source.replace("\r\n", "\n"); unix.as_str() } else { source };
     let source = if rust { source.split("#[cfg(test)]\nmod ").next().unwrap_or(source) } else { source };
     let c: Vec<char> = source.chars().collect();
     let (mut i, mut line, mut out) = (0, 1, Vec::new());
@@ -334,6 +337,14 @@ mod tests {
         assert_eq!(texts(rust, true), [(2, "the first {x} here".to_string()), (3, "it goes on here".to_string())]);
         let page = "a('one word'); /* 'nor this' */\nfail(`Could not open ${x ? `a ${b}` : \"c\"}: ${e}`); t = \"a {b} c\";";
         assert_eq!(texts(page, false), [(1, "one word".to_string()), (2, "Could not open {}: {}".to_string()), (2, "a {{b}} c".to_string())]);
+    }
+
+    #[test]
+    fn a_source_with_windows_line_endings_reads_the_same() {
+        let rust = "fn f() { g(\"the first {x} here\");\n  let s = \"it goes \\\n     on here\"; }\n#[cfg(test)]\nmod tests { \"in a test\" }";
+        let crlf = rust.replace('\n', "\r\n");
+        assert_eq!(texts(&crlf, true), texts(rust, true));
+        assert_eq!(texts(&crlf, true), [(1, "the first {x} here".to_string()), (2, "it goes on here".to_string())]);
     }
 
     #[test]
