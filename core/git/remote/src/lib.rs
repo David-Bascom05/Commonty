@@ -19,6 +19,7 @@ pub mod queue;
 pub mod gitcli;
 pub mod gixops;
 pub mod images;
+pub mod import;
 pub mod helper;
 pub mod lfs;
 pub mod mirrors;

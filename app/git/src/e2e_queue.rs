@@ -32,7 +32,7 @@ fn garden(w: &World) {
 
 // the run of the check "test" on `commit`, assigned by this device to a box
 // of its own, concluding so
-fn check(w: &World, commit: &str, run_id: u64, conclusion: Conclusion) {
+pub(crate) fn check(w: &World, commit: &str, run_id: u64, conclusion: Conclusion) {
     let mut c = Client::open(&w.storage()).unwrap();
     let device = c.device_key();
     let runner = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
@@ -205,4 +205,22 @@ fn a_pull_requests_diff_and_line_conversations() {
     // a reply to nothing is refused
     assert!(crate::git::action(json!({ "do": "lineComment", "repo": "garden", "number": n, "text": "x" })).is_err());
     assert!(refused(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": "00", "text": "x" })).len() > 1);
+}
+
+#[test]
+fn a_workflow_is_run_by_hand_only_where_it_says_and_with_its_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", ".commonty/workflows/sow.yml", "on:\n  workflow_dispatch:\n    inputs:\n      crop: {type: choice, options: [beans, peas], required: true}\njobs:\n  sow:\n    runs-on: nixos\n    steps: [{run: make}]\n").unwrap();
+    let run = |workflow: &str, inputs: Value| json!({ "do": "runWorkflow", "repo": "garden", "workflow": workflow, "inputs": inputs });
+    let out = ask(&w, run("sow.yml", json!({ "crop": "peas" })));
+    assert_eq!(out["queued"], json!(["sow"]), "{out}");
+    assert_eq!(jobs(tmp.path(), out["commit"].as_str().unwrap()).iter().filter(|e| *e == "workflow_dispatch").count(), 1);
+    let why = refused(&w, run("sow.yml", json!({ "crop": "rice" })));
+    assert!(why.contains("one of"), "{why}");
+    let why = refused(&w, run("ci.yml", json!({})));
+    assert!(why.contains("workflow_dispatch"), "{why}");
+    let why = refused(&w, run("gone.yml", json!({})));
+    assert!(why.contains("no workflow"), "{why}");
 }

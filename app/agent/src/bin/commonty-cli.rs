@@ -33,6 +33,8 @@ commonty git actions <repo>   (the actions its workflows use, pinned)
 commonty git action-updates <repo>
 commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
 commonty git action-add <repo> <owner/repo@ref>
+commonty git import-github <owner/name> [--as <name>] [--public]   (again to bring it up to date; GITHUB_TOKEN for a private one)
+commonty git mirror-github <repo> <owner/name>   (forward only; asked in the app; GITHUB_TOKEN to write)
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
@@ -113,8 +115,31 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "as", "ref", "branches", "workflows"])?;
     let req = match what {
+        "mirror-github" => {
+            let [r, to] = plain.as_slice() else { return Err("git mirror-github <repo> <owner/name>".into()) };
+            let mut action = json!({ "do": "mirrorGitHub", "repo": repo_arg(std::slice::from_ref(r))?, "to": to });
+            if let Some(t) = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty()) {
+                action["token"] = json!(t);
+            }
+            return report(Request::GitTalk { action });
+        }
+        "import-github" => {
+            let [from] = plain.as_slice() else { return Err("git import-github <owner/name> [--as <name>] [--public]".into()) };
+            let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
+            return import(from, named.get("as").map(String::as_str), named.contains_key("public"), token);
+        }
+        "run-workflow" => {
+            const HOW: &str = "git run-workflow <repo> <workflow> [<input>=<value>...] [--ref <branch or tag>]";
+            let [r, workflow, given @ ..] = plain.as_slice() else { return Err(HOW.into()) };
+            let inputs = given.iter().map(|g| g.split_once('=').map(|(k, v)| (k.to_string(), json!(v))).ok_or(HOW)).collect::<Result<serde_json::Map<_, _>, _>>()?;
+            let mut action = json!({ "do": "runWorkflow", "repo": repo_arg(std::slice::from_ref(r))?, "workflow": workflow, "inputs": inputs });
+            if let Some(b) = named.get("ref") {
+                action["ref"] = json!(b);
+            }
+            return report(Request::GitTalk { action });
+        }
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
         "release-download" => return release_download(&plain),
@@ -227,6 +252,26 @@ fn git(args: &[String]) -> Result<(), String> {
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}
     }
+    Ok(())
+}
+
+// the report as JSON: what was brought, what was left as it is here, and why
+fn import(from: &str, repo: Option<&str>, public: bool, token: Option<String>) -> Result<(), String> {
+    let name = match repo {
+        Some(r) => r,
+        None => from.trim_end_matches('/').trim_end_matches(".git").rsplit('/').next().unwrap_or(""),
+    };
+    let mut action = json!({ "do": "importGitHub", "from": from, "repo": name, "public": public });
+    if let Some(t) = token {
+        action["token"] = json!(t);
+    }
+    report(Request::GitTalk { action })
+}
+
+fn report(req: Request) -> Result<(), String> {
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    println!("{}", serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?);
     Ok(())
 }
 
@@ -988,7 +1033,9 @@ fn owned(r: &str) -> (Option<String>, String) {
 const TALK_USAGE: &str = "commonty pr list <repo> [--state open|closed]
 commonty pr view <repo> <number>
 commonty pr create <repo> --title <text> --head <branch> [--base <branch>] [--body <text>] [--draft]
-commonty pr list|issue list also take --search <text>, --label <name>, --author <name>
+commonty pr list|issue list also take --search <words>, --label <name>, --author <name>
+commonty pr changes|issue changes <repo> [--since <seconds>]   (both kinds; ask from the answer's `now`)
+commonty pr restack <repo> <number>   (stacked branches moved onto what is below; asked in the app)
 commonty pr comment <repo> <number> --body <text> [--path <file> --line <n> [--start <n>] [--old] | --reply <comment id>]
 commonty pr resolve <repo> <number> <comment id>
 commonty pr diff <repo> <number>
@@ -1001,7 +1048,7 @@ commonty queue <repo> [run | on --checks a,b [--depth <n>] | off]";
 
 // The actions a `pr`, `issue` or `queue` command asks the app for, in order
 fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
-    let (plain, named) = flags(args, &["state", "title", "head", "base", "body", "add-label", "remove-label", "method", "checks", "depth", "path", "line", "start", "reply", "label", "author", "search"])?;
+    let (plain, named) = flags(args, &["state", "title", "head", "base", "body", "add-label", "remove-label", "method", "checks", "depth", "path", "line", "start", "reply", "label", "author", "search", "since"])?;
     let named_or = |k: &str, or: &str| named.get(k).cloned().unwrap_or_else(|| or.to_string());
     let need = |k: &str| named.get(k).cloned().ok_or(format!("--{k} is needed"));
     let number = |s: &String| s.trim_start_matches('#').parse::<u64>().map_err(|_| format!("{s}: not a number"));
@@ -1029,7 +1076,9 @@ fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
     };
     let n = || number(plain.get(2).ok_or("which number?")?);
     Ok(match verb {
-        "list" => vec![at(json!({ "do": "issues", "repo": repo, "kind": if pull { "pull" } else { "issue" }, "state": named_or("state", "open") }))],
+        "list" => vec![at(json!({ "do": "issues", "repo": repo, "kind": if pull { "pull" } else { "issue" }, "state": named_or("state", "open"), "q": query(&named) }))],
+        "changes" => vec![at(json!({ "do": "changes", "repo": repo, "since": match named.get("since") { Some(s) => number(s)?, None => 0 } }))],
+        "restack" if pull => vec![at(json!({ "do": "restack", "repo": repo, "number": n()? }))],
         "view" => vec![at(json!({ "do": "issue", "repo": repo, "number": n()? }))],
         // the app refuses `owner` here: a pull request opens in one's own
         "create" if pull => vec![at(json!({ "do": "newPull", "repo": repo, "title": need("title")?, "head": need("head")?, "base": named_or("base", "main"), "body": named_or("body", ""), "draft": named.contains_key("draft") }))],
@@ -1097,17 +1146,15 @@ fn code(message: &str) -> &'static str {
     }
 }
 
-// A list narrowed on this side: its items with `--search` in their title,
-// with `--label`, by `--author`
-fn narrow(mut list: Value, args: &[String]) -> Value {
-    let Ok((_, named)) = flags(args, &["search", "label", "author", "state"]) else { return list };
-    let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) else { return list };
-    items.retain(|i| {
-        named.get("search").is_none_or(|s| i["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&s.to_lowercase())))
-            && named.get("label").is_none_or(|l| i["labels"].as_array().is_some_and(|ls| ls.iter().any(|x| x == l.as_str())))
-            && named.get("author").is_none_or(|a| i["author"] == a.as_str())
-    });
-    list
+// `--search`, `--label` and `--author` as one search the app runs
+fn query(named: &std::collections::BTreeMap<String, String>) -> String {
+    let mut q: Vec<String> = named.get("search").into_iter().cloned().collect();
+    for k in ["label", "author"] {
+        if let Some(v) = named.get(k) {
+            q.push(format!("{k}:\"{}\"", v.replace('"', "")));
+        }
+    }
+    q.join(" ")
 }
 
 // `pr`, `issue` and `queue`: each action's answer as JSON, a failure as
@@ -1118,7 +1165,7 @@ fn talk(what: &str, args: &[String]) -> ExitCode {
             let req = Request::GitTalk { action };
             req.check()?;
             let v = Client::connect(Service::Git)?.call(&req)?;
-            println!("{}", safe(&narrow(v, args).to_string()));
+            println!("{}", safe(&v.to_string()));
         }
         Ok(())
     };
@@ -1207,11 +1254,10 @@ mod tests {
     }
 
     #[test]
-    fn a_list_is_narrowed_by_title_label_and_author() {
-        let list = || json!({ "items": [{ "title": "Plant Beans", "labels": ["pest"], "author": "ann" }, { "title": "Water", "labels": [], "author": "bo" }] });
-        for (args, left) in [("list t", 2), ("list t --search beans", 1), ("list t --label pest", 1), ("list t --author bo", 1), ("list t --author bo --label pest", 0)] {
-            assert_eq!(narrow(list(), &words(args))["items"].as_array().unwrap().len(), left, "{args}");
-        }
+    fn a_lists_flags_make_one_search() {
+        let args: Vec<String> = ["list", "t", "--search", "beans", "--label", "good first", "--author", "ann"].iter().map(|s| s.to_string()).collect();
+        let (_, named) = super::flags(&args, &["search", "label", "author"]).unwrap();
+        assert_eq!(super::query(&named), "beans label:\"good first\" author:\"ann\"");
     }
 
     #[test]

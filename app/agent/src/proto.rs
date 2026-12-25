@@ -90,6 +90,10 @@ pub struct Hello {
     /// the command's error output is a terminal: a person is waiting
     #[serde(default)]
     pub interactive: bool,
+    /// git's remote helper: the repository it was started for, "owner/name",
+    /// for the question to name
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 /// One ref git pushes: to `dst`, from `src` (None deletes it)
@@ -419,6 +423,12 @@ pub enum Risk {
     /// going private without the Git LFS objects no box gives back
     PrivateLosing { repo: String },
     DeleteRepo { repo: String },
+    /// stacked branches rebased: a force-push of each
+    Restack { repo: String, number: u64 },
+    /// a repository's commits sent to GitHub
+    Mirror { repo: String, to: String },
+    /// `with`: the branch or tag and the inputs, as the question shows them
+    RunWorkflow { repo: String, workflow: String, with: String },
     /// a pull request merged or queued, or the queue's setting changed
     /// (`number` 0)
     Merge { repo: String, number: u64 },
@@ -451,7 +461,8 @@ impl Risk {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
             | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::Merge { repo, .. } | Self::DeleteRun { repo, .. }
             | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::ChangeSecret { repo, .. } | Self::UpdateAction { repo, .. }
-            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } => {
+            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } | Self::Restack { repo, .. } | Self::Mirror { repo, .. }
+            | Self::RunWorkflow { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
             _ => {},
@@ -473,6 +484,9 @@ impl Risk {
             Risk::Merge { repo, number: 0 } => format!("change the merge queue of {repo}"),
             Risk::Merge { repo, number } => format!("merge pull request #{number} of {repo}, now or by the queue"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
+            Risk::Restack { repo, number } => format!("rewrite the branches of the pull requests stacked at #{number} of {repo}"),
+            Risk::Mirror { repo, to } => format!("send {repo}'s branches and tags to {to} on GitHub"),
+            Risk::RunWorkflow { repo, workflow, with } => format!("run the workflow {workflow} of {repo}{with}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
             Risk::DeletePackage { repo, registry, name, version } => {
@@ -645,14 +659,47 @@ struct Talk {
     number: u64,
     writes: bool,
     merges: bool,
+    publishes: bool,
+    asks: Option<Risk>,
+}
+
+// a name a program chose, as a question to the person may show it: nothing
+// that could read as more of the question
+fn shown(s: &str) -> Result<String, String> {
+    if (1..=200).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/:".contains(&b)) {
+        Ok(s.into())
+    } else {
+        Err(format!("{s:?}: not a name to ask about"))
+    }
+}
+
+// what a run by hand is run on and with; all of it is in the question, so
+// what does not fit is refused, never cut
+fn run_with(action: &serde_json::Value) -> Result<String, String> {
+    let mut with = match action.get("ref") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(b) => format!(" on {}", shown(b.as_str().ok_or("not a branch or tag")?)?),
+    };
+    if let Some(inputs) = action.get("inputs").and_then(serde_json::Value::as_object) {
+        for (k, v) in inputs {
+            let v = v.as_str().ok_or("an input is text")?;
+            // quoted, its newlines and marks escaped
+            with.push_str(&format!(", {}={v:?}", shown(k)?));
+        }
+    }
+    if with.len() > 600 {
+        return Err("too many inputs to ask about: run it in the app".into());
+    }
+    Ok(with)
 }
 
 fn talk(action: &serde_json::Value) -> Result<Talk, String> {
     let s = |k: &str| action.get(k).and_then(serde_json::Value::as_str);
     let what = s("do").ok_or("not an action")?;
     let (writes, merges) = match what {
-        "issues" | "issue" | "pullDiff" => (false, false),
-        "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
+        "issues" | "issue" | "pullDiff" | "changes" => (false, false),
+        "importGitHub" | "newIssue" | "newPull" | "comment" | "lineComment" | "review" | "setIssue" | "revise" | "queuePass" => (true, false),
+        "restack" | "mirrorGitHub" | "runWorkflow" => (true, false),
         "queue" => (true, action.get("on").and_then(serde_json::Value::as_bool) != Some(false)),
         "merge" | "queueSetting" => (true, true),
         _ => return Err(format!("{what:?} is not something programs do")),
@@ -668,7 +715,27 @@ fn talk(action: &serde_json::Value) -> Result<Talk, String> {
             return Err("not an owner for this".into());
         }
     }
-    Ok(Talk { repo: r.into(), number: action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0), writes, merges })
+    // an import that makes the repository public is asked about, as making
+    // one public is; it is into the member's own, so no owner is named
+    let publishes = what == "importGitHub" && action.get("public").and_then(serde_json::Value::as_bool) == Some(true);
+    if what == "importGitHub" && action.get("owner").is_some() {
+        return Err("not an owner for this".into());
+    }
+    let number = action.get("number").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let asks = match what {
+        "restack" => Some(Risk::Restack { repo: r.into(), number }),
+        "mirrorGitHub" => Some(Risk::Mirror { repo: r.into(), to: shown(s("to").ok_or("to which repository?")?)? }),
+        "runWorkflow" => Some(Risk::RunWorkflow {
+            repo: r.into(),
+            workflow: shown(s("workflow").ok_or("which workflow?")?)?,
+            with: run_with(action)?,
+        }),
+        _ => None,
+    };
+    if asks.is_some() && action.get("owner").is_some() {
+        return Err("not an owner for this".into());
+    }
+    Ok(Talk { asks, repo: r.into(), number, writes, merges, publishes })
 }
 
 impl Request {
@@ -796,7 +863,11 @@ impl Request {
             Request::GitAt { owner, request } => request.risk().map(|risk| risk.in_owner(owner)),
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             // merging, now or by the queue, and the rules the queue sets
-            Request::GitTalk { action } => talk(action).ok().filter(|t| t.merges).map(|t| Risk::Merge { repo: t.repo, number: t.number }),
+            Request::GitTalk { action } => talk(action).ok().and_then(|t| match t {
+                t if t.merges => Some(Risk::Merge { repo: t.repo, number: t.number }),
+                t if t.publishes => Some(Risk::MakePublic { repo: t.repo }),
+                t => t.asks,
+            }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
@@ -1186,6 +1257,39 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Result<Request, String> {
         parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn rewriting_a_stack_and_sending_to_github_are_asked_about() {
+        let risk = |v: serde_json::Value| Request::GitTalk { action: v }.risk().map(|r| r.words());
+        assert_eq!(risk(json!({ "do": "runWorkflow", "repo": "t", "workflow": "release.yml" })).unwrap(), "run the workflow release.yml of t");
+        assert_eq!(
+            risk(json!({ "do": "runWorkflow", "repo": "t", "workflow": "release.yml", "ref": "beta", "inputs": { "to": "prod\nof x" } })).unwrap(),
+            "run the workflow release.yml of t on beta, to=\"prod\\nof x\""
+        );
+        // a name that would read as more of the question is not asked about
+        for bad in [
+            json!({ "do": "runWorkflow", "repo": "t", "workflow": "a.yml of x\nAllow" }),
+            json!({ "do": "runWorkflow", "repo": "t", "workflow": "a.yml", "inputs": { "x": "y".repeat(700) } }),
+            json!({ "do": "mirrorGitHub", "repo": "t", "to": "a/b and nothing else" }),
+        ] {
+            assert!(Request::GitTalk { action: bad.clone() }.check().is_err(), "{bad}");
+        }
+        assert_eq!(risk(json!({ "do": "restack", "repo": "t", "number": 3 })).unwrap(), "rewrite the branches of the pull requests stacked at #3 of t");
+        assert_eq!(risk(json!({ "do": "mirrorGitHub", "repo": "t", "to": "octo/t" })).unwrap(), "send t's branches and tags to octo/t on GitHub");
+        assert!(Request::GitTalk { action: json!({ "do": "restack", "repo": "t", "number": 3, "owner": "bo" }) }.check().is_err());
+    }
+
+    #[test]
+    fn an_import_that_publishes_is_asked_about() {
+        let req = |extra: serde_json::Value| {
+            let mut action = json!({ "do": "importGitHub", "repo": "garden", "from": "octo/garden" });
+            action.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            Request::GitTalk { action }
+        };
+        assert_eq!(req(json!({})).risk(), None);
+        assert!(matches!(req(json!({ "public": true })).risk(), Some(Risk::MakePublic { repo }) if repo == "garden"));
+        assert!(req(json!({ "owner": "bob" })).check().is_err());
     }
 
     #[test]
