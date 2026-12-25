@@ -67,6 +67,19 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
   }
   await p.close();
 }
+// the grid is as wide with a few photos as with many: with a bar that came and
+// went, its rows were laid out for a width that they themselves then changed
+{
+  const p = await page(b, { width: 1000, height: 700, script: APP });
+  await p.open(site.url);
+  await p.until("document.querySelector('.home-page .app')", "Home");
+  await go(p, "photos", { view: "timeline" });
+  await p.until("document.querySelectorAll('.ph-tile').length > 3", "the grid");
+  const wide = "(() => { const s = document.querySelector('.ph-scroll'), z = document.querySelector('.ph-sizer'); const all = s.clientWidth; z.style.display = 'none'; const few = s.clientWidth; z.style.display = ''; return [all, few]; })()";
+  const [all, few] = await p.run(wide);
+  hold(all > 0 && all === few, `the grid is ${all} wide with many photos and ${few} with a few`);
+  await p.close();
+}
 await b.close();
 site.close();
 if (failed.length) { console.error(`${failed.length} of Photos' checks failed`); process.exit(1); }

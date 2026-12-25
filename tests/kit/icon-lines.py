@@ -1,10 +1,11 @@
 # The window and the look at it, for icon-lines.sh.
-#   icon-lines.py window <address> <file written when the page is ready>
+#   icon-lines.py window <address> <file written when the page is ready> [plain]
+#     plain: drawn without layers, as on a device whose graphics cannot
 #   icon-lines.py look <picture> <the picture before it> <scale>
 import sys
 
 
-def window(address, ready):
+def window(address, ready, plain=False):
     import gi
 
     gi.require_version("Gtk", "3.0")
@@ -15,7 +16,7 @@ def window(address, ready):
     w.set_decorated(False)
     w.fullscreen()
     view = WebKit2.WebView()
-    view.get_settings().set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+    view.get_settings().set_hardware_acceleration_policy(getattr(WebKit2.HardwareAccelerationPolicy, "NEVER" if plain else "ALWAYS"))
 
     def titled(v, _):
         if (v.get_title() or "").startswith("ready"):
@@ -52,6 +53,6 @@ def look(picture, before, scale):
 
 
 if sys.argv[1] == "window":
-    window(sys.argv[2], sys.argv[3])
+    window(sys.argv[2], sys.argv[3], sys.argv[4:] == ["plain"])
 else:
     sys.exit(look(sys.argv[2], sys.argv[3], float(sys.argv[4])))

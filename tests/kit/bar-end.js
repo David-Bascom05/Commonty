@@ -35,4 +35,4 @@ ends(200);
 await wait(600);
 ends(40);
 await wait(800);
-document.title = `ready ${JSON.stringify({ all, move, end: 40, high: innerHeight, wide: innerWidth, bar: page.offsetWidth - page.clientWidth })}`;
+document.title = `ready ${JSON.stringify({ all: Math.round(all), move: Math.round(move), end: 40, high: innerHeight, wide: innerWidth, bar: page.offsetWidth - page.clientWidth })}`;
