@@ -90,7 +90,14 @@ function free(l) {
 // `l` as it is once `a` is done
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
-  if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
+  // what a read has already is not added again
+  const more = (add) => { const there = new Set(l.things.map((t) => t.name)); return [...l.things, ...add.filter((t) => !there.has(t.name))]; };
+  if (a.do === "putBack") return { ...l, things: more(a.was.things), folders: [...l.folders, ...a.was.folders] };
+  if (a.do === "restore") return { ...l, things: l.things.map((t) => (t.name === a.name ? { ...t, size: a.size, time: Math.floor(Date.now() / 1000) } : t)) };
+  if (a.do === "copy") {
+    const to = goes(a.pairs), made = (n, folder) => { const m = to(n, folder); return m === n ? [] : [m]; };
+    return { ...l, things: more(l.things.flatMap((t) => made(t.name).map((name) => ({ ...t, name })))), folders: [...new Set([...l.folders, ...l.folders.flatMap((f) => made(f, true))])] };
+  }
   const to = goes(a.pairs);
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
   // a folder that was emptied stays
@@ -129,7 +136,8 @@ function renamed(meant, got) {
     a.pairs = a.pairs?.map((p) => p.map(now));
     if (a.wire?.names) a.wire.names = a.wire.names.map((n) => (Array.isArray(n) ? n.map(now) : now(n)));
     if (a.wire?.name && a.do !== "newFolder") a.wire.name = now(a.wire.name);
-    if (a.wire?.to && a.do === "move") a.wire.to = to(a.wire.to, true);
+    if (a.do === "restore") a.name = now(a.name);
+    if (a.wire?.to && ["move", "copy"].includes(a.do)) a.wire.to = to(a.wire.to, true);
   }
   if (undone?.back.pairs) undone.back.pairs = undone.back.pairs.map((p) => p.map(now));
   for (const f of named) f(to);
@@ -181,6 +189,17 @@ export function move(list, to) {
   const back = { do: "moveBack", pairs: pairs.map(([a, b]) => [b, a]) };
   undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back }, change({ do: "move", pairs }, { do: "move", names: list.map(wired), to }, pairs.map((p) => p[1])));
 }
+// beside what is there
+export function copy(list, to) {
+  undone = null;
+  const as = free(seen.get(""));
+  const pairs = list.map((t) => [wired(t), wired({ ...t, name: as(join(to, base(t.name)), t.folder) })]);
+  change({ do: "copy", pairs }, { do: "copy", names: list.map(wired), to }, pairs.map((p) => p[1]));
+  return pairs.map((p) => p[1].replace(/\/$/, ""));
+}
+// a file's versions, the newest first
+export const versions = (t) => ask({ do: "versions", name: t.name });
+export const restore = (t, v) => change({ do: "restore", name: t.name, size: v.size }, { do: "restore", name: t.name, version: v.version });
 export function remove(list) {
   const l = seen.get("");
   const pairs = list.map((t) => [wired(t)]), to = goes(pairs);

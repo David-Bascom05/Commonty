@@ -332,6 +332,36 @@ fn exactly_the_files_named_move_and_go() {
     assert_eq!(records(&w.c), before + 2);
 }
 
+// a copy points at the same chunks, is a file of its own from then on, and is
+// never made over another
+#[test]
+fn a_copy_shares_its_chunks_and_goes_its_own_way() {
+    let mut w = world();
+    let body = data(3 << 20, 7);
+    w.c.put("a", &body).unwrap();
+    w.c.put("b", b"b").unwrap();
+    w.c.sync().unwrap();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let (before, stored) = (records(&w.c), bundle_bytes(&w.c));
+    for bad in [pair("a", "b"), pair("none", "d"), pair("a", "../d"), pair("b", "c")] {
+        assert!(w.c.copy_all(&[pair("a", "c"), bad.clone()]).is_err(), "{bad:?}");
+    }
+    assert_eq!((records(&w.c), names(&w.c)), (before, vec!["a".to_string(), "b".into()]), "nothing was done by half");
+    assert_eq!(w.c.copy_all(&[pair("a", "c"), pair("a", "d/c")]).unwrap(), 2);
+    assert_eq!(records(&w.c), before + 1);
+    w.c.put("a", b"changed").unwrap();
+    w.c.delete("d/c").unwrap();
+    w.c.sync().unwrap();
+    assert!(bundle_bytes(&w.c) < stored + (1 << 20), "the bytes went up once");
+    let (_dir, mut other) = other_device(&w, "phone");
+    other.sync().unwrap();
+    for c in [&w.c, &other] {
+        assert_eq!(names(c), ["a", "b", "c"]);
+        assert_eq!((c.get("a").unwrap(), c.get("c").unwrap()), (b"changed".to_vec(), body.clone()));
+        assert_eq!(c.history("c").unwrap().len(), 1);
+    }
+}
+
 // one device renames and moves while another, not having heard, edits the same
 // files: both the new names and the edits are there, on both devices
 #[test]

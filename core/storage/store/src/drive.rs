@@ -244,6 +244,32 @@ impl Client {
         Ok(going.len())
     }
 
+    /// Files copied, each `(from, to)`, as one commit or none of them: the
+    /// content is there already, so nothing is read or sent again. `from` is
+    /// a listed name, `to` one nothing has
+    pub fn copy_all(&mut self, copies: &[(String, String)]) -> Result<usize, Error> {
+        self.settle()?;
+        let mut plan = Vec::with_capacity(copies.len());
+        let mut into = BTreeSet::new();
+        for (from, to) in copies {
+            let to = usable_name(to)?;
+            if self.live_head(&to).is_some() || !into.insert(to.clone()) {
+                return Err(Error::Refused(format!("{to}: the name is taken")));
+            }
+            let v = self.resolve(from)?;
+            plan.push((to, v.content, v.size));
+        }
+        let n = plan.len();
+        let mut made = Vec::with_capacity(n);
+        for (to, content, size) in plan {
+            // after what a deleted file of that name left, else a line of its own
+            let parent = self.head_of(&to).map(|v| v.id);
+            made.push(self.add_as(to.into_bytes(), content, size, false, parent));
+        }
+        self.commit_new(&made)?;
+        Ok(n)
+    }
+
     /// A version by its id, unless the history rules have let it go
     pub fn version(&self, id: VersionId) -> Option<&Version> {
         self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
