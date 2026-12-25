@@ -12,6 +12,7 @@ import { says } from "../../kit/failure.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, fail, toast, take, go } from "../../app.js";
+import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -124,7 +125,7 @@ export const passwordsSettings = {
       const here = [];
       if (s.open) {
         const close = el("c-row", { icon: "lock", title: "Close now", action: "Close" });
-        close.onaction = () => act({ do: "close" }, "Closed");
+        close.onaction = async () => { if (await settleEdits()) act({ do: "close" }, "Closed"); };
         here.push(close);
       }
       // the setting goes off and nothing runs here; the passwords stay in the account

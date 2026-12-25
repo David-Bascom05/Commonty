@@ -2,7 +2,8 @@
 //! keeps blocks of a team's numbers that the users Worker signed for it, one
 //! block ahead, and takes the next number of a block at once, online or not.
 //! A number counts only with a block naming the device that wrote it (the
-//! store checks that, P7); two issues holding one number show as a clash.
+//! store checks that, P7); where two issues hold one number, one of them is
+//! given another (Team::yields).
 //! Unique, not in creation order across devices (David, 2026-12-20)
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
