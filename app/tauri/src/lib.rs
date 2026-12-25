@@ -611,6 +611,10 @@ pub fn run() {
                 if !changed.is_empty() {
                     tell::changed(&handle, &changed);
                 }
+                // the page told when a service stops or starts answering
+                // (online.rs), by a look of this sitting's own
+                let told = handle.clone();
+                device.look_at_network(move |offline| tell::online(&told, offline));
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
                 if device.with_client(|_| Ok(())).is_ok() && (commonty_app_git::ci::ci_due(device::now()) || synced) {
@@ -621,13 +625,6 @@ pub fn run() {
                         }
                         commonty_app_git::ci::ci_done();
                     });
-                }
-                // the page told when a service stops or starts answering,
-                // asked only while the window is in front
-                if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
-                    if let Some(offline) = device.check_online() {
-                        tell::online(&handle, offline);
-                    }
                 }
             });
             Ok(())

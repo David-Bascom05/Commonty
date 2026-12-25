@@ -511,11 +511,17 @@ crate::notify::phone: pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> boo
 crate::notify::phone: pub fn set_names(prefix: String, names: Names)
 crate::online: #[derive(Default)] pub struct Online
 crate::online: impl Online
+crate::online: impl Online :: pub fn ask_soon(&self, now: u64)
 crate::online: impl Online :: pub fn check(&self, services: &[(&'static str, String)], now: u64, ask: impl Fn(&str) -> bool + Sync) -> bool
 crate::online: impl Online :: pub fn clear(&self) -> bool
 crate::online: impl Online :: pub fn down(&self) -> Vec<&'static str>
 crate::online: impl Online :: pub fn due(&self, now: u64) -> bool
+crate::online: impl Online :: pub fn network_changed(&self, network: Option<String>) -> bool
 crate::online: impl Online :: pub fn offline(&self) -> bool
+crate::online: impl crate::device::Device
+crate::online: impl crate::device::Device :: pub fn look_at_network(&self, tell: impl Fn(bool) + Send + 'static)
+crate::online: impl crate::device::Device :: pub fn watch_online(&self, network: Option<String>) -> Option<bool>
+crate::online: pub const LOOK: Duration
 crate::online: pub const MAIL: &str
 crate::online: pub const STORAGE: &str
 crate::online: pub const USERS: &str
