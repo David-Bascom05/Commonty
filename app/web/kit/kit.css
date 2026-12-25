@@ -458,3 +458,15 @@ c-copyfield .val { font: 17px var(--sans); overflow-wrap: anywhere; }
 c-copyfield .val.mono { font-family: var(--mono); }
 c-copyfield .acts { display: flex; gap: 8px; }
 @media (max-width: 760px) { c-copyfield .cf { flex-wrap: wrap; } c-copyfield .acts { width: 100%; } c-copyfield .acts c-button { flex: 1; } }
+
+/* c-sidenav.strong: the picked section is plain to see: filled, bold, its icon and count white, a mark at its
+   edge; the keyboard's focus is a ring beside it, and in forced colours (high contrast) the system's own
+   highlight with a border */
+c-sidenav.strong button[aria-selected="true"] { background: var(--navy); color: #fff; font-weight: 700; box-shadow: inset 4px 0 0 var(--amber); }
+c-sidenav.strong button[aria-selected="true"] .icon, c-sidenav.strong button[aria-selected="true"] .count { color: #fff; }
+c-sidenav.strong button:focus-visible { outline: 3px solid var(--navy-2); outline-offset: 2px; }
+c-sidenav.strong button[aria-selected="true"]:focus-visible { outline-color: var(--amber); }
+@media (forced-colors: active) {
+  c-sidenav.strong button[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid Highlight; }
+  c-sidenav.strong button[aria-selected="true"] .icon, c-sidenav.strong button[aria-selected="true"] .count { color: HighlightText; }
+}
