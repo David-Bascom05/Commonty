@@ -26,7 +26,8 @@ for the tools that sign by hand:
   succeeded. Pending, failed, cancelled or missing refuse, and so does a run on
   another branch, a tag, a push or a pull request.
 
-A complete run asks for every test and leaves out only what already passed on
+A complete run asks for every test but the full Ubuntu image's, which no box
+offers without a pass of its own, and leaves out only what already passed on
 the same inputs ([ci.md](ci.md), Pull request checks of this repository). So a
 commit that passed asks for nothing again, and one more commit on top asks
 only for what it touched.
@@ -296,31 +297,14 @@ every change to it (os.yml, `ci-windows`).
 
 ### VM tests' builds
 
-A VM test builds its machines from an empty store, so most of its time is
-compiling Rust. There are two builds of the same code:
+A VM test's machines run what a box, a member and a release get: the same
+packages, built once for every test of a run (.github/vm-plan.py). Only the
+tests of home-loss protection, which is off in what ships, build the few
+crates that know the feature a second time.
 
-- **shipped**: what a box, a member and a release get;
-- **test** ([core/test-build](../../core/test-build/default.nix)):
-  third-party crates at opt-level 1, every crate in 16 codegen units, wrkflw
-  without LTO, and one feature set for the crates the binaries share, so a job
-  compiles each once rather than once for each binary. It is an overlay on the
-  test's package set; nothing shipped is built through it.
-
-A test uses the test build unless [tests/default.nix](../../tests/default.nix)
-lists it in `shipped`, with the reason: the install and releases tests, one
-storage test, one CI test, the full Ubuntu image's test (the image it boots is
-the one a box builds), every test that holds something to a time (the
-`vm` helper refuses one that asserts a time on the test build), and the
-security tests whose proof is who is refused or what stays sealed or
-isolated. No budget differs between the two.
-
-What the test build must not do to a security test, and what holds it:
-
-- a feature that accepts more (`hazmat`, `legacy`, `insecure`, a test hook)
-  reaching a binary that did not ask for it: such features are never shared
-  between binaries (the `vm-builds` check);
-- the packages a test-build machine takes drifting from the flake's: the
-  `vm-builds` check compares them.
+Each of our crates has one source, set in [core/rust.nix](../../core/rust.nix):
+its folder without tests, benches and Nix files. A package never names
+another, which would compile the crate, and every crate on it, once more.
 
 #### What is built once and taken by hash
 
@@ -334,7 +318,7 @@ repository and named by their hashes in the tree:
   (`tests/prebuilt.json`, [tests/prebuilt.sh](../../tests/prebuilt.sh)).
   Nix takes a path from it only for that very derivation, so it needs no
   renewing to stay correct: what changed since it was made is built as
-  before. `vm-test` passes it to the builds as one more substituter.
+  before. vm.yml's build job passes it to the builds as one more substituter.
 
 Neither changes what a test builds or runs. Both are made on a machine with
 KVM (`stored.sh make`, `prebuilt.sh make`) and published by hand; until then
@@ -364,7 +348,7 @@ their other machines (`compute-boot`'s home network, router, internet and
 laptop) stay VMs. vm.yml runs such a test's driver itself, as root, in a
 systemd scope that delegates its cgroup (`Delegate=yes`): the test's
 derivation does nothing but run that driver, which the job checks
-(`vm-plan.py named`), so the same derivation is the same run, `nspawn`
+(`vm-plan.py only_runs_its_driver`), so the same derivation is the same run, `nspawn`
 included (the driver's own, from Nix). It does so after loading the
 runner's ZFS module and installing machined (`systemd-container`); nspawn
 registers the container with machined, which delegates the container's

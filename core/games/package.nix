@@ -8,25 +8,9 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
   members =
     lib.getAttrs [ "commonty-games-core" "commonty-games-mods" "commonty-games-runner" ]
-      (rust.workspace {
-        commonty-games-core = crate ./core [ ./core/tests ];
-        commonty-games-mods = crate ./mods [ ./mods/tests ];
-        commonty-games-runner = crate ./runner [ ./runner/tests ];
-      }).workspaceMembers;
+      (rust.workspace { }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-games-tests" (

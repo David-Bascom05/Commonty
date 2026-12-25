@@ -10,11 +10,7 @@
 let
   guest = import (pkgs.path + "/nixos") {
     system = pkgs.stdenv.hostPlatform.system;
-    configuration = {
-      imports = [ configuration ];
-      # empty but in a VM test's package set (core/test-build)
-      nixpkgs.overlays = lib.optional (pkgs ? commontyTestBuild) pkgs.commontyTestBuild.overlay;
-    };
+    inherit configuration;
   };
 in import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
   inherit pkgs lib name diskSize;
