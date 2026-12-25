@@ -326,8 +326,30 @@ links         Git links, page links, attachments (Integrations)
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
   column on the right, as Linear has them (David, 2026-12-20).
+- A property is a symbol: an icon, an avatar or a coloured dot, with a word
+  only where the symbol does not say it all (a project's name, a day). It has
+  its name and value as tooltip and accessible name, and opens its own list
+  beside itself, typed into to narrow it or picked from by digit (0 for none).
+  One table (`symbols.js`) makes them for a row, a card, New issue and the
+  issue's page. In a row and on a card, what is not set is left out, but for
+  priority, status and assignee; what the group or the page says already is
+  not said again.
+- Picked issues have the panel an opened issue has: each property once, with
+  the value they agree on, or the different ones' marks and "Mixed"; a label
+  only some have is dashed. A change there goes to all of them, and one Undo
+  takes it back. Of issues of several teams, only what teams have in common is
+  there. Under 1000 px of width the panel is a sheet at the bottom.
+- New issue is a title, a text and one row of these symbols. What was typed
+  and not made is kept until it is made, discarded or the app is locked, one
+  for new issues and one under each parent.
 - Projects: the list of a team's projects with progress, lead and target;
-  a project page with its issues, milestones, updates and linked pages.
+  a project page read from the top like a document: its icon and name, a
+  summary of a line or two, its properties as symbols, its resources (web
+  pages by their titles, and what is linked in the other apps), its text,
+  milestones with progress, updates and issues. Each is changed where it
+  stands. A web page is a register of the project's (`resource:<id>`: an
+  http or https address, its title and when it was added), so two added at
+  once both stay; nothing is fetched from it.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
   move their dates.
 - Triage: issues with the triage kind (created by guests, imports, or anyone

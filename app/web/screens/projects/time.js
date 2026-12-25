@@ -16,7 +16,7 @@ const TABS = [["time", "Time"], ["money", "Money"], ["workload", "Workload"]];
 
 export async function load(p) {
   const tab = p.tab || "time";
-  if (tab === "money") return ask({ do: "money", team: p.team }).catch((e) => ({ denied: String(e) }));
+  if (tab === "money") return ask({ do: "money", team: p.team }).catch((e) => { if (x.meta(p.team)?.money === false) return { denied: true }; throw e; });
   if (tab === "workload") return ask({ do: "workload", team: p.team, weeks: 8 });
   return ask({ do: "time", team: p.team, by: p.by || "person" });
 }
@@ -38,11 +38,12 @@ export function draw(p, ans) {
 
 function timeTab(p, ans) {
   const week = ans.report.facts.find((f) => f[0] === "Hours")?.[1] ?? "0";
+  const people = new Set(ans.entries.map((e) => e.person)).size;
   const by = el("select", { ariaLabel: "By", onchange: (e) => x.moveTo({ ...p, by: e.target.value }) },
     ...[["person", "Person"], ["issue", "Issue"], ["project", "Project"], ["week", "Week"]].map(([v, t]) => el("option", { value: v, text: t, selected: (p.by || "person") === v })));
   return el("div", { className: "pj-grid" },
     el("div", { className: "pj-tile" }, el("h3", {}, "Logged", timer(ans.timer, () => again(p))), el("div", { className: "pj-big", text: `${week} h` }),
-      el("div", { className: "pj-quiet", text: `${ans.entries.length} entr${ans.entries.length === 1 ? "y" : "ies"} by ${new Set(ans.entries.map((e) => e.person)).size} people` })),
+      el("div", { className: "pj-quiet", text: `${ans.entries.length} entr${ans.entries.length === 1 ? "y" : "ies"} by ${people} ${people === 1 ? "person" : "people"}` })),
     el("div", { className: "pj-tile" }, el("h3", {}, "Hours by", by), reportView(ans.report, { bare: true })),
     el("div", { className: "pj-tile wide" }, el("h3", {}, "Entries", el("c-button", { label: "Log time", size: "small", onclick: () => logTime(p.team, null, ans.entries, () => again(p)) })),
       entries(ans.entries, () => again(p), true)));
@@ -88,13 +89,23 @@ const clock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).
 
 function entries(list, after, withIssue) {
   if (!list.length) return el("p", { className: "pj-none", text: "No time logged" });
-  return el("div", { className: "pj-tablebox" }, el("table", { className: "pj-table" },
-    el("thead", {}, el("tr", {}, ...["Day", "Who", ...(withIssue ? ["Issue"] : []), "Note"].map((h) => el("th", { scope: "col", text: h })), el("th", { scope: "col", className: "num", text: "Hours" }), el("th"))),
-    el("tbody", {}, ...list.slice(0, 300).map((e) => el("tr", {},
-      el("td", { text: x.shortDate(e.date) }), el("td", { text: e.name }),
-      withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
-      el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
-      el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null))))));
+  const row = (e) => el("tr", {},
+    el("td", { text: x.shortDate(e.date) }), el("td", { text: e.name }),
+    withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
+    el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
+    el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async (ev) => { ev.target.closest("tr").remove(); try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null));
+  const body = el("tbody");
+  const more = el("c-button", { variant: "secondary", size: "small", onclick: () => grow() });
+  let shown = 0;
+  const grow = () => {
+    body.append(...list.slice(shown, shown + 300).map(row));
+    shown = Math.min(shown + 300, list.length);
+    if (shown < list.length) more.label = `Show more (${list.length - shown})`; else more.remove();
+  };
+  const box = el("div", { className: "pj-tablebox" }, el("table", { className: "pj-table" },
+    el("thead", {}, el("tr", {}, ...["Day", "Who", ...(withIssue ? ["Issue"] : []), "Note"].map((h) => el("th", { scope: "col", text: h })), el("th", { scope: "col", className: "num", text: "Hours" }), el("th"))), body), more);
+  grow();
+  return box;
 }
 
 // `list`: the entries shown, which hold the new one at once

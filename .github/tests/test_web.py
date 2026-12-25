@@ -115,6 +115,9 @@ class Web(unittest.TestCase):
     def test_projects_descriptions_and_comments(self):
         self.run_node("tests/web/projects_written.test.mjs")
 
+    def test_projects_moved_rows(self):
+        self.run_node("tests/web/projects_order.test.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()

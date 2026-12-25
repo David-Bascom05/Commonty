@@ -1,0 +1,297 @@
+// Projects in a real window (tests/window/look.mjs): each kind of page.
+//   node states/projects.mjs <app/web> <chromium> [folder for pictures]
+import { look } from "../look.mjs";
+
+const APP = `(() => {
+  const now = Math.floor(Date.now() / 1000), full = () => window.__mode === "full", some = (l) => (full() ? l : []);
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const project = (id, name, more) => ({ id, team: "T", teamName: "House", name, icon: null, lead: "ann", leadName: "Ann", members: ["ann"], description: "", state: "started", start: day(-20), target: day(40), initiative: "I", issues: 12, done: 5, health: "onTrack", ...more });
+  const projects = [project("P", "Move"), project("Q", "A project with a name that is longer than most of the others", { health: "atRisk", start: null, target: null })];
+  const statuses = [["s0", "Triage", "triage"], ["s1", "Backlog", "backlog"], ["s2", "Todo", "unstarted"], ["s3", "In progress", "started"], ["s4", "Done", "completed"]].map(([id, name, kind]) => ({ id, name, kind, wip: null }));
+  const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
+  const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { assignee: null, due: null, priority: 0, labels: [] })];
+  const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
+    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
+  const home = () => ({ me: "ann", mine: some(issues).length, guest: false, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
+  // the parts of Projects under a team
+  const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
+  const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
+  const nothing = (title) => ({ title, chart: { x: [], series: [] }, table: { columns: [], rows: [] }, facts: [] });
+  const sched = (n, more) => issue(n, { mode: "automatic", duration: 3, notBefore: null, start: day(n * 2 - 6), finish: day(n * 2 - 1), spans: false, earliest: null, depth: 0, ...more });
+  const list = (a) => {
+    const all = window.__many ? Array.from({ length: window.__many }, (_, i) => issue(i + 1, { title: "Issue number " + (i + 1) + (i % 7 ? "" : ", with a title that is a good deal longer than the others are"), status: statuses[1 + i % 4].id, kind: statuses[1 + i % 4].kind, due: i % 3 ? day(i % 28) : null, labels: i % 2 ? ["l1"] : ["l1", "l2"] })) : some(issues);
+    const cols = statuses.map((s) => ({ key: s.id, name: s.name, rows: all.filter((i) => i.status === s.id).map((i) => [i.id, 0]) })).map((g) => ({ ...g, count: g.rows.length }));
+    return { rows: Object.fromEntries(all.map((i) => [i.id, i])), groups: cols, board: a.layout === "board" ? { columns: cols, lanes: [["", "", cols.map((c) => c.rows.map((r) => r[0]))]] } : null, count: all.length };
+  };
+  const extras = {
+    gantt: () => ({ rows: some([sched(1), sched(2, { title: issues[1].title, mode: "manual", spans: false }), sched(3, { depth: 1, start: null, finish: null }), sched(4, { spans: true })]), relations: some([{ id: "r1", from: "i2", to: "i1", lag: 0, aside: false }, { id: "r2", from: "i4", to: "i2", lag: 0, aside: true }]), warnings: some([{ issue: "i2", days: 2 }]), cross: some([{ issue: "i1", relation: "x", hidden: false, text: "Blocked, now late", by: "GD-4", byTitle: "Dig the pond" }]), today: day(0), extras: { gantt: true, time: true } }),
+    time: () => ({ entries: some([{ id: "e1", person: "ann", name: "Ann", issue: "i1", key: "HM-1", title: "Paint the door", date: day(-1), hours: 1.5, note: "First coat, and then the second one in the afternoon as it had dried by then", mine: true }, ...Array.from({ length: window.__times ?? 0 }, (_, n) => ({ id: "t" + n, person: "ann", name: "Ann", issue: "i2", key: "HM-2", title: "Hang it", date: day(-2), hours: 1, note: "", mine: false }))]), report: full() ? report("Hours", ["Person", "Hours"], [["Ann", "1.50"]], [["Hours", "1.50"]]) : nothing("Hours"), timer: full() ? { running: true, issue: "i1", key: "HM-1", seconds: 75 } : { running: false } }),
+    money: () => ({ rates: some([{ id: "r", person: "ann", name: "Ann", from: day(-30), perHour: 40 }]), costs: some([{ id: "k", project: "P", date: day(-3), amount: 120, what: "Paint, brushes and what else it takes to do a door" }]), budgets: full() ? { P: { hours: 20, labour: 800, other: 200 } } : {}, report: full() ? report("Costs", ["Project", "Hours", "Labour", "Other", "Total"], [["Move", "1.50", "60.00", "120.00", "180.00"]], [["Total", "180.00"]]) : nothing("Costs"), today: day(0), manage: true }),
+    workload: () => ({ grid: { weeks: Array.from({ length: 8 }, (_, i) => day(i * 7)), people: full() ? { ann: Array.from({ length: 8 }, (_, i) => ({ load: i * 6, capacity: 30, over: i > 5, issues: i ? [["i1", 3], ["i2", 3]] : [] })) } : {} }, issues: { i1: { key: "HM-1", title: "Paint the door" }, i2: { key: "HM-2", title: "Longer" } }, names: { ann: "Ann" }, unit: "points", capacity: full() ? { ann: { hours: 30, days_off: [] } } : {}, on: true }),
+    report: (a) => (full() ? report({ team: "House", cycle: "Cycle 2", project: "Move" }[a.kind], ["Day", "Left"], [[day(0), "2"]], [["Done", "4"], ["Left", "2"]]) : nothing("House")),
+    importRead: () => ({ pending: "p", format: "csv", issues: 2, people: ["Bo"], statuses: ["To do"], labels: ["paint"], projects: [], cycles: [], fields: [], columns: ["Name", "A column with a name longer than the others"], targets: ["", "title"], skipped: ["x"], sample: [{ key: "", title: "Paint the door" }], mapping: { columns: { Name: "title" }, statuses: {}, people: {}, labels: { paint: "new" }, projects: {}, cycles: {}, fields: {} } }),
+  };
+  const answers = {
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
+    apps: () => ({ apps: {}, running: {} }), org: () => [],
+    projects: (a) => ({ home, team,
+      list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
+      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true }], activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
+      project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
+      roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
+      cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, carried: 0 }]), today: day(0) }),
+      inbox: () => ({ notes: some([{ id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
+      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
+      notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      create: () => ({ id: "i99", key: "HM-99" }),
+      gitFollow: () => ({ pushed: true, review: true, merged: true }),
+    })[a.do]?.(),
+  };
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "projects") {
+      (window.__sent ??= []).push(args.action);
+      // "part": the teams are known, and nothing else is answered
+      if (window.__mode === "refused" || (window.__mode === "part" && args.action.do !== "home")) return Promise.reject("the disk does not answer");
+      if (window.__no && args.action.kind === window.__no) return Promise.reject("the disk does not answer");
+      if (window.__mode === "waiting") return new Promise(() => {});
+    }
+    return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
+  } } };
+})();`;
+
+const why = "the disk does not answer";
+const says = { empty: [["Start a team", true]], refused: [[why, true], ["Try again", true], ["Start a team", false]], waiting: [["Start a team", false]] };
+// the timeline, the workload and the board, and on a phone the menu, are moved sideways
+const STRIP = `for (const e of document.querySelectorAll(".pj-nav, .pj-tl-scroll, .pj-load, .pj-board")) e.dataset.sideways = "";`;
+// `layout`: the layout picked there
+const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); setTimeout(() => { ${STRIP} }, 50);` : "");
+const at = (name, place, words, layout) => [name, "projects", { place }, pick(layout) + STRIP, { ...says, full: words.map((w) => [w, true]) }];
+const views = [
+  at("mine", { kind: "mine" }, ["HM-1", "In progress"]),
+  at("issues", { kind: "list", team: "T", scope: "" }, ["HM-2"]),
+  at("triage", { kind: "list", team: "T", scope: "triage" }, []),
+  at("issue", { kind: "issue", id: "i2" }, ["Bought the paint"]),
+  at("projects", { kind: "projects", team: "T" }, ["Move"]),
+  at("project", { kind: "project", team: "T", project: "Q" }, ["On the way"]),
+  at("cycles", { kind: "cycles", team: "T" }, ["Cycle 2"]),
+  at("roadmap", { kind: "roadmap" }, ["Move"]),
+  at("initiatives", { kind: "initiatives" }, ["A new house"]),
+  at("inbox", { kind: "inbox" }, ["commented"]),
+  at("notify", { kind: "notify" }, ["Assigned to me"]),
+  at("settings", { kind: "settings", team: "T" }, ["Statuses"]),
+  at("board", { kind: "list", team: "T", scope: "" }, ["In progress"], "Board"),
+  at("calendar", { kind: "list", team: "T", scope: "" }, ["Paint the door"], "Calendar"),
+  at("gantt", { kind: "gantt", team: "T" }, ["Set a start"]),
+  at("time", { kind: "time", team: "T" }, ["First coat"]),
+  at("money", { kind: "time", team: "T", tab: "money" }, ["40.00 an hour"]),
+  at("workload", { kind: "time", team: "T", tab: "workload" }, ["6 / 30"]),
+  at("reports", { kind: "reports", team: "T" }, ["BURNDOWN"]),
+  at("import", { kind: "import", team: "T" }, ["Nothing read yet"]),
+];
+// a card with a long title leaves the columns under their heads
+async function board(p, mode) {
+  if (mode !== "full") return [];
+  await p.run(`import("./app.js").then((m) => m.go("projects", ${JSON.stringify({ place: { kind: "list", team: "T", scope: "" } })}))`);
+  await p.run(`(async () => { await new Promise((r) => setTimeout(r, 200)); ${pick("Board")} await new Promise((r) => setTimeout(r, 200)); })()`);
+  const off = await p.run(`(() => { const x = (q) => [...document.querySelectorAll(q)].map((e) => Math.round(e.getBoundingClientRect().left)); const a = x(".pj-colhead"), b = x(".pj-cell-col"); const cards = [...document.querySelectorAll(".pj-card")].filter((c) => c.textContent.includes("HM-")).length; return a.length === 5 && a.join() === b.join() && cards === 3 ? "" : a + " over " + b + " with cards: " + cards; })()`);
+  // List and Board again: nothing they show is made, taken out or put in, and
+  // the one put away is out of reach of screen readers and of Tab
+  const kept = await p.run(`(() => { const go = (t) => { [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click(); };
+    go("List"); go("Board"); const o = new MutationObserver(() => {}); o.observe(document.querySelector(".pj-page"), { childList: true, subtree: true });
+    const is = (q) => document.querySelector(q), said = [];
+    go("List");
+    if (!is(".pj-board.away") || is(".pj-list.away") || is(".pj-board").ariaHidden !== "true" || is(".pj-list").ariaHidden) said.push("the list does not take the board's place");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    if (!is(".pj-board").inert || is(".pj-list").inert) said.push("Tab reaches the board under the list");
+    go("Board");
+    if (is(".pj-board").inert || is(".pj-board").ariaHidden || !is(".pj-list.away")) said.push("the board does not come back");
+    const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
+    if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
+    return said; })()`);
+  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept];
+}
+// a team with nothing in it yet: each part of it says so
+async function bare(p) {
+  const found = [];
+  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
+    ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
+    await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
+    const said = await p.run("document.querySelector('.pj-main').innerText");
+    if (!said.includes(words)) found.push(`${name} of a new team says ${JSON.stringify(said.slice(0, 200))}`);
+  }
+  return found;
+}
+// An issue's properties, by symbol: in a row, on a card, in New issue and on
+// the issue's page each has a name and a tooltip, and opens a list of its own
+// that a digit picks from
+async function symbols(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const go = async (place) => { m.go("projects", { place }); await wait(200); };
+    const seen = (e) => e.getClientRects().length && !e.closest(".away"), list = { kind: "list", team: "T", scope: "" };
+    const press = async (where, name, digit, sent) => {
+      const b = all('button.pj-sym[data-prop="' + name + '"]', document.querySelector(where)).find(seen), at = where + ", " + name;
+      if (!b) { found.push(at + ": not there"); return; }
+      if (!b.ariaLabel.startsWith(name + ": ") || !b.title.startsWith(b.ariaLabel)) found.push(at + ": is called " + b.ariaLabel + " and " + b.title);
+      b.click(); await wait(60);
+      const l = document.querySelector(".c-picker");
+      if (l?.ariaLabel !== name || !l.querySelector("input")) { found.push(at + ": opens " + l?.ariaLabel); return; }
+      const before = window.__sent.length;
+      key(digit, l.querySelector("input")); await wait(20);
+      if (name !== "Labels" && document.querySelector(".c-picker")) found.push(at + ": the list stays after " + digit);
+      if (sent) { const a = window.__sent[before]; for (const [k, v] of Object.entries(sent)) if (JSON.stringify(a?.[k]) !== JSON.stringify(v)) found.push(at + ": sends " + JSON.stringify(a)); }
+      if (document.querySelector(".c-picker")) key("Escape", document.querySelector(".c-picker input"));
+      await wait(60);
+    };
+    const layout = async (t) => { all(".pj-bar button").find((b) => b.textContent === t).click(); await wait(200); };
+    await go(list); await layout("List");
+    const row = '.pj-list .pj-row[data-id="i2"]';
+    await press(row, "Priority", "1", { do: "set", ids: ["i2"], field: "priority", value: 1 });
+    await press(row, "Status", "3", { do: "set", ids: ["i2"], field: "status", value: "s2" });
+    await press(row, "Assignee", "0", { do: "set", field: "assignee", value: null });
+    if (${width} > 1100) for (const [n, d, sent] of [["Labels", "2", { do: "label", label: "l2", on: false }], ["Project", "2", { field: "project", value: "Q" }], ["Cycle", "1", { field: "cycle", value: "c1" }], ["Due date", "0", { field: "due", value: null }]]) await press(row, n, d, sent);
+    await layout("Board");
+    await press('.pj-card[data-id="i1"]', "Priority", "4", { field: "priority", value: 4 });
+    await press('.pj-card[data-id="i1"]', "Project", "0", { field: "project", value: null });
+    await layout("List");
+    await go({ kind: "issue", id: "i2" });
+    for (const n of ["Status", "Priority", "Assignee", "Labels", "Project", "Estimate", "Due date", "Cycle"]) await press(".pj-props", n, "1", { ids: ["i2"] });
+    await go(list); key("c"); await wait(60);
+    const asked = window.__sent.length;
+    for (const n of ["Status", "Priority", "Assignee", "Labels", "Project", "Estimate", "Due date", "Cycle"]) await press(".pj-create", n, "1");
+    if (window.__sent.slice(asked).some((a) => a.do === "set")) found.push("New issue sets an issue before there is one");
+    const title = document.querySelector(".pj-in-title"); title.value = "Hang the door"; title.dispatchEvent(new Event("input", { bubbles: true }));
+    // closed by a slip, all of it is there again
+    document.querySelector(".c-popup-x").click(); key("c"); await wait(60);
+    if (document.querySelector(".pj-in-title").value !== "Hang the door" || document.querySelector('.pj-create [data-prop="Priority"]').ariaLabel !== "Priority: Urgent") found.push("what was typed and not made is lost");
+    // and with a list open over it, the popup is no wider than the window
+    document.querySelector('.pj-create [data-prop="Priority"]').click(); await wait(60);
+    for (const q of [".c-veil", ".c-popup", ".c-popup-body", ".c-popup-foot"]) { const e = document.querySelector(q); if (e.scrollWidth > e.clientWidth + 1) found.push("New issue with a kept draft: " + q + " is " + (e.scrollWidth - e.clientWidth) + " wider than its room"); }
+    key("Escape", document.querySelector(".c-picker input"));
+    key("Enter", document.querySelector(".pj-in-title")); await wait(60);
+    const made = window.__sent.find((a) => a.do === "create"), want = { title: "Hang the door", team: "T", status: "s0", priority: 1, assignee: "ann", labels: ["l1"], project: "P", estimate: 1, cycle: "c1" };
+    for (const [k, v] of Object.entries(want)) if (JSON.stringify(made?.[k]) !== JSON.stringify(v)) found.push("New issue sends " + k + " " + JSON.stringify(made?.[k]));
+    key("c"); await wait(60);
+    if (document.querySelector(".pj-in-title").value) found.push("an issue that was made is offered again");
+    document.querySelector('.pj-create [data-prop="Template"]').click(); await wait(60); document.querySelector(".c-picker [role=option]").click(); await wait(30);
+    if (document.querySelector(".pj-in-title").value !== "Broken: ") found.push("a template fills in nothing");
+    document.querySelector(".c-popup-x").click(); key("c"); await wait(60);
+    if (document.querySelector(".pj-in-title").value) found.push("a template nobody typed in is kept as a draft");
+    document.querySelector(".c-popup-x").click();
+    return found; })()`);
+}
+// Picked issues: their properties in the panel an opened issue has, each once,
+// with what they agree on or that it is mixed; one change goes to all of them
+// and one Undo takes it back. No bar at the bottom
+async function picked(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const no = (what, ok) => { if (!ok) found.push("picked: " + what); };
+    m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(200);
+    const row = (id) => document.querySelector('.pj-list:not(.away) .pj-row[data-id="' + id + '"]'), panel = () => document.querySelector(".pj-picked");
+    const say = (name) => all('.pj-picked button[data-prop="' + name + '"]').map((b) => b.ariaLabel).join(" and ");
+    const top = row("i3").getBoundingClientRect().top;
+    row("i1").querySelector(".pj-pick-box").click(); await wait(30);
+    no("one is " + say("Priority"), say("Priority") === "Priority: High" && panel().querySelector("strong").textContent === "1 issue");
+    if (Math.abs(row("i3").getBoundingClientRect().top - top) > 1) found.push("picked: the next row moves " + (row("i3").getBoundingClientRect().top - top) + " px under the pointer");
+    row("i3").querySelector(".pj-pick-box").click(); await wait(30);
+    no("they agree: " + say("Status"), say("Status") === "Status: Todo");
+    no("they agree: " + say("Project"), say("Project") === "Project: Move");
+    no("mixed: " + say("Priority"), say("Priority") === "Priority: mixed: High, none" && document.querySelector('.pj-picked [data-prop="Priority"] .w').textContent === "Mixed" && all('.pj-picked [data-prop="Priority"] .pj-prio').length === 2);
+    no("some labels: " + say("Labels"), say("Labels") === "Labels: home (some)" && document.querySelector(".pj-picked .pj-label.some"));
+    const r = panel().getBoundingClientRect(), list = document.querySelector(".pj-list:not(.away)").getBoundingClientRect();
+    if (${width} > 1000) no("the panel lies over the list or not at the right", r.left >= list.right - 1 && r.right === innerWidth && r.top < 80);
+    else no("the sheet is not at the bottom, or covers the list", r.bottom === innerHeight && r.width === innerWidth && r.top > innerHeight / 2);
+    window.__sent.length = 0;
+    document.querySelector('.pj-picked [data-prop="Priority"]').click(); await wait(60);
+    no("a value is ticked that not all have", !document.querySelector(".c-picker .i-check"));
+    key("4", document.querySelector(".c-picker input")); await wait(150);
+    const sets = window.__sent.filter((a) => a.do === "set");
+    no("sends " + JSON.stringify(sets), sets.length === 1 && sets[0].ids.join() === "i1,i3" && sets[0].value === 4);
+    const said = all(".c-toast").filter((t) => t.textContent.includes("2 issues changed"));
+    no("the change has no Undo", said.length === 1);
+    [...(said[0]?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Undo")?.click(); await wait(100);
+    no("Undo is not one undo", window.__sent.filter((a) => a.do === "undo").length === 1);
+    key("Escape"); await wait(30);
+    row("i1").querySelector(".pj-pick-box").click(); m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(100);
+    no("what was picked goes along to another page", !panel()); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(100);
+    no("Esc keeps the panel", !panel() && !document.querySelector(".pj-row.picked") && !document.querySelector(".pj-page.picking"));
+    return found; })()`);
+}
+// A project's page is a document: its name, summary and properties are changed
+// where they stand, a web page is opened by its title, an update written there
+async function document_(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const key = (k, to) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const no = (what, ok) => { if (!ok) found.push("project page: " + what + " " + JSON.stringify(window.__sent.at(-1))); };
+    const sent = (want) => window.__sent.some((a) => Object.entries(want).every(([k, v]) => JSON.stringify(a[k]) === JSON.stringify(v)));
+    m.go("projects", { place: { kind: "project", team: "T", project: "Q" } }); await wait(250); window.__sent.length = 0;
+    const order = ["h1", ".pj-summary", ".pj-doc-syms", ".pj-resources", ".pj-desc", ".pj-miles", ".pj-updates", ".pj-project-issues"].map((q) => $(".pj-doc " + q)?.getBoundingClientRect().top ?? NaN);
+    no("is not in its order: " + order, order.every((t, i) => !i || t > order[i - 1]));
+    const say = (q, t) => { const e = $(q); e.focus(); e.textContent = t; key("Enter", e); };
+    say(".pj-doc h1", "The garden"); await wait(30); no("the name is not saved", sent({ do: "setProject", field: "name", value: "The garden" }));
+    const named = $(".pj-doc h1").textContent; window.__sent.length = 0; say(".pj-doc h1", " "); await wait(30); no("an empty name is taken", $(".pj-doc h1").textContent === named && !window.__sent.length);
+    say(".pj-summary", "Green by June"); await wait(30); no("the summary is not saved", sent({ do: "setProject", field: "summary", value: "Green by June" }));
+    const e = $(".pj-summary"); was = e.textContent; window.__sent.length = 0; e.focus(); e.textContent = "x"; key("Escape", e); no("Esc keeps what was typed", $(".pj-summary").textContent === was && !window.__sent.length);
+    for (const [name, digit, want] of [["State", "4", { field: "state", value: "completed" }], ["Lead", "0", { field: "lead", value: null }], ["Members", "1", { field: "member:ann", value: false }], ["Target", "0", { field: "target", value: null }]]) {
+      const b = $('.pj-doc-syms [data-prop="' + name + '"]'); no(name + " is called " + b?.ariaLabel, b?.ariaLabel.startsWith(name + ": ") && b.title);
+      b.click(); await wait(60); key(digit, $(".c-picker input")); await wait(30); no(name + " is not set", sent(want));
+      if ($(".c-picker")) key("Escape", $(".c-picker input")); await wait(30);
+    }
+    document.querySelector('.pj-linkchip[data-kind="web"] .open').click(); no("a web page does not open", sent({ do: "openSite", url: "https://example.com/plan" }));
+    const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
+    await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".c-popup-foot button").click(); } await wait(60);
+    no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint" }) && !$(".c-veil"));
+    const box = () => $(".pj-update-new textarea"); box().value = "Dug over"; box().dispatchEvent(new Event("input", { bubbles: true }));
+    $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
+    no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
+    $(".pj-update-new c-button button").click(); await wait(100); no("the update is not posted", sent({ do: "postUpdate", project: "Q", health: "offTrack", text: "Dug over" }) && !box().value);
+    return found; })()`);
+}
+await look({
+  app: APP,
+  views,
+  also: async (p, mode, width) => {
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p)];
+    if (mode === "waiting") return board(p, mode);
+    if (mode === "empty") return bare(p);
+    const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
+    // the teams are known and the page's own answer is refused; Try again then shows it
+    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
+      await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);
+      const said = await read();
+      if (!said.includes(why) || !said.includes("Try again")) found.push(`${name}, with the teams known, says ${JSON.stringify(said.slice(0, 80))}`);
+      await p.run(`window.__mode = "full"; [...document.querySelectorAll(".pj-main c-empty button")].find((b) => b.textContent === "Try again")?.click(); ${wait}`);
+      const then = await read();
+      if (!full.every(([w]) => then.includes(w))) found.push(`${name}: Try again shows ${JSON.stringify(then.slice(0, 80))}`);
+    }
+    // one report refused is not a team without cycles, nor money kept from it
+    await p.run(`window.__mode = "full"; window.__no = "cycle"; import("./app.js").then(async (m) => { (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "reports", team: "T" } }); return ${wait}; })`);
+    const reports = await read();
+    if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("PROGRESS")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
+    // a long list of hours starts with the newest and shows the rest when asked
+    const hours = await p.run(`window.__no = ""; window.__times = 700; import("./app.js").then(async (m) => {
+      m.go("projects", { place: { kind: "time", team: "T" } }); await ${wait};
+      const count = () => document.querySelectorAll("button.pj-link").length, more = () => [...document.querySelectorAll(".pj-main button")].find((b) => b.textContent.startsWith("Show more"));
+      const said = [count(), more()?.textContent]; more()?.click(); said.push(count()); more()?.click(); return [...said, count(), !more()].join(); })`);
+    if (hours !== "300,Show more (401),600,701,true") found.push(`701 entries of time are shown as ${hours}`);
+    // a long list is as high as its rows before they are drawn, and a key press goes to one far down
+    const long = await p.run(`window.__times = 0; window.__many = 400; import("./app.js").then(async (m) => {
+      (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await ${wait};
+      [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List")?.click(); await ${wait};
+      const all = [...document.querySelectorAll(".pj-list .pj-row")], heads = [...document.querySelectorAll(".pj-group")].reduce((n, g) => n + g.offsetHeight, 0);
+      const list = document.querySelector(".pj-list"), high = list.offsetHeight - parseFloat(getComputedStyle(list).paddingBottom) - heads;
+      const place = () => Math.round(document.querySelector(\`.pj-row[data-id="\${all.at(-2).dataset.id}"]\`).getBoundingClientRect().top);
+      all.at(-2).scrollIntoView({ block: "center" }); await ${wait}; const was = place();
+      all.at(-2).querySelector(".pj-pick-box").click(); await ${wait}; const moved = place() - was;
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })); await ${wait};
+      const at = document.querySelector(".pj-row.cursor"), r = at?.getBoundingClientRect();
+      return [all.length, Math.abs(high - 14400) < 3, moved, at?.dataset.id === all.at(-1).dataset.id, r?.height, r?.bottom < innerHeight + 1].join(); })`);
+    if (long !== "400,true,0,true,36,true") found.push(`a list of 400 says ${long}`);
+    return found;
+  },
+});

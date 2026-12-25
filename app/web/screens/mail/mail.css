@@ -37,7 +37,7 @@
 .phone-tabs { display: none; }
 .items { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 .items .day { padding: 10px 16px 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
-.items .day + .day, .msg + .day, .rows-block + .rows-block > .day:first-child { padding-top: 14px; }
+.items .day + .day, .msg + .day, .items .rows-block + .rows-block > .day:first-child { padding-top: 14px; }
 .msg { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line-soft); background: var(--paper); cursor: pointer; font-family: var(--sans); color: var(--ink); }
 .msg:hover { background: var(--panel); }
 .msg.on { background: var(--picked); }

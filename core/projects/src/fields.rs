@@ -13,7 +13,7 @@ pub const MAX_TEXT: usize = 10_000;
 pub const MAX_URL: usize = 2_000;
 pub const MAX_PICKS: usize = 100;
 
-fn link_ok(t: &str) -> bool {
+pub(crate) fn link_ok(t: &str) -> bool {
     (t.starts_with("https://") || t.starts_with("http://")) && t.len() <= MAX_URL && !t.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
