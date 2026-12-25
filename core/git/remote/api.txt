@@ -29,6 +29,7 @@ crate: pub mod secrets
 crate: pub mod serve
 crate: pub mod shared
 crate: pub mod signed
+crate: pub mod stars
 crate: pub mod storage
 crate: pub mod talk
 crate::actions: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct ActionLock
@@ -126,6 +127,8 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: S
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Secrets { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SetIssue { owner: Option<String>, repo: String, number: u64, field: String, key: String, value: String}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Star { owner: Option<String>, repo: String, on: Option<bool>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Stars { show: Option<bool>, tell: Option<bool>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
@@ -463,6 +466,7 @@ crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserializ
 crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Watch :: Participating
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept :: pub read: u64
+crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept :: pub stars: bool
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept :: pub took_part: std::collections::BTreeSet<String>
 crate::notify: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Kept :: pub watch: BTreeMap<String, Watch>
 crate::notify: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Event
@@ -484,7 +488,9 @@ crate::notify: pub fn key_of(owner: &str, repo: &str) -> String
 crate::notify: pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value
 crate::notify: pub fn mentions(text: &str, username: &str) -> bool
 crate::notify: pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String>
+crate::notify: pub fn set_stars(local: &Local, on: bool) -> Result<(), String>
 crate::notify: pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String>
+crate::notify: pub fn stars_told(local: &Local) -> bool
 crate::notify: pub fn took_part(local: &Local, owner: &str, repo: &str)
 crate::notify: pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch
 crate::order: impl Order for NotThere
@@ -883,6 +889,14 @@ crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn repo
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn seq(&self) -> u64
 crate::signed: pub trait Record: Serialize + DeserializeOwned + Clone :: fn shape_ok(&self) -> bool
 crate::signed: pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>)
+crate::stars: pub const MOST_CHANGES: u64
+crate::stars: pub const PAGE: usize
+crate::stars: pub fn given(c: &mut dyn Storage, local: &Local, repo: &str) -> Vec<collab::Star>
+crate::stars: pub fn hidden(c: &dyn Storage) -> bool
+crate::stars: pub fn list_shown(c: &mut dyn Storage, local: &Local, show: bool) -> Result<Value, String>
+crate::stars: pub fn mine(c: &dyn Storage) -> Vec<(String, String)>
+crate::stars: pub fn only(records: &[Body]) -> Option<bool>
+crate::stars: pub fn star(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, on: Option<bool>) -> Result<Value, String>
 crate::storage: impl Storage for Client
 crate::storage: pub trait Storage
 crate::storage: pub trait Storage :: fn boxes(&self) -> &[BoxRec]
@@ -930,6 +944,7 @@ crate::talk: pub fn rid_of(m: &Meta) -> Option<[u8; 16]>
 crate::talk: pub fn seal(rid: &[u8; 16], author: &Key, in_own_space: bool, key: &dyn KeySigner, time: u64, stamp: Option<(u64, [u8; 64])>, records: &[Body]) -> Result<Vec<u8>, String>
 crate::talk: pub fn stamp_hash(rid: &[u8; 16], author: &Key, h: &Header, stored: &[u8]) -> [u8; 32]
 crate::talk: pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String>
+crate::talk: pub fn theirs(owner: &Key, repo: &str) -> String
 crate::talk: pub fn ticket_ok(names_key: &Key, rid: &[u8; 16], author: &Key, o: &Open) -> bool
 crate::talk: pub trait Counter
 crate::talk: pub trait Counter :: fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>

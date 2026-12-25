@@ -430,6 +430,8 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Secr
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Secrets { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SetIssue { owner: Option<String>, repo: String, number: u64, field: String, key: String, value: String}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Star { owner: Option<String>, repo: String, on: Option<bool>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Stars { show: Option<bool>, tell: Option<bool>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Tags { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Tree { repo: String, at: Option<String>, path: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Visibility { repo: String, public: bool }

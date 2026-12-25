@@ -262,6 +262,11 @@ pub enum Place {
     Theirs { owner: Key },
 }
 
+// where a member keeps their batches for `owner`'s repository, in their space
+pub fn theirs(owner: &Key, repo: &str) -> String {
+    format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo))
+}
+
 pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, bytes: &[u8]) -> Result<[u8; 32], String> {
     match place {
         Place::Own { public: false } => put(&mut crate::area::Private::new(c, repo), bytes),
@@ -275,7 +280,7 @@ pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, byt
         }
         Place::Theirs { owner } => {
             let stores = crate::area::Public::of(c, repo).stores;
-            let mut a = crate::area::Public::at(stores, &format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo)));
+            let mut a = crate::area::Public::at(stores, &theirs(owner, repo));
             let id = put(&mut a, bytes)?;
             if a.missed == a.stores.len() {
                 return Err("no box took it".into());

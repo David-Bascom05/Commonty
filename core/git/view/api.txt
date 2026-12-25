@@ -126,6 +126,7 @@ crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub name: String
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub owner: String
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub public: bool
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub stars: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub tags: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub topics: Vec<String>
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub updated: i64
@@ -173,6 +174,7 @@ crate::search: impl Index :: pub fn load_one(dir: &Path, owner: &str, name: &str
 crate::search: impl Index :: pub fn put(&mut self, ix: RepoIndex)
 crate::search: impl Index :: pub fn remove(&mut self, owner: &str, name: &str)
 crate::search: impl Index :: pub fn repos(&self, q: &str, page: usize, now: i64) -> RepoHits
+crate::search: impl Index :: pub fn repos_by(&self, q: &str, page: usize, now: i64, stars: bool) -> RepoHits
 crate::search: impl Index :: pub fn save(ix: &RepoIndex, dir: &Path) -> std::io::Result<()>
 crate::search: impl RepoIndex
 crate::search: impl RepoIndex :: pub fn build(repo: &Repo, card: Card, commit: gix::ObjectId) -> Result<RepoIndex, crate::Error>
