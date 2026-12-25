@@ -1,10 +1,14 @@
 # commonty-photos-render: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub const MOST_FIT: u32
+crate: pub const SHEET_ACROSS: u32
+crate: pub const SHEET_CELL: u32
+crate: pub const SHEET_MOST: usize
 crate: pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String>
 crate: pub fn make(original: &[u8]) -> Result<Renditions, String>
 crate: pub fn paint_words(img: &mut image::RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3]) -> Result<(), String>
 crate: pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String>
 crate: pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8>
+crate: pub fn sheet(tiles: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String>
 crate: pub struct Renditions
 crate: pub struct Renditions :: pub grid2x: Vec<u8>
 crate: pub struct Renditions :: pub grid: Vec<u8>
