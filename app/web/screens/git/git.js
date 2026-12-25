@@ -1550,7 +1550,7 @@ function access(p, host, repo) {
   };
   const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
     onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
-      text: `The whole history of ${full} becomes public: anyone can read and fetch it, and what was fetched cannot be taken back.` })) });
+      text: `The whole history of ${full} becomes public, with its releases, packages, large files, build caches and check results: anyone can read and fetch them, and what was fetched cannot be taken back. Earlier CI runs stay private.` })) });
   return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
 }
 
