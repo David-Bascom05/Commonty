@@ -1429,6 +1429,16 @@ mod signed {
         assert_ne!(post.proof_bytes(&OWNER), ReaderPost { at: 2, ..post.clone() }.proof_bytes(&OWNER));
     }
 
+    // a file entry's signature, checked alone once its author's rights were
+    #[test]
+    fn an_entrys_signature_is_its_authors_over_those_bytes() {
+        let signature = sign(6, b"entry");
+        entry_signature(&public(6), b"entry", &signature).unwrap();
+        assert!(entry_signature(&public(7), b"entry", &signature).is_err());
+        assert!(entry_signature(&public(6), b"other", &signature).is_err());
+        assert!(entry_signature(&public(6), b"entry", "").is_err());
+    }
+
     #[test]
     fn a_receipt_is_taken_only_as_signed_and_whole() {
         let names = public(20);
