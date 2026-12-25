@@ -116,6 +116,8 @@ let
       "-p"
       "commonty-app-org"
       "-p"
+      "commonty-app-files"
+      "-p"
       "commonty-app-photos"
       "-p"
       "commonty-app-movies"
