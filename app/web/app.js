@@ -31,6 +31,8 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as projectsScreens from "./screens/projects/projects.js";
+import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -86,6 +88,8 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...projectsScreens.screens,
+  ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
 };
@@ -169,12 +173,22 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // every app's page starts empty where no one is let in: Photos' picture
+  // addresses show nothing now
+  const forget = () => {
+    [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
+    // Pages hands over what it holds, and empties its own
+    window.dispatchEvent(new CustomEvent("commonty-locked"));
+  };
   // no key can be made or opened without one
   if (s.needsLock) {
+    forget();
     if (current?.name !== "screenLock") go("screenLock");
     return;
   }
   if (!s.setUp) {
+    // no account here now
+    forget();
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
@@ -183,10 +197,7 @@ function settle() {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
-    // a lock ends Photos' session: its picture addresses show nothing now
-    photosScreens.forgetSession();
-    moviesScreens.forgetSession();
-    window.dispatchEvent(new CustomEvent("commonty-locked"));
+    forget();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
@@ -224,10 +235,10 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
   settle();

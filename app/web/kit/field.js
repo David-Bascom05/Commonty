@@ -19,18 +19,25 @@ class Field extends Kit {
     });
     if (this.opt("inputmode")) this.input.inputMode = this.opt("inputmode");
     if (this._initial !== undefined) this.input.value = this._initial;
-    this.append(el("label", {}, el("span", { className: "label", text: this.opt("label", "") }), this.input, this.wrong = el("span", { className: "wrong", role: "alert", hidden: true })));
+    // a secret is nowhere but in its input, which take() empties
+    this._initial = undefined;
+    this.append(el("label", {}, el("span", { className: "label", text: this.opt("label", "") }), this.input));
+    // beside the label: a press on it is not the field's, nor its words the name
+    this.append(this.wrong = el("div", { className: "wrong", hidden: true }, el("span", { role: "alert" })));
     this.shows();
   }
+  hold() { if (this.input) this._initial = this.input.value; }
   // said without the field being made again: what is typed stays
   shows() {
     if (!this.input) return;
     this.input.disabled = Boolean(this._disabled);
     this.input.ariaInvalid = this._error ? "true" : null;
     const wrong = this._error;
-    this.wrong.textContent = wrong ? wrong.text ?? String(wrong) : "";
-    if (wrong) import("./failure.js").then((m) => { if (this._error === wrong && !this.wrong.querySelector("button")) this.wrong.append(m.copyDetails(m.failure(wrong))); });
-    this.wrong.hidden = !this._error;
+    this.input.ariaDescribedByElements = wrong ? [this.wrong.firstChild] : null;
+    this.wrong.hidden = !wrong;
+    this.wrong.firstChild.textContent = wrong ? wrong.text ?? String(wrong) : "";
+    while (this.wrong.children.length > 1) this.wrong.lastChild.remove();
+    if (wrong) import("./failure.js").then((m) => { if (this._error === wrong && this.wrong.children.length === 1) this.wrong.append(m.copyDetails(m.failure(wrong))); });
   }
   get error() { return this._error ?? null; }
   set error(v) { this._error = v; this.shows(); }

@@ -22,16 +22,7 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crates = rust.workspace {
-    commonty = lib.fileset.toSource {
-      root = ./.;
-      fileset = lib.fileset.unions [
-        ./Cargo.toml
-        ./src
-        ./tests
-      ];
-    };
-  };
+  crates = rust.workspace { };
   member = crates.workspaceMembers.commonty;
   build = member.build;
 in

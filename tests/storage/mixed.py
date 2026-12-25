@@ -28,7 +28,7 @@ def until(what, check, timeout=300):
     while time.time() < end:
         if check():
             return
-        time.sleep(3)
+        time.sleep(0.5)
     told()
     for n, m in named.items():
         print(n, m.execute("journalctl -u commonty-storage --no-pager | tail -25")[1])

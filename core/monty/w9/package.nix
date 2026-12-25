@@ -8,16 +8,8 @@
 }:
 let
   rust = import ../../rust.nix { inherit pkgs lib; };
-  src = root: files: lib.fileset.toSource { inherit root; fileset = lib.fileset.unions files; };
   member =
-    (rust.workspace {
-      commonty-monty-w9 = src ./. [
-        ./Cargo.toml
-        ./src
-        ./tests
-        ./eval
-      ];
-    }).workspaceMembers.commonty-monty-w9;
+    (rust.workspace { }).workspaceMembers.commonty-monty-w9;
   window = lib.fileset.toSource {
     root = ../../../app/web;
     fileset = ../../../app/web;

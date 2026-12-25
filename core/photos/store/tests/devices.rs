@@ -163,3 +163,22 @@ fn a_join_keeps_fields_it_does_not_know_and_is_the_same_either_way_round() {
     assert!(v["later"][0] == 1 && v["favourite"] == true, "{v}");
     assert!(joined::entry(None, a.as_bytes(), b"[]").is_none());
 }
+
+// "Revert to original" saved on one device: the photo has no edits on the
+// other either, even where that one changed something else meanwhile
+#[test]
+fn a_saved_revert_gives_the_original_back_on_every_device() {
+    let mut w = world();
+    let edits = |w: &World, d: usize| w.devices[d].1.get(&w.id, false).unwrap().edits.clone();
+    let turned = commonty_photos_core::recipe::Recipe { turns: 1, straighten: 3.5, ..Default::default() };
+    w.change(0, T, |l, id| l.edit(id, Some(turned.clone()))).unwrap();
+    w.sync();
+    assert_eq!((edits(&w, 0), edits(&w, 1)), (Some(turned.clone()), Some(turned)));
+    w.change(1, T + 1, |l, id| l.edit(id, None)).unwrap();
+    w.change(0, T + 2, |l, id| l.caption(id, Some("the lake".into()))).unwrap();
+    w.sync();
+    for d in 0..2 {
+        assert_eq!(edits(&w, d), None, "device {d}");
+        assert_eq!(w.devices[d].1.get(&w.id, false).unwrap().caption.as_deref(), Some("the lake"));
+    }
+}
