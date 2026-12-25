@@ -5,6 +5,7 @@ mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
+mod browsers;
 mod commands;
 mod doortest;
 mod explain;

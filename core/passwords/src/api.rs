@@ -321,6 +321,8 @@ impl Api {
                 }
                 return Ok(values);
             }
+            // what a login is called, for the app's own line of what a browser did
+            Some("title") => return Ok(json!({ "title": o.vault.items.get(&id()?).ok_or("no such login")?["name"] })),
             // a new password for a form that asks for one: nothing of the vault
             Some("make") => return Ok(json!({ "password": crate::made::password(action["length"].as_u64().unwrap_or(20) as usize, action["symbols"] != false) })),
             // a login just sent in the browser: known, changed or new; then

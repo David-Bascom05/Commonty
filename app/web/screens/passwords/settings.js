@@ -11,7 +11,7 @@ import "../../kit/codebox.js";
 import { says } from "../../kit/failure.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, toast, take, go } from "../../app.js";
+import { invoke, fail, toast, take, go, when, DID } from "../../app.js";
 import { settleEdits } from "./passwords.js";
 import { lockCard } from "../signin/signin.js";
 
@@ -121,7 +121,7 @@ export const passwordsSettings = {
       const imp = el("c-row", { icon: "upload", title: "Import and export", action: "Open" });
       imp.onaction = () => { page = "import"; draw(last); };
       list.push(imp);
-      const parts = [head("Passwords settings", "Passwords", () => go("passwords")), sets("General", rows(...list))];
+      const parts = [head("Passwords settings", "Passwords", () => go("passwords")), sets("General", rows(...list)), browsersSection()];
       const here = [];
       if (s.open) {
         const close = el("c-row", { icon: "lock", title: "Close now", action: "Close" });
@@ -139,6 +139,32 @@ export const passwordsSettings = {
       return parts;
     };
     // Bitwarden apps: the address, sign-ins waiting, the apps signed in, the stores that trust this device
+    // the browsers allowed to fill (docs/design/extension.md): when each last
+    // did, Remove, and what they filled and saved since the unlock
+    const browsersSection = () => {
+      const box = el("div", { className: "pw-browsers" });
+      const show = (st) => {
+        const list = st.programs.filter((p) => p.services.includes("Passwords") && (p.allowed || p.remembered));
+        const did = st.browsers ?? [];
+        box.replaceChildren(...(list.length ? [section("Browsers", rows(...list.map((p) => {
+          const r = el("c-row", { icon: "globe", title: p.name, meta: `${p.last ? `Last used ${when(p.last)}` : "Not used yet"} · ${p.path}`, action: "Remove" });
+          r.dataset.key = p.key;
+          r.onaction = async () => {
+            try { show(await invoke("agent", { action: { do: "stop", key: p.key } })); toast(`${p.name} removed`); }
+            catch (e) { fail(e); }
+          };
+          return r;
+        })))] : []), ...(did.length ? [section("Filled and saved since unlock", rows(...did.map((d) => el("c-row", {
+          icon: d.what === "save" || d.what === "update" ? "check" : "key",
+          title: d.title || "A login", meta: `${st.programs.find((p) => p.key === d.key)?.name ?? "A browser"} ${DID[d.what]} it · ${when(d.at)}`,
+        }))))] : []));
+      };
+      const read = () => invoke("agent", { action: { do: "state" } }).then(show).catch(fail);
+      const again = () => { if (box.isConnected) read(); else for (const n of HEARD) window.removeEventListener(n, again); };
+      const HEARD = ["commonty-agent", "commonty-browser"];
+      read().finally(() => { for (const n of HEARD) window.addEventListener(n, again); });
+      return box;
+    };
     const apps = (s) => {
       const back = head("Bitwarden apps", "Passwords settings", () => { page = "main"; draw(last); });
       const parts = [back, section("Server address for this device", el("c-codebox", { value: s.address }),

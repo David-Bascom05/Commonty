@@ -84,6 +84,29 @@ impl Program {
         }
     }
 
+    /// Whether it is a browser started with extensions, a profile or a
+    /// debugger's door of its own (`browser`), as programs start one
+    pub fn brings_its_own(&self) -> bool {
+        self.digest.split_once(STARTED).is_some_and(|(_, h)| h.starts_with(CARRIES))
+    }
+
+    /// Whether `other` is this very browser, started otherwise
+    pub fn started_otherwise(&self, other: &Program) -> bool {
+        fn bytes(p: &Program) -> &str {
+            p.digest.split(STARTED).next().unwrap_or_default()
+        }
+        self.path == other.path && !bytes(self).is_empty() && bytes(self) == bytes(other) && self.digest != other.digest
+    }
+
+    /// Whether `other` is this program after an update, or before one: at
+    /// the same place, started alike, with other bytes
+    pub fn updated(&self, other: &Program) -> bool {
+        fn how(p: &Program) -> Option<&str> {
+            p.digest.split_once(STARTED).map(|(_, h)| h)
+        }
+        self.process.is_none() && other.process.is_none() && self.path == other.path && self.digest != other.digest && how(self) == how(other)
+    }
+
     /// Developer settings' name for it: its path and bytes (or process), hashed
     pub fn key(&self) -> String {
         use sha2::{Digest, Sha256};
@@ -414,7 +437,89 @@ fn browser_in(chain: &[Proc], ours: &dyn Fn(&Proc) -> bool) -> Option<usize> {
 pub fn browser(pid: u32) -> Option<Program> {
     let c = chain(pid);
     let k = known();
-    identity(&c[browser_in(&c, &|p| k.plumbing(p))?])
+    let b = &c[browser_in(&c, &|p| k.plumbing(p))?];
+    let mut program = identity(b)?;
+    if program.process.is_some() {
+        return Some(program);
+    }
+    match started(b.pid) {
+        Some(how) => {
+            // the same process still: not a pid reused meanwhile
+            read(b.pid).filter(|q| q.start == b.start && q.exe == b.exe)?;
+            if !how.is_empty() {
+                program.digest = format!("{}{STARTED}{}{}", program.digest, if carries(&how) { CARRIES } else { "" }, short(&how));
+            }
+            Some(program)
+        }
+        // the system will not say how: this run alone
+        None => Some(Program { digest: String::new(), process: Some(Process { pid: b.pid, start: b.start }), ..program }),
+    }
+}
+
+// between a browser's bytes and how it was started, in its digest
+const STARTED: char = ':';
+// and before the latter, for one that brings its own (`carries`)
+const CARRIES: &str = "own-";
+
+fn short(s: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(s.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// switches that say where a browser's window goes or what it opens, and
+// nothing of whose extensions and which profile run in it
+const ORDINARY: &[&str] = &[
+    "incognito", "profile-directory", "no-startup-window", "restart", "origin-trial-disabled-features", "new-window", "new-tab", "restore-last-session", "app", "app-id", "class", "window-size", "window-position", "start-maximized",
+    "ozone-platform", "ozone-platform-hint", "force-device-scale-factor", "lang", "password-store", "flag-switches-begin", "flag-switches-end",
+];
+// what in a program's surroundings puts other code or another profile in it
+const SURROUNDINGS: &[&str] = &["HOME", "XDG_CONFIG_HOME", "CHROME_CONFIG_HOME", "CHROME_USER_DATA_DIR", "LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH"];
+// what nobody's packaging of a browser adds: extensions, a profile or a
+// debugger's door of its own, or code put into it
+const OWN: &[&str] = &["load-extension", "disable-extensions-except", "user-data-dir", "remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"];
+
+/// Whether what `unusual` says holds something no packaging adds
+fn carries(how: &str) -> bool {
+    how.split('\0').any(|a| {
+        let name = a.trim_start_matches('-').split('=').next().unwrap_or_default();
+        if a.starts_with('-') { OWN.contains(&name) } else { matches!(name, "HOME" | "LD_PRELOAD" | "LD_AUDIT") }
+    })
+}
+
+/// How a browser was started, less what is ordinary: its other switches and
+/// its surroundings (its home only when not `home`). Some packagings always
+/// add a few, the same at every start
+fn unusual(args: &[String], env: &[(String, String)], home: Option<&str>) -> String {
+    let mut out: Vec<String> = args
+        .iter()
+        .skip(1)
+        .filter(|a| a.starts_with('-'))
+        .filter(|a| !ORDINARY.contains(&a.trim_start_matches('-').split('=').next().unwrap_or_default()))
+        .cloned()
+        .collect();
+    out.extend(env.iter().filter(|(k, v)| SURROUNDINGS.contains(&k.as_str()) && !v.is_empty() && !(k == "HOME" && home == Some(v))).map(|(k, v)| format!("{k}={v}")));
+    out.sort();
+    out.dedup();
+    out.join("\0")
+}
+
+/// How the process was started, as `unusual` says it; None when the system
+/// will not tell
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn started(pid: u32) -> Option<String> {
+    let parts = |f: &str| -> Option<Vec<String>> {
+        let b = std::fs::read(format!("/proc/{pid}/{f}")).ok()?;
+        Some(b.split(|c| *c == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    };
+    let args = parts("cmdline").filter(|a| !a.is_empty())?;
+    let env: Vec<(String, String)> = parts("environ")?.iter().filter_map(|e| e.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    Some(unusual(&args, &env, std::env::var("HOME").ok().as_deref()))
+}
+
+// not read elsewhere yet: a browser there is its file alone
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn started(_pid: u32) -> Option<String> {
+    Some(String::new())
 }
 
 /// The program behind a caller, or None when the system will not say
@@ -678,6 +783,40 @@ mod tests {
 
     fn p(pid: u32, exe: &str) -> Proc {
         Proc { pid, ppid: pid - 1, start: 1000 - pid as u64, exe: PathBuf::from(exe), mine: true }
+    }
+
+    // extension.md, started_otherwise_asks_again
+    #[test]
+    fn a_browser_started_with_its_own_extensions_or_profile_is_another() {
+        let how = |args: &[&str], env: &[(&str, &str)]| {
+            let args: Vec<String> = std::iter::once("chrome").chain(args.iter().copied()).map(String::from).collect();
+            let env: Vec<_> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            unusual(&args, &env, Some("/home/a"))
+        };
+        for usual in [&[][..], &["https://a.example"], &["--incognito", "--new-window"], &["--profile-directory=Profile 2", "--app-id=x"], &["--ozone-platform=wayland"]] {
+            assert_eq!(how(usual, &[("HOME", "/home/a"), ("PATH", "/x"), ("LD_PRELOAD", "")]), "", "{usual:?}");
+        }
+        let one = how(&["--load-extension=/tmp/x"], &[]);
+        for other in [
+            &["--load-extension=/tmp/y"][..], &["-load-extension=/tmp/x"], &["--user-data-dir=/tmp/p"], &["--remote-debugging-port=9222"], &["--remote-debugging-pipe"],
+            &["--disable-extensions-except=/tmp/x"], &["--flag-switches-begin", "--load-extension=/tmp/z", "--flag-switches-end"], &["--incognito", "--load-extension=/tmp/y"],
+        ] {
+            let h = how(other, &[]);
+            assert!(carries(&h) && h != one, "{other:?}");
+        }
+        for (k, v) in [("HOME", "/tmp/h"), ("XDG_CONFIG_HOME", "/tmp/c"), ("CHROME_CONFIG_HOME", "/tmp/c"), ("LD_PRELOAD", "/tmp/x.so"), ("LD_LIBRARY_PATH", "/tmp")] {
+            assert!(!how(&[], &[(k, v)]).is_empty(), "{k}");
+        }
+        // a packaging's own switches: another start, and nothing to warn of
+        for packed in [how(&["--a-switch-made-tomorrow"], &[]), how(&[], &[("LD_LIBRARY_PATH", "/opt/lib")])] {
+            assert!(!packed.is_empty() && !carries(&packed), "{packed}");
+        }
+        assert_eq!(how(&["--b", "--a"], &[]), how(&["--a", "--b", "https://a.example"], &[]), "in any order");
+        let p = |d: &str| Program { path: "/opt/chrome".into(), digest: d.into(), process: None };
+        let (usual, new, odd, odd_new) = (p("aa"), p("bb"), p("aa:own-1"), p("bb:own-1"));
+        assert!(usual.updated(&new) && odd.updated(&odd_new) && !usual.updated(&odd) && !usual.updated(&odd_new) && !usual.updated(&usual));
+        assert!(odd.started_otherwise(&usual) && !new.started_otherwise(&usual) && !odd.started_otherwise(&odd) && usual.key() != odd.key());
+        assert!(odd.brings_its_own() && !usual.brings_its_own() && !p("aa:1").brings_its_own());
     }
 
     // extension.md, only_the_browser_itself: a browser counts for its

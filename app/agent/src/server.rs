@@ -67,6 +67,10 @@ pub trait Backend: Send + Sync + 'static {
     /// One request, already checked. `input`: the bytes that came with it,
     /// in a file. `confirm` asks the person about a risk found on the way
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>;
+    /// The same, told who asks: for what the app says of who used what
+    fn serve_to(&self, _program: &Program, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        self.serve(req, input, confirm)
+    }
     /// What the person chose when allowing a program Photos (photos.md,
     /// Programs and services): read only of the whole library unless the
     /// app says more
@@ -764,7 +768,7 @@ impl Server {
                         None => Err("Photos was not allowed for this program".into()),
                     }
                 } else {
-                    authorized_scope(check, || self.backend.serve(req, input, &mut confirm))
+                    authorized_scope(check, || self.backend.serve_to(&asking, req, input, &mut confirm))
                 }
             };
             drop(input);

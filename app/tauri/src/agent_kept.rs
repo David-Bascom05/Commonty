@@ -238,6 +238,11 @@ impl Kept {
         let _changed = Changed(&self.changes);
         let (key, generation, mut list) = for_change(k)?;
         let programs = &mut list.programs;
+        // a browser allowed again after its update: the Allow of the one
+        // before it, which runs no more, goes
+        if s == Service::Passwords {
+            programs.retain(|x| !(x.services.keys().eq([&Service::Passwords]) && x.program().updated(p)));
+        }
         match programs.iter_mut().find(|x| x.is(p)) {
             Some(x) => {
                 x.services.insert(s, g.cloned());
@@ -315,6 +320,12 @@ impl Kept {
     pub fn program(&self, k: &dyn Keep, key: &str) -> Option<Program> {
         let _one = guard(&self.lock);
         read(k).ok()?.into_iter().map(|x| x.program()).find(|p| p.key() == key)
+    }
+
+    /// The programs allowed in `s`
+    pub fn programs(&self, k: &dyn Keep, s: Service) -> Vec<Program> {
+        let _one = guard(&self.lock);
+        read(k).unwrap_or_default().iter().filter(|x| x.services.contains_key(&s)).map(|x| x.program()).collect()
     }
 
     /// Changes made so far
@@ -422,6 +433,25 @@ mod tests {
     // cli.md: the switches ride under the list's MAC. Deleting the list and
     // its key does not pass for a device that never set them (all would be
     // on as before the switches): it is every switch off
+    // extension.md, The browsers allowed: one Allow after each update, and
+    // one started otherwise never takes or loses the other's
+    #[test]
+    fn an_updated_browser_takes_the_place_of_the_one_before() {
+        let (f, k) = (fake(), Kept::default());
+        let p = |d: &str| Program { path: "/opt/chrome".into(), digest: d.into(), process: None };
+        let s = Service::Passwords;
+        k.remember(&f, &p("aa"), s, None, Level::Default).unwrap();
+        assert!(k.remembered(&f, &p("aa:own-1"), s).is_none(), "started otherwise: asked");
+        k.remember(&f, &p("aa:own-1"), s, None, Level::Default).unwrap();
+        assert_eq!(k.programs(&f, s).len(), 2);
+        k.remember(&f, &p("bb"), s, None, Level::Default).unwrap();
+        assert_eq!(k.programs(&f, s), [p("aa:own-1"), p("bb")]);
+        // one with an Allow elsewhere keeps it
+        k.remember(&f, &p("bb"), Service::Git, None, Level::Default).unwrap();
+        k.remember(&f, &p("cc"), s, None, Level::Default).unwrap();
+        assert!(k.remembered(&f, &p("bb"), Service::Git).is_some());
+    }
+
     #[test]
     fn switches_are_kept_and_fail_closed() {
         let (k, kept, a) = (fake(), Kept::default(), prog(1));

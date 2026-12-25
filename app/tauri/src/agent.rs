@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use crate::browsers::Browsers;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -60,6 +61,8 @@ pub struct Agent {
     setting: Mutex<()>,
     // what Developer settings shows of the kept Allows and the switches
     shown: Shown,
+    // when each browser last used Passwords, and what it did in this sitting
+    browsers: Browsers,
 }
 
 /// What Developer settings shows of the kept Allows and the switches, read
@@ -272,6 +275,28 @@ impl Backend for AppBackend {
     fn serve_photos(&self, req: Request, program: &commonty_agent::peer::Program, grant: &Grant, input: Option<&Path>,
         confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         self.app.state::<Device>().photos_agent(req, &program.key(), grant, input, confirm)
+    }
+
+    // a browser: what it did is said in the app, quietly
+    fn serve_to(&self, program: &commonty_agent::peer::Program, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        let did = match &req {
+            Request::PasswordsFill { id, .. } => Some(("fill", Some(id.clone()))),
+            Request::PasswordsCode { id, .. } => Some(("code", Some(id.clone()))),
+            Request::PasswordsKeep { id: Some(id), .. } => Some(("update", Some(id.clone()))),
+            Request::PasswordsKeep { id: None, .. } => Some(("save", None)),
+            _ => None,
+        };
+        let passwords = req.service() == Service::Passwords && req != Request::PasswordsOpen;
+        let out = self.serve(req, input, confirm)?;
+        if passwords {
+            let id = match (&did, &out) {
+                (Some((_, None)), Reply::Json(v)) => v["id"].as_str().map(str::to_string),
+                (Some((_, id)), _) => id.clone(),
+                _ => None,
+            };
+            browser_did(&self.app, program, did.map(|(what, _)| what).zip(id));
+        }
+        Ok(out)
     }
 
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
@@ -546,6 +571,22 @@ fn passwords(app: &AppHandle, device: &Device, req: Request) -> Result<Reply, St
     device.passwords(&action).map(Reply::Json)
 }
 
+// a browser used Passwords: when, and in this sitting what, said in a line
+// that asks for nothing. The browser is told only what it asked for
+fn browser_did(app: &AppHandle, program: &commonty_agent::peer::Program, did: Option<(&'static str, String)>) {
+    use commonty_app_passwords::passwords::PasswordsExt;
+    let (agent, device) = (app.state::<Agent>(), app.state::<Device>());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    agent.browsers.used(&device.dir.join("agent"), &program.key(), now);
+    let Some((what, id)) = did else { return };
+    let title = device.passwords(&json!({ "do": "title", "id": id })).ok().and_then(|v| v["title"].as_str().map(str::to_string)).unwrap_or_default();
+    if agent.browsers.did(device.session(), &program.key(), what, &id, &title, now) {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-browser', {{ detail: {} }}));", json!({ "browser": program.name(), "what": what, "title": title })));
+        }
+    }
+}
+
 // this user's browsers told of the app's command, or told no more, as the
 // Passwords switch is
 fn tell_browsers(on: bool) {
@@ -660,11 +701,30 @@ impl Agent {
                 }
             }
         }
+        let dir = device.dir.join("agent");
+        for r in rows.iter_mut().filter(|r| r.services.iter().any(|s| s == Service::Passwords.name())) {
+            r.last = r.last.max(self.browsers.last(&dir, &r.key));
+        }
+        // a browser allowed before, now asked about again: why. The kept list
+        // is read only while such a question waits
+        let asks = guard(&self.asking).queue.front().is_some_and(|(_, q)| matches!(q, Question::Use { service: Service::Passwords, .. }));
+        let kept_programs = if asks { self.kept.programs(&AppKeep(app), Service::Passwords) } else { Vec::new() };
+        let why = |q: &Question| -> Option<&'static str> {
+            let Question::Use { program, service: Service::Passwords } = q else { return None };
+            if program.brings_its_own() {
+                return Some("Something started it with its own extensions or profile. If that was not you, press Deny.");
+            }
+            let before: Vec<_> = kept_programs.iter().filter(|p| p.path == program.path && p.key() != program.key()).collect();
+            if before.iter().any(|p| program.started_otherwise(p)) {
+                return Some("It was started in another way than when you allowed it. If that was not you, press Deny.");
+            }
+            (!before.is_empty()).then_some("It has changed since you allowed it, as after an update.")
+        };
         let question = guard(&self.asking).queue.front().map(|(id, q)| {
             let photos = matches!(q, Question::Use { service: Service::Photos, .. });
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
-            json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
+            json!({ "id": id, "words": q.words(), "why": why(q), "path": q.program().shown_path(),
                     "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing
@@ -677,6 +737,8 @@ impl Agent {
             "on": developer,
             "services": services,
             "programs": rows,
+            // what browsers filled and saved in this sitting
+            "browsers": self.browsers.recent(device.session()),
             "question": question,
             "left": *guard(&self.left),
             // the remembered programs being read: shown when they come

@@ -397,6 +397,7 @@ function renderAsk(q) {
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
     el("div", { className: "agent-card" },
       el("p", { className: "words", text: q.words }),
+      q.why ? el("p", { className: "why", text: q.why }) : null,
       el("p", { className: "path", text: q.path }),
       scope?.node,
       level ? el("label", { className: "ask-level-row" }, el("span", { text: "From now on" }), level) : null,
@@ -407,6 +408,13 @@ function renderAsk(q) {
   // a click meant for something else is never an Allow
   setTimeout(() => { const a = box.querySelector("c-button.allow"); if (a) a.disabled = false; }, 1000);
 }
+// a browser filled or saved a login: one quiet line, for whoever is looking
+// at the app; the window is never pulled forward for it
+window.addEventListener("commonty-browser", (e) => {
+  const { browser, what, title } = e.detail;
+  toast(`${browser} ${DID[what]} ${title || "a login"}`);
+});
+export const DID = { fill: "filled", code: "filled the code of", save: "saved", update: "changed" };
 window.addEventListener("commonty-agent", () => { refresh().then(agentChanged).catch(fail); });
 
 // an update waits: the app restarts into it once locked
