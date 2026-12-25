@@ -773,7 +773,7 @@ endpoints a new feature calls, a minimum server version.
   Bitwarden's GitHub releases), the desktop app (Linux AppImage; Windows and
   macOS installers), the Android APK (GitHub releases).
 - Contract tests, `tests/passwords/`, against the server built from the
-  branch, with storage on the test boxes the app tests already use:
+  branch, with storage on the boxes in VMs the app tests already use:
   - Command line client: SSO login with the PIN step answered by the test,
     each item type made, changed, trashed, restored; folders; attachments;
     import; sync after a change from a second device.

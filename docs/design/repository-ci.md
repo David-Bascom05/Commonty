@@ -265,7 +265,7 @@ signed with it and needs provenance from the train like any other.
 
 ## Next: rebuilt by boxes
 
-Not built yet. One or more boxes, home3 first, rebuild each release from the
+Not built yet. One or more boxes rebuild each release from the
 commit it names and must get the same bytes for every box's system before
 any box takes it; a box's report of its rebuild joins the gate. That stops
 what layers 2 to 5 leave to review and luck: a compromised action or runner

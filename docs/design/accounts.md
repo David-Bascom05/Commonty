@@ -896,7 +896,7 @@ owner-only privacy goal.
 - Later, a box will vouch that its owner may join with a ring signature: one
   of the fleet's qualifying boxes vouches, without saying which.
 - The public repository and releases hold, per admin box: an opaque name
-  (`box-7f3a`; `home1` is older), its architecture, drivers, time zone, TPM
+  (`box-7f3a`), its architecture, drivers, time zone, TPM
   bank and disks by their partitions' random ids, its public keys and its
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails

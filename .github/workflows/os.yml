@@ -165,8 +165,9 @@ jobs:
       - name: The disk keys, cut off at every step
         run: sudo python3 -I tests/disks/sim/sim.py
 
-  # what only Nix builds: the Workers' WebAssembly, and today's storage and
-  # control beside the released ones
+  # what only Nix builds: the Workers' WebAssembly, today's storage and control
+  # beside the released ones, and buckets against the real AWS, rclone, restic
+  # and Nix clients
   builds:
     needs: changes
     if: needs.changes.outputs.builds == 'true'
@@ -182,6 +183,7 @@ jobs:
       - run: >-
           nix build -L --no-link --keep-going
           .#checks.x86_64-linux.accounts-worker
+          .#checks.x86_64-linux.buckets
           .#checks.x86_64-linux.control-worker
           .#checks.x86_64-linux.control-way-back
           .#checks.x86_64-linux.storage-released

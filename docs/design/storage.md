@@ -1,7 +1,6 @@
 # Storage
 
-Status: built and tested on boxes in VMs, and running on one real box with
-the storage Worker. What is and is not yet is listed at the end.
+Status: built and tested on boxes in VMs. What is and is not yet is listed at the end.
 
 The protection changes agreed 2026-12-12 are implemented in the working tree
 and are not deployed. The [hardware audit](../internal/storage-hardware-audit.md)
@@ -1605,7 +1604,6 @@ Not yet:
 - Albums in Photos on top of the references (photos.md, Sharing).
 - The revised download-only ban, extendable deadline and safe expiry
   protocol; immediate fleet departure of a banned member's boxes.
-- Running on more than one real box.
 - Upload tokens, which bound what each member stores (accounts.md).
 - Expiry of a lost device: it is retired by hand.
 - A removed member's "this box is mine" slots are not refused: slots are

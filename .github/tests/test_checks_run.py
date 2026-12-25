@@ -34,7 +34,7 @@ ELSEWHERE = {
 }
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
-BY_CARGO = {"accounts", "app-audit", "buckets", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
             "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "network", "pages", "pages-monty", "photos",
             "projects-monty", "provenance", "updates"}
 
@@ -122,7 +122,7 @@ FILES = {
 # <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
 UNUSED = {
     # a debugging run of the Windows guest that ends by raising; no check
-    # names it (docs/internal/windows-runner-handoff.md)
+    # names it
     "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
     # the unlock service's first stand-in; the VM tests run the real Worker
     # (tests/disks/worker.nix) and nothing has read this since
