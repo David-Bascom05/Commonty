@@ -102,6 +102,15 @@ pub fn alone(dir: &Path) -> Device {
     again(dir)
 }
 
+/// No service of the fleet's is asked, whatever the device is signed in as:
+/// their addresses become one on this machine that nothing answers
+fn reach_nothing(cfg: &mut Config) {
+    let nowhere = "http://127.0.0.1:9";
+    cfg.transport = std::sync::Arc::new(commonty_accounts::transport::Http::new(nowhere));
+    cfg.users_url = Some(nowhere.into());
+    cfg.mail_url = Some(nowhere.into());
+}
+
 /// A text another device typed under `name` meanwhile, as a sync brings it: an
 /// app's `saves` shows it among `others`. Unlocked only
 pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
@@ -113,6 +122,7 @@ pub fn again(dir: &Path) -> Device {
     let mut cfg = Config::from_fleet();
     cfg.storage_url = None;
     cfg.storage_key = None;
+    reach_nothing(&mut cfg);
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
