@@ -145,7 +145,7 @@ function ribbon(g, close) {
     start.disabled = Boolean(why);
   };
   where.addEventListener("change", fits);
-  ask({ do: "room", game: g.id }).then((r) => { room = r; fits(); }).catch(() => {});
+  ask({ do: "room", game: g.id }).then((r) => { room = r; fits(); }).catch(() => {}); // unknown: Start says why
   const form = el("form", { className: "open", onsubmit: async (e) => {
     e.preventDefault();
     start.disabled = true;
