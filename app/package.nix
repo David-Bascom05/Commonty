@@ -214,7 +214,15 @@ if runTests then
   pkgs.linkFarm "commonty-app-tests" [
     {
       name = "core";
-      path = (rust.tested pure.commonty-app-core).test;
+      # its configuration test reads these beside the crate
+      path =
+        ((rust.tested pure.commonty-app-core).override {
+          testPreRun = ''
+            set -o pipefail
+            export COMMONTY_APP_TAURI=${./tauri} COMMONTY_APP_WEB=${./web}
+            export COMMONTY_APP_ISOLATION=${./isolation} COMMONTY_FLEET=${../fleet/fleet.json}
+          '';
+        }).test;
     }
     {
       name = "keystore";
