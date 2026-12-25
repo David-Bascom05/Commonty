@@ -1,0 +1,31 @@
+# The streaming recogniser (libcommonty_listen)
+
+Words as they are spoken, for Live Translator and Dictation: X-ASR, a streaming transducer, run by ONNX Runtime. One source file,
+`core/listen/native/listen.cpp` (the one `core/translate` has for the phone, byte for byte), three functions:
+`commonty_listen_open(encoder, decoder, joiner, tokens, why, room)`, `commonty_listen_hear(model, pcm16, n, end, out, room)` and
+`commonty_listen_close(model)`. The apps open the library by name when they need it, so an app built or run without it still starts.
+
+## ONNX Runtime, ours
+
+`core/listen/native/onnxruntime/package.nix` builds ONNX Runtime 1.32.0 from its source at the commit of the release, every dependency
+pinned by hash, with telemetry off, the operators of `operators.config` only (the same file as the phone's) and static libraries: the
+released files report their use to Microsoft and carry every operator there is. It is the phone's recipe for the computer's own
+compiler (a newer one than the phone's, whose warnings in ONNX Runtime's code are not errors here).
+
+## What the check holds to (`nix build .#checks.x86_64-linux.listen`)
+
+- The library exports the three functions and nothing else (a version script), needs only the system's C library, and is not given an
+  executable stack.
+- It imports nothing that opens a connection or runs another program, and holds no address of a sender of reports (`native/offline.sh`).
+- It refuses a file that is not a model and a file that is not there, with a reason (`native/abi_test.py`).
+
+## Size
+
+Linux x86-64: 18.5 MB as installed (17.6 MiB), ONNX Runtime and the C++ library inside it. The models are not in it: they are a download
+(the 8-bit set of core/translate's pack: encoder 155 MB, decoder 11 MB, joiner 2.6 MB, tokens 59 KB).
+
+## Where it runs
+
+Built and checked here: Linux x86-64. **Not built yet: Windows and the two Macs.** Their compilers and SDKs are on their own runners,
+not in Nix: the recipe above is the Linux one, and the same source and operator list apply; what is missing is the build of ONNX Runtime
+there (its CMake supports both) and these checks run on those systems' own tools.
