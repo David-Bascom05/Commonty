@@ -288,6 +288,39 @@ fn an_empty_folder_syncs_and_deletes_on_every_device() {
     assert_eq!(c.folders(), w.c.folders());
 }
 
+// made apart on two devices a folder is two versions under one name: named by
+// itself it goes, or moves, with both, here and on the other device
+#[test]
+fn a_folder_made_on_two_devices_goes_and_moves_whole() {
+    for moved in [false, true] {
+        let mut w = world();
+        w.c.sync().unwrap();
+        let (_d, mut phone) = other_device(&w, "phone");
+        phone.sync().unwrap();
+        w.c.make_folder("Both").unwrap();
+        phone.make_folder("Both").unwrap();
+        let round = |a: &mut Client, b: &mut Client| {
+            for _ in 0..2 {
+                a.sync().unwrap();
+                b.sync().unwrap();
+            }
+        };
+        round(&mut w.c, &mut phone);
+        assert_eq!(w.c.heads_of("Both/").len(), 2, "the case this is about");
+        w.c.clock = Some(1_000_010);
+        let left: Vec<String> = if moved {
+            w.c.rename_all(&[("Both/".into(), "New/".into())]).unwrap();
+            vec!["New".into()]
+        } else {
+            w.c.delete_all(&["Both/".into()]).unwrap();
+            vec![]
+        };
+        assert_eq!(w.c.folders(), left);
+        round(&mut w.c, &mut phone);
+        assert_eq!((w.c.folders(), phone.folders()), (left.clone(), left), "moved: {moved}");
+    }
+}
+
 // a file saved apart on two devices moves with its conflict copy: the name
 // keeps the bytes it had, whichever of the two is named first
 #[test]

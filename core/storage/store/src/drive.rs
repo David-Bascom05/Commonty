@@ -101,12 +101,14 @@ impl Client {
         self.settle()?;
         let mut plan = Vec::with_capacity(moves.len());
         for (from, to) in moves {
-            let (v, conflict) = self.entry(from)?;
-            let folder = is_folder_entry(&v.path);
+            let found = self.entry(from)?;
+            let folder = is_folder_entry(from.as_bytes());
             let to = usable_name(if folder { to.strip_suffix('/').unwrap_or(to) } else { to })?;
             let to = if folder { format!("{to}/") } else { to };
-            if to.as_bytes() != v.path || conflict {
-                plan.push((to.into_bytes(), v, conflict));
+            for (v, conflict) in found {
+                if to.as_bytes() != v.path || (conflict && !folder) {
+                    plan.push((to.clone().into_bytes(), v, conflict));
+                }
             }
         }
         if plan.is_empty() {
@@ -115,17 +117,17 @@ impl Client {
         self.move_all(plan)
     }
 
-    // a listed file, or a folder's own entry, and whether it is a conflict copy
-    fn entry(&self, name: &str) -> Result<(Version, bool), Error> {
+    // a listed file, and whether it is a conflict copy; or a folder's own
+    // entry, every live version of it: made on two devices it has two
+    fn entry(&self, name: &str) -> Result<Vec<(Version, bool)>, Error> {
         if !is_folder_entry(name.as_bytes()) {
             let v = self.resolve(name)?.clone();
             let conflict = self.head_of(&String::from_utf8_lossy(&v.path)).is_none_or(|h| h.id != v.id);
-            return Ok((v, conflict));
+            return Ok(vec![(v, conflict)]);
         }
-        match self.head_of(name).filter(|v| !v.deleted) {
-            Some(v) => Ok((v.clone(), false)),
-            None => Err(Error::NotFound(name.to_string())),
-        }
+        let Some(first) = self.live_head(name) else { return Err(Error::NotFound(name.to_string())) };
+        let here = self.cat.index.versions.of_path(name.as_bytes()).into_iter();
+        Ok(here.filter(|v| !v.deleted && self.is_newest(v)).map(|v| (v.clone(), v.id != first)).collect())
     }
 
     fn move_all(&mut self, mut moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
@@ -236,8 +238,8 @@ impl Client {
     /// Exactly these deleted, as one commit; named as for `rename_all`
     pub fn delete_all(&mut self, names: &[String]) -> Result<usize, Error> {
         self.settle()?;
-        let going = names.iter().map(|n| self.entry(n).map(|(v, _)| v)).collect::<Result<Vec<_>, _>>()?;
-        self.delete_these(going)
+        let going = names.iter().map(|n| self.entry(n)).collect::<Result<Vec<_>, _>>()?;
+        self.delete_these(going.into_iter().flatten().map(|(v, _)| v).collect())
     }
 
     fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
