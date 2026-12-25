@@ -43,9 +43,10 @@ it. The look is multiplied onto the page as ink is, and the letters stay black. 
 into the page itself; everything else on it stays as it was. A mark coloured anew stays the same annotation,
 with who made it, its comment and the answers to it.
 
-- The library does not draw annotations. The window draws the marks over the page's picture
-  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, for reading too. Other kinds are not
-  shown yet.
+- The window draws the marks over the page's picture, which is made without them (`unmarked`), so that one can
+  be changed and undone without the page drawn again
+  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, for reading too. Other kinds are
+  in the picture as they look, and cannot be changed yet.
 - `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
   colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow

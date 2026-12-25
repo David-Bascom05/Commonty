@@ -123,6 +123,18 @@ fn numbers(doc: &Document, d: &Dict, k: &str) -> Vec<f64> {
     list.iter().take(MOST * 8).map_while(|x| doc.resolve(x).as_f64().filter(|x| x.is_finite())).collect()
 }
 
+/// The page without the marks `marks` reads: the window draws those itself, so
+/// that one can be changed without the page being drawn again
+pub fn unmarked(doc: &Document, page: &Page) -> Page {
+    let mut page = page.clone();
+    let ours: BTreeSet<usize> = marks(doc, &page).into_iter().map(|(at, _)| at).collect();
+    if !ours.is_empty() {
+        let left = annotations(doc, &page).into_iter().enumerate().filter(|(i, _)| !ours.contains(i)).map(|(_, a)| a).collect();
+        page.dict.insert(key("Annots"), Object::Array(left));
+    }
+    page
+}
+
 fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
     if doc.dict_get(d, "F").and_then(|f| f.as_i64()).unwrap_or(0) & HIDDEN != 0 {
         return None;

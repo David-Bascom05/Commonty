@@ -55,6 +55,7 @@ crate::marks: impl Out
 crate::marks: pub const MOST: usize
 crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<(usize, Mark)>
+crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]
 crate::rewrite: impl Numbers

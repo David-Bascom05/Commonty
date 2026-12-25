@@ -14,7 +14,7 @@
 #![forbid(unsafe_code)]
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
-use commonty_pdf_edit::{mark, marks, may_delete, may_save, save, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::{mark, marks, may_delete, may_save, save, unmarked, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -212,7 +212,8 @@ impl Viewer {
             })
         };
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.doc.render_page(page, scale, &work).and_then(|b| b.to_png())
+            // the marks the window draws over it are not in the picture too
+            self.doc.render_page(&unmarked(&self.doc, page), scale, &work).and_then(|b| b.to_png())
         }));
         let _ = done.send(());
         let _ = dog.join();

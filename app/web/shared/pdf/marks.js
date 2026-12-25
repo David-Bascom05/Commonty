@@ -231,7 +231,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       if (closed || near.get(page) !== p) return;
       p.saved = marks.map((m) => now.gone.find((g) => g.page === page && g.at === m.at) ?? m);
       draw(page);
-    }).catch(() => {});
+    }).catch(() => {}); // only a session that is gone has none, and then the page itself says so
     if (marking) { words(page); draw(page); }
   }
 
@@ -279,7 +279,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       if (closed) return;
       onSaved(session);
       // the marks as the file has them now, all at once: nothing blinks
-      const fresh = await Promise.all([...near.keys()].map(async (page) => [page, await read(page).catch(() => null)]));
+      const fresh = await Promise.all([...near.keys()].map(async (page) => [page, await read(page).catch(() => null)])); // the same: the session is gone
       if (closed) return;
       for (const [page, marks] of fresh) if (marks && near.has(page)) near.get(page).saved = marks;
       now = NONE;

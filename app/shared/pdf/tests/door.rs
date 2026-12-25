@@ -1,5 +1,5 @@
 use commonty_pdf::Cancel;
-use commonty_shared_pdf::{placed, Failure, Sessions, MAX_OPEN};
+use commonty_shared_pdf::{placed, Failure, Sessions, Viewer, MAX_OPEN};
 use serde_json::json;
 
 fn file() -> Vec<u8> {
@@ -157,6 +157,10 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     let new = put(json!({ "gone": [], "new": [mark] })).unwrap();
     assert_eq!(new.marks(0).unwrap(), json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] }]));
     assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
+    // the window draws it: the picture is without it, though the library would draw it
+    let bare = v.tile(0, 1.0, &Cancel::new()).unwrap();
+    let whole = |v: &Viewer| v.document().render_page(&v.document().pages(&Cancel::new()).unwrap()[0], 1.0, &Cancel::new()).unwrap().to_png().unwrap();
+    assert!(new.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&new) != bare);
     let mut other = mark.clone();
     (other["was"], other["color"]) = (json!(0), json!("#a9d2ff"));
     assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
