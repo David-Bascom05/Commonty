@@ -1338,7 +1338,7 @@ function drawProjects() {
   for (const p of known) {
     const r = rows.find((x) => x.id === p.id) ?? { ...p, issues: 0, done: 0 };
     list.append(el("button", { type: "button", className: "pj-project-row", onclick: () => { if (p.id !== "new") moveTo({ kind: "project", team: place.team, project: p.id }); } },
-      el("span", { className: "name", text: p.name }), el("c-badge", { className: "pj-state", tone: STATE_TONE[p.state] ?? "grey", text: STATE_WORD[p.state] }),
+      el("span", { className: "name" }, icon(projectIcon(p), 16), el("span", { text: p.name })), el("c-badge", { className: "pj-state", tone: STATE_TONE[p.state] ?? "grey", text: STATE_WORD[p.state] }),
       r.health ? healthBadge(r.health) : el("span"),
       progress(r.done, r.issues), el("span", { className: "lead", text: p.lead ? personName(m, p.lead) : "" }),
       el("span", { className: "target", text: p.target ? shortDate(p.target) : "" })));
@@ -1384,8 +1384,21 @@ function drawProject() {
   const stateSel = el("select", { ariaLabel: "State", onchange: (e) => setProject("state", e.target.value) },
     ...Object.entries(STATE_WORD).map(([k, w]) => el("option", { value: k, text: w, selected: k === p.state })));
   const dateIn = (field, label) => el("label", { className: "pj-date" }, el("span", { text: label }), el("input", { type: "date", value: p[field] ?? "", onchange: (e) => setProject(field, e.target.value) }));
+  const people = m.people.filter((x) => x.kind !== "guest" || p.members.includes(x.account));
+  const face = (a) => el("span", { className: "pj-avatar", title: personName(m, a), text: initials(personName(m, a)) });
+  const pickLead = () => picker("Lead", [{ value: "", label: "No lead" }, ...people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) }))], { onpick: (a) => setProject("lead", a) });
+  const pickMembers = () => picker("Members", people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) })), { multi: true, current: p.members, onpick: (a, on) => {
+    p.members = on ? [...p.members, a] : p.members.filter((y) => y !== a);
+    setProject(`member:${a}`, on);
+  } });
+  const who = el("aside", { className: "pj-props pj-project-people", ariaLabel: "People" },
+    prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : "Nobody", pickLead),
+    prop("Members", p.members.length ? p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))) : "Nobody", pickMembers));
+  const desc = el("textarea", { className: "pj-issue-desc pj-project-desc", value: p.description, placeholder: "Add a description", ariaLabel: "Description", // written in place, with no box round it, as an issue's is
+    onblur: (e) => { if (e.target.value !== p.description) setProject("description", e.target.value); } });
   const head = el("div", { className: "pj-bar" },
     backTo(),
+    el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "small", onclick: () => pickProjectIcon(p) }),
     el("h1", { className: "pj-title", text: p.name }), stateSel, dateIn("start", "Start"), dateIn("target", "Target"), progress(p.done, p.issues),
     el("c-button", { label: "New issue", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
   const miles = el("section", { className: "pj-miles" }, el("h3", { text: "Milestones" }),
@@ -1399,14 +1412,24 @@ function drawProject() {
   const ans = listNow();
   const issuesBox = el("section", { className: "pj-project-issues" }, el("h3", { text: "Issues" }), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
-  box.append(head, el("div", { className: "pj-project-cols" }, issuesBox, el("div", { className: "pj-project-side" }, miles, ups, links.projectSection(p.id, m.id))));
+  box.append(head, el("div", { className: "pj-project-cols" }, el("div", { className: "pj-project-main" }, desc, issuesBox), el("div", { className: "pj-project-side" }, who, miles, ups, links.projectSection(p.id, m.id))));
   void s;
   return box;
 }
 
+// a project's icon: one of the kit's, by name; what a project without one shows
+const PROJECT_ICONS = ["repo", "box", "folder", "issue", "clock", "globe", "team", "person", "code", "terminal", "branch", "laptop", "phone", "photos", "film", "music", "game", "camera", "comment", "mail", "bell", "key", "lock", "label", "gear", "pen"];
+const projectIcon = (p) => (PROJECT_ICONS.includes(p.icon) ? p.icon : "repo");
+
+function pickProjectIcon(p) {
+  const at = projectIcon(p);
+  const pp = popup({ title: "Icon", className: "small", body: el("div", { className: "pj-icons" }, ...PROJECT_ICONS.map((n) =>
+    el("c-iconbutton", { icon: n, label: n, size: "large", variant: "edge", pressed: n === at, onclick: () => { pp.close(); setProject("icon", n); } }))) });
+}
+
 async function setProject(field_, value) {
   const v = projectAns.get(place.project);
-  if (v) v.project[field_] = value;
+  if (v) { v.project[field_] = value; draw(); }
   try { await ask({ do: "setProject", id: place.project, field: field_, value }); } catch (e) { fail(e); }
   roadmapAns = null;
   refresh();

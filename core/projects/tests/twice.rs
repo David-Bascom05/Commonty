@@ -263,3 +263,24 @@ proptest! {
         prop_assert_eq!((keys[0].len(), numbers.len()), (made, made));
     }
 }
+
+#[test]
+fn people_added_to_a_project_on_two_devices_at_once_all_stay() {
+    let person = |a: &str| (Person { account: a.into(), name: a.into(), kind: Kind::Person }, if a == "ann" { Rung::Owner } else { Rung::Write });
+    let access = LocalAccess::with(["ann", "bo", "cy"].map(person).to_vec());
+    let (mut desk, mut phone) = (device("desk", &access), device("phone", &access));
+    let team = ask(&mut desk, json!({ "do": "newTeam", "name": "House", "prefix": "HM" }))["id"].as_str().unwrap().to_string();
+    let project = ask(&mut desk, json!({ "do": "newProject", "team": team, "name": "Move" }))["id"].as_str().unwrap().to_string();
+    phone.join(&team, "", changes(&desk), NOW);
+    let member = |w: &mut Workspace, who: &str, on: bool| w.handle(&json!({ "do": "setProject", "id": project, "field": format!("member:{who}"), "value": on }), NOW);
+    member(&mut desk, "bo", true).unwrap();
+    member(&mut phone, "cy", true).unwrap();
+    assert!(member(&mut desk, "dan", true).is_err(), "nobody of the team");
+    let (a, b) = (changes(&desk), changes(&phone));
+    hears(&mut desk, &team, b, NOW);
+    hears(&mut phone, &team, a, NOW);
+    let members = |w: &mut Workspace| ask(w, json!({ "do": "project", "id": project }))["project"]["members"].clone();
+    assert_eq!((members(&mut desk), members(&mut phone)), (json!(["bo", "cy"]), json!(["bo", "cy"])));
+    member(&mut desk, "bo", false).unwrap();
+    assert_eq!(members(&mut desk), json!(["cy"]));
+}

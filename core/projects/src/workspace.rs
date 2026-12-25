@@ -983,6 +983,10 @@ impl Workspace {
                 None => Value::Null,
             },
             "deleted" => json!(true),
+            // a register each, as labels are: two people added at once both stay
+            f if f.strip_prefix("member:").is_some_and(|who| self.people().iter().any(|p| p.account == who)) => {
+                if v.as_bool() == Some(true) { json!(true) } else { Value::Null }
+            }
             _ => return Err(format!("{field} is not a project field")),
         };
         self.write(t, now, vec![(Key::new(Entity::Project, &id, &field), value)]);
@@ -1038,7 +1042,7 @@ impl Workspace {
         let issues: Vec<Issue> = team.issues().into_iter().filter(|i| i.project.as_deref() == Some(&p.id)).collect();
         let (n, done, est, est_done) = Self::progress(team, &issues);
         let last = team.updates(&p.id).into_iter().next();
-        json!({ "id": p.id, "team": team.id, "teamName": team.settings().name, "name": p.name, "icon": p.icon, "lead": p.lead,
+        json!({ "id": p.id, "team": team.id, "teamName": team.settings().name, "name": p.name, "icon": p.icon, "lead": p.lead, "members": p.members, "description": p.description,
                 "leadName": p.lead.as_ref().map(|l| self.name_of(l)), "state": p.state, "start": p.start, "target": p.target,
                 "issues": n, "done": done, "estimate": est, "estimateDone": est_done, "health": last.map(|u| u.health) })
     }

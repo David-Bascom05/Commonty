@@ -306,6 +306,8 @@ pub struct Project {
     pub name: String,
     pub icon: String,
     pub lead: Option<String>,
+    /// who works on it, in the order of their accounts
+    pub members: Vec<String>,
     pub state: ProjectState,
     pub start: Option<Date>,
     pub target: Option<Date>,
