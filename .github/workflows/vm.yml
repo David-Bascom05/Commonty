@@ -1,131 +1,37 @@
-# The VM tests (every check that is a NixOS test), on GitHub's own runners
-# with KVM (docs/design/ci.md)
 name: vm
-# the merge queue checks the base in a run's name (.github/queue.py); a run
-# without one is a complete run, which a release needs. A run of one test
-# by hand has a name of its own, and passes nothing
-run-name: ${{ inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
-
+run-name: vm by hand, the kernel loop before the fix
 on:
   workflow_dispatch:
-    inputs:
-      base:
-        description: the commit the change is measured against (the merge queue's runs)
-        default: ""
-      check:
-        description: this test alone, by hand
-        default: ""
-
 permissions:
   contents: read
-
-# a queue branch built again replaces its older run; no other run waits for one
-concurrency:
-  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
-  changes:
+  old-kernel:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      vm: ${{ steps.plan.outputs.vm }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
-      - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE: ${{ inputs.base }}
-          ONLY: ${{ inputs.check }}
-        run: python3 -B .github/changes.py vm
-
-  vm-required:
-    if: always()
-    needs: [changes, build, vm]
-    runs-on: ubuntu-24.04
-    steps:
-      # a job the plan left out is skipped; anything else but a pass fails
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "changes, build, vm: $RESULTS"
-          [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
-
-  # everything the tests need that nixpkgs' cache has not, built once
-  build:
-    needs: changes
-    if: needs.changes.outputs.vm != '[]'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    outputs:
-      vm: ${{ steps.build.outputs.vm }}
-      artifact: ${{ steps.hand-on.outputs.artifact-id }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
+      - run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
-      - id: build
-        env:
-          CHECKS: ${{ needs.changes.outputs.vm }}
+      - name: The driver, with the kernel before the fix
         run: |
-          time python3 -P .github/vm-plan.py build "$RUNNER_TEMP/vm"
-          du -sh "$RUNNER_TEMP/vm" || true; df -h /
-      - id: hand-on
-        if: steps.build.outputs.vm != '[]'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: vm
-          path: ${{ runner.temp }}/vm
-          compression-level: 0
-          retention-days: 1
-
-  # one job a test, the longest first, or one a part of it: it runs what
-  # `build` made
-  vm:
-    name: vm (${{ matrix.test.check }})${{ matrix.test.part && format(' ({0})', matrix.test.part) }}
-    needs: build
-    if: needs.build.outputs.vm != '[]'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      # of the account's twenty: four stay for the other workflows
-      max-parallel: 16
-      matrix:
-        test: ${{ fromJSON(needs.build.outputs.vm) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
-      - uses: ./.github/actions/vm-test
-      # download-artifact takes the whole of it, and once ended early and said it had succeeded
-      - name: This test's part of the build
-        env:
-          CHECK: ${{ matrix.test.check }}
-          ARTIFACT: ${{ needs.build.outputs.artifact }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 -P .github/vm-plan.py fetch "$RUNNER_TEMP/vm" "$CHECK" "$ARTIFACT"
-          # install-nix-action leaves the job's token there: not for the test
+          cat > "$RUNNER_TEMP/old.nix" <<'N'
+          let t = (builtins.getFlake (toString ./.)).checks.x86_64-linux.kernel-vm; in
+          (t.extend { modules = [ { defaults = { pkgs, lib, ... }: {
+            boot.kernelPackages = lib.mkOverride 40 pkgs.linuxPackages;
+            assertions = lib.mkForce [ ];
+          }; } ]; }).driver
+          N
+          sed -i "s|toString ./.|\"git+file://$PWD\"|" "$RUNNER_TEMP/old.nix"
+          nix build --impure -L -f "$RUNNER_TEMP/old.nix" -o "$RUNNER_TEMP/driver"
           sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf
-      - env:
-          CHECK: ${{ matrix.test.check }}
-          PART: ${{ matrix.test.part }}
-        run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK" "$PART"
+      - name: Five runs
+        run: |
+          red=0
+          for i in 1 2 3 4 5; do
+            mkdir -p "$RUNNER_TEMP/o$i"
+            TMPDIR=$RUNNER_TEMP XDG_RUNTIME_DIR=$RUNNER_TEMP "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/o$i" > "$RUNNER_TEMP/$i.log" 2>&1 || red=$((red + 1))
+            grep -E "Linux version|kernel BUG|RIP: 0010:__text|rounds$|!!! Test" "$RUNNER_TEMP/$i.log" | cut -c1-200 || true
+          done
+          echo "$red of 5 red"
