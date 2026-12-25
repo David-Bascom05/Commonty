@@ -121,6 +121,15 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
+    // Trash and back, with a sync holding the storage: kept
+    // at once, refused nowhere, waiting for nothing
+    with_a_sync_out(&laptop, || {
+        for v in [
+            serde_json::json!({ "do": "trash", "id": id }),
+            serde_json::json!({ "do": "restore", "id": id }),
+        ] { ask(v.clone()).unwrap_or_else(|e| panic!("{v}: {e}")); }
+    });
+
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
@@ -439,6 +448,159 @@ fn photos_import_ente_with_its_key_and_takeout() {
     assert!(laptop.photos_import_plan("takeout", None).is_err());
 }
 
+// An import cut off by a lock goes on after the unlock, and what came in
+// before it is in its albums; a file already in the library joins the
+// albums of a later import too
+#[cfg(unix)]
+#[test]
+fn photos_an_import_cut_off_keeps_its_albums() {
+    use commonty_photos_import::plan::Found;
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    d.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let found = |i: usize, album: &str| Found { path: src.path().join(format!("{i}.png")), name: format!("{i}.png"), modified: 1_600_000_000, from: "Takeout".into(), albums: vec![album.into()], ..Found::default() };
+    for i in 0..8 { std::fs::write(src.path().join(format!("{i}.png")), format!("photo {i}")).unwrap(); }
+    // the ninth is a pipe: the import waits in its read, eight brought in
+    let pipe = src.path().join("8.png");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    std::thread::scope(|s| {
+        s.spawn(|| d.photos_import_run((0..9).map(|i| found(i, "Trip")).collect()));
+        // opened once the import reads it
+        let mut open = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        assert_eq!(d.photos_import_state()["done"], 8);
+        d.lock(Why::Asked);
+        std::io::Write::write_all(&mut open, b"photo 8").unwrap();
+    });
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    // a source that went meanwhile takes no album from what came in
+    std::fs::remove_file(src.path().join("0.png")).unwrap();
+    std::fs::remove_file(&pipe).unwrap();
+    d.photos_resume();
+    let st = d.photos_import_state();
+    assert_eq!((st["running"].as_bool(), st["waiting"].as_u64(), st["failed"].as_u64()), (Some(false), Some(0), Some(1)), "only the pipe is not in: {st}");
+    let count = |name: &str| d.photos(&serde_json::json!({ "do": "albums" })).unwrap().as_array().unwrap().iter().find(|a| a["name"] == name).map(|a| a["count"].clone());
+    assert_eq!(count("Trip"), Some(8.into()));
+    d.photos_import_run((1..4).map(|i| found(i, "Best")).collect());
+    assert_eq!(count("Best"), Some(3.into()));
+}
+
+// A star, a caption and albums are kept at once while a sync has the
+// client, show after the library is read again or opened anew, and are in
+// storage after
+#[test]
+fn photos_marks_and_albums_wait_for_no_sync() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+    let added = d.photos_add((0..2).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
+    let ids: Vec<&str> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    let (old, new) = ("a".repeat(32), "b".repeat(32));
+    ask(serde_json::json!({ "do": "albumNew", "album": old, "name": "Old" }));
+    let shows = |at: &str| {
+        let one = ask(serde_json::json!({ "do": "details", "id": ids[0] }));
+        assert_eq!((one["favourite"].as_bool(), one["caption"].as_str()), (Some(true), Some("the lake")), "{at}");
+        let albums = ask(serde_json::json!({ "do": "albums" }));
+        assert_eq!(albums.as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["count"].as_u64().unwrap())).collect::<Vec<_>>(), [("New", 2)], "{at}");
+    };
+    with_a_sync_out(&d, || {
+        ask(serde_json::json!({ "do": "favourite", "id": ids[0], "on": true }));
+        ask(serde_json::json!({ "do": "caption", "id": ids[0], "text": "the lake" }));
+        ask(serde_json::json!({ "do": "albumNew", "album": new, "name": "New" }));
+        ask(serde_json::json!({ "do": "albumAdd", "album": new, "ids": ids }));
+        ask(serde_json::json!({ "do": "albumDelete", "album": old }));
+        shows("changed");
+        ask(serde_json::json!({ "do": "refresh" }));
+        shows("read again");
+        crate::photos::close_library(&d);
+        shows("opened anew");
+    });
+    d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+    ask(serde_json::json!({ "do": "refresh" }));
+    shows("in storage");
+    let stored = d.with_client(|c| Ok(c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with("photos/a/")).count())).unwrap();
+    assert_eq!(stored, 1);
+}
+
+// The release and this version changed photos and albums in turn in one folder
+#[test]
+fn photos_a_folder_two_versions_worked_in_has_every_change() {
+    crate::register();
+    commonty_app_device::testing::between(|d| {
+        let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+        ask(serde_json::json!({ "do": "open", "view": "timeline" }));
+        let mut all = vec![];
+        for m in ask(serde_json::json!({ "do": "summary" })).as_array().unwrap() {
+            for e in ask(serde_json::json!({ "do": "month", "month": m["month"] })).as_array().unwrap() {
+                let one = ask(serde_json::json!({ "do": "details", "id": e["id"] }));
+                all.push(format!("{} {} {}", one["name"], one["favourite"], one["caption"]));
+            }
+        }
+        all.sort();
+        assert_eq!(all, [r#""0.png" false "the lake""#, r#""1.png" true "back""#]);
+        let mut albums: Vec<String> = ask(serde_json::json!({ "do": "albums" })).as_array().unwrap().iter().map(|a| format!("{} {}", a["name"], a["count"])).collect();
+        albums.sort();
+        assert_eq!(albums, [r#""Later" 0"#, r#""Trip" 2"#]);
+    });
+}
+
+// Each kind of change, by an app that ends at every step; a star also while
+// a sync has the storage
+#[test]
+fn photos_a_change_is_there_whichever_step_the_app_ends_at() {
+    use commonty_app_device::device::Device;
+    use commonty_app_device::testing::{ended_at_every_step, hold_client};
+    crate::register();
+    let (old, new) = ("a".repeat(32), "b".repeat(32));
+    let ids = |d: &Device| {
+        let mut all: Vec<String> = vec![];
+        for view in ["timeline", "trash"] {
+            d.photos(&serde_json::json!({ "do": "open", "view": view })).unwrap();
+            for m in d.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap() {
+                for e in d.photos(&serde_json::json!({ "do": "month", "month": m["month"] })).unwrap().as_array().unwrap() {
+                    all.push(format!("{view} {}", e["id"].as_str().unwrap()));
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let first = |d: &Device| ids(d).iter().find_map(|i| i.strip_prefix("timeline ").map(String::from)).unwrap();
+    let shows = |d: &Device| {
+        let all = ids(d);
+        let details: Vec<String> = all.iter().map(|i| {
+            let one = d.photos(&serde_json::json!({ "do": "details", "id": i.split_once(' ').unwrap().1 })).unwrap();
+            format!("{} {}", one["favourite"], one["caption"])
+        }).collect();
+        let albums = d.photos(&serde_json::json!({ "do": "albums" })).unwrap();
+        let albums: Vec<String> = albums.as_array().unwrap().iter().map(|a| format!("{} {}", a["name"], a["count"])).collect();
+        format!("{all:?} {details:?} {albums:?}")
+    };
+    let before = |d: &Device| {
+        d.photos_add((0..2).map(|i| (format!("{i}.png"), format!("photo {i}").into_bytes(), 1_600_000_000)).collect()).unwrap();
+        d.photos(&serde_json::json!({ "do": "albumNew", "album": old, "name": "Old" })).unwrap();
+    };
+    let ask = |d: &Device, v: serde_json::Value| d.photos(&v).map(drop);
+    type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+    let star: Step = &|d| ask(d, serde_json::json!({ "do": "favourite", "id": first(d), "on": true }));
+    let changes: [Step; 7] = [
+        star,
+        &|d| { let id = first(d); let _sync = hold_client(d); ask(d, serde_json::json!({ "do": "favourite", "id": id, "on": true })) },
+        &|d| ask(d, serde_json::json!({ "do": "caption", "id": first(d), "text": "the lake" })),
+        &|d| ask(d, serde_json::json!({ "do": "trash", "id": first(d), "on": true })),
+        &|d| ask(d, serde_json::json!({ "do": "albumNew", "album": new, "name": "New" })),
+        &|d| ask(d, serde_json::json!({ "do": "albumAdd", "album": old, "ids": [first(d)] })),
+        &|d| ask(d, serde_json::json!({ "do": "albumDelete", "album": old })),
+    ];
+    for change in changes {
+        ended_at_every_step(&before, change, &shows);
+    }
+}
+
 // Backup from this computer: new photos in a watched folder go up once; a
 // touched file with the same bytes is not sent again; a changed one is; a
 // file still being written waits; a deleted one stays in Photos
@@ -622,7 +784,8 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
     let full = Arc::new(commonty_storage::boxes::Faults::default());
     let mut failed = 0;
     for at in 0..4 {
-        laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+        // each time: the unlock below opens the storage anew
+        commonty_app_device::testing::disk(&laptop, &full);
         full.full_after(at);
         let hide = of("hide", &ids[0]);
         full.full_after(at);
@@ -630,7 +793,6 @@ fn photos_a_delete_or_hide_that_failed_never_happens() {
         full.full_after(at);
         let for_good = ask(serde_json::json!({ "do": "emptyTrash" }));
         full.disarm();
-        laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
         assert!(at > 0 || (hide.is_err() && delete.is_err() && for_good.is_err()), "no room, and nothing was said: {hide:?} {delete:?} {for_good:?}");
         // one told as made ends the round: the rest are about what failed
         if hide.is_ok() || delete.is_ok() || for_good.is_ok() { break; }
