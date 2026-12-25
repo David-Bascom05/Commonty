@@ -415,7 +415,7 @@ function storageTab() {
     meter.ariaValueMax = String(u.limit);
     meter.ariaValueNow = String(u.used);
     usage.hidden = false;
-  }, () => {});
+  }, (e) => { says(used, `Could not be read: ${e}`); meter.hidden = true; usage.hidden = false; });
   // what is kept of recently viewed things held on the boxes (photos,
   // films' pictures, the map), least recently used going first; none at 0
   const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
@@ -541,6 +541,7 @@ let devState = null;
 function developer() {
   const list = rows(el("div", { className: "empty", text: "Loading…" }));
   const programs = section("Programs", list);
+  programs.hidden = !status.settings.developer;
   const left = el("c-notice", { tone: "warn", hidden: true });
   const toggle = el("c-toggle", { label: "Let programs on this computer use Commonty", checked: Boolean(status.settings.developer) });
   toggle.addEventListener("change", async (e) => {
@@ -553,6 +554,7 @@ function developer() {
   // each service's switch (docs/design/cli.md): off to start with
   const switches = rows();
   const services = section("Services", switches);
+  services.hidden = true; // no heading over nothing: shown when the state says there are services to switch
   // drawn at once from what was read last, read again behind: never
   // Loading for good (2026-12-20: it waited on a sync holding the client)
   const draw = async () => {
@@ -569,7 +571,7 @@ function developer() {
   };
   const show = (st) => {
     programs.hidden = !st.on;
-    services.hidden = !st.on;
+    services.hidden = !st.on || !st.services?.length;
     switches.replaceChildren(...(st.services ?? []).map((sv) => {
       const t = el("c-toggle", { label: sv.label, checked: sv.on && sv.app, disabled: !sv.app });
       t.addEventListener("change", async (e) => {
