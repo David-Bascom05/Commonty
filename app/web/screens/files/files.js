@@ -22,6 +22,8 @@ export { filesSettings } from "./settings.js";
 const parts = () => Promise.all([import("../../kit/menu.js"), import("../../kit/sidebar.js")]);
 
 // how the person last had it, for this opening of the app
+let copied = []; // for Ctrl+V, in any folder
+addEventListener("commonty-locked", () => { copied = []; });
 const look = { grid: false, by: "name", down: false, details: false, set: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
 const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
@@ -75,6 +77,7 @@ export const files = {
     const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
+    let history = null; // { of, list }: the versions of the one picked
     let naming = null; // { name, fresh }: a name typed in its row
     let moving = null; // { list, at }: picking where to
     let drawnAs = "", drawn = 0; // how the body was last drawn whole, and with how many
@@ -170,11 +173,21 @@ export const files = {
       naming = { name, id: name, fresh: true };
       draw();
     };
+    // the copies are picked: what is done next is done to them. With no
+    // folder open, each beside its own
+    const copyTo = (l, to) => {
+      const by = new Map();
+      for (const t of l) { const at = to ?? parent(t.name); by.set(at, [...(by.get(at) ?? []), t]); }
+      picked.clear();
+      for (const [at, some] of by) for (const n of store.copy(some, at)) picked.add(n);
+      mark();
+    };
     const doing = (l) => [
       l.length === 1 ? { label: "Open", icon: l[0].folder ? "folder" : iconOf(l[0].name), onpick: () => open(l[0]) } : null,
       ...(mine && !l.some((t) => t.app) ? ["-",
         l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         { label: "Move", icon: "folder", onpick: move },
+        { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
     ].filter(Boolean);
@@ -447,9 +460,22 @@ export const files = {
       const t = l.length === 1 ? l[0] : null;
       const close = () => { look.details = false; };
       if (!t) { pane.replaceChildren(head(l.length ? `${l.length} selected` : folder ? base(folder) : "My files", close)); return; }
+      // its earlier versions, read once for each picked and changed file
+      const past = el("section", { className: "fs-past" });
+      if (mine && view !== "trash" && !t.folder && !t.app && !t.fresh) {
+        const of = `${t.name} ${t.time} ${t.size}`;
+        const show = () => {
+          if (history?.of !== of || history.list.length < 2) return;
+          past.replaceChildren(el("h3", { text: "Versions" }), ...history.list.map((v, i) => el("div", { className: "fact" },
+            el("span", { className: "grow" }, el("span", { text: when(v.time) }), el("small", { text: [size(v.size), v.device].filter(Boolean).join(", ") })),
+            i ? small("Put back", () => store.restore(t, v)) : el("small", { text: "Now" }))));
+        };
+        if (history?.of === of) show();
+        else { const asked = history = { of, list: [] }; store.versions(t).then((list) => { asked.list = list; if (past.isConnected) show(); }, () => { if (history === asked) history = null; }); }
+      }
       const fact = (k, v) => (v ? el("div", { className: "fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       pane.replaceChildren(head(base(t.name), close),
-        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))));
+        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))), past);
     };
     // a press that began on something ends on it: what is drawn meanwhile
     // waits for the pointer to go up
@@ -549,6 +575,12 @@ export const files = {
       else if (e.key === "Delete" && l.length) remove();
       else if (e.key === "F2" && l.length === 1 && mine && view !== "trash" && !l[0].app) rename(l[0]);
       else if (ctrl && e.key === "a") { for (const t of shown) picked.add(idOf(t)); mark(); }
+      else if (ctrl && e.key === "c" && l.length && mine && view !== "trash" && !l.some((t) => t.app)) copied = l;
+      else if (ctrl && e.key === "v" && mine && view === "mine" && copied.length) {
+        const there = new Set((store.list()?.things ?? []).map((t) => t.name)), dirs = store.list()?.folders ?? [];
+        const still = copied.filter((t) => !(t.folder && (folder === t.name || folder.startsWith(`${t.name}/`))) && (there.has(t.name) || (t.folder && (dirs.includes(t.name) || [...there, ...dirs].some((n) => n.startsWith(`${t.name}/`))))));
+        if (still.length) copyTo(still, folder);
+      }
       else if (ctrl && e.key === "z" && mine && store.undoable()) store.undo();
       else if (e.key === "Escape") { picked.clear(); moving = null; mark(); }
       else return;
