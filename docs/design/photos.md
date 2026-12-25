@@ -394,7 +394,11 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   select, pen, highlighter, arrow, rectangle, ellipse and text. A mark is
   picked, moved, resized and deleted after it is drawn, and its width (a
   text's size), colour and opacity changed. Text is typed where it will
-  stand. A mark without an opacity is solid, a highlighter 45 %.
+  stand. Words being typed count as a change, for Save and for the question
+  on leaving. The device draws each text once for where and how large it is;
+  until a new drawing is here the last is shown in its place and size, and
+  very large letters are one drawn smaller, so all of them together take
+  64 MB at most. A mark without an opacity is solid, a highlighter 45 %.
 - A colour is picked in a menu of the kit's (kit/colour.js): a field of
   saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
   HSL. The twelve used last and the ones the person saved and named are one

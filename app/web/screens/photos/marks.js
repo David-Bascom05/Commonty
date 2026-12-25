@@ -79,3 +79,11 @@ export function resized(m, name, p, size, wide, even = false) {
   if (even && name.length === 2) sx = sy = Math.max(sx, sy);
   return through(m, (q) => ({ x: fixed.x + (q.x - fixed.x) * sx, y: fixed.y + (q.y - fixed.y) * sy }));
 }
+// a square (or a circle) drawn from `s` towards `p`: as large as the hand went
+// the farther way, and no larger than the picture has room for either way
+export function evenly(s, p, size) {
+  const [dx, dy] = [p.x - s.x, p.y - s.y];
+  const d = Math.min(Math.max(Math.abs(dx) * size.w, Math.abs(dy) * size.h), (dx < 0 ? s.x : 1 - s.x) * size.w, (dy < 0 ? s.y : 1 - s.y) * size.h);
+  const [w, h] = [d / size.w, d / size.h];
+  return { x: dx < 0 ? s.x - w : s.x, y: dy < 0 ? s.y - h : s.y, w, h };
+}
