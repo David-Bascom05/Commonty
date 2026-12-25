@@ -69,6 +69,24 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg
+crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Curve(Point, Point, Point)
+crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Line(Point)
+crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub
+crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub :: pub closed: bool
+crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub :: pub segs: Vec<Seg>
+crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub :: pub start: Point
+crate::cut: impl Sub
+crate::cut: impl Sub :: pub fn points(&self) -> impl Iterator<Item = Point> + '_
+crate::cut: pub fn around(q: &[Point]) -> Bounds
+crate::cut: pub fn covered(m: Mat, w: usize, h: usize, b: &Bounds) -> Vec<(usize, usize, usize)>
+crate::cut: pub fn covers(b: &Bounds, q: &[Point]) -> bool
+crate::cut: pub fn cut(sub: &Sub, b: &Bounds) -> Option<Option<Sub>>
+crate::cut: pub fn inverse(m: Mat) -> Option<Mat>
+crate::cut: pub fn meets(q: &Quad, b: &Bounds) -> bool
+crate::cut: pub fn quad(m: Mat, [x0, y0, x1, y1]: Bounds) -> Quad
+crate::cut: pub type Point = (f64, f64)
+crate::cut: pub type Quad = [Point; 4]
 crate::der: #[derive(Clone, Copy)] pub struct Reader<'a>(pub &'a[u8])
 crate::der: #[derive(Clone, Copy)] pub struct Value<'a>
 crate::der: #[derive(Clone, Copy)] pub struct Value<'a> :: pub content: &'a[u8]
@@ -88,24 +106,6 @@ crate::der: pub const SEQ: u8
 crate::der: pub const SET: u8
 crate::der: pub fn all(tag: u8, parts: &[Vec<u8>]) -> Vec<u8>
 crate::der: pub fn tlv(tag: u8, content: &[u8]) -> Vec<u8>
-crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg
-crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Curve(Point, Point, Point)
-crate::cut: #[derive(Clone, Copy, Debug, PartialEq)] pub enum Seg :: Line(Point)
-crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub
-crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub :: pub closed: bool
-crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub :: pub segs: Vec<Seg>
-crate::cut: #[derive(Clone, Debug, PartialEq)] pub struct Sub :: pub start: Point
-crate::cut: impl Sub
-crate::cut: impl Sub :: pub fn points(&self) -> impl Iterator<Item = Point> + '_
-crate::cut: pub fn around(q: &[Point]) -> Bounds
-crate::cut: pub fn covered(m: Mat, w: usize, h: usize, b: &Bounds) -> Vec<(usize, usize, usize)>
-crate::cut: pub fn covers(b: &Bounds, q: &[Point]) -> bool
-crate::cut: pub fn cut(sub: &Sub, b: &Bounds) -> Option<Option<Sub>>
-crate::cut: pub fn inverse(m: Mat) -> Option<Mat>
-crate::cut: pub fn meets(q: &Quad, b: &Bounds) -> bool
-crate::cut: pub fn quad(m: Mat, [x0, y0, x1, y1]: Bounds) -> Quad
-crate::cut: pub type Point = (f64, f64)
-crate::cut: pub type Quad = [Point; 4]
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Choice { options: Vec<(String, String)>, typed: bool, list: bool }
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Text { lines: bool, most: Option<usize>, comb: bool }
@@ -181,6 +181,10 @@ crate::rewrite: pub fn deflated(b: &[u8]) -> Result<Vec<u8>, Refused>
 crate::rewrite: pub fn file(doc: &Document, plan: &Plan, cancel: &Cancel) -> Result<Vec<u8>, Refused>
 crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
 crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused>
+crate::rewrite: pub struct Plan
+crate::rewrite: pub struct Plan :: pub objects: Vec<(u32, Object)>
+crate::rewrite: pub struct Plan :: pub pages: Vec<u32>
+crate::rewrite: pub struct Plan :: pub trailer: Dict
 crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State
 crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State :: Added
 crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State :: Broken
@@ -196,9 +200,5 @@ crate::sign: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Signed :: pub sta
 crate::sign: impl<'a> Message<'a>
 crate::sign: pub fn sign(doc: &Document, who: &str, when: u64, cancel: &Cancel) -> Result<Document, Refused>
 crate::sign: pub fn signatures(doc: &Document, cancel: &Cancel) -> Result<Signatures, Refused>
-crate::rewrite: pub struct Plan
-crate::rewrite: pub struct Plan :: pub objects: Vec<(u32, Object)>
-crate::rewrite: pub struct Plan :: pub pages: Vec<u32>
-crate::rewrite: pub struct Plan :: pub trailer: Dict
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)
