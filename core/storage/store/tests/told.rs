@@ -127,3 +127,19 @@ fn a_clock_gone_back_or_a_spoilt_note_sends_it_again() {
     std::fs::write(&note, older).unwrap();
     assert_eq!(w.sends(&mut w.open(THEN + 60)), 3);
 }
+
+// a box that lists what it holds and takes no write (a disk gone read-only, its
+// marker gone) has not taken this sitting's first telling: nothing may go on as
+// though it had
+#[test]
+fn a_box_that_takes_no_write_after_a_restart_is_not_counted() {
+    let w = World::new();
+    w.boxes.iter().for_each(|b| b.fail_puts.store(true, SeqCst));
+    let mut c = w.open(THEN + 60);
+    c.take_in_first = true;
+    assert_eq!(c.sync().unwrap().published, 0);
+    assert!(c.take_in_first, "the sync was called done with no box taking it");
+    w.boxes.iter().for_each(|b| b.fail_puts.store(false, SeqCst));
+    assert_eq!(w.sends(&mut c), 0, "taken now, and no catalog sent for it");
+    assert!(!c.take_in_first);
+}

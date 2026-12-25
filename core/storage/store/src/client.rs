@@ -6345,11 +6345,18 @@ impl Client {
         let mut sealed = None;
         let mut have = 0;
         let mut told = Vec::new();
+        // Told by a client before this one and listing it still: the box counts
+        // once it takes the mark again. A list alone is not enough, as a box
+        // that takes no write lists too, and a sync goes on only when a box has
+        // taken what it was told
         for (place, names) in listed {
-            if !self.told.contains_key(place) {
-                if let Some(at) = self.told_earlier(*place, key, now, &name, &mark, names) {
-                    self.told.insert(*place, (key.to_string(), at));
-                }
+            if self.told.contains_key(place) {
+                continue;
+            }
+            let Some(at) = self.told_earlier(*place, key, now, &name, &mark, names) else { continue };
+            let Some(s) = self.stores.get(place) else { continue };
+            if !self.replaced() && s.put(&mark, b"1").is_ok() {
+                self.told.insert(*place, (key.to_string(), at));
             }
         }
         for (place, s) in &self.stores {
