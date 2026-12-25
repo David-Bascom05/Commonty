@@ -86,6 +86,7 @@ let
     compute_now = cfg.computeNow;
     compute_wake = cfg.computeWake;
     compute_game = cfg.computeGame;
+    ai = cfg.ai;
     inherit (cfg) copies;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
@@ -451,6 +452,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "The compute service's game.sock (os/services/compute): with it, the devices on a game server's network reach its runner, as their place there allows. null: they do not.";
+    };
+    ai = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
+      default = null;
+      description = "The AI service's two sockets and the file that says whose the box is (os/services/ai): with it, the owner's devices are answered by the box's model. null: they are not.";
     };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

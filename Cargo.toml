@@ -27,6 +27,7 @@ members = [
     "core/ai/runtime",
     "core/ai/engine",
     "core/ai/device",
+    "core/ai/box",
     "core/monty/api",
     "core/monty/all",
 

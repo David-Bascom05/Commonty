@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod endpoint;
+mod boxes;
 mod keys;
 mod local;
 pub use local::{engine_process, ENGINE_FLAG};
@@ -212,8 +213,8 @@ impl Http for Https {
     }
 }
 
-/// Runs a job where the router chose: a provider with the member's key.
-/// or this device's own model
+/// Runs a job where the router chose: a provider with the member's key,
+/// this device's own model, or the member's own box
 pub struct AppRunner<'a> {
     pub device: &'a Device,
     /// a chat's next message is read on from the last; a program's request
@@ -233,18 +234,28 @@ impl Runner for AppRunner<'_> {
                 Ok((done, Ran { provider_model: Some(on.model.clone()), request_id: id, name: Some(name.to_string()), ..Default::default() }))
             }
             Route::Device => local::run(self.device, &on.model, job, self.remember, out),
+            Route::Own => boxes::run(self.device, on, job, self.remember, out),
             _ => Err("this route is not reachable from this device yet".into()),
         }
     }
 }
 
-/// The candidates this device can offer: its own model, and each provider key for the model asked
+/// The candidates this device can offer: its own model, the member's boxes, and each provider key for the model asked
 pub fn candidates(d: &Device, keys: &[Key], model: Option<&str>) -> Vec<Candidate> {
     let mut all = local::candidates(d);
+    all.extend(boxes::candidates(d));
     if let Some(model) = model {
         all.extend(keys.iter().map(|k| Candidate { route: Route::Provider, name: k.id.clone(), model: model.to_string(), rank: 100, good: true, wait: 1.0, speed: 50.0, proof: Proof::Own }));
     }
     all
+}
+
+/// Nothing chosen: this device's own model where it has one, as the page
+/// says, so a chat never goes to a box because one became ready
+fn here_first(limit: &mut Limit, all: &[Candidate]) {
+    if limit.routes.is_none() && limit.provider.is_none() && all.iter().any(|c| c.route == Route::Device) {
+        limit.routes = Some(vec![Route::Device]);
+    }
 }
 
 fn tell(detail: &Value) {
@@ -513,6 +524,7 @@ impl AiDevice for Device {
                     "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
                     "endpoint": { "offered": endpoint::OFFERED, "port": ep },
                     "local": local::state(self),
+                    "boxes": boxes::state(self),
                 }))
             }
             Some("set") => {
@@ -589,6 +601,7 @@ impl AiDevice for Device {
             Some("pause") => local::pause(),
             Some("removeModel") => local::remove(self, action["model"].as_str().unwrap_or("")),
             Some("warm") => local::warm(self),
+            Some(what @ ("boxGet" | "boxStop" | "boxRemove")) => boxes::model(self, action["box"].as_str().ok_or("which box")?, &what[3..].to_lowercase()),
             Some("open") => {
                 let id = action["chat"].as_str().ok_or("which chat")?;
                 let ch = self.ai_chat(id)?;
@@ -695,11 +708,11 @@ impl AiDevice for Device {
             return Err("Pick a model for this chat".into());
         }
         if meta.pin.provider.is_none() {
-            if local::candidates(self).is_empty() {
+            if local::candidates(self).is_empty() && boxes::candidates(self).is_empty() && meta.pin.routes.is_none() {
                 return Err("Download a model or add a provider key first".into());
             }
             if parts.iter().any(|p| matches!(p, Part::Image { .. })) {
-                return Err("The model on this device reads text only".into());
+                return Err("This model reads text only".into());
             }
         }
         // the question kept first (unless the last answer is asked again)
@@ -762,7 +775,12 @@ fn write(d: &Device, chat_id: &str, ch: &Chat, pin: Limit, r: Record) -> Result<
         note_writing(d);
         let id = held(&w.record).id.clone();
         let (keys, model) = (d.ai_keys(), pin.model.clone().filter(|_| pin.provider.is_some()));
+        if pin.routes.as_deref() == Some(&[Route::Own]) {
+            boxes::wait_for(s, &|| held(&w.stop).is_none());
+        }
         let cands = candidates(d, &keys, model.as_deref());
+        let mut pin = pin;
+        here_first(&mut pin, &cands);
         let runner = AppRunner { device: d, remember: true, keys: &keys, http: &Https };
         let mut said = so_far;
         if !said.is_empty() {

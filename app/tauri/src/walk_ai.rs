@@ -18,12 +18,15 @@ struct World {
     drafts: std::collections::BTreeMap<String, (String, u64)>,
     got: u64,
     getting: bool,
+    /// the person's box: none yet, and what it has of its model
+    here: Option<(u64, bool)>,
     /// the answers being written: their chat and record
     writing: Vec<(String, Value)>,
 }
 
 const MODEL: u64 = 2_740_937_888;
 const SMALL: u64 = 1_280_835_840;
+const LARGE: u64 = 12_109_566_624;
 
 fn local(w: &World) -> Value {
     let m = |id: &str, name: &str, size: u64, got: u64| json!({ "id": id, "name": name, "licence": "Apache-2.0", "size": size, "got": got, "ready": got == size });
@@ -59,6 +62,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             drafts: Default::default(),
             got: 0,
             getting: false,
+            here: None,
             writing: vec![],
         });
     }
@@ -133,6 +137,22 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             });
             Ok(json!({ "ok": true }))
         }
+        // the walk's own: a box is the person's from here on
+        Some("walkBox") => {
+            w.here = Some((0, false));
+            drop(g);
+            tell(json!({ "local": true }));
+            Ok(json!({ "ok": true }))
+        }
+        // half of it at first, all of it once it is asked for again
+        Some("boxGet") => {
+            w.here = Some(if w.here.is_some_and(|h| h.0 > 0) { (LARGE, false) } else { (LARGE / 2, true) });
+            Ok(json!({ "ok": true }))
+        }
+        Some("boxStop") => {
+            w.here = w.here.map(|h| (h.0, false));
+            Ok(json!({ "ok": true }))
+        }
         Some("pause") => {
             w.getting = false;
             drop(g);
@@ -149,6 +169,8 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
             "endpoint": { "offered": true, "port": w.port },
             "local": local(w),
+            "boxes": w.here.iter().map(|(got, getting)| json!({ "id": "7:home", "name": "home", "up": true, "getting": getting, "error": null,
+                "model": { "id": "gpt-oss-20b", "name": "gpt-oss 20B", "licence": "Apache-2.0", "size": LARGE, "got": got, "ready": *got == LARGE } })).collect::<Vec<_>>(),
         })),
         Some("set") => {
             if let Some(on) = action.get("on") {
@@ -232,6 +254,7 @@ pub fn ai(action: &Value) -> Result<Value, String> {
             let a = next();
             w.writing.push((chat.clone(), json!({ "id": a, "parent": q, "role": "assistant", "parts": [], "unfinished": true })));
             let provider = meta["pin"]["provider"].is_string();
+            let own = meta["pin"]["routes"][0] == "own";
             let (chat2, a2, q2) = (chat.clone(), a.clone(), q.clone());
             std::thread::spawn(move || {
                 let text = "Measure the shelf twice, then mark the wall with a level. Drill into the studs, not the plaster between them: a stud sounds dull when you knock. Put the first screw in loosely, hang the shelf, and check the level again before you tighten both.";
@@ -251,6 +274,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
                     tell(json!({ "chat": chat2, "id": a2, "text": word }));
                 }
                 let mut prov = json!({ "route": "device", "name": "", "proof": "own", "model": { "id": "qwen3.5-4b", "quant": "Q4_K_M", "sha256": "" }, "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
+                if own {
+                    prov["route"] = json!("own");
+                    prov["name"] = json!("home");
+                    prov["model"]["id"] = json!("gpt-oss-20b");
+                }
                 if provider {
                     prov = json!({ "route": "provider", "name": "Anthropic", "proof": "own", "providerModel": "claude-opus-5-5", "tokens": { "prompt": 20, "output": 56 }, "units": 0, "used": [], "leftOut": [] });
                 }

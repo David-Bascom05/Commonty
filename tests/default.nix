@@ -1156,6 +1156,7 @@ in
       # what os/ installs on a box
       shipped = [
         "commonty"
+        "commonty-ai-box"
         "commonty-ci-executor"
         "commonty-compute-program"
         "commonty-control-agent"
