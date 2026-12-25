@@ -4488,6 +4488,60 @@ pub(crate) mod tests {
         }
     }
 
+    // The app locks, at once or after its last second, while changes and a
+    // sync wait in the line: each is told so though the client is still out,
+    // and the next sitting's line is empty. On threads nobody waits for: one
+    // left in the line for good fails the test, not hangs it
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_sends_away_all_who_wait_in_the_line() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        let soon = Duration::from_secs(5);
+        for last_second in [false, true] {
+            d.unlock(Some("654321")).unwrap();
+            let sitting = d.sitting().unwrap();
+            let asked = d.client_waits.load(SeqCst);
+            let ((end, ends), (has, had), (tell, told), (locked, through)) = (channel::<()>(), channel(), channel(), channel());
+            let one = d.clone();
+            std::thread::spawn(move || one.with_client_lent(|_| { has.send(()).unwrap(); let _ = ends.recv(); Ok(()) }));
+            had.recv_timeout(soon).unwrap();
+            for n in 0..3 {
+                let (one, tell) = (d.clone(), tell.clone());
+                std::thread::spawn(move || tell.send(one.with_client_lent(|_| Ok(()))));
+                while d.client_waits.load(SeqCst) <= asked + n {
+                    std::thread::yield_now();
+                }
+            }
+            // a sync that waited long enough to stand in the line too
+            let (one, aged) = (d.clone(), d.aged.load(SeqCst));
+            std::thread::spawn(move || tell.send(one.with_client_away(|_| ()).ok_or("locked".into())));
+            while d.aged.load(SeqCst) == aged {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(d.inner().line.len(), 4);
+            let one = d.clone();
+            std::thread::spawn(move || {
+                if last_second { one.lock_after(sitting, Why::SystemLocked, || false) } else { one.lock(Why::SystemLocked) }
+                let _ = locked.send(());
+            });
+            for _ in 0..4 {
+                assert_eq!(told.recv_timeout(soon), Ok(Err("locked".to_string())), "last second: {last_second}");
+            }
+            assert_eq!(d.inner().line.len(), 0);
+            // the lock is through once the one that has the client ends
+            end.send(()).unwrap();
+            through.recv_timeout(soon).unwrap();
+            assert!(!d.inner().lock.is_unlocked());
+        }
+        d.unlock(Some("654321")).unwrap();
+        assert_eq!(d.with_client_lent(|_| Ok("ran")), Ok("ran"));
+    }
+
     // One app saves, a sync asks a box that says nothing, the others change
     // something without pause and nothing locks: each save goes through, and
     // so does the sync's own turn
