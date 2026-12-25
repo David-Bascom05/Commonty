@@ -1090,7 +1090,8 @@ mod sitting_tests {
     }
 }
 
-#[cfg(test)]
+// the device's stand-in is Unix's alone
+#[cfg(all(test, unix))]
 mod use_tests {
     use super::*;
     use commonty_app_device::device::now;
