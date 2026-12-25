@@ -36,6 +36,17 @@ pub fn set(value: &Value) {
     if let Some(on) = value["musicOffline"].as_bool() {
         OFFLINE.store(on, Ordering::SeqCst);
     }
+    // a playlist longer than the window, and two records saved, with covers
+    if value["musicLong"] == true {
+        let mut lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        lists.0.retain(|p| p["id"] != "long");
+        lists.0.push(json!({ "id": "long", "name": "Long evening", "tracks": (0..60).map(|i| SONGS[i % SONGS.len()].0).collect::<Vec<_>>(), "folder": null }));
+        *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = vec![0, 1];
+    }
+    // a record saved on another device
+    if let Some(i) = value["musicElsewhere"].as_u64() {
+        SAVED.lock().unwrap_or_else(|e| e.into_inner()).push(i as usize);
+    }
 }
 
 // the catalogues' records, made up as the library is
@@ -84,8 +95,8 @@ fn change(action: &Value) -> Result<Value, String> {
         Some("add") => tracks.extend(action["tracks"].as_array().ok_or("no songs")?.iter().cloned()),
         Some("take") => {
             let at = action["at"].as_u64().ok_or("no place")? as usize;
-            if tracks.get(at) != Some(&action["song"]) { return Err("the playlist changed meanwhile: look again".into()); }
-            tracks.remove(at);
+            // the same song nearest to its place, as the app does
+            if let Some(at) = (0..tracks.len()).filter(|i| tracks[*i] == action["song"]).min_by_key(|i| i.abs_diff(at)) { tracks.remove(at); }
         }
         Some("rename") => p["name"] = action["name"].clone(),
         Some("place") => p["folder"] = action["folder"].clone(),
