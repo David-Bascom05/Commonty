@@ -33,7 +33,7 @@ def measured(what, start, seconds=None):
 device("/tmp/late-w")
 device("/tmp/late-r")
 measured("one-first", ["/tmp/writer0 /tmp/reader0 a 4"])
-measured("two", ["/tmp/writer0 /tmp/reader0 b 0", "/tmp/writer1 /tmp/reader1 c 0"], 300)
+measured("two", ["/tmp/writer0 /tmp/reader0 b 0", "/tmp/writer1 /tmp/reader1 c 0"], 150)
 measured("one-after", ["/tmp/writer0 /tmp/reader0 d 4"])
 measured("one-new", ["/tmp/late-w /tmp/late-r e 4"])
 for name, m in named.items():
