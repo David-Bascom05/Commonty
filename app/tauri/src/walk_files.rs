@@ -50,18 +50,25 @@ pub fn files(action: &Value) -> Result<Value, String> {
         }
         "trash" => Ok(json!(said(&k.trash))),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }
-        "rename" | "move" => {
-            let names = if act == "rename" { vec![text("name")] } else { texts("names") };
-            for from in names {
+        "rename" | "move" | "moveBack" => {
+            let pairs: Vec<(String, Option<String>)> = match act.as_str() {
+                "rename" => vec![(text("name"), None)],
+                "move" => texts("names").into_iter().map(|n| (n, None)).collect(),
+                _ => action["names"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.into(), Some(p[1].as_str()?.into())))).collect(),
+            };
+            let mut back = Vec::new();
+            for (from, whole) in pairs {
                 let slash = if from.ends_with('/') { "/" } else { "" };
                 let bare = from.trim_end_matches('/');
                 let last = bare.rsplit('/').next().unwrap_or(bare);
                 let to = if act == "rename" { text("to") } else if text("to").is_empty() { last.into() } else { format!("{}/{last}", text("to")) } + slash;
+                let to = whole.unwrap_or(to);
                 for n in k.files.iter_mut().map(|f| &mut f.0).chain(k.folders.iter_mut()) {
                     if has(&from, n) { *n = format!("{to}{}", &n[from.len()..]); }
                 }
+                back.push(json!([to, from]));
             }
-            Ok(json!({ "names": [] }))
+            Ok(json!({ "names": [], "undo": { "do": "moveBack", "names": back } }))
         }
         "delete" => {
             let names = texts("names");

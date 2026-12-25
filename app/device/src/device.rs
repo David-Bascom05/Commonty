@@ -2032,7 +2032,12 @@ impl Device {
         if self.settings().space.is_some() {
             return self.shared_view(name, None);
         }
-        let at = persons_file(&*self.read_copy()?, name)?;
+        let c = self.read_copy()?;
+        let at = persons_file(&*c, name)?;
+        let size = c.resolve(&at).map_err(|e| e.to_string())?.size;
+        if size > commands::VIEW_LIMIT as u64 {
+            return Ok(View { name: name.into(), size, text: None });
+        }
         Ok(commands::view(name, &self.get_file(&at)?))
     }
 

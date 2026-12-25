@@ -129,7 +129,8 @@ export const files = {
     // the keyboard goes on from the row after what went, or the one before
     const leaving = (l, f) => {
       const last = shown.indexOf(l[l.length - 1]);
-      const next = shown.slice(last + 1).find((t) => !l.includes(t)) ?? shown.slice(0, last).findLast((t) => !l.includes(t));
+      const going = new Set(l);
+      const next = shown.slice(last + 1).find((t) => !going.has(t)) ?? shown.slice(0, last).findLast((t) => !going.has(t));
       picked.clear(); from = next ? idOf(next) : null;
       f(l);
       (rowOf(from) ?? body).focus({ preventScroll: true });
@@ -185,8 +186,9 @@ export const files = {
         naming = null;
         const name = join(parent(t.name), to);
         if (save && to && (fresh || to !== was)) {
-          picked.clear(); picked.add(name); from = name;
-          if (fresh) store.newFolder(name); else store.rename(t, name);
+          from = name;
+          if (fresh) store.newFolder(name); else from = store.rename(t, name);
+          picked.clear(); picked.add(from); mark();
         } else draw();
         focusRow(from);
       };
@@ -269,11 +271,11 @@ export const files = {
       else body.replaceChildren(head, list);
       longList(list, shown, row);
     };
-    // the last delete, and its Undo
+    // the last delete or move, and its Undo
     const drawFoot = () => {
       const u = mine ? store.undoable() : null;
       foot.hidden = !u;
-      foot.replaceChildren(...(u ? [icon("trash", 16), el("span", { className: "t", text: u.count === 1 ? `${u.name} deleted` : `${u.count} deleted` }), small("Undo", store.undo)] : []));
+      foot.replaceChildren(...(u ? [icon(u.did === "moved" ? "folder" : "trash", 16), el("span", { className: "t", text: `${u.count === 1 ? u.name : u.count} ${u.did}` }), small("Undo", store.undo)] : []));
     };
     const drawBar = () => {
       const newB = el("c-button", { label: "New folder", icon: "plus", full: true });
@@ -414,7 +416,14 @@ export const files = {
 
     // a name being typed is not drawn over: what was read shows once it is done
     const unwatch = store.watch(() => { if (!naming) draw(); });
-    this.leave = unwatch;
+    // named otherwise by the device: what is picked is still the same
+    const unnamed = store.onNamed((to) => {
+      const now = (id) => { const n = to(id ?? "", true); return n !== id ? n : to(id ?? ""); };
+      const l = [...picked].map(now);
+      picked.clear(); for (const id of l) picked.add(id);
+      if (from) from = now(from);
+    });
+    this.leave = () => { unwatch(); unnamed(); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });

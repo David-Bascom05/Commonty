@@ -5,17 +5,24 @@
 
 import { invoke, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
+import { hold, tell as tellApp } from "../../leaving.js";
 
 const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
-let undone = null; // the last delete: { count, name, was, answer }
+let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
 let reads = 0;
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = null; reads++; });
+addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = null; reads++; held(); });
+// a change the device has not answered would be lost: the app waits for it
+// before it locks, closes or quits, and then asks (leaving.js)
+export const holds = () => asked.size > 0;
+export const settled = async () => { while (asked.size) await line; };
+hold("files", holds);
+const held = () => tellApp(invoke, fail);
 
 export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -30,16 +37,48 @@ export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
 const tell = () => { for (const f of watchers) f(); };
 const ask = (action) => invoke("files", { action });
 
+// where a file goes by `pairs`, [from, to] with a folder's slash after it and
+// no `to` for what goes away: itself if it stays, null if it is gone. A map by
+// name, so ten thousand of them cost one look each
+function goes(pairs) {
+  const by = new Map(pairs);
+  return (name, folder) => {
+    const n = folder ? `${name}/` : name;
+    const from = by.has(n) ? n : [...n.matchAll(/\//g)].map((m) => n.slice(0, m.index + 1)).find((f) => by.has(f));
+    if (from === undefined) return name;
+    const to = by.get(from);
+    if (to === undefined) return null;
+    const made = to + n.slice(from.length);
+    return folder ? made.slice(0, -1) : made;
+  };
+}
+
+// names nothing has, as the device makes them (app/device/src/files.rs, free):
+// what is shown is what it will be called
+function free(l) {
+  const taken = new Set();
+  const add = (n) => { taken.add(n); for (let i = n.indexOf("/"); i >= 0; i = n.indexOf("/", i + 1)) taken.add(n.slice(0, i)); };
+  for (const t of l?.things ?? []) add(t.name);
+  for (const f of l?.folders ?? []) add(f);
+  return (name, folder) => {
+    const dot = folder ? -1 : base(name).lastIndexOf(".");
+    const cut = dot > 0 ? name.length - base(name).length + dot : name.length;
+    let to = name;
+    for (let n = 2; taken.has(to); n++) to = `${name.slice(0, cut)} (${n})${name.slice(cut)}`;
+    taken.add(to);
+    return to;
+  };
+}
+
 // `l` as it is once `a` is done
 function after(l, a) {
   if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
   if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
-  const hit = (n) => a.pairs.find(([from]) => within(n, from));
-  const to = (n) => { const p = hit(n); return p ? (a.do === "delete" ? null : p[1] + n.slice(p[0].length)) : n; };
+  const to = goes(a.pairs);
   const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
   // a folder that was emptied stays
-  const kept = a.do === "rename" ? [] : a.pairs.map(([from]) => parent(from)).filter((f) => f && !hit(f));
-  return { ...l, things, folders: [...new Set([...l.folders.map(to).filter((f) => f !== null), ...kept])] };
+  const kept = a.do === "rename" ? [] : [...new Set(a.pairs.map(([from]) => parent(from.replace(/\/$/, ""))))].filter((f) => f && to(f, true) === f);
+  return { ...l, things, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
 }
 
 export async function read() {
@@ -59,13 +98,35 @@ export async function readTrash() {
   try { gone = await ask({ do: "trash" }); tell(); } catch (e) { fail(e); }
 }
 
-// shown at once; `wire` is what the device is asked, or a promise of it
-function change(a, wire) {
+// another device had a name first, and this one's got another: what still
+// waits goes by it, and so do the screens (`onNamed`)
+const named = new Set();
+export function onNamed(f) { named.add(f); return () => named.delete(f); }
+function renamed(meant, got) {
+  const pairs = meant.flatMap((n, i) => (got[i] && got[i] !== n ? [[n, got[i]]] : []));
+  if (!pairs.length) return;
+  const to = goes(pairs);
+  const now = (n) => (typeof n === "string" ? (n.endsWith("/") ? `${to(n.slice(0, -1), true)}/` : to(n)) : n);
+  for (const a of asked) {
+    a.pairs = a.pairs?.map((p) => p.map(now));
+    if (a.wire?.names) a.wire.names = a.wire.names.map((n) => (Array.isArray(n) ? n.map(now) : now(n)));
+    if (a.wire?.name && a.do !== "newFolder") a.wire.name = now(a.wire.name);
+    if (a.wire?.to && a.do === "move") a.wire.to = to(a.wire.to, true);
+  }
+  if (undone?.back.pairs) undone.back.pairs = undone.back.pairs.map((p) => p.map(now));
+  for (const f of named) f(to);
+}
+
+// shown at once; `wire` is what the device is asked, or a promise of it, and
+// `meant` the names it is to have after
+function change(a, wire, meant) {
   const l = seen.get("");
+  a.wire = wire;
   asked.add(a);
+  held();
   if (l) seen.set("", after(l, a));
-  const answer = line.then(() => wire).then(ask);
-  const end = () => { asked.delete(a); read(); };
+  const answer = line.then(() => a.wire).then(ask);
+  const end = (r) => { asked.delete(a); held(); if (meant && r?.names) renamed(meant, r.names); read(); };
   line = answer.then(end, (e) => { fail(e); end(); });
   tell();
   return answer;
@@ -73,25 +134,36 @@ function change(a, wire) {
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
-export function rename(t, to) { undone = null; change({ do: "rename", pairs: [[t.name, to]] }, { do: "rename", name: wired(t), to }); }
-export function move(list, to) {
+// the name it gets: its own again, or the first one free
+export function rename(t, to) {
   undone = null;
-  change({ do: "move", pairs: list.map((t) => [t.name, join(to, base(t.name))]) }, { do: "move", names: list.map(wired), to });
+  const l = seen.get(""), from = wired(t), as = wired({ ...t, name: free(l)(to, t.folder) });
+  change({ do: "rename", pairs: [[from, as]] }, { do: "rename", name: from, to }, [as]);
+  return as.replace(/\/$/, "");
+}
+export function move(list, to) {
+  const as = free(seen.get(""));
+  const pairs = list.map((t) => [wired(t), wired({ ...t, name: as(join(to, base(t.name)), t.folder) })]);
+  const back = { do: "moveBack", pairs: pairs.map(([a, b]) => [b, a]) };
+  undoableIs({ count: list.length, name: base(list[0].name), did: "moved", back }, change({ do: "move", pairs }, { do: "move", names: list.map(wired), to }, pairs.map((p) => p[1])));
 }
 export function remove(list) {
   const l = seen.get("");
-  const of = (n) => list.some((t) => within(n, t.name));
-  const was = { things: l?.things.filter((t) => of(t.name)) ?? [], folders: l?.folders.filter(of) ?? [] };
-  undone = { count: list.length, name: base(list[0].name), was };
-  const mine = undone;
-  mine.answer = change({ do: "delete", pairs: list.map((t) => [t.name]) }, { do: "delete", names: list.map(wired) });
-  mine.answer.catch(() => { if (undone === mine) { undone = null; tell(); } });
+  const pairs = list.map((t) => [wired(t)]), to = goes(pairs);
+  const was = { things: l?.things.filter((t) => to(t.name) === null) ?? [], folders: l?.folders.filter((f) => to(f, true) === null) ?? [] };
+  undoableIs({ count: list.length, name: base(list[0].name), did: "deleted", back: { do: "putBack", was } }, change({ do: "delete", pairs }, { do: "delete", names: list.map(wired) }));
+}
+function undoableIs(u, answer) {
+  undone = u;
+  u.answer = answer;
+  answer.catch(() => { if (undone === u) { undone = null; tell(); } });
+  tell();
 }
 export function undo() {
   const u = undone;
   if (!u) return;
   undone = null;
-  change({ do: "putBack", was: u.was }, u.answer.then((r) => r.undo));
+  change(u.back, u.answer.then((r) => r.undo));
 }
 export function putBack(list) {
   const back = new Set(list);
