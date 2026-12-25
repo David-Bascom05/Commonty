@@ -742,12 +742,12 @@ function checkState(p, host, commit, into) {
     const [word, tone] = bad ? ["Failed", "red"] : going ? ["Running", "blue"]
       : runs.every((r) => ["success", "skipped", "neutral"].includes(r.conclusion)) ? ["Passed", "green"] : ["Cancelled", "grey"];
     into.replaceChildren(link(to.actions(p.owner, p.repo), { ariaLabel: `Checks: ${word}` }, el("c-badge", { text: word, tone })));
-  }).catch(() => {});
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
 }
 
 function tagCount(p, host) {
   const at = el("span", { className: "count-link tag-count" });
-  host.data.tags(p.owner, p.repo).then((t) => at.replaceChildren(icon("label", 15), el("span", { text: plural(t.length, "tag") }))).catch(() => {});
+  host.data.tags(p.owner, p.repo).then((t) => at.replaceChildren(icon("label", 15), el("span", { text: plural(t.length, "tag") }))).catch(() => {}); // an extra beside the files: left out if it cannot be read
   return at;
 }
 
@@ -767,13 +767,13 @@ function aboutSide(p, host, repo, ref) {
   host.data.tree(p.owner, p.repo, ref, "").then((t) => {
     const named = t.entries.find((e) => e.kind === "file" && /^(licen[cs]e|copying)(\.(md|txt))?$/i.test(e.name));
     if (named) licence.append(link(to.blob(p.owner, p.repo, ref === repo.defaultBranch ? "" : ref, named.path), { className: "about-line" }, icon("file", 15), el("span", { text: "Licence" })));
-  }).catch(() => {});
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
   host.data.releases(p.owner, p.repo).then((list) => {
     if (!list?.length) return;
     releases.hidden = false;
     releases.append(el("h2", {}, link(to.releases(p.owner, p.repo), { text: "Releases" }), el("span", { className: "count", text: String(list.length) })),
       link(to.releases(p.owner, p.repo), { className: "about-line" }, icon("label", 15), el("span", { text: list[0].name || list[0].tag })));
-  }).catch(() => {});
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
   host.data.about(p.owner, p.repo, ref).then((a) => {
     const all = (a?.languages ?? []).reduce((n, l) => n + l.bytes, 0);
     if (all) {
@@ -796,7 +796,7 @@ function aboutSide(p, host, repo, ref) {
       contributors.append(el("h2", {}, el("span", { text: "Contributors" }), el("span", { className: "count", text: String(a.contributors.length) })),
         ...a.contributors.slice(0, 10).map((c) => el("div", { className: "about-line" }, avatar(c.name, 24), el("span", { text: c.name }), el("span", { className: "note", text: plural(c.commits, "commit") }))));
     }
-  }).catch(() => {});
+  }).catch(() => {}); // an extra beside the files: left out if it cannot be read
   return el("aside", { className: "about-side", ariaLabel: "About" },
     el("section", {}, el("h2", { text: "About" }),
       el("p", { text: repo.description || "No description." }),

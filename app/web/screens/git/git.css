@@ -146,11 +146,11 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .repo-main.front { display: grid; grid-template-columns: minmax(0, 1fr) 296px; align-content: start; align-items: start; column-gap: 24px; }
 .git .repo-main.front > .saving { grid-column: 1 / -1; }
 .git .front-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.git .about-side { display: flex; flex-direction: column; min-width: 0; font-size: 14px; }
+.git .about-side { display: flex; flex-direction: column; min-width: 0; font-size: var(--t-sm); }
 .git .about-side section { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-top: 1px solid var(--line-soft); }
 .git .about-side section:first-child { border-top: 0; padding-top: 0; }
 .git .about-side section[hidden] { display: none; }
-.git .about-side h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.git .about-side h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--t); }
 .git .about-side p { margin: 0; overflow-wrap: anywhere; }
 .git .about-side .topics { display: flex; flex-wrap: wrap; gap: 6px; }
 .git .about-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -158,11 +158,11 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .lang-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
 .git .lang-bar span { min-width: 2px; }
 .git .lang-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; }
-.git .lang-list li { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.git .lang-list li { display: flex; align-items: center; gap: 6px; font-size: var(--t-xs); }
 .git .lang-list .dot { width: 8px; height: 8px; border-radius: 4px; }
 .git .lang-0 { background: var(--green); }
 .git .lang-1 { background: var(--navy); }
-.git .lang-2 { background: #E0A11E; }
+.git .lang-2 { background: var(--amber); }
 .git .lang-3 { background: var(--danger); }
 .git .lang-4 { background: var(--ink-2); }
 .git .lang-5 { background: var(--edge); }
