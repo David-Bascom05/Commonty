@@ -73,6 +73,9 @@ pub struct Inner {
     // changes waiting for the client to come back from a sync: its next
     // step waits until they have had it, so they wait one step at most
     writers: usize,
+    // syncs waiting for the client to begin: a large file's next step lets
+    // them go first
+    syncs: usize,
     // who has the client while it is out, and since when: said by the log
     holder: Option<Held>,
 }
@@ -177,6 +180,10 @@ impl std::ops::Deref for Device {
     }
 }
 
+/// run inside each step of `take_file`, given the client it holds
+#[cfg(test)]
+pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+
 pub struct Parts {
     pub dir: PathBuf,
     pub store: Box<dyn KeyStore>,
@@ -216,6 +223,9 @@ pub struct Parts {
     pub locking: std::sync::atomic::AtomicUsize,
     // shared changes made whose copy this device did not keep (`shared_unkept`)
     pub(crate) unkept: std::sync::atomic::AtomicU64,
+    // run inside each step of `take_file`, with the client held
+    #[cfg(test)]
+    pub(crate) in_step: Mutex<Option<InStep>>,
     // writes this device had no room for (`refused_for_room`)
     no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
@@ -332,6 +342,10 @@ impl By<'_> {
 
     pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.device.save_file_by(Some(self.app), name, bytes)
+    }
+
+    pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.device.take_file_by(Some(self.app), name, reader)
     }
 }
 
@@ -496,6 +510,7 @@ impl Device {
                 away: false,
                 lent: false,
                 writers: 0,
+                syncs: 0,
                 holder: None,
             }),
             cfg,
@@ -515,6 +530,8 @@ impl Device {
             online: Default::default(),
             locking: Default::default(),
             unkept: Default::default(),
+            #[cfg(test)]
+            in_step: Mutex::new(None),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
@@ -937,11 +954,15 @@ impl Device {
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
             // already, unless it is to be waited for
+            inner.syncs += 1;
             while inner.lent || (inner.writers > 0 && !inner.away) || (wait && inner.away) {
                 #[cfg(test)]
                 self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
             }
+            inner.syncs -= 1;
+            // a large file's next step may be waiting on the last of them
+            self.back.notify_all();
             if inner.away || !inner.lock.is_unlocked() {
                 return None;
             }
@@ -1535,6 +1556,52 @@ impl Device {
             }
         }
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting_for_client(&self) -> usize {
+        let inner = self.inner();
+        inner.writers + inner.syncs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delete_for_test(&self, name: &str) {
+        self.with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    }
+
+    /// A file saved from a reader, however large: the client is held only for
+    /// short steps (storage's take.rs), so saves, a sync and a lock wait for
+    /// one step at most. A lock ends it with no file; the same file given
+    /// again is not stored or sent a second time
+    pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.take_file_by(None, name, reader)
+    }
+
+    fn take_file_by(&self, by: Option<&'static str>, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        use commonty_storage::client::{take_reader, TakeStep};
+        let sitting = self.sitting();
+        take_reader(name, reader, &mut |step: &mut TakeStep<'_>| {
+            // whoever waits for the client goes first
+            let mut inner = self.inner();
+            while !inner.away && inner.writers + inner.syncs > 0 {
+                inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+            }
+            drop(inner);
+            if self.sitting() != sitting {
+                return Err(commonty_storage::Error::Refused("locked".into()));
+            }
+            self.client_change(false, by, |c| {
+                #[cfg(test)]
+                if let Some(f) = self.in_step.lock().unwrap().as_mut() {
+                    f(c);
+                }
+                step(c).map_err(|e| self.write_failed(e))
+            })
+            .map_err(commonty_storage::Error::Refused)
+        })
+        .map(|_| ())
+        // for lack of room outside a step (the copy it reads ahead)
+        .map_err(|e| self.write_failed(e))
     }
 
     // Kept beside the catalog it is about, after that one was saved: never

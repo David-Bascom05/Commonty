@@ -58,7 +58,7 @@ const doing = {
 const answers = {
   status: () => ({ setUp: true, unlocked: true, username: "sam", mailDomain: "example.com", settings: {}, account: { username: "sam" } }),
   files: async ({ action }) => {
-    if (action.do !== "list") {
+    if (action.do !== "list" && action.do !== "uploads") {
       device.asked.push(action);
       if (device.held) await device.held;
     }
@@ -200,6 +200,60 @@ const tests = {
     await took("moving", () => store.move(store.list().things, "In"));
     check("one folder left", names().join() === "In", names().length);
     go(); await until("done", () => device.asked.length === 3 && !store.holds());
+  },
+  async "ten thousand files stay as they are while others come in"() {
+    const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
+    await fresh(many);
+    let step = 0, big = 0;
+    const size = 1000, coming = Array.from({ length: 300 }, (_, i) => `g${String(i).padStart(3, "0")}.txt`);
+    // one large file all along, and small ones that are in at the next look
+    const view = () => {
+      step++; big = Math.min(size, big + 10);
+      for (const n of coming.splice(0, 5)) { device.things.push({ name: n, size: 5, time: now }); view.done++; }
+      const items = [{ id: 1, name: "f00005b.txt", size, sent: big, state: "sending" }, ...coming.map((name, i) => ({ id: 1000 - coming.length + i, name, size: 5, sent: 0, state: "waiting" }))];
+      return { active: true, paused: view.paused, count: 301, done: view.done, total: size + 1500, sent: big, left: null, asks: 0, items };
+    };
+    view.done = 0; view.paused = false;
+    Object.assign(device.more, { uploads: view, pick: view, pause: ({ on }) => { view.paused = on; return view(); } });
+    await until("every row", () => all(".fs-body [data-id]").length === 10_000);
+    const store = await import("/screens/files/store.js");
+    const rows = [row("f00000.txt"), row("f05000.txt"), row("f09999.txt")];
+    store.upload({ do: "pick", to: "", folders: false });
+    await until("on its way", () => row("f00005b.txt")?.querySelector("[role=progressbar]"));
+    // pressed, and three looks later let go: it is still what is clicked
+    const mine = row("f00003.txt"), pause = () => document.querySelector(".fs-sending [aria-label=Pause]");
+    const button = pause(), from = step, had = device.things.length;
+    // rows made from here on: what a look costs, on any machine
+    let made = 0;
+    const making = new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1) made += n.matches("[data-id]") ? 1 : n.querySelectorAll("[data-id]").length; });
+    making.observe(document.querySelector(".fs-body"), { childList: true, subtree: true });
+    for (const at of [mine, button]) {
+      const [x, y] = mid(at), begun = step;
+      at.focus?.({ preventScroll: true });
+      pointer(at, "down", x, y, { buttons: 1 });
+      await until("looks", () => step >= begun + 3);
+      check("what is pressed is still there", at.isConnected);
+      pointer(at, "up", x, y); at.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await frame();
+    }
+    check("the click picked it", picked().join() === "f00003.txt", picked());
+    await until("paused", () => view.paused);
+    let worst = 0;
+    for (let i = 0, last = performance.now(); i < 200; i++) { await new Promise((d) => setTimeout(d, 0)); const t = performance.now(); worst = Math.max(worst, t - last); last = t; if (step > from + 12) break; await frame(); last = performance.now(); }
+    await until("more came in", () => device.things.length > 10_040 && step > from + 12);
+    check("no row is made again", rows.every((r, i) => r.isConnected && r === row(["f00000.txt", "f05000.txt", "f09999.txt"][i])), [all(".fs-body").length, all(".fs-body [data-id=\"f00000.txt\"]").length, all(".fs-body [data-id]").length]);
+    const bar = () => Number(row("f00005b.txt").querySelector("[role=progressbar]").ariaValueNow);
+    check("its line goes on", bar() > 5, bar());
+    said["a look at uploads over 10000 files, ms"] = Math.round(worst);
+    making.disconnect();
+    const came = device.things.length - had;
+    said["rows made for the files that came in"] = `${made} for ${came}`;
+    check(`a look makes the rows of what came in, not the list: ${made} for ${came}`, made > 0 && made <= 300 + 2 * came);
+    check(`the page hangs at a look: ${Math.round(worst)} ms`, worst < 2000); // the count above is the limit; this is for a hang alone
+    check("leaving asks: more is to come in", store.holds() && device.left.at(-1)?.holds === true, device.left);
+    device.more.uploads = () => ({ active: false, paused: false, count: 301, done: 301, total: 2500, sent: 2500, left: null, asks: 0, items: [] });
+    await until("all in", () => !store.holds() && document.querySelector(".fs-sending").hidden);
+    check("nothing is held then", device.left.at(-1).holds === false);
   },
 };
 

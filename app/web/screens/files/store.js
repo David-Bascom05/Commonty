@@ -14,13 +14,16 @@ const unread = new Map(); // why a list never read could not be: by space, and "
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
 let reads = 0, locks = 0;
+let sending = null; // files on their way in, read last
+let looking = false;
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = null; reads++; locks++; held(); });
-// a change the device has not answered would be lost: the app waits for it
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = null; reads++; locks++; held(); });
+// a change the device has not answered would be lost, and so would what is
+// still to come in: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
-export const holds = () => asked.size > 0;
+export const holds = () => asked.size > 0 || Boolean(sending?.active);
 export const settled = async () => { while (asked.size) await line; };
 hold("files", holds);
 const held = () => tellApp(invoke, fail);
@@ -34,9 +37,10 @@ export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
+export const uploads = () => sending;
 export const undoable = () => undone;
 export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
-const tell = () => { for (const f of watchers) f(); };
+const tell = (sent) => { for (const f of watchers) f(sent); };
 const ask = (action) => invoke("files", { action });
 
 // where a file goes by `pairs`, [from, to] with a folder's slash after it and
@@ -83,7 +87,7 @@ function after(l, a) {
   return { ...l, things, folders: [...new Set([...l.folders.map((f) => to(f, true)).filter((f) => f !== null), ...kept])] };
 }
 
-export async function read() {
+export async function read(bySent) {
   const key = spaceKey(), mine = ++reads;
   try {
     const r = await ask({ do: "list" });
@@ -93,7 +97,7 @@ export async function read() {
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);
     unread.delete(key);
-    tell();
+    tell(bySent === true && "list");
   } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }
 }
 
@@ -147,6 +151,22 @@ function change(a, wire, meant) {
   tell();
   return answer;
 }
+
+// Files on their way in: looked at while there are any. What came in is read
+// at most once a second
+let readAt = 0;
+function sent(u) {
+  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
+  sending = u;
+  held();
+  if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(true); }
+  tell("sent");
+  if (!u.active || looking) return;
+  looking = true;
+  setTimeout(() => { looking = false; if (sending) look(); }, 400);
+}
+export function look() { return ask({ do: "uploads" }).then(sent, () => {}); } // locked meanwhile, most often: nothing was asked for, and Files looks again as it opens
+export function upload(action) { return ask(action).then(sent, fail); }
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
 export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
