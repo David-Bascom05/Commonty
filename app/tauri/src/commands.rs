@@ -36,6 +36,26 @@ pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<V
     }
 })}
 
+/// A file of this device shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then shows the file card). The person's own files and the files of a page; a shared
+/// space's file is shown as its card until it is read here the same way
+#[tauri::command(async)]
+pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> { device.in_one_sitting(|| {
+    // a page's own file, also one still on its way to storage
+    if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
+    if device.settings().space.is_some() { return Err("not shown here".into()); }
+    crate::pdf::open_file(&device, name)
+})}
+
+/// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
+/// (the window then offers only Save)
+#[tauri::command(async)]
+pub fn open_mail_pdf(device: State<'_, Device>, id: String, index: usize) -> Result<u64, String> { device.in_one_sitting(|| {
+    device.activity();
+    let (_, bytes) = device.attachment(&id, index)?;
+    crate::pdf::open(&device, bytes)
+})}
+
 #[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> { device.in_one_sitting(|| {
     // a page's own file, also one still on its way to storage
@@ -773,6 +793,19 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     device.activity();
     let out = match page_dialog(&app, &device, &action) { Some(done) => done?, None => device.pages(&action)? };
     if commonty_app_pages::writes(&action) {
+        sync_soon(&app);
+    }
+    Ok(out)
+})}
+
+/// The PDF viewer's door (docs/design/pdf.md): what the window asks of a PDF
+/// an app opened with `pdf::open`. It holds nothing of any app; the pictures
+/// come by the `pdf:` scheme (lib.rs), not through here
+#[tauri::command(async)]
+pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    let out = crate::pdf::handle(&device, &action)?;
+    if action["do"] == "save" {
         sync_soon(&app);
     }
     Ok(out)

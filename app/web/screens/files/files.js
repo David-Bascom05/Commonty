@@ -5,6 +5,12 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, size, when, status } from "../../app.js";
 export { filesSettings } from "./settings.js";
+import { mountPdf } from "../../shared/pdf/pdf.js";
+
+// where the `pdf:` scheme answers on this system (pdf://localhost/ on Linux and Mac, http://pdf.localhost/ on Windows and Android)
+function pdfBase() {
+  try { return window.__TAURI__.core.convertFileSrc("", "pdf"); } catch { return "pdf://localhost/"; }
+}
 
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
@@ -90,6 +96,9 @@ export const files = {
   back() { return false; },
 };
 
+// the PDF shown, if one is
+let shown = null;
+
 // one file: decrypted in the app and shown, as text when it is
 export const file = {
   frame: "app",
@@ -102,10 +111,22 @@ export const file = {
     // a file of a page goes back to the page
     const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { folder }));
     const main = el("main");
-    invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
+    const card = () => invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
       main.replaceChildren(v.text !== null ? el("div", { className: "page", text: v.text })
         : el("div", { className: "opaque" }, icon("file"), el("span", { text: `${size(v.size)}, not text` })));
     }).catch((e) => { fail(e); up(); });
+    // a PDF is shown by the shared viewer; one that cannot be shown is its file card
+    if (/\.pdf$/i.test(name) && !p.namespace) {
+      invoke("open_pdf", { name }).then((session) => {
+        // left while it was opened: nothing is to hold it
+        if (!main.isConnected) { invoke("pdf", { action: { do: "close", session } }).catch(() => {}); return; } // the lock drops one that could not be closed
+        shown = mountPdf(main, {
+          arrange: !p.page, session, title: name.slice(cut + 1), onClose: up,
+          call: (action) => invoke("pdf", { action }),
+          tileUrl: (s, page, scale) => `${pdfBase()}${s}/${page}/${scale}`,
+        });
+      }).catch(() => card());
+    } else card();
     this.up = up;
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },
@@ -115,4 +136,7 @@ export const file = {
       main);
   },
   back() { this.up?.(); return true; },
+  // pages changed and not saved: asked about before the screen is left
+  unsaved: () => Boolean(shown?.holds()),
+  leave() { shown?.close(); shown = null; },
 };
