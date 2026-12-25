@@ -11,8 +11,12 @@
 .pj-nav-item.on .icon { color: var(--ink-2); }
 .pj-nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-nav-item .count { font: 600 12px var(--mono); color: var(--ink-4); }
-.pj-nav-item.quiet { color: var(--ink-4); margin-top: var(--s3); }
-.pj-team, .pj-team-you { flex-shrink: 0; margin: var(--s4) var(--s2) var(--s1); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-nav-item.foot { margin-top: auto; }
+.pj-nav-rest { display: contents; }
+.pj-nav c-button.pj-nav-teams { display: none; }
+.pj-team { flex-shrink: 0; margin: var(--s4) var(--s2) var(--s1); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-nav .pj-team:has(c-iconbutton) { display: flex; align-items: center; margin-right: 0; }
+.pj-team .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* the kit's parts, at the size of a row */
 c-button.pj-act.tiny > button { height: 28px; padding: 0 10px; font-size: 13px; gap: 6px; }
@@ -208,6 +212,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-projects, .pj-cycles { padding: var(--s3) var(--s6); display: flex; flex-direction: column; gap: 2px; }
 .pj-project-row, .pj-cycle { display: grid; grid-template-columns: minmax(0, 2fr) 100px 90px 160px 120px 90px; align-items: center; gap: var(--s3); padding: 10px var(--s3); border: 0; border-bottom: 1px solid var(--line-soft); background: none; text-align: left; cursor: pointer; font-size: 14px; }
 .pj-cycle { grid-template-columns: 120px 220px 160px auto; }
+.pj-projects .pj-group { position: static; padding: 8px var(--s3); } .pj-projects .pj-group:not(:first-child) { margin-top: var(--s4); }
 .pj-project-row:hover, .pj-cycle:hover { background: var(--bar); }
 .pj-project-row .name, .pj-cycle .name { font-weight: 600; color: var(--navy); }
 .pj-project-row .name { display: flex; align-items: center; gap: var(--s2); min-width: 0; } .pj-project-row .name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
@@ -265,10 +270,15 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 @media (max-width: 720px) {
   .pj-page { grid-template-columns: 1fr; height: auto; }
   .pj-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); padding: var(--s2); }
-  .pj-nav .pj-team { display: none; }
+  .pj-nav .pj-team, .pj-nav-rest { display: none; }
   .pj-nav-item, .pj-nav-item.sub { padding: 6px var(--s2); white-space: nowrap; }
-  .pj-new { margin: 0; white-space: nowrap; flex-shrink: 0; }
-  .pj-new kbd { display: none; }
+  c-button.pj-new { order: 1; margin: 0; white-space: nowrap; flex-shrink: 0; }
+  .pj-nav:not(.guest) { align-items: center; justify-content: space-between; gap: 0; overflow-x: visible; }
+  .pj-nav:not(.guest) .pj-nav-item { flex: none; }
+  .pj-nav:not(.guest) > .pj-nav-item > .icon { display: none; }
+  c-button.pj-new > button > span:not(.icon) { display: none; }
+  .pj-nav c-button.pj-nav-teams { display: inline-flex; } .pj-nav-teams > button > .icon { display: none; }
+  c-button.pj-nav-teams.quiet > button { padding: 0 var(--s2); color: var(--ink-3); font-weight: 400; }
   .pj-bar { padding: var(--s2) var(--s3); top: 0; }
   .pj-row { grid-template-columns: 28px 64px 14px minmax(0, 1fr) 28px; padding: 0 var(--s3); }
   .pj-pick-box { display: none; } .pj-project-issues .pj-row { padding-left: var(--s2); }
@@ -336,7 +346,6 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 }
 
 @media (max-width: 720px) {
-  .pj-nav .pj-team-you { display: none; }
   .pj-inbox .pj-row { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 40%); }
   .pj-inbox .pj-row .key { display: none; }
   .pj-notify-cols { grid-template-columns: 1fr; padding: var(--s3); }

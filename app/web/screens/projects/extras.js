@@ -59,15 +59,8 @@ export function loading() {
   return el("div", { className: "pj-loading", ariaBusy: "true" });
 }
 
-// the nav items the extras add under a team
-export function navItems(t, navItem) {
-  return [
-    navItem("Gantt", { kind: "gantt", team: t.id }, { ic: "pull", sub: true }),
-    navItem("Time and money", { kind: "time", team: t.id }, { ic: "clock", sub: true }),
-    navItem("Reports", { kind: "reports", team: t.id }, { ic: "filter", sub: true }),
-    navItem("Import", { kind: "import", team: t.id }, { ic: "upload", sub: true }),
-  ];
-}
+// the places the extras add to a team, by name, kind and icon
+export const PLACES = [["Gantt", "gantt", "pull"], ["Time and money", "time", "clock"], ["Reports", "reports", "all"], ["Import", "import", "upload"]];
 
 // ---- on the issue page ----
 

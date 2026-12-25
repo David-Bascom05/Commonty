@@ -46,7 +46,7 @@
     "app/web/screens/projects/import.js": 2,
     "app/web/screens/projects/inbox.js": 1,
     "app/web/screens/projects/links.js": 1,
-    "app/web/screens/projects/projects.js": 28,
+    "app/web/screens/projects/projects.js": 26,
     "app/web/screens/projects/reports.js": 2,
     "app/web/screens/projects/settings-extras.js": 3,
     "app/web/screens/projects/settings.js": 5,
