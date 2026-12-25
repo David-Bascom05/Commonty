@@ -18,7 +18,7 @@ fn ask(d: &Device, action: Value) -> Receiver<Result<Value, String>> {
     told
 }
 
-fn page(d: &Device) -> Value {
+pub(crate) fn page(d: &Device) -> Value {
     let open = d.pages(&json!({ "do": "open" })).unwrap();
     d.pages(&json!({ "do": "read", "page": open["tree"][0]["id"] })).unwrap()
 }
@@ -96,6 +96,8 @@ fn an_edit_kept_under_a_hold_is_stored_by_the_next_sync() {
     let id = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].clone();
     let block = page(&d)["blocks"][0]["id"].clone();
     let synced = |nth: u64| {
+        // the app's uploader does this part
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
         d.sync_now();
         let began = std::time::Instant::now();
         while !stored(&d, &id, nth) {
@@ -180,17 +182,17 @@ fn text_for_an_unknown_block_is_taken_and_stands_in_the_page() {
     assert_eq!((&r["title"], &r["blocks"][0]["text"], &r["blocks"][1]["text"]), (&json!("Later"), &json!("typed"), &json!("typ")));
 }
 
-fn a_page(d: &Device) -> (Value, Value) {
+pub(crate) fn a_page(d: &Device) -> (Value, Value) {
     d.unlock(Some(PIN)).unwrap();
     let id = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].clone();
     (id, page(d)["blocks"][0]["id"].clone())
 }
 
 // neither of Pages' files can be written while this is held
-struct Full(Vec<std::path::PathBuf>);
+pub(crate) struct Full(Vec<std::path::PathBuf>);
 
 impl Full {
-    fn disk(dir: &Path) -> Full {
+    pub(crate) fn disk(dir: &Path) -> Full {
         let mut dirs = vec![dir.to_path_buf()];
         let mut at = None;
         while let Some(d) = dirs.pop() {

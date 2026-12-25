@@ -998,11 +998,9 @@ mod tests {
         for n in theirs { assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), n.as_bytes(), "{n} unchanged"); }
     }
 
-    // a playlist, a setting or a delete never waits for a sync that has the
-    // storage: kept and read back at once, and in storage after
-    #[cfg(unix)]
     // A file changed, made and deleted, and a record changed, by an app that
     // ends at every step; the change also while a sync has the storage
+    #[cfg(unix)]
     #[test]
     fn a_change_is_there_whichever_step_the_app_ends_at() {
         use commonty_app_device::testing::{ended_at_every_step, hold_client};
@@ -1032,6 +1030,9 @@ mod tests {
         }
     }
 
+    // a playlist, a setting or a delete never waits for a sync that has the
+    // storage: kept and read back at once, and in storage after
+    #[cfg(unix)]
     #[test]
     fn what_a_person_changes_is_kept_while_a_sync_holds_the_storage() {
         crate::register();
