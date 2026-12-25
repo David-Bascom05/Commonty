@@ -339,6 +339,8 @@ pub fn deploy(c: &mut dyn Storage, repo: &str, built: &Built, archive: &mut dyn 
         seq: 1,
     };
     write(c, repo, public, &new)?;
+    // a page of the site open in the app shows it
+    crate::app::tell_moved(repo);
     tidy(c, repo, fresh)?;
     Ok(Some(new))
 }
