@@ -443,6 +443,31 @@ test('a box passed over that then takes its turn restarts alone', async () => {
   }
 });
 
+test('a turn that ended well stays ended, and the time since is not time away', async () => {
+  // a is asked about during its turn or not, and one check fails long after it
+  for (const [asked, well_for] of [[true, 2 * DAY], [false, 23 * 3600]]) {
+    const [s, k, may] = await fleet('a', 'b');
+    const old = [...well, release(4)];
+    const up = [...well, booted(5)];
+    for (const n of ['a', 'b']) await s.report(n, k[n], old);
+    // (only the turn is asked: a fault pauses the rollout)
+    const ask = async () => JSON.parse((await s.post('/api/rollout', question('b', k.b, { ...signedRelease(5, ['a', 'b']), turn: true, bootId: BOOT1 })))[1]);
+    assert.equal((await may('a', 5, ['b'])).go, true);
+    later(60);
+    if (asked) assert.equal((await may('b', 5, ['a'])).go, false);
+    later(60);
+    await s.report('a', k.a, up);
+    await reporting(s, k, { a: up, b: old }, well_for);
+    await s.report('a', k.a, [...well.filter((c) => c.name !== 'services'), { name: 'services', ok: false, detail: 'x' }, booted(5)]);
+    assert.equal((await ask()).go, true);
+    // b does not restart, and an hour later a is really away
+    await reporting(s, k, { a: up, b: old }, 3600);
+    await reporting(s, k, { b: old }, 5400);
+    assert.match((await ask()).why, /^a does not answer/);
+    assert.equal(s.mail.filter((m) => m.subject.includes('a is passed over')).length, 0);
+  }
+});
+
 test('a paused release holds back the restart that would prove it', async () => {
   const [s, k] = await fleet('a', 'b');
   for (const n of ['a', 'b']) await s.report(n, k[n], [...well, release(5, { booted: false })]);

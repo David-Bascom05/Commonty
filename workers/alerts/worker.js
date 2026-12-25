@@ -374,7 +374,7 @@ export class Box {
     const identity = box?.key === key ? identityOf(box) : `enrollment:${epoch}:${name}:${key}`;
     if (box?.key !== key) {
       // a new key is a new box: nothing known of the old one holds
-      for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'failure-sequence', 'active-failure', 'failure-told', 'episode']) await this.storage.delete(part);
+      for (const part of ['open', 'reminded', 'release', 'healthy', 'up', 'baseline', 'failure', 'failure-sequence', 'active-failure', 'failure-told', 'episode']) await this.storage.delete(part);
       await this.storage.put('seen', { at: 0, when: now(), silent: false });
       await this.watch(now());
     }
@@ -502,6 +502,8 @@ export class Box {
     if (!healthy) await this.storage.delete('healthy');
     else if (was?.counter !== release.kept || was?.bootId !== release.bootId || now() - (seen?.when ?? 0) >= seconds(this.env.SILENCE, SILENCE)) {
       await this.storage.put('healthy', { counter: release.kept, bootId: release.bootId, since: now() });
+      // a later fault does not undo that this boot came up (Fleet.turn)
+      if (was?.bootId !== release.bootId || was.counter !== release.kept) await this.storage.put('up', { counter: release.kept, bootId: release.bootId, at: now() });
     }
     // A baseline distinguishes pre-existing storage trouble from something
     // newly broken by this release. Missing baseline evidence never proves
@@ -611,6 +613,7 @@ export class Box {
       when: seen?.when ?? 0,
       release: (await this.storage.get('release')) ?? null,
       healthy: (await this.storage.get('healthy')) ?? null,
+      up: (await this.storage.get('up')) ?? null,
       // since when it has run on its battery, if it last said it does
       battery: onBattery((await this.storage.get('open'))?.power),
       failure: identifiedFailure(await this.storage.get('failure'), box),
@@ -956,8 +959,9 @@ export class Fleet {
   // restarted by TURN has lost its turn, and asks again an hour later. No box
   // holds up the others for more than a day a release, all its silences
   // together: then it is passed over and the owners are told. Its first turn
-  // has a day of its own, so what it held up before never lets another go
-  // while it restarts.
+  // has a day of its own, so what it held up before does not let another go
+  // while it restarts; one passed over after that restarts beside the others,
+  // or it could hold them up for ever by asking again.
   // Fleet.fetch takes one question at a time, so two never go on one answer
   async turn(list, box, counter, bootId, why = '', into = counter) {
     const day = seconds(this.env.WAVE, WAVE);
@@ -1012,8 +1016,9 @@ export class Fleet {
         if (now() - held.at < TURN / 2) at = held.at;
         else if (now() - held.at < TURN + ASK) return wait('it did not restart in its turn', held.at + TURN + ASK);
       } else if (!mine && !lost) {
-        const up = !same && v.when > held.at && v.release?.trial === null && v.release.booted &&
-          ((v.healthy?.bootId === v.release.bootId && v.healthy.counter >= held.counter) || v.release.failed >= held.counter);
+        // once up, its turn is over for good, whatever fails on it later
+        const up = (v.up?.bootId !== held.boot && v.up?.at > held.at && v.up.counter >= held.counter) ||
+          (!same && v.when > held.at && v.release?.trial === null && v.release.booted && v.release.failed >= held.counter);
         const counted = (delays.held[held.box]?.upto ?? 0) > held.at;
         if (!up && (recent || counted) && await holds(held.box, held.at)) return wait(`${held.box} is restarting`);
       }
