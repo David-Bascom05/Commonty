@@ -396,6 +396,16 @@ that made them).
     window holds is let go first, as it begins jumps inside it by itself.
   - A piece that ends just before the place jumped to, or lacks just that
     picture, is appended together with the next one.
+  - A jump to where what is loaded ends (0.2 s before to 0.5 s after): the window
+    takes the place as loaded and gives its decoder the next pictures without
+    their key picture (H.264 smeared, AV1 waited for good, a rewrapped film's
+    decoder stopped). That end is let go before the jump and read anew.
+  - A file played as it is is read until 20 s ahead of the place by where the
+    reading has come, not by what the buffers hold: sound from an earlier jump
+    hid a hole in the picture, and the film stood there for good.
+  - The next of several jumps begins once the picture of the one before is out
+    (a quarter of a second at most): begun as it landed, it hung the window's
+    player.
   - A jump in a file played as it is resets the window's buffers (`abort`)
     before it feeds them from the new place.
 - If the window's decoder stops all the same, the film goes on from the same
