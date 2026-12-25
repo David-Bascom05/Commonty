@@ -512,8 +512,10 @@ c-repohead .forked a { color: var(--link); }
 .img-add .check { display: inline-flex; align-items: center; gap: 6px; }
 
 /* CI (ci.js) */
-.git .ci-secrets form { display: flex; flex-direction: column; gap: 10px; }
-.git .ci-secrets label { display: flex; flex-direction: column; gap: 4px; }
+.git .ci-secrets form, .git .ci-run form { display: flex; flex-direction: column; gap: 10px; }
+.git .ci-secrets label, .git .ci-run label { display: flex; flex-direction: column; gap: 4px; }
+.git .ci-run form > div:not(.buttons) { display: contents; }
+.git .ci-run input, .git .ci-run select { width: min(360px, 100%); }
 .git .ci-secrets textarea.secret { width: min(560px, 100%); }
 .git .ci-secrets .rrows .rrow { padding-left: 0; padding-right: 0; }
 .git .note { color: var(--ink-3); }

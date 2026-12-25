@@ -23,6 +23,7 @@ pub mod gixops;
 pub mod images;
 pub mod helper;
 pub mod lfs;
+pub mod manual;
 pub mod mirrors;
 pub mod order;
 pub mod notify;

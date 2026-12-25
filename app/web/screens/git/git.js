@@ -18,7 +18,7 @@ import "../../kit/code.js";
 import "../../kit/diff.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
-import { approvals, ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
+import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
@@ -1164,8 +1164,10 @@ function actions(p, host, root) {
           catch (e) { host.fail(e); }
         }) : null);
     }) : [nothing("No runs yet")]));
-    host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
+    const refresh = () => host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
+    refresh();
     if (!mine) return;
+    main.append(runCard(p, host, refresh));
     const caches = el("div", { className: "card rrows" }, loading());
     const head = el("div", { className: "tools" }, el("h1", { text: "Caches" }), el("span", { className: "grow" }));
     main.append(head, caches);

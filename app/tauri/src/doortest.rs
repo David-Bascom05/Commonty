@@ -374,6 +374,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("newBranch", r#","name":"b","from":"main""#),
         repo("deleteBranch", r#","name":"b""#),
         repo("runDelete", r#","run":"a1""#),
+        repo("workflows", ""),
+        repo("runWorkflow", r#","workflow":"ci.yml""#),
         repo("runSave", r#","run":"a1","name":"a""#),
         repo("releaseDelete", r#","tag":"v1""#),
         repo("releaseSave", r#","tag":"v1","name":"a""#),
