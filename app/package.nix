@@ -15,6 +15,9 @@
   tpm2-tss,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
+  # Music's player: the sound output (cpal) and the Opus decoder
+  alsa-lib,
+  libopus,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -136,6 +139,7 @@ let
       "commonty-app-movies"
       "-p"
       "commonty-app-music"
+      "-p"
       "commonty-app-pages"
       "-p"
       "commonty-app-projects"
@@ -184,6 +188,8 @@ let
       openssl
       tpm2-tss
       udev
+      alsa-lib
+      libopus
       webkitgtk_4_1
       libsoup_3
       gtk3

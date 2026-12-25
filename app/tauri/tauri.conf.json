@@ -91,6 +91,7 @@
           "libjavascriptcoregtk-4.1-0",
           "libdbus-1-3",
           "libudev1",
+          "libasound2t64 | libasound2",
           "libgstreamer1.0-0",
           "libgcc-s1"
         ],
@@ -124,7 +125,8 @@
           "gstreamer1-plugins-base",
           "gstreamer1-plugins-good",
           "gstreamer1-plugin-libav",
-          "tpm2-tss"
+          "tpm2-tss",
+          "alsa-lib"
         ],
         "recommends": [
           "gstreamer1-plugins-bad-free",
