@@ -22,8 +22,8 @@
 name: release
 
 on:
-  # every merge: main runs no CI, the queue's run of the merged tree finished
-  # before the merge, and gate.py reads it (docs/design/ci.md)
+  # every merge; gate.py lets it go on only for a commit whose complete run
+  # passed (docs/design/repository-ci.md, The gate)
   push:
     branches: [main]
   # each hour from 23:15 to 02:15 in New York, before the boxes' 3-5 am

@@ -146,4 +146,7 @@ grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_log
 if [[ ${UI_AGENT:-1} != 0 ]]; then
   run_case agent-test 950 1280x800
   grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
+  # hostile mail in the real window, clicked by xdotool; GTK reads its clicks
+  # as core X events (app/package.nix, app-mail-frame)
+  GDK_CORE_DEVICE_EVENTS=1 run_case frame-test 300 1280x800
 fi

@@ -49,7 +49,6 @@ pub(crate) use commonty_app_updater::updater;
 use services::prelude::*;
 
 use commonty_app_core::lock::Why;
-use commonty_app_device::buckets;
 use device::Device;
 use std::sync::Arc;
 use std::time::Duration;
@@ -557,6 +556,7 @@ pub fn run() {
                 #[cfg(desktop)]
                 if serves_s3 {
                     // locked, offline or the port taken: the screen says which
+                    use commonty_app_device::buckets;
                     let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
                 }
                 // the uploader, after a sign-in too (one runs at a time)
