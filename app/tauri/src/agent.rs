@@ -494,7 +494,7 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
         }
         Request::FilesDelete { name } => {
             device.with_client_mut(|c| {
-                let at = persons_file(c, &name)?;
+                let at = device.to_change(c, &name)?;
                 c.delete(&at).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
@@ -814,9 +814,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn programs_reach_a_persons_own_folder_and_no_apps_files() {
+        for arranges in [true, false] { reach_no_apps_files(arranges); }
+    }
+
+    #[cfg(unix)]
+    fn reach_no_apps_files(arranges: bool) {
         let tmp = tempfile::tempdir().unwrap();
         let d = commonty_app_device::testing::alone(tmp.path());
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        commonty_app_device::testing::arranging(&d, arranges);
         let bytes = tmp.path().join("bytes");
         std::fs::write(&bytes, b"a plan").unwrap();
         let get = |n: &str| Request::FilesGet { name: n.into() };
@@ -830,6 +836,13 @@ mod tests {
             for r in [get(n), delete(n)] {
                 let e = files(&d, r, Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was given to a program"));
                 assert!(e.ends_with("no such file"), "{e}");
+            }
+            if !arranges {
+                // no name is reserved yet: a save under that one is refused
+                let e = files(&d, put(n), Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was written"));
+                assert!(e.ends_with("files of its own under that name"), "{e}");
+                assert_eq!(kept(), b"the app's");
+                continue;
             }
             // a save under that name is the person's own file, beside the app's
             files(&d, put(n), Some(&bytes)).unwrap();

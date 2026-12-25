@@ -225,6 +225,10 @@ fn delete(c: &mut Client, names: &[String], arranges: bool) -> Result<Value, Str
             folders.push(name.clone());
         }
         for e in of(&all, name).filter(|e| going.insert(e.stored.as_str())) {
+            // another device's, in the form this one does not write
+            if !arranges && (is_folder(&e.stored) || e.stored != e.shown) {
+                return Err(format!("{}: made by a newer Commonty, and deleted there", e.shown.trim_end_matches('/')));
+            }
             if is_folder(&e.shown) {
                 folders.push(e.shown.clone());
             } else {
@@ -264,6 +268,9 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String], arranges: bool) 
         let was = versions.ok_or_else(|| none(&g.name))?;
         let stored = String::from_utf8_lossy(&was.path).into_owned();
         let shown = names::shown(&stored);
+        if !arranges && stored != shown {
+            return Err(format!("{shown}: made by a newer Commonty, and put back there"));
+        }
         let to = free(&shown, &taken);
         // at its own place again, if nothing took the name
         if to == shown || arranges {
@@ -439,6 +446,123 @@ mod tests {
         assert!(d.place(&c, "mail/a.txt").is_err() && d.place(&c, "photos/state").is_err());
         assert_eq!(d.place(&c, "photos/cat.jpg").unwrap(), "photos/cat.jpg");
         assert!(c.list().iter().all(|l| !l.path.starts_with('~')));
+    }
+
+    // what of the stored versions earlier versions of the app never wrote: a
+    // folder's own entry, a reserved name, a version that goes on from another path
+    fn new_form(c: &Client) -> Vec<String> {
+        let all = c.every_version();
+        let at: std::collections::BTreeMap<_, _> = all.iter().map(|v| (v.id, &v.path)).collect();
+        all.iter()
+            .filter(|v| v.path.ends_with(b"/") || v.path.starts_with(b"~") || v.parent.is_some_and(|p| at.get(&p).is_some_and(|was| **was != v.path)))
+            .map(|v| format!("{v:?}"))
+            .collect()
+    }
+
+    // everything Files can be asked, and a program's save and delete, over
+    // `names`: refused or done
+    fn everything(d: &Device, from: &std::path::Path, names: &[&str]) {
+        let quiet = || {
+            let began = std::time::Instant::now();
+            while d.uploads().unwrap()["active"] == true {
+                assert!(began.elapsed() < std::time::Duration::from_secs(20), "{}", d.uploads().unwrap());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        std::fs::create_dir_all(from.join("mail/empty")).unwrap();
+        std::fs::create_dir_all(from.join("In/none")).unwrap();
+        for f in ["mail/a.txt", "In/up.txt", "state"] { std::fs::write(from.join(f), "up").unwrap(); }
+        for to in ["", "In", "photos", "mail"] {
+            for how in [crate::uploads::How::Both, crate::uploads::How::Version, crate::uploads::How::Skip] {
+                d.upload(["mail", "In", "state"].map(|n| from.join(n)).to_vec(), to).unwrap();
+                quiet();
+                d.upload_answer(None, how).unwrap();
+                quiet();
+                d.upload_stop(None).unwrap();
+            }
+        }
+        for n in names {
+            let (folder, bare) = (n.ends_with('/'), n.trim_end_matches('/'));
+            let _ = ask(d, json!({ "do": "newFolder", "name": bare }));
+            let _ = ask(d, json!({ "do": "rename", "name": n, "to": "other" }));
+            let _ = ask(d, json!({ "do": "move", "names": [n], "to": "In" }));
+            let _ = ask(d, json!({ "do": "moveBack", "names": [[n, "x"]] }));
+            if let Ok(gone) = ask(d, json!({ "do": "delete", "names": [n] })) {
+                // back at its place, then beside another of its name
+                ask(d, gone["undo"].clone()).unwrap();
+                if !folder {
+                    ask(d, json!({ "do": "delete", "names": [n] })).unwrap();
+                    put(d, &[bare]);
+                    ask(d, gone["undo"].clone()).unwrap();
+                }
+            }
+            if !folder {
+                let _ = d.with_client_mut(|c| { let at = d.place(c, n)?; c.put(&at, b"saved").map(drop).map_err(|e| e.to_string()) });
+                let _ = d.with_client_mut(|c| { let at = d.to_change(c, n)?; c.delete(&at).map(drop).map_err(|e| e.to_string()) });
+            }
+        }
+        for t in trash(d).as_array().unwrap() { let _ = ask(d, json!({ "do": "putBack", "items": [{ "name": t["name"], "version": t["version"] }], "folders": ["Gone/"] })); }
+    }
+
+    // David has not agreed to the new stored form yet: until then nothing of
+    // it is written, whatever is asked
+    #[test]
+    fn with_arranging_off_nothing_is_written_in_the_new_form() {
+        assert!(!ARRANGES, "turned on only with David's yes");
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let names = ["In/a.txt", "b.txt", "photos/cat.jpg", "In/", "mail/a.txt", "photos/state", ".commonty/x", "git/a/b"];
+        put(&d, &["In/a.txt", "b.txt", "photos/cat.jpg", "mail/index.json"]);
+        crate::testing::arranging(&d, false);
+        everything(&d, &tmp.path().join("from"), &names);
+        d.with_client(|c| { assert_eq!(new_form(c), [""; 0]); assert!(c.every_version().len() > 30, "much was done"); Ok(()) }).unwrap();
+        // and the check sees each of the three
+        crate::testing::arranging(&d, true);
+        for (n, a) in [(1, json!({ "do": "newFolder", "name": "New" })), (2, json!({ "do": "rename", "name": "b.txt", "to": "c.txt" }))] {
+            ask(&d, a).unwrap();
+            assert_eq!(d.with_client(|c| Ok(new_form(c).len())).unwrap(), n);
+        }
+        d.with_client_mut(|c| { let at = d.place(c, "mail/b.txt")?; c.put(&at, b"x").map(drop).map_err(|e| e.to_string()) }).unwrap();
+        assert_eq!(d.with_client(|c| Ok(new_form(c).len())).unwrap(), 3);
+    }
+
+    // another device writes the new form already: this one shows it, and
+    // whatever is done here leaves each such record the newest of its path
+    #[test]
+    fn with_arranging_off_another_devices_new_form_is_read_and_left_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+        crate::testing::arranging(&d, false);
+        let sync = |b: &mut Client| for _ in 0..3 {
+            d.with_client_mut(|c| c.sync().map(drop).map_err(|e| e.to_string())).unwrap();
+            b.sync().unwrap();
+        };
+        b.put("was.txt", b"moved").unwrap();
+        b.put("Old/deep/x.txt", b"x").unwrap();
+        b.rename("was.txt", "Work/is.txt").unwrap();
+        b.rename_folder("Old", "New").unwrap();
+        b.make_folder("Empty").unwrap();
+        b.make_folder("Work").unwrap();
+        b.put("~mail/a.txt", b"kept apart").unwrap();
+        b.put("~mail/gone.txt", b"gone").unwrap();
+        b.delete("~mail/gone.txt").unwrap();
+        sync(&mut b);
+        let written = new_form(&b);
+        assert!(written.len() >= 6, "{written:?}");
+        let heads = |c: &Client| -> Vec<String> { ["Empty/", "Work/", "~mail/a.txt", "~mail/gone.txt"].iter().flat_map(|p| c.versions_of(p)).map(|v| format!("{v:?}")).collect() };
+        let before = heads(&b);
+        // read as it is
+        assert_eq!(all(&d), ["Empty/", "New/deep/x.txt", "Work/", "Work/is.txt", "mail/a.txt"]);
+        for (n, t) in [("Work/is.txt", "moved"), ("New/deep/x.txt", "x"), ("mail/a.txt", "kept apart")] { assert_eq!(d.view(n).unwrap().text.as_deref(), Some(t), "{n}"); }
+        assert!(ask(&d, json!({ "do": "delete", "names": ["Empty/"] })).unwrap_err().contains("newer Commonty"));
+        assert!(ask(&d, json!({ "do": "delete", "names": ["mail/a.txt"] })).is_err());
+        everything(&d, &tmp.path().join("from"), &["Empty/", "Work/", "mail/a.txt", "In/up.txt"]);
+        sync(&mut b);
+        for (who, now, at) in [("here", d.with_client(|c| Ok(new_form(c))).unwrap(), d.with_client(|c| Ok(heads(c))).unwrap()), ("there", new_form(&b), heads(&b))] {
+            assert_eq!(now, written, "{who}");
+            assert_eq!(at, before, "{who}");
+        }
+        assert!(b.folders().contains(&"Empty".to_string()) && b.get("Work/is.txt").unwrap() == b"moved" && b.get("~mail/a.txt").unwrap() == b"kept apart");
     }
 
     #[test]
@@ -624,6 +748,7 @@ mod tests {
     fn a_change_goes_before_the_rest_of_a_sync() {
         let tmp = tempfile::tempdir().unwrap();
         let (d, slow) = crate::testing::with_slow_box(&tmp.path().join("laptop"));
+        crate::testing::arranging(&d, true);
         put(&d, &["a.txt", "b.txt"]);
         slow.hold();
         let syncing = { let d = d.clone(); std::thread::spawn(move || d.sync_whole()) };

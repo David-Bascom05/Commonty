@@ -4359,6 +4359,12 @@ impl Client {
         self.cat.index.versions.of_path(path.as_bytes()).into_iter().cloned().collect()
     }
 
+    /// Every version there is, at every path: what was ever written, for a
+    /// check of its form
+    pub fn every_version(&self) -> Vec<Version> {
+        self.cat.index.versions.iter().cloned().collect()
+    }
+
     /// Whether the history rules have let a version go: its content may be gone
     pub fn is_forgotten(&self, id: VersionId) -> bool {
         contains_id(&self.cat.index.forgotten, &id)

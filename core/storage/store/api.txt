@@ -559,6 +559,7 @@ crate::client: impl Client :: pub fn devices(&self) -> Vec<(u64, String, bool, b
 crate::client: impl Client :: pub fn dir(&self) -> &Path
 crate::client: impl Client :: pub fn drain(&mut self, place: u64) -> Result<Drain, Error>
 crate::client: impl Client :: pub fn effective_for(&self, places: &[Place], target: (u64, u64), len: u64) -> Option<(u64, u64)>
+crate::client: impl Client :: pub fn every_version(&self) -> Vec<Version>
 crate::client: impl Client :: pub fn fetch_bundle(&self, stripe: &Stripe) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn fingerprint(&self) -> String

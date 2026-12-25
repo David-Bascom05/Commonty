@@ -473,8 +473,16 @@ impl Device {
     /// `persons_place`; refused where it would be a reserved name and this
     /// device writes none (files.rs, ARRANGES)
     pub fn place(&self, c: &Client, name: &str) -> Result<String, String> {
-        let at = persons_place(c, name);
-        if at != name && !self.arranges() && c.resolve(&at).is_err() {
+        self.writable(name, persons_place(c, name))
+    }
+
+    /// The stored name of the person's file `name`, to change or delete it
+    pub fn to_change(&self, c: &Client, name: &str) -> Result<String, String> {
+        self.writable(name, persons_file(c, name)?)
+    }
+
+    fn writable(&self, name: &str, at: String) -> Result<String, String> {
+        if at != name && !self.arranges() {
             return Err(format!("{name}: Commonty keeps files of its own under that name"));
         }
         Ok(at)
