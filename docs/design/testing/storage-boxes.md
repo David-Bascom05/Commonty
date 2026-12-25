@@ -50,7 +50,7 @@ V1 was written nowhere before this page.
 | A1, A2, K1 | `net.rs` (boxes refuse revoked, removed, replayed); net `contract.rs`; `worker.test.mjs` | |
 | T1 | core `repair.rs` `urgency_follows_the_spare_count` (order only) | the time itself. `sim-fleet` adds it (`fleetsim/tests/fleet.rs`) |
 | C1 | `worker.test.mjs` budgets; `net.rs` `over_the_transport_cloudflare_carries_no_frame`; `workers/budget` | |
-| C2 | `repair_memory.rs`, `scale_pins.rs`; VM `storage.py` | |
+| C2 | `repair_memory.rs`, `scale_pins.rs`; VM `storage-boxes.py` | |
 | V1 | `released.py` (new): released boxes and client beside this tree's (#478 adds a VM test, `storage-mixed`) | the Worker, the relay, the transport, a busy box |
 | O1 | `worker.test.mjs` `repair falling behind…`; `status.rs` | that a full disk reaches the owner |
 | Worker limits | the local stand-in enforces the relay's budget | Cloudflare's own limits (memory, message and row sizes) |
