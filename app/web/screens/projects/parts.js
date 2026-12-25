@@ -48,7 +48,10 @@ export function inPlace(tag, { text, cls, label, hint = "", needed = false, save
 // a field as high as what is in it
 export function growing(box) {
   const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; };
-  new ResizeObserver(fit).observe(box);
+  // its width says how its words wrap; its height is set here, and set in the
+  // next frame, as a change of it while sizes are told is told as an error
+  let wide = -1;
+  new ResizeObserver(() => { if (box.offsetWidth === wide) return; wide = box.offsetWidth; requestAnimationFrame(fit); }).observe(box);
   box.addEventListener("input", fit);
   return box;
 }

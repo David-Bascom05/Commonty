@@ -243,6 +243,9 @@ async function document_(p) {
       if ($(".c-picker")) key("Escape", $(".c-picker input")); await wait(30);
     }
     document.querySelector('.pj-linkchip[data-kind="web"] .open').click(); no("a web page does not open", sent({ do: "openSite", url: "https://example.com/plan" }));
+    const add = async () => { $(".pj-resources .pj-addline button").click(); await wait(60); [...document.querySelectorAll(".pj-opt")].find((o) => o.textContent.includes("Web page")).click(); await wait(80); };
+    await add(); { const [u, t] = document.querySelectorAll(".c-popup input"); u.value = "example.org/a"; t.value = "Paint"; $(".c-popup-foot button").click(); } await wait(60);
+    no("a web page is not kept", sent({ do: "resource", project: "Q", url: "https://example.org/a", title: "Paint" }) && !$(".c-veil"));
     const box = () => $(".pj-update-new textarea"); box().value = "Dug over"; box().dispatchEvent(new Event("input", { bubbles: true }));
     $(".pj-update-new [data-prop=Health]").click(); await wait(60); key("3", $(".c-picker input")); await wait(60);
     no("half an update is lost with its health", box().value === "Dug over" && $(".pj-update-new [data-prop=Health]").ariaLabel === "Health: Off track");
