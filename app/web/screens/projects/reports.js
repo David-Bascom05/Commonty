@@ -18,8 +18,8 @@ export async function load(p) {
   const project = projectOf(p);
   const [team, cycle, proj] = await Promise.all([
     ask({ do: "report", team: p.team, kind: "team" }),
-    m?.cycleWeeks ? ask({ do: "report", team: p.team, kind: "cycle", id: p.cycle }).catch(() => null) : null,
-    project ? ask({ do: "report", kind: "project", id: project }).catch(() => null) : null,
+    m?.cycleWeeks ? ask({ do: "report", team: p.team, kind: "cycle", id: p.cycle }).catch(() => null) : null, // the page stands without it; under Recent errors
+    project ? ask({ do: "report", kind: "project", id: project }).catch(() => null) : null, // the same
   ]);
   return { team, cycle, project: proj };
 }
