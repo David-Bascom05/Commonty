@@ -585,6 +585,12 @@ fn list_things(space: Option<&str>) -> Value {
     }
 }
 
+/// The files of the shared space that is picked; None in one's own
+pub(crate) fn of_a_space() -> Option<Value> {
+    let picked = world().space.is_some();
+    picked.then(|| list_things(None))
+}
+
 fn open_thing(name: String) -> Result<Value, String> {
     if world().space.is_some() {
         return if name == "Design/overview.txt" { Ok(json!({ "name": name, "size": 24, "text": "Acme's private design" })) }
