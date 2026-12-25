@@ -647,3 +647,62 @@ fn tiling_patterns_repeat_their_cell_over_the_shape() {
     assert_eq!(g.pixel(5, 95), [0, 0, 255, 255]);
     assert_eq!(g.pixel(15, 95), WHITE);
 }
+
+// a TrueType font whose only character table is the Macintosh one, by the code itself (what many
+// subsetters write): Tinos with its `cmap` replaced
+fn mac_only(font: &[u8], codes: &[(u8, u16)]) -> Vec<u8> {
+    let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let mut tables: Vec<([u8; 4], Vec<u8>)> = vec![];
+    for i in 0..n {
+        let e = 12 + 16 * i;
+        let tag: [u8; 4] = font[e..e + 4].try_into().unwrap();
+        let (off, len) = (u32::from_be_bytes(font[e + 8..e + 12].try_into().unwrap()) as usize, u32::from_be_bytes(font[e + 12..e + 16].try_into().unwrap()) as usize);
+        if &tag == b"cmap" {
+            let mut sub = vec![0u8, 0, 1, 6, 0, 0, 0, 0]; // format 0, length 262, language 0
+            sub.splice(2..4, 262u16.to_be_bytes());
+            let mut ids = vec![0u8; 256];
+            for (c, g) in codes { ids[*c as usize] = *g as u8; }
+            sub.extend_from_slice(&ids);
+            let mut t = vec![0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 12];
+            t.extend_from_slice(&sub);
+            tables.push((tag, t));
+        } else {
+            tables.push((tag, font[off..off + len].to_vec()));
+        }
+    }
+    let mut out = font[..12].to_vec();
+    let mut at = 12 + 16 * n;
+    for (tag, data) in &tables {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&(at as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        at += data.len().div_ceil(4) * 4;
+    }
+    for (_, data) in &tables {
+        out.extend_from_slice(data);
+        out.extend(std::iter::repeat_n(0, data.len().div_ceil(4) * 4 - data.len()));
+    }
+    out
+}
+
+#[test]
+fn a_truetype_font_with_only_a_macintosh_table_is_drawn_by_the_code() {
+    let tinos = commonty_pdf::fonts::times(false, false);
+    let face = ttf_parser::Face::parse(tinos, 0).unwrap();
+    let gid = face.glyph_index('R').unwrap().0;
+    let font_file = mac_only(tinos, &[(82, gid)]);
+    // no Unicode table is left: the glyph can only come from the code
+    assert!(ttf_parser::Face::parse(&font_file, 0).unwrap().glyph_index('R').is_none());
+    let draw_with = |enc: &str| {
+        let mut prog = format!("6 0 obj\n<< /Length {} /Length1 {} >>\nstream\n", font_file.len(), font_file.len()).into_bytes();
+        prog.extend_from_slice(&font_file);
+        prog.extend_from_slice(b"\nendstream\nendobj\n7 0 obj\n<< /Type /FontDescriptor /FontName /AAAAAA+Foo /Flags 32 /FontFile2 6 0 R >>\nendobj\n");
+        let font = format!("<< /Type /Font /Subtype /TrueType /BaseFont /AAAAAA+Foo {enc} /FirstChar 82 /LastChar 82 /Widths [600] /FontDescriptor 7 0 R >>");
+        draw(text_page(&font, "BT /F1 50 Tf 10 20 Td (R) Tj ET", prog))
+    };
+    let mac = draw_with("/Encoding /MacRomanEncoding");
+    assert!(!ink(&mac).is_empty());
+    // symbolic fonts without an encoding take the same way
+    assert_eq!(mac, draw_with(""));
+}
