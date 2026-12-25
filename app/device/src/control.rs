@@ -4,6 +4,7 @@
 //! key and list of joined boxes. Every request is signed by this device, or
 //! by the key this device made for one box; every answer is checked against
 //! the controller's key from fleet.json.
+use crate::away;
 use crate::device::{now, Device};
 use crate::signin::{Speak, FLEET};
 use commonty_accounts::ownership;
@@ -48,9 +49,9 @@ impl Control {
             .post(format!("{}/v2/client", self.endpoint))
             .header("content-type", "application/json")
             .send(serde_json::to_vec(req).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("the control service did not answer: {e}"))?;
+            .map_err(|e| away::asking("the control service did not answer", &e))?;
         let status = r.status().as_u16();
-        let body = r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())?;
+        let body = r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| away::asking("the control service's answer", &e))?;
         if status != 200 {
             return Err(refusal(&String::from_utf8_lossy(&body)));
         }

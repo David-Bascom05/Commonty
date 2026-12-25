@@ -1176,12 +1176,12 @@ fn get_json(url: &str, key: &str) -> Result<Value, String> {
     let (url, auth) = meta::with_key(url, key);
     let mut req = agent().get(&url);
     if let Some(a) = auth { req = req.header("authorization", &a); }
-    let b = req.call().map_err(|e| match e { ureq::Error::StatusCode(401) => REFUSED.to_string(), e => e.to_string() })?.body_mut().with_config().limit(2 << 20).read_to_vec().map_err(|e| e.to_string())?;
+    let b = req.call().map_err(|e| match e { ureq::Error::StatusCode(401) => REFUSED.to_string(), e => commonty_app_device::away::asking("TMDB did not answer", &e) })?.body_mut().with_config().limit(2 << 20).read_to_vec().map_err(|e| e.to_string())?;
     serde_json::from_slice(&b).map_err(|e| e.to_string())
 }
 
 fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    let b = agent().get(url).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())?;
+    let b = agent().get(url).call().map_err(|e| commonty_app_device::away::asking("TMDB did not answer", &e))?.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())?;
     if b.len() < 3 || b[..3] != [0xFF, 0xD8, 0xFF] { return Err("not a JPEG".into()); }
     Ok(b)
 }

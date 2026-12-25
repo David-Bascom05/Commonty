@@ -7,7 +7,7 @@
 "use strict";
 
 import { el, icon } from "./dom.js";
-import { copyDetails, failure, keep } from "./failure.js";
+import { beside, failure, keep } from "./failure.js";
 import { adopt } from "./style.js";
 
 adopt("toast", `
@@ -17,7 +17,7 @@ adopt("toast", `
 .c-toast .words { flex: 1; padding: 6px 0; overflow-wrap: anywhere; }
 .c-toast > .icon { color: #7CCBA2; }
 .c-toast.error { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #E9C2B4; } .c-toast.error > .icon { color: inherit; }
-.c-toast button:not(.c-copy) { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: 700 var(--t-sm) var(--sans); cursor: pointer; }
+.c-toast button:not(.c-copy, .c-again) { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: 700 var(--t-sm) var(--sans); cursor: pointer; }
 .c-toast button:hover { background: rgba(255, 255, 255, .14); } .c-toast.error button:hover { background: rgba(143, 50, 21, .1); }
 @media (pointer: coarse) { .c-toast button { min-width: 44px; height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .c-toast { animation: none; } }
@@ -36,11 +36,12 @@ export function toast(text, { tone = "", undo = null, undoLabel = "Undo", ms = t
   // the same error again takes the place of the one showing
   if (wrong) for (const x of [...place.children]) if (x.says === words) x.remove();
   let timer = 0;
-  const close = () => { clearTimeout(timer); t.remove(); };
+  // what it was asked with is not held longer than it can be tried again
+  const close = () => { clearTimeout(timer); t.remove(); if (wrong) wrong.tried = undefined; };
   const wait = () => { clearTimeout(timer); timer = setTimeout(close, ms); };
   const t = el("div", { className: `c-toast ${tone}`.trim(), onpointerenter: () => clearTimeout(timer), onpointerleave: wait, onfocusin: () => clearTimeout(timer), onfocusout: wait },
     icon(tone === "error" ? "warn" : "ok"), el("span", { className: "words", text: words }),
-    wrong ? copyDetails(wrong) : null,
+    ...(wrong ? beside(wrong, { inPage: false, did: () => close() }) : []),
     undo ? el("button", { type: "button", text: undoLabel, onclick: () => { close(); undo(); } }) : null,
     el("button", { type: "button", ariaLabel: "Dismiss", onclick: close }, icon("x", 14)));
   if (wrong) t.says = words;

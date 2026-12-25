@@ -666,7 +666,7 @@ fn mail(action: Value) -> Result<Value, String> {
         // slowed like anything from the network; dead when the walk says so
         "takeIn" => {
             if world().offline {
-                return Err("the mail service did not answer".into());
+                return Err(commonty_app_device::away::no_answer("the mail service did not answer"));
             }
             Ok(json!({ "changed": false, "warning": null }))
         }
@@ -774,7 +774,7 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
         std::thread::sleep(Duration::from_millis(slow));
     }
     if network && offline {
-        return Err("the boxes did not answer".into());
+        return Err(commonty_app_device::away::no_answer("the boxes did not answer"));
     }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
@@ -2012,7 +2012,7 @@ fn desktop() -> Vec<Step> {
         // from the list kept on this device, at once; then its failure said
         // on the page with the cards kept
         s("ComputersFromKept", "__w.world({ computersHang: true }).then(async () => { const m = await import('./app.js'); window.__cpAt = -1; const t = performance.now(); m.go('computers'); const look = () => { if (document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2) window.__cpAt = performance.now() - t; else if (performance.now() - t < 3000) requestAnimationFrame(look); }; look(); })", "=window.__cpAt >= 0 && window.__cpAt < 300"),
-        s("ComputersFailed", "__w.world({ computersFail: 'the controller did not answer', computersHang: false })", "=document.querySelector('.cp-page .cp-error')?.textContent.includes('the controller did not answer') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
+        s("ComputersFailed", "__w.world({ computersFail: 'the controller did not answer\\u{2063}\\u{2060}\\u{2063}', computersHang: false })", "=document.querySelector('.cp-page .cp-error')?.textContent.startsWith('No connection') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputersAnswered", "__w.world({ computersFail: null }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=!document.querySelector('.cp-page .cp-error:not([hidden])') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("Computers", "import('./app.js').then((m) => m.go('computers'))", "=document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2 && ![...document.querySelectorAll('.cp-name')].some((n) => n.textContent === 'mc') && document.querySelectorAll('.cp-trash c-row').length === 1 && document.querySelector('.cp-sum')?.textContent === '1 running · 4 cores · 8 GB in use' && Number(document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track')?.ariaValueNow) > 0 && document.querySelector('.cp-card .cp-ssh code')?.textContent === 'commonty computer ssh dev'"),
         s("ComputerNewPopup", "__w.click('.cp-page .cp-new-btn')", "=(() => { const h = document.querySelector('c-header').getBoundingClientRect(); const top = document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2); return document.querySelector('.c-veil .c-popup h2')?.textContent === 'New computer' && document.querySelector('.cp-limit')?.textContent === 'up to 28 cores · 120 GB on home2' && !document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('c-header').contains(top) && getComputedStyle(document.querySelector('.c-veil')).backdropFilter.includes('blur'); })()"),

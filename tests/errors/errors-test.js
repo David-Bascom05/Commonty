@@ -45,6 +45,56 @@ async function open([name, params]) {
   for (const i of document.querySelectorAll("#view input, #view textarea")) if (!["checkbox", "radio", "file", "range"].includes(i.type)) { i.value = MARK; i.dispatchEvent(new Event("input", { bubbles: true })); }
 }
 
+// nobody answers: one plain line on every screen, what the app said of it only
+// in the copy, and Try again does the same once more
+async function nobody() {
+  const raw = `the box of ${MARK} did not answer`, body = () => document.body.innerText;
+  window.engine.away = true;
+  let lines = 0;
+  for (const screen of SCREENS) {
+    at = `nobody answers, ${screen[0]} ${screen[1]?.tab ?? screen[1]?.to ?? ""}`;
+    await open(screen);
+    await settle();
+    if (body().includes("did not answer") || body().includes("\u2063")) bad.add(`${at}: what the app said is shown`);
+    if (body().includes("No connection")) lines++;
+  }
+  if (lines < 10) bad.add(`No connection is on ${lines} screens`);
+  // the same thing again, of what was picked then
+  await open(["home"]);
+  document.querySelector(".c-toasts").replaceChildren();
+  const b = document.createElement("button");
+  document.getElementById("view").append(b);
+  let picked = "one";
+  b.onclick = () => invoke("mail", { action: { do: "delete", id: picked } }).catch((e) => toast(`Not deleted: ${e}`, "error"));
+  const retry = () => document.querySelector(".c-toast:last-child .c-again");
+  b.click(); await settle();
+  if (document.querySelector(".c-toast .words")?.textContent !== "No connection") bad.add(`said: ${document.querySelector(".c-toast .words")?.textContent}`);
+  picked = "two"; window.engine.last = null;
+  retry()?.click(); await settle();
+  if (window.engine.last?.args.action.id !== "one") bad.add(`tried again: ${JSON.stringify(window.engine.last)}`);
+  // with something typed: it stays, and is read as it is now
+  const i = document.createElement("input");
+  document.getElementById("view").append(i);
+  i.value = "typed";
+  b.onclick = () => invoke("mail", { action: { do: "send", text: i.value } }).catch((e) => toast(e, "error"));
+  b.click(); await settle();
+  i.value = "typed more";
+  retry()?.click(); await settle();
+  if (window.engine.last?.args.action.text !== "typed more" || !i.isConnected) bad.add(`tried again with what is typed: ${JSON.stringify(window.engine.last)}`);
+  // what nobody pressed is not tried again from a toast
+  await invoke("mail", { action: { do: "list" } }).catch((e) => toast(e, "error"));
+  if (retry()) bad.add("Try again for what nobody asked");
+  const f = recent()[0], n = copied.length;
+  const press = document.querySelector(".c-toast:last-child .c-copy");
+  mine = true; press.click(); mine = false;
+  // its tick is there once it is copied
+  for (let k = 0; k < 100 && !press.classList.contains("done"); k++) await settle();
+  if (f.kind !== "connection" || f.raw !== raw || !copied[n]?.startsWith("the box of … did not answer")) bad.add(`copied when nobody answered: ${copied[n]}`);
+  copied.length = n;
+  window.engine.away = false;
+  forget();
+}
+
 async function run() {
   await settle();
   for (const screen of SCREENS) {
@@ -65,6 +115,7 @@ async function run() {
   }
   at = "";
   await settle();
+  await nobody();
   for (const t of copied) {
     if (t.includes(MARK)) bad.add(`copied: ${t}`);
     if (!t.includes("could not open …") || !t.includes("Raised at: app/device/src/files.rs:12") || !/^App: 0\.14\.0 abc1234$/m.test(t) || !t.includes("System: NixOS")) bad.add(`copied without what it is: ${t}`);
