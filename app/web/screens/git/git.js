@@ -11,6 +11,8 @@ import { el, icon, link } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { failure, says } from "../../kit/failure.js";
 import "../../kit/badge.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
 import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
@@ -479,7 +481,37 @@ function newRepo(p, host, root) {
     choices,
     el("div", { className: "buttons" }, create, linkBtn(to.home(), "Cancel", "", "big")));
   name.addEventListener("input", () => { if (said.textContent) said.textContent = nameProblem(name.value.trim()); });
-  root.append(el("main", { className: "git-page git-new" }, form));
+  root.append(el("main", { className: "git-page git-new" }, form, importForm(host, name, () => pub)));
+}
+
+// a repository brought from GitHub under the name and visibility chosen
+// above; run again, it brings what changed there since
+function importForm(host, name, pub) {
+  const from = el("c-field", { label: "Repository on GitHub", placeholder: "owner/name" });
+  const token = el("c-field", { label: "Token, for a private one (used once, not kept)", type: "password" });
+  const said = el("span", { className: "said", role: "alert" });
+  const go = el("c-button", { type: "submit", label: "Import", variant: "secondary" });
+  return el("form", { className: "new-form import-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const what = from.value.trim();
+    if (!what) { said.textContent = "Which repository on GitHub?"; from.focus(); return; }
+    go.disabled = true;
+    said.className = "said done";
+    said.textContent = "Importing. A large repository takes some minutes.";
+    try {
+      const r = await host.data.importGitHub(what, name.value.trim() || null, pub(), token.value.trim() || null);
+      token.value = "";
+      host.toast(`Imported ${r.repo}: ${plural(r.issues, "issue")}, ${plural(r.pulls, "pull request")}, ${plural(r.releases, "release")}`);
+      const notes = [...(r.notes ?? []), ...(r.kept ?? []).map((k) => `Changed here and left so: ${k}`)];
+      said.replaceChildren(el("span", { text: notes.join(". ") }), " ", link(to.repo(host.me(), r.repo), { text: "Open it" }));
+    } catch (err) { said.className = "said"; said.textContent = String(err); }
+    go.disabled = false;
+  } },
+    el("h2", { text: "Import from GitHub" }),
+    from,
+    token,
+    said,
+    el("div", { className: "buttons" }, go));
 }
 
 // the same address with the repository's name as its owner gave it
@@ -711,8 +743,19 @@ function code(p, host, root) {
 function emptyRepo(p, host, repo) {
   const address = host.web ? httpsOf(p, repo) : `commonty://${p.owner}/${p.repo}`;
   const lines = host.web ? [`git clone ${address}`] : [`git remote add origin ${address}`, `git push -u origin ${repo.defaultBranch || "main"}`];
+  // pushing is a program using the app: said first, while that is off
+  const off = el("div", { className: "push-off" });
+  off.hidden = true;
+  host.programs?.().then((st) => {
+    if (!st || st.git) return;
+    off.replaceChildren(
+      el("span", { text: "Before git can push here, turn on program access and its Git switch in Developer settings." }),
+      el("c-button", { label: "Developer settings", size: "small", onclick: () => st.open() }));
+    off.hidden = false;
+  }).catch(() => {}); // only a hint: a push refused says what is off
   return el("div", { className: "card empty-repo" },
     el("b", { text: "Nothing here yet" }),
+    off,
     host.web ? el("span", { text: "Its owner has not pushed to it yet." }) : el("span", { text: "Push to it from a repository on this computer:" }),
     host.web ? null : el("pre", { className: "push" }, el("code", { text: lines.join("\n") }), copyButton(lines.join("\n"), "Copy the commands")));
 }
@@ -1343,9 +1386,34 @@ function settings(p, host, root) {
     main.append(
       el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
       el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
+      mirrorCard(p, host),
       ...ciSettings(p, host),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
   });
+}
+
+// branches and tags sent to a GitHub repository when asked, forward only
+function mirrorCard(p, host) {
+  const to = el("c-field", { label: "Repository on GitHub", bare: true, placeholder: "owner/name" });
+  const token = el("c-field", { label: "GitHub token", bare: true, type: "password", placeholder: "Token that may push there (not kept)" });
+  const said = el("span", { className: "said", role: "alert" });
+  const send = el("c-button", { type: "submit", label: "Send to GitHub", variant: "secondary" });
+  return el("form", { className: "card set mirror", onsubmit: async (e) => {
+    e.preventDefault();
+    if (!to.value.trim() || !token.value.trim()) { said.textContent = "Say which repository, and give a token that may push to it"; return; }
+    send.disabled = true;
+    said.textContent = "";
+    try {
+      const r = await host.data.mirrorGitHub(p.repo, to.value.trim(), token.value.trim());
+      token.value = "";
+      const left = r.left ?? [];
+      host.toast(r.sent?.length ? `Sent ${plural(r.sent.length, "branch or tag", "branches and tags")}` : "Nothing new to send");
+      said.textContent = left.join(". ");
+    } catch (err) { said.textContent = String(err); }
+    send.disabled = false;
+  } }, el("h2", { text: "Mirror to GitHub" }),
+    el("span", { className: "note", text: "Sends branches and tags, forward only; nothing there is forced or deleted." }),
+    el("div", { className: "row" }, to, token, send), said);
 }
 
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
@@ -1366,6 +1434,74 @@ function labelChips(labels, remove) {
     remove ? el("button", { type: "button", className: "x", ariaLabel: `Remove label ${l}`, title: "Remove", onclick: () => remove(l) }, icon("x", 12)) : null));
 }
 
+// a unified diff (git's) as c-diff's files
+export function parseDiff(text) {
+  const files = [];
+  let f = null, h = null, a = 0, b = 0;
+  const name = (s) => (s === "/dev/null" ? null : s.replace(/^"?[ab]\//, "").replace(/"$/, ""));
+  for (const line of text.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const path = line.slice(line.lastIndexOf(" b/") + 3);
+      f = { path, oldPath: path, status: "modified", additions: 0, deletions: 0, binary: false, hunks: [] };
+      files.push(f);
+      h = null;
+    } else if (!f) continue;
+    else if (line.startsWith("@@")) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      if (!m) continue;
+      a = Number(m[1]); b = Number(m[2]);
+      h = { header: line, lines: [] };
+      f.hunks.push(h);
+    } else if (h) {
+      if (line.startsWith("+")) { h.lines.push({ kind: "add", new: b++, text: line.slice(1) }); f.additions++; }
+      else if (line.startsWith("-")) { h.lines.push({ kind: "del", old: a++, text: line.slice(1) }); f.deletions++; }
+      else if (line.startsWith(" ")) h.lines.push({ kind: "context", old: a++, new: b++, text: line.slice(1) });
+    } else if (line.startsWith("new file")) f.status = "added";
+    else if (line.startsWith("deleted file")) f.status = "deleted";
+    else if (line.startsWith("rename from ")) { f.status = "renamed"; f.oldPath = line.slice(12); }
+    else if (line.startsWith("Binary files ")) f.binary = true;
+    else if (line.startsWith("+++ ")) f.path = name(line.slice(4)) ?? f.path;
+    else if (line.startsWith("--- ")) f.oldPath = name(line.slice(4)) ?? f.oldPath;
+  }
+  return files;
+}
+
+// a pull request's changes, shown when asked for; a line's number, clicked,
+// starts a conversation on it
+function pullChanges(p, host, t, canTalk, done) {
+  const box = el("div", { className: "tchanges" });
+  const show = el("c-button", { label: "Show changes", variant: "secondary" });
+  show.addEventListener("click", async () => {
+    show.disabled = true;
+    try {
+      const d = await host.data.pullDiff(p.repo, p.number);
+      const cards = parseDiff(d.diff).map((file) => {
+        const card = el("c-diff", { file });
+        if (canTalk) card.addEventListener("click", (e) => {
+          const row = e.target.closest(".row");
+          if (!row || row.classList.contains("hunk") || !e.target.classList.contains("n")) return;
+          const [was, now] = [...row.querySelectorAll(".n")].map((n) => Number(n.textContent) || 0);
+          const old = !now;
+          const line = old ? was : now;
+          card.querySelector(".line-form")?.remove();
+          const area = el("c-field", { label: `Comment on ${file.path} line ${line}`, bare: true, placeholder: `On line ${line} (Markdown)`, lines: 3 });
+          const form = el("form", { className: "line-form", onsubmit: (ev) => {
+            ev.preventDefault();
+            if (area.value.trim()) done(() => host.data.lineComment(p.owner, p.repo, p.number, { path: file.path, line, old, text: area.value }), "Commented");
+          } }, area, el("div", { className: "buttons" }, el("c-button", { type: "submit", label: "Comment" }),
+            el("c-button", { label: "Cancel", variant: "secondary", onclick: () => form.remove() })));
+          row.after(form);
+          area.focus();
+        });
+        return card;
+      });
+      box.replaceChildren(...(cards.length ? cards : [nothing("No changes to show")]), ...(d.truncated ? [el("c-notice", { text: "The rest of the changes are not shown here." })] : []));
+    } catch (e) { host.fail(e); show.disabled = false; }
+  });
+  box.append(show);
+  return box;
+}
+
 // a repository's issues or pull requests, open or closed, newest first
 function threads(p, host, root) {
   const pull = p.kind === "pull";
@@ -1379,13 +1515,21 @@ function threads(p, host, root) {
     const list = el("div", { className: "card trows" }, loading());
     main.append(list);
     let got = { open: 0, closed: 0, items: [] };
+    // Enter looks through the text and comments too (label:, author:)
+    let found = null;
+    input.title = "Enter searches the text and comments too";
+    input.addEventListener("keydown", (e) => {
+      const q = input.value.trim();
+      if (e.key !== "Enter" || !q) return;
+      host.data.issues(p.owner, p.repo, p.kind, p.state, q).then((r) => { found = { q, items: r.items }; draw(); }).catch(host.fail);
+    });
     const draw = () => {
       const at = (state) => (pull ? to.pulls : to.issues)(p.owner, p.repo, state);
       states.replaceChildren(
         link(at("open"), { className: "state", ariaCurrent: p.state === "open" ? "page" : null }, icon(pull ? "pull" : "issue", 16), el("span", { text: `${got.open.toLocaleString("en-US")} Open` })),
         link(at("closed"), { className: "state", ariaCurrent: p.state === "closed" ? "page" : null }, icon("check", 16), el("span", { text: `${got.closed.toLocaleString("en-US")} Closed` })));
       const q = input.value.trim().toLowerCase();
-      const shown = got.items.filter((t) => !q || `#${t.number} ${t.title} ${t.author} ${t.labels.join(" ")}`.toLowerCase().includes(q));
+      const shown = found && found.q.toLowerCase() === q ? found.items : got.items.filter((t) => !q || `#${t.number} ${t.title} ${t.author} ${t.labels.join(" ")}`.toLowerCase().includes(q));
       list.replaceChildren(...(shown.length ? shown.map((t) => el("div", { className: "trow" },
         stateIcon(t),
         el("div", { className: "what" },
@@ -1570,6 +1714,16 @@ function thread(p, host, root) {
             askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted")));
         }
         card.append(top, text);
+        if (c.line?.path && canTalk && c.hidden === 0) {
+          const reply = btn("Reply", "", () => {
+            const area = el("c-field", { label: "Reply", bare: true, lines: 3 });
+            const form = el("form", { className: "edit-form", onsubmit: (e) => { e.preventDefault(); if (area.value.trim()) act(() => host.data.lineComment(p.owner, p.repo, p.number, { reply: c.id, text: area.value }), "Replied"); } },
+              area, el("div", { className: "buttons" }, el("c-button", { type: "submit", label: "Reply" })));
+            reply.replaceWith(form);
+            area.focus();
+          }, "small");
+          top.append(reply);
+        }
         return card;
       }
 
@@ -1590,7 +1744,12 @@ function thread(p, host, root) {
             ...t.stack.slice().reverse().map((n) => n === t.number
               ? el("span", { className: "here", text: `#${n}` })
               : link(to.pull(p.owner, p.repo, n), { text: `#${n}` })),
-            t.below ? el("span", { className: "note", text: `Merges after #${t.below}` }) : null));
+            t.below ? el("span", { className: "note", text: `Merges after #${t.below}` }) : null,
+            t.canManage && t.state === "open" && !host.readOnly ? btn("Restack", "", () => act(async () => {
+              const out = await host.data.restack(p.repo, p.number);
+              if (out.left?.length) throw new Error(out.left.map((l) => `#${l.number}: ${l.why}`).join("; "));
+              host.toast(out.rebased?.length ? `Restacked ${out.rebased.map((r) => `#${r.number}`).join(", ")}` : "Nothing to restack");
+            }), "small") : null));
         }
         const checks = t.checks ?? [];
         side.push(el("section", { className: "card tside checks" }, el("h2", { text: "Checks" }),
@@ -1612,7 +1771,11 @@ function thread(p, host, root) {
             ...(t.merge.why ?? []).map((w) => el("span", { className: "why", text: w })),
             t.below ? el("span", { className: "why", text: `#${t.below} below it merges first` }) : null,
             t.draft ? el("span", { className: "why", text: "A draft does not merge" }) : null,
-            el("div", { className: "row" }, method, go), said));
+            el("div", { className: "row" }, method, go), said,
+            // where the base takes changes by the queue alone, or it is in it
+            t.queued || (t.merge.why ?? []).some((w) => /merge queue/i.test(w))
+              ? btn(t.queued ? "Remove from merge queue" : "Add to merge queue", "", () => act(() => host.data.queue(p.repo, p.number, !t.queued), t.queued ? "Removed from the queue" : "Added to the queue"))
+              : null));
         }
       }
 
@@ -1651,7 +1814,9 @@ function thread(p, host, root) {
 
       main.replaceChildren(head, status, labels,
         el("div", { className: `tbody${side.length ? " with-side" : ""}` },
-          el("div", { className: "timeline" }, ...events.map((e) => e.card), ...ends),
+          el("div", { className: "timeline" }, ...events.map((e) => e.card),
+            pull && p.owner === me && t.verified !== false && !host.readOnly && (t.revisions ?? []).length ? pullChanges(p, host, t, canTalk && t.state !== "merged", act) : null,
+            ...ends),
           side.length ? el("div", { className: "tsides" }, ...side) : null));
     };
     load();
@@ -1946,7 +2111,7 @@ export function appData(call, me, onChange) {
     updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
     addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),
     // issues and pull requests: on someone else's repository the owner is named
-    issues: (o, r, kind, state) => k.read(at(o, r, "issues", kind, state), () => call({ do: "issues", owner: whose(o), repo: r, kind, state })),
+    issues: (o, r, kind, state, q) => q ? call({ do: "issues", owner: whose(o), repo: r, kind, state, q }) : k.read(at(o, r, "issues", kind, state), () => call({ do: "issues", owner: whose(o), repo: r, kind, state })),
     issue: (o, r, number) => k.read(at(o, r, "issue", number), () => call({ do: "issue", owner: whose(o), repo: r, number })),
     newIssue: (o, r, title, body) => wrote(call({ do: "newIssue", owner: whose(o), repo: r, title, body })),
     newPull: (r, title, body, base, head, draft) => wrote(call({ do: "newPull", repo: r, title, body, base, head, draft })),
@@ -1954,5 +2119,11 @@ export function appData(call, me, onChange) {
     setIssue: (o, r, number, field, value, key) => wrote(call({ do: "setIssue", owner: whose(o), repo: r, number, field, key: key ?? "", value })),
     review: (o, r, number, verdict, text) => wrote(call({ do: "review", owner: whose(o), repo: r, number, verdict, text })),
     merge: (r, number, method) => wrote(call({ do: "merge", repo: r, number, method })),
+    pullDiff: (r, number) => call({ do: "pullDiff", repo: r, number }),
+    lineComment: (o, r, number, what) => wrote(call({ do: "lineComment", owner: whose(o), repo: r, number, path: "", line: 0, ...what })),
+    queue: (r, number, on) => wrote(call({ do: "queue", repo: r, number, on })),
+    restack: (r, number) => wrote(call({ do: "restack", repo: r, number })),
+    mirrorGitHub: (r, to, token) => call({ do: "mirrorGitHub", repo: r, to, token }),
+    importGitHub: (from, repo, isPublic, token) => wrote(call({ do: "importGitHub", from, repo, public: isPublic, token })),
   };
 }

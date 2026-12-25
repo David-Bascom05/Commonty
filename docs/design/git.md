@@ -397,9 +397,13 @@ almost nothing:
 - Approvals stick to the change, not the commit: a rebase that changes
   nothing keeps them.
 - Stacked pull requests from the start: a pull request may be based on
-  another. Those above rebase by themselves when the one below changes,
-  approvals survive rebases that change nothing, and the bottom one merges
-  first.
+  another. Those above move onto it, approvals survive rebases that change
+  nothing, and the bottom one merges first. After a squash or rebase merge
+  the ones that were on it are moved at once; after a push to the one below,
+  `commonty pr restack` moves them (asked in the app). Restacking rewrites
+  only branches others may stack on (never the default or a protected one),
+  replays each branch's own commits, and leaves a branch with a conflict or
+  merge commits of its own, and those above it, as they were.
 
 ### Forks
 
@@ -502,21 +506,29 @@ on standard output.
 ```
 commonty pr list|view|create|comment|resolve|review|diff|edit|merge|queue|unqueue <repo> ...
 commonty issue list|view|create|comment|edit <repo> ...
+commonty pr|issue changes <repo> [--since <seconds>]
+commonty pr restack <repo> <number>
 commonty queue <repo> [run | on --checks a,b [--depth n] | off]
 commonty git checks <repo> <commit>
+commonty git run-workflow <repo> <workflow> [name=value...] [--ref b]
 ```
 
-Merging, queueing and the queue's setting are asked in the app each time. A
+`run-workflow` is GitHub's Run button: a workflow of one's own repository
+that takes `workflow_dispatch`, its inputs held to their names and types.
+Running one, merging, queueing and the queue's setting are asked in the app each time. A
 failure exits 1 and prints `{"error":{"code","message"}}` on standard error;
 the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 `failed`. Codes stay; messages may change.
 
 A comment may be on a line of the change, or a reply in such a conversation.
-Lists narrow by title, label and author. A diff is of one's own repository.
+A list is searched by words in the title, text and comments, `label:` and
+`author:` (also by Enter in the app's find box). `changes` lists what was
+updated since a time and says the `now` to ask from next; the times are each
+writer's own, so ask from a little before it. A diff is of one's own
+repository.
 
-Not yet: waiting for a change without polling (the change feed), logs and
-re-runs of a job by these commands, and use without the app unlocked (Limited
-keys). Line conversations have no screen.
+Not yet: waiting for a change without asking again, re-runs of a job, and use
+without the app unlocked (Limited keys).
 
 ### Limited keys: Git's side
 
@@ -941,6 +953,14 @@ and in the app's command:
 talks only to the app, and the app reads the site for it. `path` must be one
 of the GETs above.
 
+**On the pull request page.** The owner's app shows the changes when asked;
+clicking a line's number starts a conversation on that line, and each takes
+replies. Restack sits with the stack, and the queue button with the merge box
+where the base takes changes through the queue or the pull request is in it. The New
+repository page also imports from GitHub, under the name and visibility
+chosen there; a token typed for it is used once. The
+repository's settings send it to GitHub the same way (Mirroring to GitHub).
+
 ## Importing from GitHub
 
 A member brings a GitHub repository into one of their own with
@@ -980,6 +1000,18 @@ from GitHub's API, never from an address in an answer, so a token goes to no
 other host; the token is used for this run and kept nowhere.
 
 Tests: core/git/box/tests/import.rs, against a stand-in GitHub.
+
+## Mirroring to GitHub
+
+`commonty git mirror-github <repo> owner/name` sends a repository's branches
+and tags to a GitHub repository, so GitHub stays a copy and a fallback. It
+only goes forward: a ref is made, or a branch moved on from a commit it
+holds. Nothing is forced or deleted, so work done on GitHub stays and is
+listed under `left`; run the import to bring it here. A private repository
+goes only into a private one. It is asked in the app each time, and the
+token is used for that run and kept nowhere. The merge queue's branches and
+what an import made for itself (`pull/`, `github-pull/`) are not sent.
+Issues and pull requests are not sent.
 
 ## Pages
 

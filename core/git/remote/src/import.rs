@@ -265,6 +265,98 @@ fn hex40(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+// git talking to GitHub: nothing asked at a terminal, no credential helper,
+// the token in the environment (not on the command line) for that host only,
+// and no redirect to take it elsewhere
+fn remote_git(git: &Git, local: &Local, token: Option<&str>) -> std::process::Command {
+    let mut cmd = git.cmd();
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_ASKPASS", "true").env_remove("GIT_CONFIG_PARAMETERS").env_remove("GIT_TRACE_CURL");
+    let mut config = vec![("credential.helper".to_string(), String::new()), ("http.followRedirects".into(), "false".into())];
+    if let Some(t) = token {
+        use base64::Engine;
+        let basic = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{t}"));
+        config.push((format!("http.{}/.extraHeader", local.github), format!("Authorization: Basic {basic}")));
+    }
+    cmd.env("GIT_CONFIG_COUNT", config.len().to_string());
+    for (i, (k, v)) in config.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
+    cmd
+}
+
+#[derive(Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mirrored {
+    /// refs GitHub took
+    pub sent: Vec<String>,
+    /// refs left as GitHub has them, and why
+    pub left: Vec<String>,
+}
+
+/// Sends a repository's branches and tags to a GitHub repository (git.md,
+/// Mirroring to GitHub). Only forward: a ref is made, or a branch moved on
+/// from a commit it holds; nothing is forced or deleted, so work done on
+/// GitHub stays. A private repository goes only into a private one
+pub fn mirror(c: &mut dyn Storage, local: &Local, repo: &str, to: Source) -> Result<Mirrored, String> {
+    let api = Api { base: local.github_api.clone(), token: to.token };
+    let about = api.get(&format!("/repos/{}/{}", to.owner, to.repo))?;
+    let (meta, public) = locate(c, repo);
+    meta.ok_or("no such repository")?;
+    if !public && about["private"].as_bool() != Some(true) {
+        return Err(format!("{repo} is private and {}/{} is not: not sent", to.owner, to.repo));
+    }
+    let (l, _) = local.fill(c, repo)?;
+    let git = Git::at(&local.bare(repo));
+    let url = format!("{}/{}/{}.git", local.github, to.owner, to.repo);
+    let run = |args: &[&str]| -> Result<std::process::Output, String> {
+        remote_git(&git, local, to.token).args(args).output().map_err(|e| format!("git: {e}"))
+    };
+    let o = run(&["ls-remote", "--refs", "--", &url])?;
+    if !o.status.success() {
+        return Err(format!("{url}: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    let theirs: BTreeMap<String, String> =
+        String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| (name.to_string(), id.to_string())).collect();
+    let mut report = Mirrored::default();
+    let mut specs = Vec::new();
+    for (name, id) in l.listing() {
+        let branch = name.strip_prefix("refs/heads/");
+        let tag = name.strip_prefix("refs/tags/");
+        // what an import or the merge queue made for itself stays here
+        if name.ends_with("^{}") || (branch.is_none() && tag.is_none()) || branch.is_some_and(|b| b.starts_with("queue/") || b.starts_with("pull/")) || tag.is_some_and(|t| t.starts_with("github-pull/") || t.starts_with("commonty-pin/")) {
+            continue;
+        }
+        match theirs.get(&name) {
+            Some(have) if *have == id => {}
+            Some(have) if branch.is_some() && git.has(have) && git.is_ancestor(have, &id)? => specs.push(format!("{id}:{name}")),
+            Some(_) => report.left.push(format!("{name}: GitHub has other work or a newer commit")),
+            None => specs.push(format!("{id}:{name}")),
+        }
+    }
+    if specs.is_empty() {
+        return Ok(report);
+    }
+    // never --force: GitHub itself refuses anything that is not forward
+    let mut args = vec!["push", "--porcelain", "--", url.as_str()];
+    args.extend(specs.iter().map(String::as_str));
+    let o = run(&args)?;
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    for line in said.lines() {
+        let mut parts = line.split('\t');
+        let (Some(flag), Some(refs)) = (parts.next(), parts.next()) else { continue };
+        let name = refs.rsplit(':').next().unwrap_or(refs).to_string();
+        if flag == "!" {
+            report.left.push(format!("{name}: {}", parts.next().unwrap_or("refused")));
+        } else {
+            report.sent.push(name);
+        }
+    }
+    if report.sent.is_empty() && !o.status.success() && report.left.is_empty() {
+        return Err(format!("{url}: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(report)
+}
+
 struct Run<'a, 'b> {
     c: &'a mut dyn Storage,
     local: &'a Local,
@@ -333,20 +425,7 @@ impl Run<'_, '_> {
         let git = Git::at(&self.local.bare(&self.repo));
         let url = format!("{}/{}/{}.git", self.local.github, from.owner, from.repo);
         crate::may_reach(&url).or_else(|e| if url.starts_with("file:") { Ok(()) } else { Err(e) })?;
-        let mut cmd = git.cmd();
-        cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_ASKPASS", "true").env_remove("GIT_CONFIG_PARAMETERS").env_remove("GIT_TRACE_CURL");
-        // the token in the environment, not on the command line, for this
-        // host only, and no redirect takes it elsewhere
-        let mut config = vec![("credential.helper".to_string(), String::new()), ("http.followRedirects".into(), "false".into())];
-        if let Some(t) = from.token {
-            use base64::Engine;
-            let basic = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{t}"));
-            config.push((format!("http.{}/.extraHeader", self.local.github), format!("Authorization: Basic {basic}")));
-        }
-        cmd.env("GIT_CONFIG_COUNT", config.len().to_string());
-        for (i, (k, v)) in config.iter().enumerate() {
-            cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
-        }
+        let mut cmd = remote_git(&git, self.local, from.token);
         let o = cmd
             .args(["fetch", "--quiet", "--no-tags", "--prune", "--", &url])
             .args(["+refs/heads/*:refs/import/heads/*", "+refs/tags/*:refs/import/tags/*", "+refs/pull/*/head:refs/import/pull/*"])

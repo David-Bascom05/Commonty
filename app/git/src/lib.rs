@@ -12,6 +12,8 @@ pub mod beside;
 pub mod ci;
 #[cfg(all(test, unix))]
 mod e2e_no_wait;
+#[cfg(all(test, unix))]
+mod e2e_stack;
 pub mod git;
 pub mod gitworld;
 pub mod local;
