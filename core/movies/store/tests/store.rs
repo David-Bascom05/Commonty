@@ -327,6 +327,7 @@ fn going_over_an_overtaken_read_does_not_bring_back_what_this_device_freed() {
 struct Fills<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicUsize }
 impl Fills<'_> {
     fn room(&self) -> Result<(), String> {
+    #[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
         self.left.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).map(drop).map_err(|_| "no storage space".into())
     }
 }
