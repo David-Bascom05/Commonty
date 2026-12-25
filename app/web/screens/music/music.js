@@ -334,7 +334,7 @@ function trashView() {
       return el("div", { className: "mu-gonerow" }, cover(s.title, s.art), el("span", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })), back);
     } })) : [none]);
   }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), e)));
-  read();
+  body.__again = () => { read(); }; // the page is drawn: what is there now
   return body;
 }
 
