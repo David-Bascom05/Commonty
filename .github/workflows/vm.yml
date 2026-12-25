@@ -119,7 +119,10 @@ jobs:
           CHECK: ${{ matrix.check }}
           ARTIFACT: ${{ needs.build.outputs.artifact }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -P .github/vm-plan.py fetch "$RUNNER_TEMP/vm" "$CHECK" "$ARTIFACT"
+        run: |
+          python3 -P .github/vm-plan.py fetch "$RUNNER_TEMP/vm" "$CHECK" "$ARTIFACT"
+          # install-nix-action leaves the job's token there: not for the test
+          sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf
       - env:
           CHECK: ${{ matrix.check }}
         run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK"

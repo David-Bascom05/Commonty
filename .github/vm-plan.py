@@ -205,6 +205,8 @@ def fetch(where, check, number):
 
 
 def run(where, check):
+    if "GH_TOKEN" in os.environ or sh("nix", "config", "show", "access-tokens").strip():
+        raise SystemExit("::error::the test would see the job's token")
     if check in ALONE:
         t = {**evaluated(flake(), check), "cached": [], "shares": []}
         make([t])

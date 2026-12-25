@@ -64,14 +64,19 @@ class Plan(unittest.TestCase):
 
     def test_the_full_image_is_built_by_its_own_test_alone(self):
         m = load()
-        alone, made = "ci-vm-ubuntu-full", []
+        alone, made, held = "ci-vm-ubuntu-full", [], ["\n"]
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "chosen", lambda _: {alone: {"drv": "x"}}), \
                 mock.patch.object(m, "make", made.append), mock.patch.object(m, "flake", lambda: "new"), \
+                mock.patch.object(m, "sh", lambda *a: held[0]), \
                 mock.patch.object(m, "evaluated", lambda *a: {"drv": "x", "driver": "/d", "container": False, "parts": []}), \
                 mock.patch.dict(os.environ, RUNNER_TEMP=d), mock.patch.object(m.os, "chdir"), mock.patch.object(m.os, "execvp") as ran:
             m.build(f"{d}/vm", [])
             self.assertEqual((made, os.listdir(f"{d}/vm")), ([], ["tests.json"]))
             m.run(f"{d}/vm", alone)
+            held[0] = "github.com=x\n"
+            with self.assertRaises(SystemExit):
+                m.run(f"{d}/vm", alone)
+        ran.assert_called_once()
         self.assertEqual([t["drv"] for t in made[0]], ["x"])
         self.assertIn("/d/bin/nixos-test-driver", ran.call_args.args[1])
 
