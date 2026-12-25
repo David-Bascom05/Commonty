@@ -1118,8 +1118,8 @@ mod use_tests {
         device().unlock(Some(PIN)).unwrap();
         used(&device(), 290, 30);
         for _ in 0..3 {
-            for what in ["known", "now", "list"] {
-                let _ = computers(device(), json!({ "do": what, "id": "0123456789abcdef" }));
+            for what in ["known", "now", "list", "terminalTake"] {
+                let _ = computers(device(), json!({ "do": what, "id": "0123456789abcdef", "terminal": 1 }));
             }
             let _ = git(device(), json!({ "do": "none" }), None);
             let _ = network(device(), json!({ "do": "status" }));

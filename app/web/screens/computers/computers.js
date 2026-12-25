@@ -8,7 +8,8 @@
 import { el, icon } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { LESS_SECURE } from "../../kit/words.js";
-import { invoke, go, fail, toast, when } from "../../app.js";
+import { invoke, go, fail, status, toast, when } from "../../app.js";
+import { computerTerminal } from "./terminal.js";
 
 // an answer is for the sitting it was asked in: none comes after a lock
 let sitting = 0;
@@ -467,6 +468,7 @@ function activityPanel(now) {
 function terminalButton(c) {
   const b = el("button", { type: "button", className: "c-btn primary" }, icon("terminal", 16), "Open terminal");
   b.onclick = async () => {
+    if (status?.settings?.terminalHere) { go("computerTerminal", { id: c.id, name: c.name }); return; }
     b.disabled = true;
     b.ariaBusy = "true";
     try { await ask({ do: "terminal", id: c.id }); } catch (err) { fail(`Could not open a terminal: ${err}`); }
@@ -572,4 +574,4 @@ export const computer = {
   leave() { clearInterval(ticker); },
 };
 
-export const screens = { computers, computer };
+export const screens = { computers, computer, computerTerminal };
