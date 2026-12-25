@@ -4526,6 +4526,102 @@ pub(crate) mod tests {
         assert!(synced, "the sync never had its turn");
     }
 
+    // A sync has the client as a person does something, and its box does not
+    // answer. `aged`: it waited long enough to go before a change that waits;
+    // else the client was free when it came. Either way a change waits for no
+    // call to that box, or for a second at most once the sync gave way often,
+    // and what needs no client waits for nothing
+    #[cfg(unix)]
+    fn a_sync_before_a_person(aged: bool, box_does: impl Fn(&crate::testing::Slow), met: impl Fn(&crate::testing::Slow) -> bool + Sync) {
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::time::{Duration, Instant};
+        let put = |c: &mut Client, name: &str| c.put(name, b"new").map(|_| ()).map_err(|e| e.to_string());
+        for hurried in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, slow) = crate::testing::with_slow_box(tmp.path());
+            d.with_client_mut(|c| put(c, "here")).unwrap();
+            box_does(&slow);
+            let order = Mutex::new(Vec::new());
+            let took = std::thread::scope(|s| {
+                let (d, order, slow, met) = (&d, &order, &slow, &met);
+                let (end, ends) = std::sync::mpsc::channel::<()>();
+                let (has, had) = std::sync::mpsc::channel();
+                if aged {
+                    s.spawn(move || d.with_client_lent(|_| { has.send(()).unwrap(); ends.recv().unwrap(); Ok(()) }).unwrap());
+                    had.recv().unwrap();
+                }
+                if hurried {
+                    d.giving.hurry();
+                }
+                s.spawn(move || d.with_client_away(|c| { order.lock().unwrap().push("sync"); let _ = c.sync(); }).unwrap());
+                while if aged { d.inner().line.is_empty() } else { !met(slow) } {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let asked = d.client_waits.load(SeqCst);
+                let change = s.spawn(move || {
+                    let began = Instant::now();
+                    d.with_client_lent(|c| { order.lock().unwrap().push("change"); put(c, "changed") }).unwrap();
+                    began.elapsed()
+                });
+                while d.client_waits.load(SeqCst) == asked && !change.is_finished() {
+                    std::thread::yield_now();
+                }
+                if aged {
+                    end.send(()).unwrap();
+                }
+                while order.lock().unwrap().is_empty() {
+                    std::thread::yield_now();
+                }
+                let timed = |f: &dyn Fn()| { let began = Instant::now(); f(); began.elapsed() };
+                let state = timed(&|| d.save_file("photos/settings", b"state").unwrap());
+                let open = timed(&|| assert_eq!(d.get_file("here").unwrap(), b"new"));
+                let list = timed(&|| assert!(d.with_client(|c| Ok(c.list().iter().any(|f| f.name == "here"))).unwrap()));
+                let save = timed(&|| d.save_file("saved", b"saved").unwrap());
+                [("state", state), ("open", open), ("list", list), ("save", save), ("change", change.join().unwrap())]
+            });
+            println!("aged {aged}, hurried {hurried}: {took:?}");
+            // no call began while the change waited, but once hurried
+            assert_eq!(met(&slow), hurried || !aged);
+            slow.each(0);
+            slow.halve(false);
+            slow.release();
+            assert_eq!(order.into_inner().unwrap(), ["sync", "change"]);
+            for (what, t) in took {
+                let waits = hurried && matches!(what, "save" | "change");
+                let most = Duration::from_millis(if waits { 1500 } else { 500 });
+                assert!(t < most, "aged {aged}, hurried {hurried}: {what} took {t:?}");
+            }
+            crate::testing::until_whole(&d);
+            for (name, bytes) in [("changed", &b"new"[..]), ("saved", b"saved"), ("photos/settings", b"state")] {
+                assert_eq!(d.get_file(name).unwrap(), bytes);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_beside_a_sync_whose_box_never_answers() {
+        for aged in [false, true] {
+            a_sync_before_a_person(aged, |b| b.hold(), |b| b.waiting() > 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_beside_a_sync_whose_box_takes_5_s_for_each_call() {
+        for aged in [false, true] {
+            a_sync_before_a_person(aged, |b| b.each(5000), |b| b.asked() > 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_beside_a_sync_whose_box_stops_half_way_in_a_send() {
+        for aged in [false, true] {
+            a_sync_before_a_person(aged, |b| b.halve(true), |b| b.stopped() > 0);
+        }
+    }
+
     // What a box did not say, or this device could not keep, is no whole
     // sync, and none of it is a reason to lock
     #[cfg(unix)]
