@@ -300,11 +300,11 @@ c-repohead .forked a { color: var(--link); }
 .git .settings-side a[aria-current] { background: var(--paper); color: var(--navy); font-weight: 600; }
 .git .settings-side a.danger { color: var(--danger); }
 .git .settings-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.git .settings-page h1 { font-size: 20px; }
+.git .settings-page h1 { font-size: var(--t-lg); }
 .git .setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
 .git .setting:first-child { border-top: 0; }
-.git .setting h3 { flex: 1; min-width: 160px; margin: 0; font-size: 14px; }
-.git .setting .saved { color: var(--green); font-size: 13px; }
+.git .setting h3 { flex: 1; min-width: 160px; margin: 0; font-size: var(--t-sm); }
+.git .setting .saved { color: var(--green); font-size: var(--t-sm); }
 .git .setting .said:not(:empty) { width: 100%; }
 .git .setting .with { display: flex; gap: 8px; max-width: 100%; }
 .git .setting .with input { min-width: 0; flex-shrink: 1; }

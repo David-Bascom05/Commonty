@@ -6,6 +6,7 @@
 import "../kit/header.js";
 import "../kit/notice.js";
 import "../kit/select.js";
+import "../kit/search.js";
 import { tells } from "../kit/failure.js";
 import { toast as say } from "../kit/toast.js";
 import { render, to, title, parse, webData } from "../screens/git/git.js";

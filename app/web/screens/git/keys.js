@@ -3,8 +3,8 @@
 // settings the ones for it alone, its deploy keys. A secret is shown once
 "use strict";
 
-import { el, link } from "../../kit/dom.js";
 import "../../kit/button.js";
+import { el, link } from "../../kit/dom.js";
 import "../../kit/codebox.js";
 import "../../kit/field.js";
 import "../../kit/row.js";

@@ -15,6 +15,8 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
@@ -1333,8 +1335,8 @@ function setting(title, control) {
 const TOPIC = /^[a-z0-9-]+$/;
 
 function general(p, host, repo, root) {
-  const name = el("input", { ariaLabel: "Repository name", value: repo.name, autocomplete: "off", spellcheck: false });
-  const rename = el("button", { type: "button", className: "gbtn", text: "Rename" });
+  const name = el("c-field", { label: "Repository name", bare: true, value: repo.name });
+  const rename = el("c-button", { variant: "secondary", label: "Rename" });
   const named = setting("Name", el("span", { className: "with" }, name, rename));
   rename.onclick = () => {
     const n = name.value.trim();
@@ -1347,13 +1349,13 @@ function general(p, host, repo, root) {
       host.go(to.settings(p.owner, n));
     });
   };
-  const about = el("input", { ariaLabel: "Description", value: repo.description ?? "", maxLength: 350, autocomplete: "off" });
+  const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
   const described = setting("Description", about);
   about.onchange = () => described.save(async () => {
     await host.data.describe(p.repo, { description: about.value.trim() });
     root.querySelector("c-repohead")?.update({ about: about.value.trim() });
   });
-  const topics = el("input", { ariaLabel: "Topics", value: (repo.topics ?? []).join(", "), placeholder: "garden, sensors", autocomplete: "off", spellcheck: false });
+  const topics = el("c-field", { label: "Topics", bare: true, value: (repo.topics ?? []).join(", "), placeholder: "garden, sensors" });
   const tagged = setting("Topics", topics);
   topics.onchange = () => tagged.save(async () => {
     const list = [...new Set(topics.value.toLowerCase().split(/[,\s]+/).filter(Boolean))];
@@ -1367,26 +1369,26 @@ function general(p, host, repo, root) {
   branch.addEventListener("change", () => based.save(() => host.data.describe(p.repo, { defaultBranch: branch.value })));
   host.data.branches(p.owner, p.repo, true).then((all) => {
     if (all.length) branch.update({ options: all.map((b) => ({ value: b.name, label: b.name })), value: branch.value });
-  }).catch(() => {});
+  }).catch(() => {}); // the list then holds the one branch it has
   return [el("div", { className: "card" }, named.row, described.row, tagged.row, based.row)];
 }
 
 function access(p, host, repo) {
-  const flip = el("button", { type: "button", className: "gbtn", onclick: async () => {
+  const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public", onclick: async () => {
     flip.disabled = true;
     try {
       const r = await host.data.setPublic(p.repo, !repo.public);
       host.toast(r.public ? "Now public" : "Now private");
       host.go(to.settings(p.owner, p.repo, "access"));
     } catch (e) { host.fail(e); flip.disabled = false; }
-  } }, icon(repo.public ? "lock" : "globe", 16), el("span", { text: repo.public ? "Make private" : "Make public" }));
+  } });
   return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
 }
 
 function danger(p, host, repo) {
   const full = `${p.owner}/${p.repo}`;
-  const typed = el("input", { ariaLabel: "Type the repository name", autocomplete: "off", spellcheck: false });
-  const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
+  const typed = el("c-field", { label: "Type the repository name", bare: true });
+  const gone = el("c-button", { variant: "danger", label: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
     if (typed.value.trim() !== full) return;
     gone.disabled = true;
     try {
@@ -1402,8 +1404,8 @@ function danger(p, host, repo) {
   const confirm = el("div", { className: "confirm", hidden: true },
     el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
     repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
-    el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
-  const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
+    el("div", { className: "buttons" }, gone, el("c-button", { variant: "secondary", label: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
+  const ask = el("c-button", { variant: "danger", icon: "trash", label: "Delete", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } });
   return [el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm)];
 }
 
