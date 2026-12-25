@@ -1,0 +1,39 @@
+# A job GitHub never gave a machine is asked for again, at once and up to five
+# times: GitHub says so on the job ("not acquired by Runner"). Only when that
+# is all that is wrong with a run on main; the merge queue asks for its own
+# (.github/queue.py). It checks nothing out.
+name: again
+
+on:
+  workflow_run:
+    workflows: [app, os, proofs, deps, storage, vm, package]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  again:
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          bad=$(gh api "$api/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[]
+            | select((.conclusion | IN("success", "skipped", "neutral") | not) and (.name | endswith("-required") | not)) | .id')
+          [ -n "$bad" ] || exit 0
+          for job in $bad; do
+            gh api "$api/check-runs/$job/annotations" --jq '.[].message' | grep -q 'not acquired by Runner' ||
+              { echo "job $job had a machine, or was cancelled by somebody: left as it is"; exit 0; }
+          done
+          gh api -X POST "$api/actions/runs/$RUN/rerun-failed-jobs"

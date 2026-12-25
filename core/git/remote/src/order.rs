@@ -74,6 +74,31 @@ pub fn is_set(owner: &[u8; 32]) -> bool {
     ways().contains_key(owner)
 }
 
+type Answer = Result<(Option<Head>, bool), String>;
+static AHEAD: Mutex<BTreeMap<[u8; 32], (std::time::Instant, Answer)>> = Mutex::new(BTreeMap::new());
+const AHEAD_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The repository's current record asked for a change about to begin, before
+/// it has the client: a Worker that says nothing is waited for by this
+/// change alone. Its answer, or its silence, is the change's first
+pub fn ask_ahead(owner: &[u8; 32], repo: &[u8; 32]) {
+    let Some(o) = get(owner) else { return };
+    let said = o.current(repo);
+    if matches!(&said, Ok((Some(h), _)) if h.public) {
+        // kept by the way itself
+        o.placed();
+    }
+    let mut m = AHEAD.lock().unwrap_or_else(|e| e.into_inner());
+    m.retain(|_, (at, _)| at.elapsed() < AHEAD_FOR);
+    m.insert(*repo, (std::time::Instant::now(), said));
+}
+
+/// What `ask_ahead` heard, once
+pub fn asked(repo: &[u8; 32]) -> Option<Answer> {
+    let (at, said) = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).remove(repo)?;
+    (at.elapsed() < AHEAD_FOR).then_some(said)
+}
+
 // The owner's way. In the app, when there is none, one that refuses: what
 // was decided before records were ordered (`Fresh`) is for a repository the
 // Worker says has no ordered record, never for a missing answer

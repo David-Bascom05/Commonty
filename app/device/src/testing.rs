@@ -65,7 +65,7 @@ impl World {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
                 transport,
                 owner: Some(self.owner),
@@ -273,4 +273,230 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
         assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
         (out, cpu, wall)
     })
+}
+
+/// done as something of the name's kind is read next
+type Then = (String, Box<dyn FnOnce() + Send>);
+
+/// A box in memory whose every call waits while it is held
+#[derive(Default)]
+pub struct Slow {
+    held: std::sync::Mutex<(bool, usize)>,
+    let_go: std::sync::Condvar,
+    each: std::sync::atomic::AtomicU64,
+    files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    refuses: std::sync::Mutex<Option<String>>,
+    // done as something of the first name's kind is read next
+    then: std::sync::Mutex<Option<Then>>,
+}
+
+/// `alone`, its account made on one box in memory, reached as a box on the
+/// network is, and synced
+pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
+    let d = alone(dir);
+    d.unlock(Some(PIN)).unwrap();
+    let slow = std::sync::Arc::new(Slow::default());
+    let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+    d.with_client_mut(|c| {
+        c.attach(PLACE, "r", "h", "box", reach);
+        Ok(())
+    })
+    .unwrap();
+    until_whole(&d);
+    (d, slow)
+}
+
+/// The place `with_slow_box` puts its box at
+pub const PLACE: u64 = 9;
+
+/// What a device knows of how new its view of storage is
+#[derive(Clone, Copy, Debug)]
+pub enum Known {
+    /// Its account has no box
+    NoBox,
+    /// New, and its one box gave no list yet
+    NeverAnswered,
+    /// It took in what the others wrote three days ago; its box gives no list
+    Silent,
+    /// The same, and a sync is due now
+    Due,
+    /// Started on the files of a version that kept no time
+    Before,
+}
+
+pub const KNOWN: [Known; 5] = [Known::NoBox, Known::NeverAnswered, Known::Silent, Known::Due, Known::Before];
+
+/// An unlocked device that knows so much, its last sync ended
+pub fn that_knows(dir: &Path, how: Known) -> Device {
+    let (d, slow) = match how {
+        Known::NoBox => {
+            let d = alone(dir);
+            d.unlock(Some(PIN)).unwrap();
+            // with no box to list, none is ever whole
+            d.sync_whole().unwrap();
+            return d;
+        }
+        Known::NeverAnswered => {
+            let d = alone(dir);
+            d.unlock(Some(PIN)).unwrap();
+            let slow = std::sync::Arc::new(Slow::default());
+            let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+            d.with_client_mut(|c| {
+                c.attach(PLACE, "r", "h", "box", reach);
+                Ok(())
+            })
+            .unwrap();
+            (d, slow)
+        }
+        _ => with_slow_box(dir),
+    };
+    let file = d.read_copy().unwrap().dir().join(crate::device::TAKEN_IN);
+    if let Known::Before = how {
+        drop(d);
+        std::fs::remove_file(file).unwrap();
+        let d = again(dir);
+        d.unlock(Some(PIN)).unwrap();
+        // the box answers, as at a start at home
+        d.with_client_mut(|c| {
+            c.attach(PLACE, "r", "h", "box", std::sync::Arc::new(crate::net::Reach::new(slow.clone())));
+            Ok(())
+        })
+        .unwrap();
+        return d;
+    }
+    slow.refuse(Some("index/"));
+    if !matches!(how, Known::NeverAnswered) {
+        std::fs::write(file, (crate::device::now() - 3 * 86_400).to_string()).unwrap();
+        d.inner().heard = 0;
+    }
+    assert!(!d.sync_whole().unwrap());
+    if let Known::Due = how {
+        d.sync_soon();
+    }
+    d
+}
+
+/// Waits until a sync has the client and the box is asked. The box alone does
+/// not tell: a sync that ended has its keep records looked at behind it, which
+/// asks the box too, with nobody kept from the client
+pub fn until_a_sync_waits(d: &Device, slow: &Slow) {
+    while !(d.inner().away && slow.waiting() > 0) {
+        std::thread::yield_now();
+    }
+}
+
+/// Synced until a sync was whole: what gave way before goes on
+pub fn until_whole(d: &Device) {
+    for _ in 0..100 {
+        if d.sync_whole().unwrap() {
+            return;
+        }
+    }
+    panic!("no sync was whole");
+}
+
+/// Another device of the same account, on the same box
+pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client {
+    use commonty_storage::client::{finish_join, request_join};
+    let place = commonty_storage::catalog::BoxRec { place: PLACE, path: "mem:9".into(), region: "r".into(), home: "h".into(), name: "box".into() };
+    let code = request_join(dir, "laptop", slow.clone(), &place).unwrap();
+    d.with_client_mut(|c| c.approve(&code).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    let (mut c, _) = finish_join(dir, slow.clone()).unwrap();
+    c.attach(PLACE, "r", "h", "box", slow.clone());
+    c.sync().unwrap();
+    until_whole(d);
+    c
+}
+
+impl Slow {
+    pub fn hold(&self) {
+        self.held.lock().unwrap().0 = true;
+    }
+    pub fn release(&self) {
+        self.held.lock().unwrap().0 = false;
+        self.let_go.notify_all();
+    }
+    /// How many calls wait now
+    pub fn waiting(&self) -> usize {
+        self.held.lock().unwrap().1
+    }
+    /// Every call takes this long from now on
+    pub fn each(&self, ms: u64) {
+        self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// The names of its files that begin so
+    pub fn names(&self, prefix: &str) -> Vec<String> {
+        self.files.lock().unwrap().keys().filter(|n| n.starts_with(prefix)).cloned().collect()
+    }
+    /// A file gone from it
+    pub fn take(&self, name: &str) {
+        self.files.lock().unwrap().remove(name);
+    }
+    /// No list of names that begin so from now on; none: every list again
+    pub fn refuse(&self, prefix: Option<&str>) {
+        *self.refuses.lock().unwrap() = prefix.map(str::to_string);
+    }
+    /// `f` as the next file whose name begins so is read
+    pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static) {
+        *self.then.lock().unwrap() = Some((prefix.into(), Box::new(f)));
+    }
+    fn files(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
+        std::thread::sleep(std::time::Duration::from_millis(self.each.load(std::sync::atomic::Ordering::SeqCst)));
+        let mut h = self.held.lock().unwrap();
+        h.1 += 1;
+        let mut h = self.let_go.wait_while(h, |h| h.0).unwrap();
+        h.1 -= 1;
+        drop(h);
+        self.files.lock().unwrap()
+    }
+}
+
+impl commonty_storage::boxes::PieceStore for Slow {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.files().insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        // run without the lock: it may wait while other files are read
+        let then = self.then.lock().unwrap().take_if(|(p, _)| name.starts_with(p.as_str()));
+        if let Some((_, f)) = then {
+            f();
+        }
+        self.files().get(name).cloned().ok_or_else(|| commonty_storage::boxes::absent(name))
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        let all = self.get(name)?;
+        let from = (offset as usize).min(all.len());
+        Ok(all[from..all.len().min(from.saturating_add(len as usize))].to_vec())
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        Ok(self.files().contains_key(name))
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.files().remove(name);
+        Ok(())
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        if self.refuses.lock().unwrap().as_ref().is_some_and(|r| prefix.starts_with(r.as_str())) {
+            return Err(std::io::Error::other("not now"));
+        }
+        Ok(self.files().keys().filter(|n| n.starts_with(prefix)).cloned().collect())
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        drop(self.files());
+        Ok(1 << 40)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
