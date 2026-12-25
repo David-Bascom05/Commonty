@@ -117,11 +117,12 @@ c-button > button .icon { width: 18px; height: 18px; }
 c-field { display: block; width: 100%; }
 c-field label { display: flex; flex-direction: column; gap: 6px; }
 c-field .label { font-size: 14px; font-weight: 600; }
-c-field input {
+c-field input, c-field textarea {
   width: 100%; height: 46px; padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper);
   color: var(--ink); font: 15px var(--sans); outline-color: var(--amber);
 }
-c-field input:focus { border-color: var(--amber); outline: 1px solid var(--amber); outline-offset: 0; }
+c-field textarea { height: auto; min-height: 46px; padding: 11px 14px; line-height: 1.45; resize: vertical; }
+c-field input:focus, c-field textarea:focus { border-color: var(--amber); outline: 1px solid var(--amber); outline-offset: 0; }
 c-field.mono-input input { font-family: var(--mono); font-weight: 500; letter-spacing: .04em; }
 
 /* c-steps */

@@ -52,7 +52,7 @@ pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused> {
     may_append(doc)?;
     let (root, pages) = whole_tree(doc, cancel)?;
     let all: Vec<Placed> = (0..pages.len()).map(|page| Placed { page, quarters: 0 }).collect();
-    let plan = plan(doc, root, &pages, &all, cancel)?;
+    let plan = plan(doc, root, &pages, &all, HashSet::new(), cancel)?;
     // it can stand in the field itself; how deep is bounded by the parser
     fn signed(o: &Object) -> bool {
         match o {
@@ -63,9 +63,9 @@ pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused> {
     Ok(plan.objects.iter().any(|(_, o)| signed(o)))
 }
 
-/// `doc` with `to` alone of its pages, read back and compared
-pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], cancel: &Cancel) -> Result<Document, Refused> {
-    let plan = plan(doc, root, pages, to, cancel)?;
+/// `doc` with `to` alone of its pages and without the objects in `dead`, read back and compared
+pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
+    let plan = plan(doc, root, pages, to, dead, cancel)?;
     let new = Document::open(file(doc, &plan, cancel)?, doc.limits().clone(), cancel)?;
     let wrong = Refused::ReadBack("an object is not as it should be");
     may_append(&new).map_err(|_| Refused::ReadBack("its cross-reference data"))?;
@@ -93,10 +93,11 @@ fn id(num: u32) -> ObjId {
     ObjId::new(num, 0)
 }
 
-fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], cancel: &Cancel) -> Result<Plan, Refused> {
+fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], mut dead: HashSet<u32>, cancel: &Cancel) -> Result<Plan, Refused> {
     let kept: HashSet<usize> = to.iter().map(|p| p.page).collect();
     let gone: HashSet<u32> = pages.iter().enumerate().filter(|(i, _)| !kept.contains(i)).map(|(_, p)| p.id.num).collect();
-    let mut r = Rewrite { doc, cancel, over: HashMap::new(), dead: gone.clone(), pages: gone, names: HashMap::new(), seen: HashSet::new() };
+    dead.extend(&gone);
+    let mut r = Rewrite { doc, cancel, over: HashMap::new(), dead, pages: gone, names: HashMap::new(), seen: HashSet::new() };
     // each page has with it what its node gave it, and hangs in the root
     for p in to {
         let page = &pages[p.page];
@@ -115,7 +116,7 @@ fn plan(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], cancel: &Can
     d.insert(key("Count"), Object::Int(to.len() as i64));
     r.over.insert(root.num, Object::Dict(d));
 
-    if !r.pages.is_empty() {
+    if !r.dead.is_empty() {
         r.annotations(pages);
         r.fields()?;
         r.tags()?;

@@ -17,7 +17,7 @@ mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
-pub use marks::{mark, marks, words, Bounds, Change, Mark, Shape, Word};
+pub use marks::{mark, marks, words, Bounds, Change, Found, Mark, Shape, Word};
 pub use rewrite::may_delete;
 
 use std::fmt;
@@ -33,7 +33,7 @@ pub enum Refused {
     Unchanged,
     /// the arrangement was made for a file with another number of pages
     OtherFile,
-    /// more marks than a save takes, or a place that is no number
+    /// more marks or words than a save takes, or a place that is no number
     TooMuch,
     /// a mark that is nowhere on its page
     OffPage,
@@ -49,7 +49,7 @@ impl fmt::Display for Refused {
             Refused::Encrypted => write!(f, "the file is encrypted"),
             Refused::Unchanged => write!(f, "nothing was changed"),
             Refused::OtherFile => write!(f, "these changes are not for this file"),
-            Refused::TooMuch => write!(f, "too many marks at once"),
+            Refused::TooMuch => write!(f, "more than one save takes"),
             Refused::OffPage => write!(f, "the mark is not on the page"),
             Refused::ReadBack(what) => write!(f, "the saved file did not read back: {what}"),
             Refused::Pdf(e) => e.fmt(f),

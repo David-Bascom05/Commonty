@@ -151,16 +151,22 @@ fn marks_the_window_draws_are_put_on_and_read_again() {
     assert_eq!(ask(id, "marks"), json!([]));
     let words = ask(id, "words");
     assert_eq!(words.as_array().unwrap().iter().map(|w| w[4].clone()).collect::<Vec<_>>(), [json!(0), json!(0), json!(1), json!(1)]);
-    let mark = json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] });
+    let mark = json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "text": "", "boxes": [[10.0, 20.0, 30.0, 40.0]] });
     let v = s.get(id).unwrap();
     let put = |marks: serde_json::Value| v.changed(&json!({ "marks": marks }), &Cancel::new());
     let new = put(json!({ "gone": [], "new": [mark] })).unwrap();
-    assert_eq!(new.marks(0).unwrap(), json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] }]));
+    assert_eq!(new.marks(0).unwrap(), json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "text": "", "by": "", "answers": [], "boxes": [[10.0, 20.0, 30.0, 40.0]] }]));
+    let note = json!({ "page": 0, "kind": "note", "color": "#ffe66d", "text": "Ask\nAnna", "spot": [10, 20] });
+    let noted = put(json!({ "gone": [], "new": [note] })).unwrap().marks(0).unwrap();
+    assert_eq!((&noted[0]["kind"], &noted[0]["text"], &noted[0]["spot"]), (&json!("note"), &json!("Ask\nAnna"), &json!([10.0, 20.0])));
+    let mut nowhere = note.clone();
+    nowhere["spot"] = json!([10]);
+    assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());
     assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
     let mut other = mark.clone();
     (other["was"], other["color"]) = (json!(0), json!("#a9d2ff"));
     assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
-    for (k, bad) in [("was", json!("0")), ("was", json!(0)), ("page", json!(-1)), ("page", json!(7)), ("kind", json!("stamp")), ("color", json!("red")), ("color", json!("#+12345")), ("boxes", json!([[1, 2, 3]])), ("boxes", json!([["a", 2, 3, 4]])), ("boxes", json!([]))] {
+    for (k, bad) in [("was", json!("0")), ("was", json!(0)), ("page", json!(-1)), ("page", json!(7)), ("kind", json!("stamp")), ("color", json!("red")), ("text", json!(null)), ("color", json!("#+12345")), ("boxes", json!([[1, 2, 3]])), ("boxes", json!([["a", 2, 3, 4]])), ("boxes", json!([]))] {
         let mut m = mark.clone();
         m[k] = bad;
         assert!(matches!(put(json!({ "gone": [], "new": [m] })), Err(Failure::Fixed(_))), "{m}");
