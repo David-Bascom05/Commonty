@@ -310,6 +310,23 @@ c-repohead .forked a { color: var(--link); }
 .git .setting .with { display: flex; gap: 8px; max-width: 100%; }
 .git .setting .with input { min-width: 0; flex-shrink: 1; }
 .git .setting input { width: 320px; max-width: 100%; }
+.git .rule-page { display: flex; flex-direction: column; gap: 12px; }
+.git .rule-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.git .rule-bar .saved { color: var(--green); font-size: 13px; }
+.git .rule-edit { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.git .rule-edit h2 { margin-top: 8px; font-size: 15px; }
+.git .rule-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+.git .rule-field input, .git .rule-field textarea { width: 100%; max-width: 100%; font-weight: 400; }
+.git .rule-field[hidden] { display: none; }
+.git .rule-edit label.rule-opt { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; font-size: 14px; font-weight: 400; }
+.git .rule-group, .git .rule-list, .git .rule { display: flex; flex-direction: column; gap: 10px; }
+.git .rule-pair { display: flex; flex-wrap: wrap; gap: 12px; }
+.git .rule { padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }
+.git .rule-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.git .rule-head h3 { margin: 0; font-size: 14px; }
+.git .rule-add, .git .rule > .gbtn, .git .rule-edit > c-select { align-self: flex-start; }
+.git .rule-edit .buttons { display: flex; gap: 10px; }
+.git .rule-edit .buttons .grow { flex: 1; }
 .git .set { padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; }
 .git .set.inline { flex-direction: row; align-items: center; gap: 16px; }
 .git .set h2 { font-size: 17px; font-weight: 700; }

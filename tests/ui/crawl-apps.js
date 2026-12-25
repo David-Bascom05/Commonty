@@ -37,7 +37,7 @@ const git = {
   pages: [
     to.home(), to.search("water"), to.newRepo(), to.notifications(), to.keys(), to.profile("ann"), to.repo("ann", "garden"),
     to.tree("ann", "garden", "", "src"), to.blob("ann", "garden", "", "README.md"), to.commits("ann", "garden"), to.commit("ann", "garden", id),
-    to.branches("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "actions"),
+    to.branches("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "rules"), to.settings("ann", "garden", "actions"),
     to.settings("ann", "garden", "keys"), to.settings("ann", "garden", "danger"), to.actions("ann", "garden"), to.releases("ann", "garden"),
     to.packages("ann", "garden"), to.images("ann", "garden"), to.issues("ann", "garden"), to.pulls("ann", "garden"),
     to.issue("ann", "garden", 1), to.pull("ann", "garden", 2), to.newIssue("ann", "garden"), to.newPull("ann", "garden"),

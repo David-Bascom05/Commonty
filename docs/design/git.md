@@ -987,7 +987,8 @@ read back is refused. A key and a program on this computer cannot.
 ## Pages
 
 A repository's settings are a section each, listed beside them: General (name,
-description, topics, default branch), Access (who can see it), Actions, Deploy
+description, topics, default branch), Access (who can see it), Branch and tag
+rules (the sets by name, one open at a time, saved whole), Actions, Deploy
 keys and Danger zone. A change is saved where it is made and says so there.
 
 Under the header every page has the same row: Back, Repositories, Profile,

@@ -21,6 +21,7 @@ import "../../kit/field.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
+import { rulesPage } from "./rules.js";
 
 // ---- addresses
 
@@ -1312,7 +1313,7 @@ function keys(p, host, root) {
 
 // a repository's settings: a section each, listed beside it. A change is
 // saved where it is made, and says so there
-const SECTIONS = [["general", "General"], ["access", "Access"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
+const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
 
 // one setting: what it is, what saves it, and "Saved" beside it for a while
 // A setting on its own row, saved where it is changed. Saves go one after
@@ -1446,6 +1447,7 @@ function settings(p, host, root) {
     const bodies = {
       general: () => general(p, host, repo, root),
       access: () => access(p, host, repo),
+      rules: () => [rulesPage(host, p.repo)],
       actions: () => ciSettings(p, host),
       keys: () => [deployKeys(host, p.repo, to.keys())],
       danger: () => danger(p, host, repo),
@@ -2019,6 +2021,9 @@ export function appData(call, me, onChange) {
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
     setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
+    rulesets: (r) => call({ do: "rulesets", repo: r }),
+    rulesetSave: (r, set) => wrote(call({ do: "rulesetSave", repo: r, set })),
+    rulesetDelete: (r, name) => wrote(call({ do: "rulesetDelete", repo: r, name })),
     // the description, the topics and the default branch: what is named
     describe: (r, what) => wrote(call({ do: "describe", repo: r, ...what })),
     newBranch: (r, name, from) => wrote(call({ do: "newBranch", repo: r, name, from })),
