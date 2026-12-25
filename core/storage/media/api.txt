@@ -15,6 +15,7 @@ crate: pub trait Blobs: Sync :: fn put_reader(&self, name: &str, r: &mut dyn std
 crate: pub trait Blobs: Sync :: fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String>
 crate: pub trait Blobs: Sync :: fn sources_done(&self) -> Result<(), String>
 crate: pub trait Blobs: Sync :: fn update(&self, name: &str, _join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String>
+crate::cache: #[derive(Clone)] pub struct Disk
 crate::cache: impl Disk
 crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
 crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
@@ -51,7 +52,6 @@ crate::cache: impl WriteState
 crate::cache: impl std::ops::Deref for Recent
 crate::cache: pub const MOVIES: &[&str]
 crate::cache: pub const PHOTOS: &[&str]
-crate::cache: pub struct Disk
 crate::cache: pub struct Held
 crate::cache: pub struct Memory
 crate::cache: pub struct Recent

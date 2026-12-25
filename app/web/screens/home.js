@@ -16,11 +16,32 @@ function greeting() {
 
 let unshare = null;
 
+// the tiles in rows as even as their number allows, with none alone in the
+// last one where that can be
+function evenRows(apps) {
+  const tiles = [...apps.querySelectorAll(".app")];
+  if (!tiles.length || !apps.parentElement) return;
+  const page = getComputedStyle(apps.parentElement);
+  const room = apps.parentElement.clientWidth - parseFloat(page.paddingLeft) - parseFloat(page.paddingRight);
+  const gap = parseFloat(getComputedStyle(apps).columnGap) || 0;
+  const wide = Math.max(...tiles.map((t) => t.offsetWidth));
+  const n = tiles.length;
+  const most = Math.max(1, Math.min(n, Math.floor((room + gap) / (wide + gap))));
+  const even = Math.ceil(n / Math.ceil(n / most));
+  const tries = [];
+  for (let c = even; c <= most; c++) tries.push(c);
+  for (let c = even - 1; c > 1; c--) tries.push(c);
+  const cols = tries.find((c) => n % c !== 1) ?? even;
+  const max = `${Math.ceil(cols * wide + (cols - 1) * gap) + 1}px`;
+  if (apps.style.maxWidth !== max) apps.style.maxWidth = max;
+}
+let rows = null;
+
 export const home = {
   frame: "app",
   service: "Commonty",
   search: false,
-  leave() { unshare?.(); unshare = null; },
+  leave() { unshare?.(); unshare = null; rows?.disconnect(); rows = null; },
   render() {
     // what Monty may know of this page: Home, and the apps that are off
     unshare?.();
@@ -41,7 +62,7 @@ export const home = {
     // the apps turned on (Settings, Apps) that this space has: Files, Git and
     // Movies are a space's services, where the person has them; every other
     // app is the person's own and has nothing in an organisation's space
-    const own = ["mail", "photos", "games", "computers", "passwords"];
+    const own = ["mail", "photos", "games", "computers", "music", "passwords"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
@@ -92,11 +113,18 @@ export const home = {
       invoke("status").then((st) => { unstored.hidden = !st.uploads?.unstored; if (st.uploads?.waiting) look(); }, () => {});
     }, 5000);
     if (status.uploads?.waiting) look();
-    return el("div", { className: "home-page" },
+    const drawn = el("div", { className: "home-page" },
       unstored, damaged, warn, askNote, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
+    rows?.disconnect();
+    rows = new ResizeObserver(() => evenRows(apps));
+    // told by a line as wide as the page, whose size the rows never change
+    const across = el("div", { className: "home-across" });
+    drawn.append(across);
+    rows.observe(across);
+    return drawn;
   },
 };
 

@@ -32,6 +32,9 @@ pub const KEPT: &[&str] = &[
     "movies/state",
     "movies/trash",
     "movies/prefs",
+    "projects/teams/",
+    "projects/money/",
+    "projects/you",
 ];
 
 /// The files a save may leave in the inbox while a sync has the client:
@@ -60,6 +63,9 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["pages"]
     } else if name.starts_with(".commonty/passwords/") {
         vec!["passwords"]
+    } else if commonty_app_core::apps::own_file(name) {
+        // a person's own file under projects/ or music/ is Files'
+        vec![if name.starts_with("music/") { "music" } else { "projects" }]
     } else if name.starts_with(commonty_app_core::apps::FOLDER) {
         vec!["home", "settings"]
     } else {
@@ -91,8 +97,6 @@ pub const SAVE_FILE_MAX: usize = 1 << 20;
 
 /// The most a read the window asked for waits on the boxes
 pub const READ_DEADLINE: Duration = Duration::from_secs(15);
-/// The most a change waits for the client while a sync has it
-pub const WRITE_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Views {
