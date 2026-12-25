@@ -415,6 +415,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
 crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Paste { to: String, name: String, data: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gone>, folders: Vec<String> }
@@ -877,6 +878,7 @@ crate::uploads: impl Device :: pub fn upload(&self, paths: Vec<PathBuf>, to: &st
 crate::uploads: impl Device :: pub fn upload_answer(&self, id: Option<u64>, how: How) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_dropped(&self, paths: Vec<PathBuf>)
+crate::uploads: impl Device :: pub fn upload_pasted(&self, name: &str, data: &str, to: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_pause(&self, on: bool) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_retry(&self, id: u64) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String>
