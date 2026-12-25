@@ -4,6 +4,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { act } from "./parts.js";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -56,9 +57,7 @@ export function drawCalendar(rows, { openIssue, setDue, draw, create, kindOf }) 
   };
   return el("div", { className: "pj-cal" },
     el("div", { className: "pj-cal-bar" },
-      el("button", { type: "button", className: "pj-act", text: "Earlier", onclick: () => move(-1) }),
-      el("button", { type: "button", className: "pj-act", text: "Today", onclick: () => { month = today.slice(0, 7); draw(); } }),
-      el("button", { type: "button", className: "pj-act", text: "Later", onclick: () => move(1) }),
+      act("Earlier", () => move(-1)), act("Today", () => { month = today.slice(0, 7); draw(); }), act("Later", () => move(1)),
       el("h2", { text: `${MONTHS[mo - 1]} ${y}` }),
       none ? el("span", { className: "pj-hint", text: `${none} with no due date` }) : null),
     el("div", { className: "pj-cal-grid", role: "grid", ariaLabel: `${MONTHS[mo - 1]} ${y}` },

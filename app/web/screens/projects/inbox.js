@@ -7,6 +7,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { when } from "../../app.js";
+import { act, addLine, seg } from "./parts.js";
 
 let ctx = null; // { ask, picker, moveTo, openIssue, draw, refresh, fail, toast }
 
@@ -26,7 +27,7 @@ export async function load(place) {
     if (showArchived) archivedAns = a; else inboxAns = a;
     alarmsAns = b;
   }
-  if (place.kind === "notify") settingsAns = await ctx.ask({ do: "notifySettings" });
+  if (place.kind === "notify" || (place.kind === "settings" && !place.team)) settingsAns = await ctx.ask({ do: "notifySettings" });
 }
 
 // ---- the inbox ----
@@ -73,12 +74,11 @@ function noteRow(n) {
   const open = () => {
     if (!n.read) noteDo(n, "read");
     if (n.issue) ctx.openIssue(n.issue);
-    else if (n.project) ctx.moveTo({ kind: "project", team: n.team, project: n.project });
+    else if (n.project) ctx.moveTo({ kind: "project", team: n.team, project: n.project, from: { kind: "inbox" } });
   };
-  const act = (text, run) => el("button", { type: "button", className: "pj-act", text, onclick: run });
   return el("div", { className: `pj-row pj-note-row${n.read ? "" : " unread"}`, role: "row", tabIndex: -1, dataset: { note: n.id },
     title: `${n.byName} ${noteLine(n)}: ${n.key ? `${n.key} ` : ""}${n.title ?? n.projectName ?? ""}${n.detail && ["comment", "mentioned", "update"].includes(n.what) ? ` · ${n.detail}` : ""}`,
-    onclick: (e) => { if (!e.target.closest("button")) open(); } },
+    onclick: (e) => { if (!e.target.closest("button, c-button")) open(); } },
   el("span", { className: "pj-cell prio dot", ariaLabel: n.read ? "Read" : "Unread", text: n.read ? "" : "●" }),
   el("span", { className: "pj-cell key", text: n.key ?? "" }),
   el("span", { className: "pj-cell title" },
@@ -95,9 +95,7 @@ export function drawInbox() {
   const ans = showArchived ? archivedAns : inboxAns;
   const bar = el("div", { className: "pj-bar" },
     el("h1", { className: "pj-title", text: "Inbox" }),
-    el("div", { className: "pj-seg", role: "group", ariaLabel: "Which" },
-      ...[[false, "Inbox"], [true, "Archived"]].map(([v, t]) => el("button", { type: "button", text: t, ariaPressed: String(showArchived === v),
-        onclick: () => { showArchived = v; ctx.draw(); ctx.refresh(); } }))),
+    seg("Which", [[false, "Inbox"], [true, "Archived"]], showArchived, (v) => { showArchived = v; ctx.draw(); ctx.refresh(); }),
     el("span", { className: "pj-grow" }),
     showArchived ? null : el("c-button", { label: "Mark all read", variant: "secondary", size: "small", onclick: async () => {
       if (inboxAns) { inboxAns.notes.forEach((n) => { n.read = true; }); inboxAns.unread = 0; ctx.draw(); }
@@ -141,39 +139,38 @@ async function settingsDo(a, paint) {
 function muteSomething() {
   const s = settingsAns;
   if (!s) return;
-  const opts = s.teams.flatMap((t) => [{ value: { on: "team", id: t.id }, label: t.name }, ...t.projects.map((p) => ({ value: { on: "project", id: p.id }, label: `${t.name} · ${p.name}` }))]);
+  const opts = s.teams.flatMap((t) => [{ value: { scope: { on: "team", id: t.id }, name: t.name }, label: t.name }, ...t.projects.map((p) => ({ value: { scope: { on: "project", id: p.id }, name: `${t.name} · ${p.name}` }, label: `${t.name} · ${p.name}` }))]);
   ctx.picker("Turn off", opts, {
-    onpick: (scope) => setTimeout(() => ctx.picker("Which notifications", [{ value: null, label: "Every kind" }, ...Object.entries(KIND_WORD).map(([value, label]) => ({ value, label }))], {
-      onpick: (kind) => settingsDo(kind ? { do: "mute", scope, kind, on: true } : { do: "mute", scope, on: true }),
+    onpick: ({ scope, name }) => setTimeout(() => ctx.picker("Which notifications", [{ value: null, label: "Every kind" }, ...Object.entries(KIND_WORD).map(([value, label]) => ({ value, label }))], {
+      onpick: (kind) => settingsDo(kind ? { do: "mute", scope, kind, on: true } : { do: "mute", scope, on: true }, () => { if (kind) s.off.push({ name, kind, scope }); else s.muted.push({ name, scope }); }),
     }), 0),
   });
 }
 
 export function drawSettings() {
+  return el("div", { className: "pj-listwrap pj-notify" }, el("div", { className: "pj-bar" }, ctx.back(), el("h1", { className: "pj-title", text: "Notifications" })), settingsBody());
+}
+
+// what reaches the person: on its own page, and in Settings under "For me"
+export function settingsBody() {
   const s = settingsAns;
-  const bar = el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: "Notifications" }));
-  const box = el("div", { className: "pj-listwrap pj-notify" }, bar);
-  if (!s) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
+  if (!s) return el("div", { className: "pj-loading", ariaBusy: "true" });
   const kinds = el("section", { className: "pj-box pj-notify-kinds" }, el("h3", { text: "What reaches you" }),
     ...s.kinds.map((k) => el("div", { className: "pj-notify-row", dataset: { kind: k.kind }, title: KIND_WORD[k.kind] ?? k.kind },
       el("span", { className: "name", text: KIND_WORD[k.kind] ?? k.kind }),
-      el("div", { className: "pj-seg small", role: "group", ariaLabel: KIND_WORD[k.kind] },
-        ...REACH.map(([v, t]) => el("button", { type: "button", text: t, ariaPressed: String(k.reach === v),
-          onclick: () => settingsDo({ do: "setReach", kind: k.kind, reach: v }, () => { k.reach = v; }) }))))));
+      el("select", { ariaLabel: KIND_WORD[k.kind], onchange: (e) => { const reach = e.target.value; settingsDo({ do: "setReach", kind: k.kind, reach }, () => { k.reach = reach; }); } },
+        ...REACH.map(([v, t]) => el("option", { value: v, text: t, selected: k.reach === v }))))));
   const off = [
-    ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
-    ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, word: "Turn on" })),
+    ...s.muted.map((m) => ({ text: `${m.name} · every kind`, on: { do: "mute", scope: m.scope, on: false }, gone: () => { s.muted = s.muted.filter((x) => x !== m); }, word: m.scope.on === "issue" ? "Unmute" : "Turn on" })),
+    ...s.off.map((o) => ({ text: `${o.name} · ${(KIND_WORD[o.kind] ?? o.kind).toLowerCase()}`, on: { do: "mute", scope: o.scope, kind: o.kind, on: false }, gone: () => { s.off = s.off.filter((x) => x !== o); }, word: "Turn on" })),
   ];
   const quiet = el("section", { className: "pj-box pj-notify-off" }, el("h3", { text: "Turned off" }),
     ...off.map((o) => el("div", { className: "pj-notify-row", title: o.text }, el("span", { className: "name", text: o.text }),
-      el("c-button", { label: o.word, variant: "secondary", size: "small", onclick: () => settingsDo(o.on) }))),
+      el("c-button", { label: o.word, variant: "secondary", size: "small", onclick: () => settingsDo(o.on, o.gone) }))),
     off.length ? null : el("p", { className: "pj-quiet", text: "Nothing turned off" }),
-    el("button", { type: "button", className: "pj-addline", onclick: () => muteSomething() }, icon("plus", 14), el("span", { text: "Turn off a team or project" })),
+    addLine("Turn off a team or project", () => muteSomething()),
     el("h3", { text: "Project updates you follow" }),
     ...s.teams.flatMap((t) => t.projects.map((p) => el("div", { className: "pj-notify-row", title: `${t.name} · ${p.name}` }, el("span", { className: "name", text: `${t.name} · ${p.name}` }),
-      el("div", { className: "pj-seg small", role: "group", ariaLabel: p.name },
-        ...[[true, "Follow"], [false, "Don't"]].map(([v, w]) => el("button", { type: "button", text: w, ariaPressed: String(p.subscribed === v),
-          onclick: () => { p.subscribed = v; ctx.draw(); ctx.ask({ do: "subscribeProject", project: p.id, on: v }).catch(ctx.fail); } })))))));
-  box.append(el("div", { className: "pj-notify-cols" }, kinds, quiet));
-  return box;
+      el("c-toggle", { label: `Follow ${p.name}`, checked: p.subscribed, onchange: (e) => { p.subscribed = e.detail; ctx.ask({ do: "subscribeProject", project: p.id, on: e.detail }).catch(ctx.fail); } })))));
+  return el("div", { className: "pj-notify-cols" }, kinds, quiet);
 }
