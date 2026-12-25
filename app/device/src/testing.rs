@@ -128,6 +128,16 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// `reads` in a folder that app-v0.14 and this version worked in, one after
+/// the other (tests/data/between/made.md)
+pub fn between(reads: impl FnOnce(&Device)) {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/between/data"), tmp.path());
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    reads(&d);
+}
+
 // what a person's app is told: Ok, or why not
 type Change<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
 
