@@ -14,6 +14,7 @@ crate: pub static MARK_BYTES: [u8; install::MARK.len()]
 crate::browser: pub const CHROMIUM_ID: &str
 crate::browser: pub const HOST: &str
 crate::browser: pub fn asked(args: &[String]) -> Option<bool>
+crate::browser: pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, String>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Value, String>
 crate::browser: pub fn host(r: &mut dyn Read, w: &mut dyn Write, address: &Path) -> io::Result<()>
 crate::browser: pub fn tell(home: &Path, command: &Path) -> io::Result<usize>
 crate::browser: pub fn untell(home: &Path)
@@ -267,7 +268,10 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ExportPhotos { count: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ForcePush { repo: String, branch: String, replaces: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: MakePublic { repo: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManyLogins { most: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ManySites { most: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: Merge { repo: String, number: u64 }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: PinLogin { login: String, site: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: PrivateLosing { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: SendMail { to: String, subject: String, reaching: Option<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: TrashPhotos { count: u64 }
@@ -305,7 +309,9 @@ crate::proto: impl Request :: pub fn risk(&self) -> Option<Risk>
 crate::proto: impl Request :: pub fn service(&self) -> Service
 crate::proto: impl Request :: pub fn writes(&self) -> bool
 crate::proto: impl Risk
+crate::proto: impl Risk :: pub fn always(&self) -> bool
 crate::proto: impl Risk :: pub fn in_owner(mut self, owner: &str) -> Self
+crate::proto: impl Risk :: pub fn proof(&self) -> bool
 crate::proto: impl Risk :: pub fn words(&self) -> String
 crate::proto: impl Service
 crate::proto: impl Service :: pub fn name(self) -> &'static str
