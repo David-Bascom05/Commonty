@@ -47,7 +47,8 @@ is named with a slash after it.
 - Delete answers with what brings it all back, folders too: Undo hands it in
   again as it is. Trash is storage's own history: a file whose newest version
   is a deletion, until the history rules let it go.
-- Only the person's own files, for now; not those in a shared space.
+- Only the person's own files; in a shared space files are added (Shared
+  spaces, below), not yet moved or deleted.
 
 | What could go wrong | What holds it | Test (`files.rs`) |
 |---|---|---|
@@ -181,3 +182,18 @@ file on the clipboard, Ctrl+V copies what was copied in Files. Test:
 A tap opens, or picks while something is picked. A row held 450 ms is picked,
 and carried when the finger moves after that; moved before, the finger scrolls.
 The row's button has the menu.
+
+## Shared spaces
+
+"Share with" gives a space a copy of a file or folder as it is now; uploads,
+drops and pastes go into the space that is open. Only where the person may
+write. Each file goes through the uploads' queue, is sealed on this device
+(shared-content.md), and is sent behind the window; one that cannot be sent now
+goes with the space's next round, also after a restart.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a file there is written over | a taken name becomes "name (2)"; one taken meanwhile is kept beside by the space | `files_given_to_a_shared_space_arrive_whole_and_over_nothing` (`app/org`) |
+| more is given than was picked | exactly the picked files are read, one by one, by the names the person sees; an app's file has none | the same; `an_apps_own_names_are_not_the_persons` |
+| one new folder gets two places in the space, and later files of it none | what this device is still sending into the folder counts; where two devices did it, a file is refused with why, not kept unsent | the same (the refusal by its form) |
+| a file goes into another space than the one open | the space is taken when it is asked for, not when it is sent | by its form |

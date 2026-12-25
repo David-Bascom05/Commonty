@@ -149,3 +149,47 @@ fn a_shared_save_on_boxes_without_a_retention_service() {
 fn a_shared_save_on_boxes_of_0_46() {
     a_shared_save_on(Kind::V046);
 }
+
+// what a person gives to a shared space from Files, their own and uploaded:
+// all there, whole, nothing written over, and their own files as they were
+#[test]
+fn files_given_to_a_shared_space_arrive_whole_and_over_nothing() {
+    a_shared_save_on_then(Kind::Plain, |ann, id| {
+        let ask = |a: serde_json::Value| ann.files(&serde_json::from_value(a).unwrap());
+        let big: Vec<u8> = (0..9_000_000u32).map(|i| (i % 251) as u8).collect();
+        ann.save_file("lake/swim.mp4", &big).unwrap();
+        ann.save_file("lake/deep/a.txt", b"deep").unwrap();
+        for i in 0..8 { ann.save_file(&format!("lake/{i}.txt"), i.to_string().as_bytes()).unwrap(); }
+        ann.save_file("plan.txt", b"mine").unwrap();
+        ask(json!({ "do": "share", "names": ["lake/", "plan.txt"], "space": id })).unwrap();
+        assert!(ask(json!({ "do": "share", "names": ["none.txt"], "space": id })).is_err());
+        let settled = || {
+            for _ in 0..600 {
+                let v = ann.uploads().unwrap();
+                if v["active"] == false && v["giving"] == false { return v; }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("still under way: {}", ann.uploads().unwrap());
+        };
+        assert_eq!(settled()["items"], json!([]));
+        let there = || { let mut n: Vec<_> = ann.shared_things(id).unwrap().into_iter().map(|t| (t.name, t.size)).collect(); n.sort(); n };
+        let n = |s: &str, l: u64| (s.to_string(), l);
+        let mut want = vec![n("lake/deep/a.txt", 4), n("lake/swim.mp4", 9_000_000), n("plan (2).txt", 4), n("plan.txt", 8)];
+        want.extend((0..8).map(|i| n(&format!("lake/{i}.txt"), 1)));
+        want.sort();
+        assert_eq!(there(), want);
+        // one folder has one place, however long its first file takes
+        let places: std::collections::BTreeSet<_> = ann.shared_things(id).unwrap().into_iter().filter(|t| t.name.starts_with("lake/")).map(|t| t.namespace).collect();
+        assert_eq!(places.len(), 1, "{places:?}");
+        let film = ann.shared_namespaces(id, commonty_accounts_core::access::Service::Files).unwrap().into_iter().find_map(|ns| ann.with_shared(ns, false, |c| c.get("lake/swim.mp4")).ok()).unwrap();
+        assert!(film == big, "the film's bytes");
+        assert_eq!(ann.with_client(|c| c.get("plan.txt").map_err(|e| e.to_string())).unwrap(), b"mine");
+        // from the computer, while the person looks at the space
+        let up = tempfile::tempdir().unwrap();
+        std::fs::write(up.path().join("new.txt"), b"new").unwrap();
+        ann.set_setting("space", &json!(id)).unwrap();
+        ann.upload(vec![up.path().join("new.txt")], "lake").unwrap();
+        assert_eq!(settled()["items"], json!([]));
+        assert!(there().contains(&n("lake/new.txt", 3)), "{:?}", there());
+    });
+}

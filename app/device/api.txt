@@ -414,6 +414,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gon
 crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Restore { name: String, version: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Retry { id: u64 }
+crate::files: #[derive(Deserialize)] pub enum Action :: Share { names: Vec<String>, space: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Star { names: Vec<String>, on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
@@ -709,7 +710,9 @@ crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace,
 crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
 crate::shared: impl Drop for PendingFile
+crate::shared: impl Going
 crate::shared: impl Speaker for Way
+crate::shared: impl crate::sitting::OfSitting for Going
 crate::shared: pub const ORGANISATIONS: bool
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound
@@ -816,6 +819,7 @@ crate::trust: pub fn read<R: DeserializeOwned, T>(dir: &Path, name: &str, row: i
 crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Path, name: &str, rows: &[R]) -> Result<(), String>
 crate::uploads: #[derive(Clone)] pub enum Source
 crate::uploads: #[derive(Clone)] pub enum Source :: Bytes(std::sync::Arc<Vec<u8>>)
+crate::uploads: #[derive(Clone)] pub enum Source :: Own(String)
 crate::uploads: #[derive(Clone)] pub enum Source :: Path(PathBuf)
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Both
@@ -823,6 +827,7 @@ crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub en
 crate::uploads: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum How :: Version
 crate::uploads: impl AsRef<[u8]> for ArcBytes
 crate::uploads: impl Device
+crate::uploads: impl Device :: pub fn share(&self, names: &[String], space: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload(&self, paths: Vec<PathBuf>, to: &str) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_answer(&self, id: Option<u64>, how: How) -> Result<Value, String>
 crate::uploads: impl Device :: pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str) -> Result<Value, String>
@@ -835,5 +840,5 @@ crate::uploads: impl Device :: pub fn upload_take_dropped(&self, to: &str) -> Re
 crate::uploads: impl Device :: pub fn uploads(&self) -> Result<Value, String>
 crate::uploads: impl OfSitting for Queue
 crate::uploads: impl Queue
-crate::uploads: impl Read for Counted<'_>
 crate::uploads: impl Taken
+crate::uploads: impl<R: Read> Read for Counted<'_, R>

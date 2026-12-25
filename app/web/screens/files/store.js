@@ -102,10 +102,10 @@ function change(a, wire) {
 // at most once a second
 let readAt = 0;
 function sent(u) {
-  const active = u.active || u.down?.active;
-  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active);
+  const active = u.active || u.giving || u.down?.active;
+  const came = u.done !== (sending?.done ?? 0) || (sending?.active && !u.active) || (sending?.giving && !u.giving);
   sending = u;
-  if (came && (performance.now() - readAt > 1000 || !u.active)) { readAt = performance.now(); read(); }
+  if (came && (performance.now() - readAt > 1000 || !(u.active || u.giving))) { readAt = performance.now(); read(); }
   tell();
   if (!active || looking) return;
   looking = true;
@@ -126,6 +126,7 @@ export async function paste(files, to) {
   // in before it was answered: the counts may look as after the last
   if (!sending?.active) read();
 }
+export const share = (list, space) => upload({ do: "share", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)), space });
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);
