@@ -9,6 +9,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileBase } from "./photos.js";
+import { land, layers } from "./mapstyle.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url).href;
 // the glyph ranges vendor/protomaps/fonts holds (Latin, Greek, Cyrillic, punctuation)
@@ -30,7 +31,12 @@ function maplibre() {
       };
       if (path.startsWith("tiles/")) return { data: (await get(`${tileBase()}t/${path.slice(6)}`)) ?? empty() };
       // the world built into the app, while the fleet has no planet
-      if (path.startsWith("world/")) return { data: (await get(`${tileBase()}w/${path.slice(6)}`)) ?? empty() };
+      if (path.startsWith("world/")) {
+        phase("tile asked");
+        const data = (await get(`${tileBase()}w/${path.slice(6)}`)) ?? empty();
+        phase("tile here");
+        return { data };
+      }
       // glyphs: Latin, Greek and Cyrillic ship with the app; every other script from the fleet's glyph pack
       const font = path.slice(7);
       // only a range the app ships is asked of its files (a missing one
@@ -43,38 +49,79 @@ function maplibre() {
   return lib;
 }
 
-const style = (lang) => fetch(`${VENDOR}protomaps/style-${lang}.json`).then((r) => r.json());
-// The fleet's planet when it has one; else the world built into the app,
-// zooms 0 to 4, which MapLibre draws on past 4 (map.rs, WORLD_ZOOM)
-const WORLD_ZOOM = 4;
-let planet = false;
-function drawnFrom(s, fromPlanet) {
-  const out = structuredClone(s);
-  if (!fromPlanet) out.sources.protomaps = { ...out.sources.protomaps, tiles: ["cmap://world/{z}/{x}/{y}"], maxzoom: WORLD_ZOOM };
-  return out;
-}
+const style = (lang) => fetch(`${VENDOR}protomaps/style-${lang}.json`).then((r) => { if (!r.ok) throw new Error("the map's style did not come"); return r.json(); });
 const lang = () => (navigator.language.toLowerCase().startsWith("zh") ? "zh-Hans" : "en");
 
 const GREEN = "#1D5C42";
-let map = null;
-// MapLibre's stylesheet only while the map is open: its many rules would
-// otherwise weigh on every other page's styling
+// MapLibre's stylesheet weighs on every page's styling while it applies:
+// only the map's own page lets it
 let sheet = null;
-function styles() {
-  sheet ??= document.head.appendChild(el("link", { rel: "stylesheet", href: `${VENDOR}maplibre/maplibre-gl.css` }));
+function styles(on) {
+  sheet ??= document.head.appendChild(el("link", { rel: "stylesheet", href: `${VENDOR}maplibre/maplibre-gl.css`, media: "not all" }));
+  sheet.media = on ? "all" : "not all";
 }
 
+// What a first look needs, all of it kept once asked for
+let parts = null;
+// when each part of a first look was there, for the walk's note
+const phases = (window.__mapPhases = {});
+const phase = (k) => { phases[k] ??= Math.round(performance.now()); };
+const places = () => ready().then(() => invoke("photos", { action: { do: "places" } }));
+const status = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } }));
+function load() {
+  phase("asked");
+  parts ??= Promise.all([maplibre().then((m) => { phase("library"); m.prewarm(); return m; }), style(lang()).then((s) => { phase("style"); return s; })]).catch((e) => { parts = null; throw e; });
+  return parts;
+}
+// Photos has nothing to do: the library and the style before the click, and
+// the device's look for the fleet's planet
+export function readyMap() {
+  if (parts || made) return;
+  styles(false);
+  load().catch(() => {}); // opening the map asks again, and says why it cannot
+  status().then((st) => { planet = Boolean(st.planet); }, () => {}); // asked again when the map opens
+}
+
+// The map there is: { map, box, places }. It outlives its page while Photos
+// is used, out of the page, with the view as it was left
+const KEPT = 5 * 60_000;
+let made = null, last = null, planet = false, going = 0, sitting = 0, open = false;
+export function letMapGo() {
+  clearTimeout(going);
+  sitting++;
+  if (made) { made.map.remove(); made.away?.remove(); made = null; }
+}
+// never while it is the page the person is on
+const letGoLater = () => { clearTimeout(going); if (!open) going = setTimeout(letMapGo, KEPT); };
+// The pointer is on its way to the map: it starts out of sight, at the size
+// it will have, so the click finds it drawn or nearly so
+export function mapSoon() {
+  if (made) return;
+  phase("hover");
+  const now = sitting;
+  Promise.all([load(), places()]).then(([p, list]) => {
+    const main = document.querySelector(".ph-main");
+    if (made || now !== sitting || !main) return;
+    const it = make(p, list), at = getComputedStyle(main);
+    it.away = el("div", { className: "ph-map-away", ariaHidden: "true" }, it.box);
+    it.away.style.width = `${main.clientWidth - parseFloat(at.paddingLeft) - parseFloat(at.paddingRight)}px`;
+    document.body.append(it.away);
+    made = it;
+    phase("places");
+    it.start();
+    phase("made");
+    letGoLater();
+  }).catch(() => {}); // opening the map asks again, and says why it cannot
+}
+// after a lock nothing of where the person looked is left either
+export function forgetMap() { letMapGo(); last = null; planet = false; sheet?.remove(); sheet = null; }
+
+const points = (places) => ({
+  type: "FeatureCollection",
+  features: places.map(([id, lat, lon, taken]) => ({ type: "Feature", properties: { id, taken }, geometry: { type: "Point", coordinates: [lon, lat] } })),
+});
 function clusters(map, places) {
-  map.addSource("photos", {
-    type: "geojson",
-    cluster: true,
-    clusterRadius: 48,
-    clusterMaxZoom: 16,
-    data: {
-      type: "FeatureCollection",
-      features: places.map(([id, lat, lon, taken]) => ({ type: "Feature", properties: { id, taken }, geometry: { type: "Point", coordinates: [lon, lat] } })),
-    },
-  });
+  map.addSource("photos", { type: "geojson", cluster: true, clusterRadius: 48, clusterMaxZoom: 16, data: points(places) });
   map.addLayer({ id: "photo-clusters", type: "circle", source: "photos", filter: ["has", "point_count"],
     paint: { "circle-color": GREEN, "circle-radius": ["step", ["get", "point_count"], 16, 10, 18, 100, 22, 1000, 26], "circle-stroke-width": 2, "circle-stroke-color": "#FFFFFF" } });
   map.addLayer({ id: "photo-counts", type: "symbol", source: "photos", filter: ["has", "point_count"],
@@ -106,64 +153,162 @@ function bounds(places) {
   return [[w, s], [e, n]];
 }
 
+// The map over its box, with the view it had, or the one that holds every photo
+function make([m, s], list) {
+  const box = el("div", { className: "ph-map", role: "region", ariaLabel: "Map of photos with places" });
+  // `look`: where the map starts, all of its photos if nobody has moved it yet
+  const look = () => last ?? (list.length ? { bounds: bounds(list), fitBoundsOptions: { padding: 60, maxZoom: 12 } } : { center: [0, 20], zoom: 1.5 });
+  return { box, places: list, style: s, from: null, drawn: false, refit: false, onDrawn: null, away: null,
+    // the size of its box; resizing empties the canvas, so it is drawn again
+    // at once and no frame is blank
+    size() {
+      const { map } = this, c = map.getCanvas();
+      const other = Math.abs(c.clientWidth - box.clientWidth) > 0.5 || Math.abs(c.clientHeight - box.clientHeight) > 0.5;
+      if (!other) { this.refit = false; return; }
+      map.resize();
+      if (this.refit) map.fitBounds(bounds(list), { padding: 60, maxZoom: 12, animate: false });
+      this.refit = false;
+      if (map.isStyleLoaded() || this.drawn) map.redraw();
+    },
+    // into the page, from out of sight or from the last visit
+    show(holder, first) {
+      clearTimeout(going);
+      holder.append(box);
+      this.away?.remove();
+      if (!this.map) this.start();
+      // as it is, at once; to its size when the page has settled (`seen`)
+      else this.refit = Boolean(this.away && list.length && !last);
+      this.away = null;
+      if (!this.drawn) { this.onDrawn = first; return; }
+      // a canvas put back into the page shows nothing until it is drawn anew
+      this.map.once("render", () => requestAnimationFrame(first));
+      this.map.redraw();
+    },
+    start() {
+    const map = new m.Map({
+      container: box,
+      // the land alone, on screen first; the rest once it is drawn
+      style: land(s),
+      maxZoom: 18,
+      // sized below, a frame after its box: at once would be a loop of the observer's
+      trackResize: false,
+      // CJK from the glyph pack too, the same on every system
+      localIdeographFontFamily: false,
+      // MapLibre's own attribution writes markup from the style; the page draws its one line itself
+      attributionControl: false,
+      ...look(),
+    });
+    this.map = map;
+    let soon = 0;
+    const seen = new ResizeObserver(() => { cancelAnimationFrame(soon); soon = requestAnimationFrame(() => { if (box.isConnected && !this.away) this.size(); }); });
+    seen.observe(box);
+    map.once("remove", () => { cancelAnimationFrame(soon); seen.disconnect(); });
+    map.on("zoomend", () => { box.dataset.zoom = map.getZoom().toFixed(2); });
+    const some = (e) => {
+      if (!e.tile || e.sourceId === "photos") return;
+      map.off("sourcedata", some);
+      phase("tile");
+      map.once("render", () => { phase("drawn"); this.drawn = true; this.onDrawn?.(); setTimeout(() => { if (made === this) toPlanet(this, planet); }); });
+    };
+    map.on("sourcedata", some);
+    map.on("moveend", () => { if (!this.away && box.isConnected) last = { center: map.getCenter(), zoom: map.getZoom() }; });
+    map.once("style.load", () => {
+      phase("styled");
+      clusters(map, this.places);
+    });
+    // the graphics card took its memory back: made anew at the next look
+    map.getCanvas().addEventListener("webglcontextlost", () => { if (made === this && !box.isConnected) letMapGo(); });
+  } };
+}
+// what is drawn once the map settles: the clusters and single photos on screen, and the land
+function settled(it) {
+  it.map.once("idle", () => {
+    it.box.dataset.drawn = it.map.queryRenderedFeatures({ layers: ["photo-clusters", "photo-one"] }).length;
+    it.box.dataset.land = it.map.queryRenderedFeatures({ layers: ["world-earth", ...(it.from ? ["earth"] : [])] }).length;
+    it.box.dataset.from = it.from ? "planet" : "world";
+  });
+}
+// What goes over the land: the fleet's planet, or the rest of the world.
+// The planet turned out to be there, or no longer: its layers put over the
+// world's, or taken off, with everything drawn staying where it is
+function toPlanet(it, has) {
+  if (it.from === has || !it.drawn || !it.map.getLayer("photo-clusters")) return;
+  const was = it.from;
+  it.from = has;
+  const { map, style: s } = it;
+  const { over, words } = layers(s);
+  if (has) {
+    map.addSource("protomaps", s.sources.protomaps);
+    for (const l of over) map.addLayer(l, "photo-clusters");
+    // the world's words stand until the planet's do
+    map.once("idle", () => { if (it.from) for (const l of words) if (map.getLayer(l.id)) map.removeLayer(l.id); });
+  } else {
+    for (const l of words) if (!map.getLayer(l.id)) map.addLayer(l, "photo-clusters");
+    if (was) {
+      for (const l of over) map.removeLayer(l.id);
+      map.removeSource("protomaps");
+    }
+  }
+  settled(it);
+}
+
 export const photoMap = {
   frame: "app",
   service: "Photos",
   render() {
-    styles();
-    const box = el("div", { className: "ph-map", role: "region", ariaLabel: "Map of photos with places" });
+    const t0 = performance.now();
+    window.__map = { first: -1 };
+    phase("click");
+    open = true;
+    clearTimeout(going);
+    styles(true);
     const count = el("span", { className: "ph-count" });
-    Promise.all([maplibre(), style(lang()), ready().then(() => invoke("photos", { action: { do: "places" } }))]).then(([m, s, places]) => {
-      if (!box.isConnected) return;
-      count.textContent = places.length === 1 ? "1 photo with a place" : places.length ? `${places.length.toLocaleString()} photos with places` : "";
-      map = new m.Map({
-        container: box,
-        style: drawnFrom(s, planet),
-        maxZoom: 18,
-        // CJK from the glyph pack too, the same on every system
-        localIdeographFontFamily: false,
-        // MapLibre's own attribution writes markup from the style; the page draws its one line itself
-        attributionControl: false,
-        ...(places.length ? { bounds: bounds(places), fitBoundsOptions: { padding: 60, maxZoom: 12 } } : { center: [0, 20], zoom: 1.5 }),
-      });
-      const shown = map;
-      shown.on("zoomend", () => { box.dataset.zoom = shown.getZoom().toFixed(2); });
-      zoomIn.onclick = () => shown.zoomIn();
-      zoomOut.onclick = () => shown.zoomOut();
-      // the clusters on every style the map draws (the planet's, or the world's)
-      shown.on("style.load", () => {
-        clusters(shown, places);
-        // what is drawn once the map settles: the clusters and single photos on screen, and the land
-        shown.once("idle", () => {
-          box.dataset.drawn = shown.queryRenderedFeatures({ layers: ["photo-clusters", "photo-one"] }).length;
-          box.dataset.land = shown.queryRenderedFeatures({ layers: ["earth"] }).length;
-          box.dataset.from = planet ? "planet" : "world";
-        });
-      });
-      // the planet, once the device says the fleet has one (or no longer)
-      seen = (has) => { if (has !== planet && map === shown) { planet = has; shown.setStyle(drawnFrom(s, has), { diff: false }); } };
-      if (known !== undefined) seen(known);
-    }).catch(fail);
-    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }));
-    // only what needs someone: a map the weekly check could not repair
-    const status = el("span", { className: "ph-map-sign" });
-    head.append(status);
-    let seen = null, known;
-    const look = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } })).then((st) => {
+    const holder = el("div", { className: "ph-map-hold" });
+    const says = (list) => { count.textContent = list.length === 1 ? "1 photo with a place" : list.length ? `${list.length.toLocaleString()} photos with places` : ""; };
+    const zoomIn = el("button", { type: "button", ariaLabel: "Zoom in", text: "+", onclick: () => made?.map.zoomIn() });
+    const zoomOut = el("button", { type: "button", ariaLabel: "Zoom out", text: "−", onclick: () => made?.map.zoomOut() });
+    // drawn: the first frame with any of the map on it
+    const first = () => { if (window.__map.first < 0) window.__map.first = performance.now() - t0; };
+    if (made) {
+      says(made.places);
+      // once the page it goes into is there, to have its size
+      const it = made;
+      queueMicrotask(() => { if (made === it && page.isConnected) it.show(holder, first); });
+      // photos added or taken away since
+      places().then((list) => {
+        if (!made || !page.isConnected || JSON.stringify(list) === JSON.stringify(made.places)) return;
+        made.places = list;
+        says(list);
+        made.map.getSource("photos")?.setData(points(list));
+        settled(made);
+      }, fail);
+    } else Promise.all([load(), places()]).then(([p, list]) => {
       if (!page.isConnected) return;
-      known = Boolean(st.planet);
-      if (seen) seen(known); else planet = known;
-      status.replaceChildren(...(st.check?.bad ? [el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` })] : []));
+      says(list);
+      made ??= make(p, list);
+      made.show(holder, first);
+    }).catch(fail);
+    // only what needs someone: a map the weekly check could not repair
+    const sign = el("span", { className: "ph-map-sign" });
+    const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }), sign);
+    status().then((st) => {
+      planet = Boolean(st.planet);
+      if (made) toPlanet(made, planet);
+      if (page.isConnected) sign.replaceChildren(...(st.check?.bad ? [el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` })] : []));
     }, () => {});
-    look();
     // the data's licence (ODbL), on the map, opened by the app at its one fixed address
     const osm = el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap",
       onclick: () => invoke("photos", { action: { do: "mapCopyright" } }).catch(fail) });
-    const zoomIn = el("button", { type: "button", ariaLabel: "Zoom in", text: "+" });
-    const zoomOut = el("button", { type: "button", ariaLabel: "Zoom out", text: "−" });
     const page = el("div", { className: "ph-page" }, side("map"), el("main", { className: "ph-main ph-main-map" }, head,
-      el("div", { className: "ph-map-wrap" }, box, el("div", { className: "ph-map-zoom" }, zoomIn, zoomOut), osm)));
+      el("div", { className: "ph-map-wrap" }, holder, el("div", { className: "ph-map-zoom" }, zoomIn, zoomOut), osm)));
     return page;
   },
-  leave() { map?.remove(); map = null; sheet?.remove(); sheet = null; },
+  // kept a while, out of the page, for the way back
+  leave() {
+    open = false;
+    made?.map.stop();
+    made?.box.remove();
+    styles(false);
+    letGoLater();
+  },
 };

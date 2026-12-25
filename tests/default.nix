@@ -1053,6 +1053,9 @@ in
         cp ${../app/web/kit/monty.js} kit/monty.js
         cp ${../app/web/screens/monty-w9.js} screens/monty-w9.js
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
+        cp ${../app/web/screens/photos/mapstyle.js} screens/mapstyle.js
+        cp ${../app/web/screens/photos/mapstyle.test.mjs} screens/mapstyle.test.mjs
+        HOME=$TMPDIR node --test screens/mapstyle.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js

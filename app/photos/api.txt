@@ -14,6 +14,7 @@ crate: pub mod photos_mend
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
+crate::map: impl Opened
 crate::map: impl Source for Src
 crate::map: impl Source for World
 crate::map: pub const COPYRIGHT: &str

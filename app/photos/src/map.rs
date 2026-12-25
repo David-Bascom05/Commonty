@@ -50,6 +50,16 @@ struct Opened {
     // whether the fleet's planet opened, and when that was last asked: a
     // fleet without one is asked again after a while, not at every look
     planet: Option<(bool, std::time::Instant)>,
+    // files a newer version of was found while the older was being opened:
+    // that opening is used once and not kept
+    older: Vec<String>,
+}
+impl Opened {
+    fn newest(&mut self, file: &str) -> bool {
+        let had = self.older.len();
+        self.older.retain(|f| f != file);
+        self.older.len() == had
+    }
 }
 impl OfSitting for Opened {
     const APP: &'static str = "map";
@@ -69,6 +79,11 @@ fn boxes_of(c: &commonty_storage::client::Client) -> Vec<(String, Arc<dyn PieceS
         .collect()
 }
 
+fn keep(dir: &std::path::Path, file: &str, s: &Signed) -> Result<(), String> {
+    let b = serde_json::to_vec(s).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(dir, &format!("{file}.record"), &b, None).map_err(|e| e.to_string())
+}
+
 // a public file, read from the boxes through a cache sealed to this device
 fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
     let dir = device.dir.join("map");
@@ -80,21 +95,29 @@ fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
         Ok((boxes, key))
     })?;
     let admins = admins();
-    // the record last read, checked again; a newer one from the boxes replaces it
-    let kept_as = format!("{file}.record");
-    let kept = std::fs::read(dir.join(&kept_as)).ok()
+    // the record last read, checked again
+    let kept = std::fs::read(dir.join(format!("{file}.record"))).ok()
         .and_then(|b| serde_json::from_slice::<Signed>(&b).ok())
         .and_then(|s| s.open(&admins).ok().map(|r| (s, r)))
         .filter(|(_, r)| r.name == file);
-    let record = match (kept, public::newest(file, &admins, &boxes)) {
-        (Some(k), Ok(n)) if n.1.version <= k.1.version => k.1,
-        (_, Ok((s, r))) => {
-            let b = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
-            commonty_storage::boxes::atomic_write(&dir, &kept_as, &b, None).map_err(|e| e.to_string())?;
+    let record = match kept {
+        // drawn from at once; whether the boxes have a newer one is asked
+        // behind it, and the next part asked for opens that one
+        Some((_, r)) => {
+            let (dir, file, version, boxes, sitting) = (dir.clone(), file.to_string(), r.version, boxes.clone(), device.this_sitting());
+            std::thread::spawn(move || {
+                let Ok((s, n)) = public::newest(&file, &admins, &boxes) else { return };
+                if n.version > version && keep(&dir, &file, &s).is_ok() {
+                    if let Some(s) = sitting { s.memory(|o: &mut Opened| { o.tiles = None; o.glyphs = None; o.older.push(file); }); }
+                }
+            });
             r
         }
-        (Some(k), Err(_)) => k.1,
-        (None, Err(e)) => return Err(format!("{file} is not on this fleet yet: {e}")),
+        None => {
+            let (s, r) = public::newest(file, &admins, &boxes).map_err(|e| format!("{file} is not on this fleet yet: {e}"))?;
+            keep(&dir, file, &s)?;
+            r
+        }
     };
     Ok(Arc::new(Reader::new(record, &boxes, Some(Disk { dir: dir.join(CACHE_DIR), cap: cap(device), key: *key }))))
 }
@@ -105,7 +128,7 @@ fn tiles(device: &Device) -> Result<Arc<PmTiles<Src>>, String> {
         return Ok(t);
     }
     let t = Arc::new(PmTiles::open(Src(reader(device, FILE)?))?);
-    s.memory(|o: &mut Opened| o.tiles = Some(t.clone())).ok_or("locked")?;
+    s.memory(|o: &mut Opened| if o.newest(FILE) { o.tiles = Some(t.clone()) }).ok_or("locked")?;
     Ok(t)
 }
 
@@ -116,7 +139,7 @@ fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
     }
     let r = reader(device, GLYPHS)?;
     let g = Arc::new((r.clone(), Pack::open(&r)?));
-    s.memory(|o: &mut Opened| o.glyphs = Some(g.clone())).ok_or("locked")?;
+    s.memory(|o: &mut Opened| if o.newest(GLYPHS) { o.glyphs = Some(g.clone()) }).ok_or("locked")?;
     Ok(g)
 }
 

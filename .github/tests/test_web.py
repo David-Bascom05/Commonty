@@ -74,6 +74,9 @@ class Web(unittest.TestCase):
     def test_marking_up_a_photo(self):
         self.run_node("tests/web/photos_markup.test.mjs")
 
+    def test_the_photos_map_kept_between_visits(self):
+        self.run_node("tests/web/photos_map.test.mjs")
+
     def test_markdown_from_anyone(self):
         self.run_node("tests/web/markdown.test.mjs")
 
