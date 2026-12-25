@@ -1,5 +1,5 @@
 """Which VM tests a queue run leaves out (actions/vm-test, .github/vm-plan.py):
-only those whose derivation is the very same at main's head and at the change.
+only those whose derivation is the very same at a commit where they passed.
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 The flake tests need nix; with VM_PLAN_NEEDS_NIX set (os.yml's checks)
@@ -99,10 +99,9 @@ def step(path, ident):
 
 
 class Steps(unittest.TestCase):
-    """vm.yml's list step, then each test's own step of actions/vm-test, as
-    the runner runs them"""
+    """each test's own step of actions/vm-test, as the runner runs it"""
 
-    def steps(self, checks, queue="true", dot_github=False, broken=False, more=False):
+    def steps(self, checks, broken=False, more=False):
         """(base, main's head, {check: the step's outputs, or None when it failed})"""
         with tempfile.TemporaryDirectory() as d:
             repo, origin = os.path.join(d, "repo"), os.path.join(d, "origin.git")
@@ -132,7 +131,7 @@ class Steps(unittest.TestCase):
                 env["STUB_MAIN_BROKEN"] = "1"
             if more:
                 env["STUB_MORE"] = "1"
-            pathlib.Path(repo, ".github/new" if dot_github else "source").write_text("x")
+            pathlib.Path(repo, "source").write_text("x")
             sh("git", "add", "-A")
             sh("git", "commit", "-qm", "change")
 
@@ -147,9 +146,7 @@ class Steps(unittest.TestCase):
                     return None
                 return dict(line.split("=", 1) for line in pathlib.Path(out).read_text().splitlines())
 
-            listed = run(step("workflows/vm.yml", "list"), QUEUE=queue)
-            self.assertIn("ci-vm", json.loads(listed["checks"]))
-            base = listed["base"]
+            base = env["STUB_MAIN"]
             test = step("actions/vm-test/action.yml", "kind")
             return base, env["STUB_MAIN"], {c: run(test, CHECK=c, BASE=base) for c in checks}
 
@@ -169,12 +166,6 @@ class Steps(unittest.TestCase):
     def test_a_box_container_that_does_more_than_run_its_driver_is_never_left_out(self):
         _, _, out = self.steps(["boxed"], more=True)
         self.assertEqual(out, {"boxed": None})
-
-    def test_a_change_to_dot_github_and_any_other_run_leave_nothing_out(self):
-        for kw in ({"dot_github": True}, {"queue": "false"}):
-            with self.subTest(kw):
-                base, _, out = self.steps(["kept"], **kw)
-                self.assertEqual((base, self.same(out)), ("", {"kept": "false"}))
 
     def test_only_what_is_the_same_as_main_is_not_built(self):
         action = (GITHUB / "actions/vm-test/action.yml").read_text()

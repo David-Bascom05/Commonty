@@ -1,0 +1,167 @@
+# The app's packages, built once for each system from the commit alone: what a
+# release signs (docs/internal/releases.md). One run a system, so none waits
+# for another. Started beside the commit's tests (.github/release/gate.py start)
+name: package
+run-name: package ${{ inputs.platform }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: the system to build for
+        type: choice
+        required: true
+        options: [linux-x86_64, windows-x86_64, darwin-aarch64, darwin-x86_64]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  LINUX_DEPS: >-
+    libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+    libtss2-dev libssl-dev libudev-dev patchelf
+  LINUX_MEDIA: >-
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+    gstreamer1.0-libav gstreamer1.0-vaapi
+
+jobs:
+  package:
+    runs-on: ${{ inputs.platform == 'windows-x86_64' && 'windows-latest' || inputs.platform == 'darwin-aarch64' && 'macos-latest' || inputs.platform == 'darwin-x86_64' && 'macos-15-intel' || 'ubuntu-24.04' }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      # no cache is read: what ships comes from its commit alone
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          # shellcheck disable=SC2086 # one package per word
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
+      # the oldest macOS the Apple-silicon build runs on, said rather than
+      # left to the SDK (.github/macos/minimum.py checks the bundle)
+      - if: inputs.platform == 'darwin-aarch64'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+      # Tauri's own release of its command; the hashes are the digests GitHub
+      # records for that release's files (releases/tags/tauri-cli-v2.13.1)
+      - name: Tauri's command, pinned
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          case $PLATFORM in
+            linux-x86_64) f=x86_64-unknown-linux-gnu.tgz sha=a7ce5f42f83c7c6d943b64497969a36d496ca7a10f5be1c4e231e4c29684a245 ;;
+            windows-x86_64) f=x86_64-pc-windows-msvc.zip sha=b4ecddd30c3150e0c9ca829a2b65d8c56e03adfb94bb9bb2437cafb2c0b32f3c ;;
+            darwin-aarch64) f=aarch64-apple-darwin.zip sha=226c0e0983c7f94df459997f673a8a118c63771b0175f6acf5a21b9307f2f468 ;;
+            darwin-x86_64) f=x86_64-apple-darwin.zip sha=e6e9fbb485e76150007e0977da7739195d1ff001b1eb9d0c59449871db4f9bc7 ;;
+          esac
+          cd "$(mktemp -d)"
+          curl -sSfL --retry 5 -o "$f" "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1/cargo-tauri-$f"
+          python3 -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' "$f" "$sha"
+          case $f in *.tgz) tar -xzf "$f" ;; *) unzip -q "$f" ;; esac
+          cp "$(find . -name 'cargo-tauri*' ! -name '*.zip' -type f | head -1)" ~/.cargo/bin/
+          chmod +x ~/.cargo/bin/cargo-tauri*
+          cargo tauri --version
+      # the commands Developer settings puts on PATH, bundled beside the app
+      # (Tauri's sidecars: named for the target here, plain in the bundle)
+      - name: The commands
+        run: |
+          cargo build --profile app -p commonty-agent -p commonty-git --bins
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          mkdir -p tauri/binaries
+          for c in commonty-cli git-remote-commonty git-lfs-commonty; do
+            cp "../target/app/$c$ext" "tauri/binaries/$c-$triple$ext"
+          done
+      - name: Build, with a key made for this run only
+        # Tauri will not make updater packages without a key to sign them;
+        # these signatures are thrown away and the packages signed offline
+        run: |
+          key=$(mktemp -d)/throwaway.key
+          cargo tauri signer generate --ci -w "$key" -p ''
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
+          find "../target/app/bundle" -name '*.sig' -delete
+      # Linux's: our three packages, never linuxdeploy's own AppImages
+      # (appimage/tools) nor the trees they were packed from
+      - name: One of each Linux package
+        if: runner.os == 'Linux'
+        working-directory: target/app/bundle
+        run: |
+          for p in 'appimage/Commonty_*.AppImage' 'deb/Commonty_*.deb' 'rpm/Commonty-*.rpm'; do
+            n=$(compgen -G "$p" | wc -l)
+            [ "$n" = 1 ] || { echo "$n of $p" >&2; exit 1; }
+          done
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-${{ inputs.platform }}
+          path: |
+            target/app/bundle/appimage/Commonty_*.AppImage
+            target/app/bundle/deb/Commonty_*.deb
+            target/app/bundle/rpm/Commonty-*.rpm
+          if-no-files-found: error
+      # Info.plist's 10.13 and no binary newer than the system's floor, as
+      # 0.12 shipped: a newer SDK or runner image never raises it unseen
+      - name: The oldest macOS it runs on
+        if: runner.os == 'macOS'
+        working-directory: target/app/bundle/macos
+        env:
+          FLOOR: ${{ inputs.platform == 'darwin-aarch64' && '11.0' || '10.13' }}
+        run: python3 -I "$GITHUB_WORKSPACE/.github/macos/minimum.py" Commonty.app 10.13 "$FLOOR"
+      - if: runner.os != 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-${{ inputs.platform }}
+          path: |
+            target/app/bundle/**/*
+          if-no-files-found: error
+
+  # Photos' videos on a Linux with nothing for them installed: the .deb and
+  # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)
+  linux-clean:
+    needs: package
+    if: inputs.platform == 'linux-x86_64'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-linux-x86_64
+          path: bundle
+      - name: Samples, made outside the containers
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" ffmpeg
+          bash tests/photos/samples.sh ffmpeg samples
+          ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
+          ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
+      - name: Only our packages
+        run: |
+          got=$(cd bundle && find . -type f | sort | tr '\n' ' ')
+          echo "the bundle: $got"
+          [[ $got =~ ^\./appimage/Commonty_[^/]+\.AppImage\ \./deb/Commonty_[^/]+\.deb\ \./rpm/Commonty-[^/]+\.rpm\ $ ]] \
+            || { echo "the bundle carries more than, or other than, the AppImage, the .deb and the .rpm" >&2; exit 1; }
+      - name: The .deb
+        run: |
+          deb=$(find bundle -name 'Commonty_*.deb')
+          [ "$(echo "$deb" | wc -l)" = 1 ] && [ -n "$deb" ] || { echo "not one .deb: $deb" >&2; exit 1; }
+          docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh deb "/w/$deb" /w/samples
+      - name: The AppImage
+        run: |
+          img=$(find bundle -name 'Commonty_*.AppImage')
+          [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
+          docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh appimage "/w/$img" /w/samples

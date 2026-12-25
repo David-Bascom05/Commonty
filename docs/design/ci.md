@@ -847,7 +847,7 @@ Threats, and the test for each:
     hash, both from the reviewed commit;
   - a disk that no longer matches the recipe: not used (stale pin);
   - a stored disk reaching a box: the box's image never reads it;
-  - a box offered an image whose test never passed: `.github/full-image.py`
+  - a box offered an image whose test never passed: os.yml's pin check (`gate.py check`)
     fails `os-required`.
 - The full image, tried with real workflows (`tests/ci/ubuntu-full-workflows.sh`,
   2026-12-08): sindresorhus/slugify (setup-node, Node 26 and 22), spf13/cobra
@@ -1032,780 +1032,250 @@ Threats, and the test for each:
 
 ## Pull request checks of this repository
 
-Decided 2026-12-09. `app.yml`, `os.yml`, `proofs.yml`, `storage.yml` and
-`vm.yml` start on every pull
-request and merge, with no path filter. Their `changes` job
-(`.github/changes.py`) says which jobs the change needs, and one gate job is
-the result of the whole workflow: it passes when every job passed or was
-skipped as not needed, so a change a workflow has nothing to do for still gets
-a green gate. A run for main needs everything (Linux first, below).
-A newer push to a pull request cancels its older run; merges to main, tags and
-dispatches are never cancelled. Rust and Lean caches are written by main's
-runs only and read by every run. All of them must fit in the 10 GB GitHub
-gives the repository, or the least used one is evicted: the Rust caches hold
-dependencies built without debug info, and Mathlib comes from its own cache
-(`lake exe cache get`), never ours. How the Rust caches work: Caches from
-main, below.
+The rule (David, 2026-12-24): a test runs when what it reads changed, once,
+wherever that was. Everything below follows from it, in one script,
+`.github/changes.py`, which each workflow's first job asks what to run.
 
-Branch protection on main requires checks by name, from any workflow, and a
-gate job's check does not exist until the jobs it needs have finished. So
-every gate has a name no other job has: when they were all called
-`required`, os's gate (done in a minute) made pull requests mergeable while
-app's tests still ran, and 20 pull requests from #227 to #284 merged before
-app's gate finished, 8 of them with it failing or never running. Main
-requires exactly:
+Six workflows gate main: `app`, `os`, `proofs`, `deps`, `storage`, `vm`. Each
+runs in one of three ways:
 
-```
-app-required      app.yml
-os-required       os.yml
-proofs-required   proofs.yml
-cargo-deny        deps.yml
-storage-required  storage.yml (added with #271)
-vm-required       vm.yml (added with #271)
-```
+- **a queue run**, on `queue/<n>` with a `base`: asks for what differs from
+  the main it is built on;
+- **a complete run**, started by hand without a base: asks for everything. A
+  release needs one of its commit (repository-ci.md, The gate);
+- **a cache run**, on main after a merge or on the daily schedule: tests
+  nothing and builds the caches later runs restore.
 
-A new workflow that gates main must run on every `pull_request` (never
-`on.paths`: a workflow that does not start leaves its required check pending
-for good), gate with its own `<workflow>-required` job, and be added to main's
-protection in the same window it merges.
+What is asked for and already passed is left out. A job, a crate, a section of
+the walk or a VM test does not run when its newest result, in a dispatched run
+of this repository in the last seven days, is a pass and nothing it reads
+differs between that commit and this one. Queue, branch or main makes no
+difference. GitHub's own record of the runs is the only evidence: nothing is
+stored, so nothing can be forged but by who may already push here. A run of a
+fork or a pull request never counts. Any doubt runs the test: a commit GitHub
+no longer gives, an answer it does not give, a changed `changes.py`.
 
-The agents share one GitHub API limit (5,000 calls an hour). To wait for a
-pull request, ask for all the gates in one call, at most every five minutes:
+What a job reads is in `changes.py`: for a crate its folder, the crates it is
+built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
+the lock, the toolchain and its workflow. A VM test's inputs are its
+derivation: a test that passed before is evaluated at both commits, and the
+same derivation ends its job without a build.
 
-```
-gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100' \
-  --jq '.check_runs[] | select((.name | endswith("-required")) or .name == "cargo-deny")
-        | [.name, .status, .conclusion] | @tsv'
-```
+What only a complete run tests, and the queue does not:
 
-### Linux first, and only what a change needs
+- the Intel Mac: it shares the other Mac's code;
+- Windows and the Macs for a change to files with no code for one system
+  (`platform_change`);
+- the four VM tests of half an hour and more (`LONG`), unless their own files
+  change;
+- VM tests of other services than the change's (`AREAS`; a path not in it
+  starts them all).
 
-Decided by David 2026-12-20: "Linux first, and gate tests by what actually
-needs to run." Mac runners are few and main requires up-to-date branches, so
-every merge restarts every other pull request's run; a Mac or Windows run a
-change does not need, or one a Linux failure makes pointless, holds a scarce
-runner for nothing.
+A fault only they show is found before the release and not before the merge.
 
-- Everything at once (David, 2026-12-22: "the rate of development is what
-  we need to strive to match"). In `app.yml` Linux's cargo tests (`linux`),
-  the walk (`walk`), Android (`android`), Windows and the Macs (`platforms`,
-  `platforms-lint`) all start when the changes job ends. The old order, Mac
-  and Windows runners only after Linux passed, was for dozens of pull request
-  runs competing for them; one run goes at a time now, and waiting for Linux
-  cost 23 minutes on every run that needed them.
-- A required job that fails ends its run: the `stop` job (`.github/stop.py`)
-  looks every 20 seconds and cancels the run, so the Macs are free again.
-  GitHub has no way to cancel one job of a run, so all end together. The
-  failed job stays failed though the run ends as cancelled, and the merge
-  queue reads it as a failure (`tests/ci/queue.sh`, 26); a cancelled run with
-  no failed job is asked for again (27). A job GitHub
-  never gave a machine does not count, and on main nothing is cancelled, since
-  the other jobs still build what later runs restore. A run started by hand
-  outside `queue/` with `keep_going` set sees every job to its end (to see
-  Linux, Windows, the Macs and every walk at once); the queue never sets it. The job builds nothing;
-  its token can cancel runs.
-- A queue run runs `platforms` only when `.github/changes.py` says the
-  change needs it (`platforms=true`).
-- **Main runs no CI, only CD** (David, 2026-12-22): the merge queue tested
-  the tree main becomes, and nothing tests it again, after a merge, at night
-  or after an admin merge (an accepted blind spot). `os.yml` and `deps.yml`
-  have no push trigger. On main `app.yml`, `storage.yml` and `proofs.yml`
-  only build the caches the queue's runs read (Caches from main, below):
-  `app.yml` builds the tests without running them (`MODE=cache`, `NORUN`),
-  runs clippy without `-D warnings`, and runs no walk, no `linux-clean` and
-  no bundle check; `storage.yml` and `proofs.yml` run no test, audit or
-  coverage. Their gate jobs report only the queue's runs. A queue branch's
-  run (`queue/<n>`, with a base and `CHANGES_TREE`) picks its jobs as before;
-  tags and dispatches by hand run everything: a dispatch on main with no
-  base is a full run, tests and all, not a cache build. Every gated workflow
-  refuses a `base` that is not a full commit id (40 lowercase hex digits),
-  `vm.yml` too; `vm.yml` has no run on main at all.
-  `.github/tests/test_workflows.py` (`MainRunsNoCI`) holds all of this.
-- Releases and the Workers' deploy read the queue's runs
-  (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`, alike;
-  docs/design/repository-ci.md); `release.yml` starts on every merge to
-  main, the queue's run being over by then. A queue run tests only what
-  differs from the main it was built on, so the gate proves a chain: from
-  the released commit back along main's first parents, every commit is a
-  merge the queue made (bound to its queue commit: the merge's tree and both
-  parents, `Queue-Base`, `Queue-Head` as full commit ids, `Queue-PR`), whose
-  floor runs are GitHub Actions' own dispatches on `queue/<Queue-PR>` titled
-  exactly `<workflow> queue/base <Queue-Base>` and passed, until a commit
-  with a full run: every floor workflow dispatched on main at exactly that
-  commit with no base, all required checks passed, `MUST_RUN`'s jobs run
-  (a skipped one counts only in a queue run of the chain, its `changes` job
-  passed). The floor is `app`, `os`, `proofs`, `deps`, `storage` and `vm`:
-  `vm-required` of every link's queue run and of the closing full run. A
-  queue run's VM test "same as main" is a passed job, right in a chain; a
-  full run has no base, so every VM test runs, and at least one `vm (…)`
-  job must have run, all passed. A queue run whose `changes` says no VM test
-  reads the change is right only in a chain. `vm-windows` stays advisory:
-  `ADVISORY` in `gate.py` (the queue reads it from there) and in `checks.rs`
-  leaves its jobs out. At most 100 first parents are walked, so about every
-  hundred merges a full run is needed anyway; the refusal says so. The
-  chain does not yet end at the last released commit: that needs the gate
-  to verify the release's signed record, not built.
-- An admin merge (or any commit the queue did not make) breaks the chain,
-  and then only a full run of the released commit itself closes it, started
-  by hand at release time with main at that commit; the refusal prints it:
-
-  ```
-  for w in app os proofs deps storage vm; do gh workflow run $w.yml --ref main; done
-  ```
-
-  Tonight's admin merges (#497, #499, #500, #502, #504, and #440 with #466,
-  2026-12-22) are such breaks: the first release after them needs that full
-  run.
-- Proven trees are per job: each passing job of a queue run runs a step
-  `proven <job>` in `app-required` (`linux`, `walk`, `platforms`, `android`;
-  `.github/proven.py` reads it from GitHub). Main's runs test nothing and
-  prove nothing. A queue run that ran Linux alone proves Linux alone.
-- `app-required` is the run's result. A job counts when it passed, or when
-  it was skipped and the changes job's plan (`run_<job>=false`) said it was
-  not needed. A needed job that was skipped, or a failed or cancelled one,
-  fails it.
-- A queue branch built again cancels its older run (`concurrency`, `cancel-in-progress` for those only); runs
-  for main, tags and other dispatches have one group per commit and are
-  never cancelled.
-
-- A push to a pull request starts no test, draft or ready (David,
-  2026-12-22: a merge queue means one pull request gets runs, everything
-  else waits). app, os, proofs, deps, storage and vm have no `pull_request`
-  trigger: they run for the merge queue's dispatches, pushes to main,
-  schedules and dispatches by hand. Main requires only `queue-tested`, and
-  `.github/queue.py` reads no pull request's own runs, so nothing needed
-  them. `.github/tests/test_workflows.py` fails if any workflow but
-  `queue-label.yml` listens to pull requests. Before this, drafts ran their
-  gates to fail on purpose and storage.yml ran its whole suite on every
-  draft push; ready pull requests ran everything on every push, beside the
-  queue's run of the same change.
-- Agents open pull requests as drafts and push freely while
-  the security review runs on each push, fixing what it finds. A pull
-  request stays a draft until its agent is ready to merge it: feature
-  complete, tests passing locally, security review clean. Then it is
-  queued, and the queue's run is its CI. The security review runs in the coordinating session on every
-  commit and push and speaks only when it finds something; its findings are
-  relayed to the pull request's agent. A push with no findings about ten
-  minutes after it counts as reviewed clean.
-
-What a pull request needs (`.github/changes.py`, tests in
-`.github/tests/test_changes.py`, run by every app run's changes job):
+Every gate job (`app-required`, `os-required`, `proofs-required`,
+`cargo-deny`, `storage-required`, `vm-required`) passes when the plan passed
+and no job failed or was cancelled; a skipped job is one the plan left out.
+No workflow listens to pull requests but the label's, so a push to one starts
+nothing, and a pull request from outside starts nothing at all. No workflow
+uses `pull_request_target` or a runner of ours. `.github/tests` holds these.
 
 ```
-no app job    docs (*.md), Workers other than mail, box-only files (os/,
-              *.nix outside app/): app, platforms, android and packaging
-              all skip
-Linux only    app/web, app/isolation, app/site (pages, styles, scripts,
-              the same bytes everywhere; only Linux drives a window),
-              app/check-native-ui.sh, app/tauri/src/walk_layout.js,
-              the walk's Rust (app/tauri/src/walk*.rs) unless a file of it
-              has code for Linux, Windows or macOS alone,
-              fleet/fleet.json (compiled in as it is), workers/mail (the
-              e2e test runs it under node), app/clean-linux-video.sh,
-              app/package.nix, app/git-site.nix, app/android*
-every system  .github/changes.py and its tests, .github/workflows/app.yml,
-              Cargo.toml and Cargo.lock, all of app/tauri but the walk,
-              any crate's Cargo.toml or build.rs, any other non-Rust file
-              in a crate the app builds (a fixture may be read with other
-              line endings), any path not listed here
-Rust in the   every system when, before or after the change:
-app's other     - the crate has code for one desktop system anywhere
-crates            (cfg windows/unix/target_os linux|macos|windows/...;
-                  cfg android or desktop is the same on all three)
-                - the file uses the file system, paths, processes, the
-                  environment, sockets, clocks, line endings, unsafe or
-                  foreign code (std::fs, Path, Command, env::, tempfile,
-                  Instant, "\r", ...)
-                - a changed line declares something other crates use
-                  (pub, impl, #[derive], macro_rules!): one system's code
-                  elsewhere may call it
-              otherwise Linux only
-android       the Android crates' closure (the window's crate too), all of app/, Cargo files, app.yml
-packaging     tauri.conf.json, app/tauri/Cargo.toml,
-              app/clean-linux-video.sh, app.yml
+job                    tests
+app  linux             every crate's tests and clippy but storage's
+     walk              the window driven, by section, on up to three machines
+     platforms         the app's crates on Windows and the Macs
+     platforms-lint    their clippy
+     android           the app and its key store, built for Android
+os   checks            the flake's quick checks, the workflows' own tests
+     builds            the control and accounts Workers, storage as it ships
+     engine            every job here planned by the pinned CI engine
+     ci-windows        core/ci's Windows crates, checked
+storage tests          storage, transport and network, in both builds
+proofs current, models, code
+deps cargo-deny
+vm   vm (<test>)       one job a VM test
+package                the app's packages (not a gate; see Packages)
 ```
 
-The rules lean to running: a path they do not know needs every system. What
-they can still miss (a pure crate's body change that only one system's tests
-show) is the queue's blind spot: main tests nothing again.
+### Packages
+
+`package.yml` builds the app's packages for one system from a commit alone and
+reads no cache. A release asks for one run a system beside the complete run
+(`.github/release/gate.py start --app`), so all are built at once and nothing
+waits for another. No other run bundles anything. To try a change to
+packaging, dispatch it on the branch; only a run on main can be signed.
+
+Tauri's command is its project's own release file, pinned in the workflow by
+version and SHA-256. The hashes are those GitHub records for the assets of
+`tauri-cli-v<version>`; raise both together.
+
+### A job without a machine
+
+GitHub sometimes gives a job no runner and cancels it after 15 minutes. That
+is no result. The queue asks for its own again; `again.yml` does so for runs
+on main, up to six attempts, and only when every failed job of the run is one
+GitHub says was "not acquired by Runner". A job that had a machine is never
+run again by itself: a flaky test is a bug.
 
 ### apt
 
-A runner's apt once spent 15 minutes on 191 MB: a slow mirror, one file
-stalled seven minutes. Every install goes through `.github/apt-install.sh`: a
-silent connection is dropped after 15 s, an attempt after 2 min, and the next
-takes Ubuntu's main archive first, keeping what was already fetched.
-
-The app's Linux jobs keep the `.deb` files (`.github/actions/apt`), saved by
-main's `linux` job once a week and image, about 0.2 GB of the 10. apt itself
-takes a file it finds in its folder on its size alone, so the script hands it
-only those whose SHA-256 is the signed index's. A release keeps nothing.
+Every install goes through `.github/apt-install.sh`: a silent connection is
+dropped after 15 s, an attempt after 2 min, and the next takes Ubuntu's main
+archive first. The app's Linux jobs keep the `.deb` files
+(`.github/actions/apt`); apt gets only those whose SHA-256 is the signed
+index's.
 
 ### Caches from main
 
-Decided by David 2026-12-20: "cache the build of each OS and thing that is
-currently on main, and update when PRs merge to main so that they always
-build against most recent", and "an hour for an app build is insane".
-
+- Only cache runs write caches, and every run reads main's newest. Packages
+  read none.
 - One cargo cache a job and system (`.github/actions/cargo-cache`):
-- One cargo cache a job and system (`.github/actions/cargo-cache`):
-  `linux-test` (Linux's tests and the walk), `platforms` (Windows and each
-  Mac), `android`. It holds the registry and the whole target folder, so the
-  third-party crates come prebuilt and so do this repository's own. Its key
-  ends in a hash of the Rust sources (every `.rs`, `Cargo.toml`, `build.rs`,
-  `Cargo.lock`, the toolchain file, `app/web` and `app/isolation`), not the
-  commit: main looks its key up first (`lookup-only`) and builds and saves
-  only when it is not there (`CARGO_CACHE_FRESH`), so a merge that changed no
-  Rust builds nothing. Main's build is the tests compiled, none run, and it
-  saves as soon as that is done: a queue run's `linux` does the same before
-  its tests. The queue's runs restore main's newest and never save. A tag
-  restores none: what a release ships (and anything signed for boxes or
-  people) is built from its own commit alone, never from a cache, whose
-  contents nothing checks.
-- The packages have no cargo cache (2026-12-22). No test read them, a tag
-  restores none, and four of about 1.1 GB each pushed Windows' and the Intel
-  Mac's out of the 10 GB. Main therefore bundles nothing on a merge; the
-  daily schedule bundles every system.
-- The other caches main builds, each only when its key is new: storage's
-  dependency cache (Swatinem's `storage-feedback`, looked up by
-  `cache-lookup`, built by `cache` with the tests compiled and none run),
-  proofs' elan, `lake build` of the models and of the code, and the Aeneas
-  package (keys on their Lean sources), and Tauri's command (keyed on its
-  version). Per Rust-changing merge: about 7 to 10 minutes on Linux and 20 on
-  Windows (measured with the earlier dependency profile); the Macs' caches
-  daily (01:30 UTC); storage only after a `Cargo.lock` or toolchain change;
-  Lean only when its sources change. A merge of docs or CI alone builds
-  nothing.
-- The replaced entry is deleted as soon as the job that saved its successor
-  ends (`caches-linux`, `caches-android`), and the rest at the end of the run
-  (`caches`), so both are held only for minutes. These jobs, on main only,
-  are the only ones allowed to delete caches, and build nothing.
-- The room (`cache.py`, `BUDGET`): GitHub keeps 10 GB and drops the least
-  recently used beyond it. Each entry has a line, the lines stay under 9 GB
-  (`.github/tests/test_cache.py`), and `tidy` warns when an entry outgrows
-  its line. Every job says whether it got a cache (a warning when it got
-  none), how old it was and how many crates it compiled.
-- Cargo decides what to rebuild of our own crates by file times, and a
-  checkout makes every file new: that rebuilt all of them on every run, so
-  the old caches held the dependencies alone. The restore now sets each
-  tracked file's time from the commit the cache was built at (written beside
-  it): unchanged since then, older than its build; changed, now. Cargo then
-  rebuilds only the crates a change touches and the crates above them.
-  Third-party crates are not keyed by time, so they always come from the
-  cache.
-- Left out of a saved cache: incremental state and packaged bundles. Test
-  and program executables stay: they are 4.3 GB of a 10 GB target and 0.48 GB
-  stored, and linking them again took 213 s on four cores against about
-  14 s to restore them. The save is compressed with zstd 10 (9% smaller than
-  the default 3 for 24 s once a merge; restoring takes the same).
-- Not sccache or a Nix binary cache on GitHub's cache: both write one cache
-  entry a compiled crate or store path, thousands of them, which the 10 GB
-  cannot hold and which pushed main's own caches out. `check.yml` (ghbuild's
-  lane) used magic-nix-cache that way: 4,347 of the 4,351 caches on
-  2026-12-20. It no longer does; caching our own Nix outputs waits for
-  David's choice of where.
-- Packages: what ships to other people, a public release (`app-v*` tags),
-  is built with `profile.app` (whole-program optimisation, one codegen unit,
-  never cached). Everything else, the packages the queue and the daily
-  schedule bundle and `nix build .#commonty-app` on our own computers,
-  uses `profile.quick` (release optimisation, 16 codegen units, no
-  whole-program optimisation). Nothing of theirs is signed for boxes or
-  published to people. Tauri's command is built once a version and system and kept
-  (`TAURI_CLI`, `tauri-cli-<os>-<arch>-<version>`).
-- A run that restores no cache (the first after a toolchain or
-  `Cargo.lock` change falls back to the newest of its job, then to nothing)
-  builds everything, and main's next save is warm again.
+  `linux-test`, `platforms`, `android`. Its key ends in a hash of the Rust
+  sources, so a merge that changed no Rust builds nothing. It holds the whole
+  target folder without incremental state.
+- After a merge Linux's, Android's and Windows' are built; the Macs', the
+  scarce machines, once a day.
+- Cargo decides by file times and a checkout makes every file new, so the
+  restore gives each unchanged file its time at the commit the cache was built
+  at. Only the crates a change touches, and those above them, are built.
+- GitHub keeps 10 GB and drops the least used. Each entry has a budget
+  (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
+  one that may delete any, drops what was replaced.
+- Storage keeps its dependencies, proofs their Lean builds.
 
 ### One build a job
 
-A job chooses its packages once. `.github/app-build.sh` builds the window,
-the bundled commands and the test agent with every app crate selected, in the
-tests' profile, and the walk, Linux's tests, Windows and the Macs all start
-with it: cargo then works out one set of features and the tests reuse what the
-commands built. Before, four selections built four sets: 1,801 compilations
-on Windows against 1,298 now (cargo's unit graph, 2026-12-22).
-
-Windows' clippy is a job of its own beside its tests (`platforms-lint`), which
-reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
-for both; no app crate has code for one Mac's processor
-(`.github/tests/test_units.py`). Linux lints in its own job.
-
-A `cargo test` of other packages is another set of features, and with it
-another build of every crate above the first that differs. So the device's
-recovery tests, run by themselves against a software TPM, name the same
-packages and filter (`--lib e2e_recovery`).
-
-A feature turned on in a crate low down (`zeroize`, `serde_json`, `chacha20`)
-would rebuild everything built on it. So the app's tested jobs take every
-outside crate's features from the whole workspace, whatever they select
-(`.github/actions/cargo-unify`: Cargo's `feature-unification = workspace`).
-Cargo has this on nightly only: a pinned nightly cargo drives the job's
-stable rustc, which is also what build scripts and crates that probe for
-nightly see. What ships is built by stable cargo alone, with each package's
-own features.
-
-Measured on four cores (2026-12-23), batch 5 built over `main`'s build: 6 min
-20 s and 248 outside crates, against 10 min 10 s and 395. A build of `main`
-from nothing compiles 786 crates against 783. Much of the 248 is new: host
-copies (build scripts, procedural macros) with features of their own.
-
-`cargo test` runs one test binary after another, and most of a binary's time
-is waiting. Linux's unit tests go through `.github/test-run.py`: cargo builds
-and hands each binary over, and four run at a time, the longest first. On four
-cores, 350 binaries took 19 min one after another and 6 to 7 min this way.
-A test must therefore keep to folders and ports of its own.
+A job chooses its packages once (`.github/app-build.sh`), so cargo works out
+one set of features and nothing is built twice. The app's jobs take every
+outside crate's features from the whole workspace (`.github/actions/cargo-unify`,
+Cargo's `feature-unification`, which needs a pinned nightly cargo driving the
+stable rustc). What ships is built by stable cargo alone, with each package's
+own features. `.github/test-run.py` runs four test binaries at a time, the
+longest first, so a test keeps to folders and ports of its own.
 
 ### Debug information and optimisation
 
-`Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo
-build` and `cargo test` on our own computers get the same (release, app,
-quick and worker profiles are unchanged):
-
-- Our crates keep line tables only: a panic and a backtrace name the file and
-  line; a debugger shows no variables. Dependencies and build scripts carry no
-  debug information.
-- Dependencies are built at opt-level 1, not 3, except ciphers, hashes, key
-  derivation, signatures, compression, pictures and video, listed there one
-  by one. Measured on four cores (2026-12-22), building the app's crates and
-  their tests: 856 s against 1,004 s, 9.5 GB of `target` against 10.0, and the
-  app's tests took the same time.
+`Cargo.toml`'s dev profile, which tests inherit: our crates keep line tables
+only, dependencies carry no debug information and are built at opt-level 1,
+except the ciphers, hashes, codecs and the like listed there. The profiles
+that ship are not touched by it.
 
 ## Merge queue of this repository
 
-Decided 2026-12-17 (David). GitHub's own merge queue is for organisations;
-this repository belongs to a user, so the queue is ours: `.github/queue.py`,
-run by `.github/workflows/queue.yml`, tested by `tests/ci/queue.sh`
-(`checks.x86_64-linux.merge-queue`).
-
-Why: with "branches must be up to date", every merge to main sent every
-other pull request back through an hour of checks, one at a time. The queue
-tests the pull requests waiting together, against main as it will be, and
-merges them in order.
-
-To merge a pull request, queue it, never merge it yourself:
+GitHub's own merge queue is for organisations, so this one is ours:
+`.github/queue.py`, run by `queue.yml`, tested by `tests/ci/queue.sh`.
 
 ```
 gh pr edit <n> --add-label queue
 python3 .github/queue.py status        # the queue, from a checkout
 ```
 
-It is merged when its turn passes, or labelled `queue-failed` with a
-comment linking what failed. Fix it and add `queue` again; `queue-failed`
-goes by itself.
+A pull request is merged when its turn passes, or labelled `queue-failed` with
+a comment linking what failed. Fix it and add `queue` again.
 
-How it works:
+- Order is when `queue` was added. One pull request is tested at a time
+  (`QUEUE_DEPTH`): merged onto main as it is, on the branch `queue/<n>`, where
+  the six workflows are dispatched with `base` that main.
+- One driver at a time, started by the label, by hand or every 15 minutes. It
+  keeps no state: the labels, the branches and their runs are all of it.
+- It passes when each workflow's run succeeded with its gate job green. A run
+  counts only by the id GitHub's dispatch answered with, read back: this
+  workflow, branch, commit and base, by the queue's own identity.
+- The first job that had a machine and failed decides: the other runs are
+  stopped, the pull request goes out, the next starts. Nothing that failed is
+  retried. A cancelled run with no failed job is asked for again.
+- A push to a queued pull request takes it out. Main moved by anything but the
+  queue builds the combination again.
+- Before a merge, main merged with the tested head must be the tree that was
+  tested; after it, main must have that tree, or the queue stops at the branch
+  `queue/stop` until someone looked and deleted it.
+- After the last merge the driver dispatches the cache runs, since a merge by
+  GitHub's token starts no push runs.
 
-- Order is when `queue` was added (last added, last served).
-- A pull request has no runs of its own (no workflow but the label's
-  listens to pull requests): the queue's run of it is its only CI, and
-  Windows, the Macs and the bundles run there when the change needs them.
-- One driver at a time (concurrency group `queue`), started by the label
-  (`queue-label.yml`), by hand, and every 15 minutes, which also takes up a
-  push to or the closing of a queued pull request while none runs and
-  replaces one that died. The label's workflow runs on `pull_request`, with
-  no secret and only `actions: write`, and does nothing but dispatch main's
-  `queue.yml`: GitHub refuses `pull_request_target` on public repositories
-  by default, and at worst a branch's copy starts a driver early. It polls every 90 seconds until the queue is empty and
-  hands over to a new run before GitHub's six hours. GitHub keeps one run
-  waiting in the group and cancels the one waiting before it, so the label
-  and the hand-over dispatch nothing while a driver already waits: the
-  cancelled `queue` runs in the list (2026-12-22: 12:22, 12:34, 12:44,
-  14:53) were such waiting drivers, never a driver that had started, and no
-  test was lost with them.
-- A label appends a combination behind the ones being tested: their
-  branches, runs and results stay as they are (`tests/ci/queue.sh`, 14).
-  What builds combinations again is only what changes their trees: a
-  failure, a conflict, a pull request taken out for a push, or main moved
-  by anything but the queue.
-- Nothing is dispatched twice: before dispatching a workflow on a queue
-  branch or main, the driver looks for a run of it on that commit by the
-  queue's identity with that base that has not finished, and dispatches
-  nothing while there is one. On a queue branch a second dispatch would
-  cancel the first (the gated workflows' concurrency). Such a run is never
-  adopted, since only a run a dispatch answer names is the queue's: when a
-  driver has lost the record of its runs, it waits for them to end and
-  then asks again (`tests/ci/queue.sh`, 15).
-- One pull request gets runs at a time (`QUEUE_DEPTH`, 1; David,
-  2026-12-22): the front one A is built as a merge on a throwaway branch,
-  `queue/A`, main+A, and the next only once A merged or was taken out
-  (`tests/ci/queue.sh`, 16). With a greater depth the next ones are built
-  behind it: `queue/B` is main+A+B, and so on.
-  Each commit says what it holds (`Queue-PR`, `Queue-Head`, `Queue-At`), so
-  the driver keeps no state: the labels, the branches and their runs are
-  all of it.
-- The six gated workflows (`app.yml`, `os.yml`, `proofs.yml`, `deps.yml`,
-  `storage.yml`, `vm.yml`) are dispatched on each branch at once, with `base` the main they are built
-  on. `changes.py` picks the jobs from the difference between main's tree and
-  the branch's (`CHANGES_TREE`), so each combination runs what all its pull
-  requests together need. A newer build of a branch cancels the runs of the
-  older one.
-- A combination passes when, for each workflow, the latest run the queue
-  dispatched on that exact commit succeeded and that run's own gate check
-  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`,
-  `storage-required`, `vm-required`, from GitHub Actions, in the run's check
-  suite) is green. Main's protection names `queue-tested` alone, so the
-  storage and VM tests gate main through the queue (David, 2026-12-22); like
-  the others they pass at once when `changes.py` finds nothing of theirs in
-  the combination (for the VM tests: only notes, proofs or other workflows'
-  files), and the Windows guest tests do not hold it (vm.yml's
-  `vm-windows`, docs/design/repository-ci.md, VM tests). A run is the queue's
-  only by its id as GitHub's dispatch answer names it
-  (`return_run_details`); a dispatch answered without one stops the driver
-  rather than guess which run on the branch is its own. The ids are kept by
-  the driver, and written in a `queue-runs` check on the commit for the next
-  driver, but that record is only a hint: every run it names is read back
-  from GitHub and counts only if it is that workflow, on that branch and
-  commit, a `workflow_dispatch` by GitHub Actions' own token, with the
-  commit's `Queue-Base` in its run name (each gated workflow's `run-name`
-  carries its `base` input), from this repository. A run anyone else
-  dispatches on the branch, with another base or by hand, counts for
-  nothing. A cancelled run with no failed job is asked for again: a cancel is not a result.
-- When the combinations up to some pull request have all passed, those pull
-  requests merge, in order, each with a merge commit, as soon as they pass;
-  the ones still running carry on, since their base is the same tree.
-- Before each merge, the merge of main as it is now with the tested head
-  (the two commits GitHub's merge joins, the head pinned by `sha`) must be
-  the tree the queue tested; if not, the branch is built again on main and
-  tested again. After it, main's new commit must have exactly those parents
-  and that tree; a merged tree that differs (which only a bug in GitHub or
-  here could cause) stops the queue with a `queue/stop` branch until someone
-  has looked and deleted it. GitHub's own test merge (`refs/pull/<n>/merge`)
-  is not used: it is not made again after a merge by GitHub's own token, so
-  in the trial it still stood on the old main minutes later.
-- The first failing combination, once everything before it passed, takes
-  its pull request out (`queue-failed`, a comment with the failed run) and
-  the ones behind are built again without it. A failure behind a
-  combination still running waits: the one in front may be the cause.
-  Nothing is retried: a flaky test is a bug, fixed before anything else.
-- A combination fails the moment one of its jobs that got a machine fails
-  or times out, whether its run is over or not (2026-12-22: #350's Linux
-  job failed and its other runs went on using ten machines). The driver
-  reads the jobs of each run going, one call a run a pass: about 360 calls
-  an hour, at most 600 while stopping runs, under GITHUB_TOKEN's 1,000. It
-  cancels every run of the combination (a cancel reaches queued matrix jobs
-  too; one still going five minutes on is force-cancelled), takes the pull
-  request out with the job, its failed step and its link, the other jobs
-  failed by then and the runs it stopped, and starts the next combination
-  only once the stopped runs are over. A job GitHub gave no machine is no
-  failure (its retry comes when the run is over), the gate job only
-  reports, and a job the queue cancelled is no result. Main's own push runs
-  always finish: the release needs them.
-- A job GitHub never gave a machine is no result (#363, 2026-12-22: its
-  `platforms (macos-latest)` job was cancelled after 15 minutes with no
-  runner and no step run, "not acquired by Runner ... capacity
-  constraints", and the queue took it out with every test that ran green).
-  When the only failed jobs of a run's latest attempt are such jobs (no
-  runner name, no step started, cancelled or failed) and the gate job that
-  reports them, the queue asks GitHub to run that run's failed jobs again
-  (`rerun-failed-jobs`): the same run, the other workflows' runs and
-  results kept. Each try is logged and comes at once, on the next pass:
-  GitHub already waits 15 minutes before it gives up on a job, and a gap
-  only loses our place in line. After six attempts in all the pull request
-  goes out with a comment that it was GitHub's capacity, not a failure. A job
-  that got a machine and failed, was cancelled or timed out is a result and
-  is never run again. The run still counts only as `genuine` says: an
-  attempt someone else asked for has their name as its triggering actor
-  and counts for nothing, and the gate check read is the newest one in the
-  run's check suite, the latest attempt's. In #363's window main's run and
-  the queue's asked for four Macs between them, under the account's five:
-  both `macos-latest` jobs went without a machine while both
-  `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
-  not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
-- Macs are the scarce machines (decided 2026-12-22, from the last ten days'
-  1,332 Mac jobs: arm64 20% given no machine, Intel 8%; with five or more
-  of our own Mac jobs waiting or running, arm64 24% and a median wait of 9
-  minutes, with four or fewer 10 to 16% and under 2 minutes). So:
-  - main asks for no Mac on a tree the queue proved: its Mac tests and
-    bundles there would only refresh the caches. A merge the queue did not
-    test runs them on main as before. The skip rests on `.github/proven.py`
-    and is exactly as strong as it: its trust in a `proven-app-<tree>-<job>`
-    artifact found by name is what #440 replaces with GitHub's own record of
-    the run and its gate job's steps.
-  - the caches and the Mac bundles are refreshed once a day instead, by
-    app.yml's schedule (01:30 UTC, outside the 04:15 to 07:15 release
-    window): every system's tests in cache mode and every bundle, after
-    waiting until no queue run wants a Mac. It is then the only place Mac
-    bundles are built between releases, so a failure opens (or comments on)
-    an issue at once rather than waiting for release night.
-- A Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`): a build
-  against one Xcode's SDK is never restored into another when a label moves
-  to a newer image (`macos-latest` is `macos-26-arm64` since before 0.12,
-  whose binaries were linked against SDK 26.5). The oldest macOS the app
-  runs on is said, not left to the SDK: Tauri's `minimumSystemVersion` 10.13
-  in Info.plist, `MACOSX_DEPLOYMENT_TARGET` 11.0 for the arm64 build
-  (arm64's own floor), as the released 0.12 has; the bundle job checks the
-  built app (`.github/macos/minimum.py`): Info.plist 10.13 and no binary
-  asking for a newer macOS than 11.0 (arm64) or 10.13 (Intel).
-- A queued pull request is finished: nothing is pushed to it while it waits
-  or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
-  comment naming the head it was labelled with and the one pushed), its
-  queue branch goes and with it its runs, the ones behind are built again
-  without it, and only a person queues it again. Neither head is tested or
-  merged. A push between the label and the driver's first look is caught
-  too: the head that counts is the branch's last push at or before the
-  label, from the repository's activity (`GET /repos/{repo}/activity`,
-  pushes and force pushes with their times). When GitHub lists no push of
-  the branch that old (its activity is kept for a limited time) the head
-  the driver first sees stands for it, and a push in that gap is not
-  caught.
-- Main moved by anything but the queue: every combination is built again on
-  it.
-- A tree already proven is not tested again (`.github/proven.py`), on
-  GitHub's own record alone, never an artifact (any job can upload one of
-  any name): the tree is one main had (first-parent history), a successful
-  run of that workflow of that tree was main's own (head on the same history)
-  or the queue's dispatch, and its gate job ran the step `proven <job>`. A
-  pull request's own runs prove nothing: they test a merge GitHub made.
-- The VM tests keep no proof: `vm.yml` never runs for main, and a queue run
-  compares with main's head (VM tests of this repository). Storage is not
-  proven this way.
-- After merging, main's cache builds: merges by GitHub's own token start no
-  push runs, so the driver dispatches `app.yml`, `storage.yml` and
-  `proofs.yml` (`CACHES` in queue.py) on main once; they test nothing.
+Agents open pull requests as drafts, push freely, and queue one when it is
+finished: complete, its tests passing locally, its security review clean.
 
 ### How a merge is allowed
 
-Main requires one check, `queue-tested`, from GitHub Actions (app 15368),
-and no longer requires branches to be up to date. The driver sets it on a
-pull request's head only after the comparison above, just before merging,
-and turns it red if the merge then fails, or if it finds one left green by a
-driver that stopped in between. So a pull request can merge only as the
-queue merges it, onto the main it tested against.
-
-It is set as a commit status, by GitHub Actions' own token, with a check run
-of the same name beside it for the pull request's page. The status is what
-protection reads: a check run the API makes is filed under the commit's
-oldest GitHub Actions check suite, and when that suite is a workflow's run
-since superseded on the same commit (a draft's run, before "ready for
-review" started another) protection does not see it and answers that
-`queue-tested` "is expected" (#392, 2026-12-22, fifteen tries). A status
-belongs to no suite. The source pinned to GitHub Actions still holds: a
-status someone sets with a personal token is from no app, and counts for
-nothing. If GitHub still answers "is expected", the queue does not try
-again every pass: it takes the pull request out, its status red, with the
-tested commit and tree and the main it was tested on, for a person to
-merge by hand while main has not moved.
-
-It is as strict as before: then, main required its checks on the pull
-request's merge with an up-to-date main, which is the tree that landed.
-Now each merge on main is the tree a combination passed, checked before and
-after merging. Weighed and not taken:
-
-- Pushing the tested commit to main (a fast-forward, the tested commit
-  itself): main requires a pull request, and a user's repository cannot let
-  a workflow's token bypass that.
-- Keeping the gate checks required on the pull request's head: they would
-  be of the pull request's own run, against a main since moved, and would
-  hold merges back on runs the queue already repeated.
-- A check run alone (as first built): GitHub files it in a suite it picks,
-  and protection does not see one in a superseded run's suite (above).
+Main requires one check, `queue-tested`, from GitHub Actions. The driver sets
+it on a pull request's head only just before merging it, after the comparison
+above, and turns it red if the merge then fails. It is a commit status: a
+check run would be filed in a suite protection may not read.
 
 ### Tokens and threat model
 
-The repository's default workflow token is read-only (Settings, Actions:
-`default_workflow_permissions: read`). What each workflow on main asks for:
+The repository's default workflow token is read-only.
 
 ```
-app.yml      contents: read; its changes job also actions: read (proofs)
-             and pull-requests: read (the queue label)
-os.yml       contents: read
-proofs.yml   contents: read
-deps.yml     contents: read
-check.yml    contents: read
-queue.yml    nothing at the top; its one job: contents, pull-requests,
-             issues, actions, checks and statuses write. Optional
-             QUEUE_TOKEN secret
-queue-label.yml  nothing at the top; its one job: actions write, no secret
+gated workflows   contents: read; their changes job also actions: read
+app.yml caches    actions: write, on main's cache runs only
+package.yml       contents: read, no secret
+again.yml         actions: write, checks: read; checks nothing out
+queue.yml         its one job: contents, pull-requests, issues, actions,
+                  checks and statuses write; optional QUEUE_TOKEN secret
+queue-label.yml   actions: write, no secret
 ```
 
-- The driver runs main's own `queue.yml` and `queue.py`
-  (schedule, dispatch), never a pull request's: it checks out main and only
-  reads pull requests' commits with git (`merge-tree`, `commit-tree`);
-  nothing from a pull request runs with its token or QUEUE_TOKEN. The
-  label's workflow can only dispatch it, on main.
-- It queues only pull requests from this repository's own branches, opened
-  by the owner, aimed at main and not drafts. Anyone else's is labelled
-  `queue-failed` and never built: a fork's code never reaches a queue branch
-  or a token, and a fork's runs get no write token and no secret.
-- The gated workflows' runs on a queue branch are those of the combination's
-  own workflow files with their own permissions (`contents: read`); no
-  secret reaches them.
-- GitHub's own token may not push or merge a change to `.github/workflows`.
-  A `QUEUE_TOKEN` secret (a fine-grained token for this repository only:
-  contents, pull requests and workflows, read and write) lets the queue take
-  those too; it is used only to push queue branches and to merge, and its
-  merges start main's push runs themselves. A token GitHub refuses (401 on the
-  repository) is dropped for that run with a warning to renew it, and the
-  queue drives as it does without one. Without it the queue takes such
-  a pull request out, saying so, and the owner merges it past protection
-  the old way: up to date with main, every gate green on it.
-- The release train (`.github/release/gate.py`) counts only push runs on
-  main: a dispatch's inputs are chosen by whoever dispatches it. Merges by
-  GitHub's own token start no push runs, so without `QUEUE_TOKEN` a commit
-  the queue merged is never released; the next merge with push runs (by
-  `QUEUE_TOKEN` or the owner) releases everything before it.
-
-What the queue checks, so that nothing but its own runs passes a tree:
-
-- Its runs: named by GitHub's dispatch answer, then each read back from
-  GitHub (workflow, branch, commit, event, dispatcher, base in its run name,
-  repository) before it counts, and the gate check bound to that run's
-  suite. Forged `queue-runs` records, runs dispatched by hand or by another
-  workflow with another base, and runs found on the branch are ignored.
-- A failed gate run of a combination decides, named in `queue-runs` or not,
-  and so does a failed job of an earlier attempt. Otherwise another pull
-  request's workflow (same repository, write permissions) could start the
-  gates again on the combination in front, rewrite the record and have a
-  later pass hide the failure.
-- Proofs (`.github/proven.py`): as above; a run of a commit main never was,
-  by a tag named `main` or in a merged branch, proves nothing.
-- The merge: main with the head, and then main itself, must be the tested
-  tree; otherwise nothing merges, or the queue stops at `queue/stop`.
-
-What a same-repository branch can still do, and why that is no weaker than
-before the queue:
-
-- A branch's own `pull_request` runs use the branch's own workflow files,
-  and GitHub lets those ask for write permissions on a branch of this
-  repository (not a fork's), the default notwithstanding. Such a workflow
-  could post a green `queue-tested` (or any check) from GitHub Actions on
-  its own head, or dispatch a run with the right base. Before the queue the
-  same branch could make its gates pass by editing them. Either way it is a
-  change to `.github/workflows` in the pull request's own diff, in plain
-  sight, by the owner's own agents; the gates guard against mistakes, not
-  against the owner.
-- A dispatched run with the right base on the right commit is a genuine run
-  of that combination's own workflows: if it counted, it would test the
-  same tree the same way. It does not count anyway: the dispatcher must be
-  the queue's.
-- Closing the first gap needs `queue-tested` from an identity no workflow
-  on a branch can hold: a GitHub App of our own whose key is kept in an
-  environment open to main only, with main's protection pinning that app.
-  Not built: a new GitHub App is David's decision.
-- The owner, an administrator, can merge past protection; that is outside
-  what the queue guards, and such a merge is never released by itself.
-- The release gates read the queue's runs back to a full run (main runs no
-  CI). What can still make a release of an untested tree: somebody with
-  write access, plus an admin merge of that very tree. Write access lets a
-  workflow of their own (`pull_request`, `actions: write`) dispatch a
-  passing run on a branch named `queue/<n>`, which GitHub records as GitHub
-  Actions' own dispatch; the gates bind it to the queue's commit of that
-  tree, both the merge's parents and its message, so it counts only for a
-  merge the queue made of exactly that tree, or one an administrator made
-  that looks so. Taking `actions: write` from `queue-label.yml` would not
-  close it: a branch can add a workflow of its own.
-- What would close this class: the queue's dispatches made by a GitHub App
-  identity of our own (its key in an environment open to main only), and
-  the gates asking that `triggering_actor` be that app, not
-  `github-actions[bot]`, which any workflow of the repository can act as.
-  The same app would post `queue-tested`. David creates it; not now.
+- The driver is always main's copy. It reads pull requests with git alone and
+  runs nothing of theirs. It queues only the owner's own pull requests from
+  this repository's branches; a fork's code never reaches a queue branch, a
+  token or a cache main reads.
+- `again.yml` runs main's copy too, and only for runs on main.
+- GitHub's token may not merge a change to `.github/workflows`. With a
+  `QUEUE_TOKEN` secret (this repository only: contents, pull requests,
+  workflows) the queue takes those too; without it, it says so and the owner
+  merges them.
+- What a branch of this repository can do, in plain sight in its own diff:
+  change its workflows so that they pass. A pass counts on another commit only
+  where the workflow and everything the job reads are the same, so a changed
+  one vouches for nothing on main. Who may push here can still post a green
+  `queue-tested` from a workflow of theirs; closing that takes a GitHub App of
+  our own, whose key only main can reach.
 
 ## VM tests of this repository
 
-Decided 2026-12-14, replacing the laptop gate of 2026-12-07: GitHub is the
-gate for the VM tests (`vm-test-run-*` checks: a test box, and in the CI
-tests a job VM inside it). Since #311 (2026-12-17) they run on GitHub's own
-runners, one job a test, and pass or fail like any check
-([repository-ci.md](repository-ci.md), VM tests, which also has what makes
-a job VM inside the test box slow on GitHub's AMD runners). Nothing is
-advisory or inconclusive.
-
-Each VM test has a job of its own from the start of the run; nothing is
-planned first (David, 2026-12-22: it should take seconds). Its names are read
-from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
-`checks` holds them to nix's own), longest first by the time each took in
-vm.yml's last five runs (GitHub's job records), else `.github/vm-times.json`'s
-minutes, updated by hand now and then. Sixteen run at once. In a queue run each job evaluates its
-test at main's head and at the change, side by side, and ends green without a
-build when the derivation is the same; otherwise it runs it. Nothing is stored
-or signed. A change to `.github`, a test the change adds, and an evaluation of
-main's head that fails all run. `vm-required` asks for a passed job for every
-test. Box containers are left out the same way: the runner's kernel, KVM and
-ZFS are GitHub's. `vm.yml` runs on no push and on no schedule (David,
-2026-12-22); what a derivation does not show (the runner, the time, the
-network) is checked when a test next runs. An admin merge goes round the
-queue, so what it changed is not tested by the next queue run either: an
-allowed blind spot (David, 2026-12-22).
+One job a test (`vm (<name>)`), sixteen at a time, the longest first, on
+GitHub's own runners. What they need of a runner, and the builds they use, is
+in [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises
 
-Decided by David 2026-12-20: "Things get split properly and only evaluated
-when promises change and we test them to make sure they are upheld. We then
-cache the build of each OS and thing that is currently on main, and update
-when PRs merge to main so that they always build against most recent."
+A unit is a crate of the workspace. The app is split the same way: the window
+(`app/tauri`) wires together the device (`app/device`) and one crate a
+service, which adds to the device through an extension trait.
 
-- A unit is a crate of the workspace. The app is split the same way: the
-  window's crate (`app/tauri`, `commonty-app`) only wires together the
-  device (`app/device`, `commonty-app-device`: the key store, signing in,
-  the storage client, the lock, settings, boxes, the feed) and one crate a
-  service (`app/photos`, `app/movies`, `app/mail`, `app/git`,
-  `app/computers`, `app/games`, `app/org`, `app/updater`). A service adds
-  to the device through an extension trait (`PhotosExt`, ...); the device
-  names no service and calls them through `commonty_app_device::hooks`,
-  which the window registers before it starts (`services.rs`).
-- A unit's promises are its public API and its contract tests:
-  - `api.txt` beside its `Cargo.toml`: every public item, one a line,
-    sorted, written from the source by `.github/api.py` (no build, no
-    library). Bodies, private items and comments are not part of it. The
-    changes job runs `api.py --check`: a change to a unit's public API that
-    does not update its `api.txt` fails, so the file is always the code's.
-  - `tests/contract.rs`: the unit's promises as tests through its public
-    API, one promise a test, named as the promise.
-  - its `Cargo.toml` and `build.rs`, which decide what dependents get.
-- What a pull request runs (`.github/units.py`, tests in
-  `.github/tests/test_units.py`):
-  - the tests of every unit it touches (a file inside the crate's folder,
-    or a file the crate reads from outside it: `fleet/fleet.json`,
-    `workers/mail`, `app/tauri/tauri.conf.json`);
-  - when it changes a unit's promises, the tests of every unit that depends
-    on it, all the way up the cargo graph (dev-dependencies included);
-    otherwise those dependents are skipped;
-  - the walk's sections of what it touches (below);
-  - everything, when it changes the workspace's `Cargo.toml` or
-    `Cargo.lock`, or CI's own rules.
-- The merge queue's run of a change is its test, and the release gate
-  proves the chain of such runs back to a full run (above). A pull request that ran less
-  than everything proves nothing for the merge: only a full run's
-  `proven <job>` step runs (`.github/proven.py`).
-- An internal change that breaks a dependent anyway is a promise that was
-  never written down: main catches it, and the fix is a contract test.
+A unit's promises are its public API and its contract tests:
+
+- `api.txt` beside its `Cargo.toml`: every public item, one a line, written
+  from the source by `.github/api.py`. A changed API without its `api.txt`
+  fails, so the file is always the code's;
+- `tests/contract.rs`: the unit's promises as tests through that API;
+- its `Cargo.toml` and `build.rs`.
 
 ```
-change                                      runs
-a unit's src, not its api.txt               that unit's tests (+ its walk sections)
-a unit's api.txt, tests/contract*.rs,       that unit and every unit above it
+a queued change to                        asks for
+a unit's src, not its api.txt             that unit's tests and walk sections
+a unit's api.txt, tests/contract*.rs,     that unit and every unit above it
   Cargo.toml or build.rs
-app/web/screens/<service>/                  the walk's <service> section
-other app/web, app/isolation, walk.rs,      the whole walk
-  app/tauri outside the walk's fixtures
-app/tauri/src/walk_<service>.rs             the walk's <service> section
-Cargo.toml, Cargo.lock, .github/            everything
-docs, *.md                                  nothing
+app/web/screens/<service>/                the walk's <service> section
+other app/web, app/isolation, walk.rs     the whole walk
+Cargo.toml, Cargo.lock, app.yml           everything of the app
+*.md                                      nothing
 ```
+
+An internal change that breaks a dependent is a promise never written down:
+the complete run catches it, and the fix is a contract test.
 
 ### The walk in sections
 
-The walk (`app/tauri/src/walk.rs`, `--walk`) is split into sections: a
-short shell (signing up, Home, the offline banner, locking and unlocking,
-the empty states) and one section a service: `mail`, `photos`, `movies`,
-`files`, `git`, `settings`, `games`, `computers`, `org`. A step belongs to
-the section of the last boundary at or before it (`DESKTOP_SECTIONS`,
-`PHONE_SECTIONS`); `WALK_SECTIONS=photos,git` walks the shell and those
-sections in the walk's order (with any section they need, `NEEDS`), unset
-the whole walk. Each section starts from Home or from a screen it opens
-itself, so it holds alone; `NEEDS` names the one that relies on another's
-steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
-`units.py`: the device is `settings` and `files`, app-core every section)
-and its pages (`SCREENS`).
-
-#### The walk side by side
-
-A step waits 1.4 s before it is first looked at, and each screen is then laid
-out at six sizes, so the whole walk takes about 17 minutes however fast the
-machine. `.github/walk-shards.py` splits the sections asked for over up to
-three machines of about equal time (`org` with `settings`); each walks the
-shell and its share, one of them also the agent test. No step, wait or budget
-differs.
+The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up,
+Home, the offline banner, locking) and one section a service. Each starts from
+Home, so it holds alone; `NEEDS` names the one that relies on another
+(`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
+`units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
+splits them over up to three machines of about equal time (`shards`); each
+walks the shell and its share, one of them also the agent test.
 
 ## Required proofs
 
