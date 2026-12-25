@@ -86,7 +86,7 @@ function pumpCovers() {
     ask({ do: "archiveCover", id: name.slice(3) }).then(() => {
       haveCovers.add(name);
       for (const box of waitingCovers.get(name) ?? []) if (box.isConnected) box.replaceChildren(el("img", { src: art(name), alt: "", decoding: "async" }));
-    }, () => {}).then(() => { waitingCovers.delete(name); fetching.delete(name); fetchingCovers--; pumpCovers(); });
+    }, () => {}).then(() => { waitingCovers.delete(name); fetching.delete(name); fetchingCovers--; pumpCovers(); }); // no picture comes: the initials stay
   }
 }
 const fetching = new Set();
@@ -673,7 +673,7 @@ function markNow() {
 // the place of a row's number: the number, and over it, on hover and on focus, a play button,
 // and on the song that sounds a pause button; one press does what it says
 function numCell(n, label, onPlay) {
-  const b = el("button", { type: "button", className: "mu-pc", tabIndex: -1, dataset: { label }, ariaLabel: `Play ${label}`,
+  const b = el("button", { type: "button", className: "mu-pc", /* a row's own play button: no kit part sits inside a table row */ tabIndex: -1, dataset: { label }, ariaLabel: `Play ${label}`,
     onclick: (e) => { e.stopPropagation(); if (b.closest("tr")?.classList.contains("now")) toggle(); else onPlay(); } },
     icon("play"), icon("pause"));
   return el("td", { className: "n" }, el("span", { className: "num", text: String(n ?? "") }), b);

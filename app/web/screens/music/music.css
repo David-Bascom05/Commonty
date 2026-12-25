@@ -111,7 +111,7 @@
 .mu-ctl { width: 32px; height: 32px; border: 0; border-radius: 16px; background: none; color: #C9D7E6; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .mu-ctl:hover:not(:disabled) { color: #fff; }
 /* the white button keeps its dark symbol under the pointer (a white one on white was gone) */
-.mu-ctl.big:hover:not(:disabled) { color: #0F1F33; background: #E3EBF4; }
+.mu-ctl.big:hover:not(:disabled) { color: #0F1F33; background: #E3EBF4; } /* the white button's own dark symbol, on a lighter white: the page is dark always */
 .mu-ctl:disabled { opacity: .4; cursor: default; }
 .mu-ctl.big { width: 36px; height: 36px; border-radius: 18px; background: #fff; color: #0F1F33; }
 .mu-prog { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 560px; font: 11px var(--mono); color: var(--mu-muted); }
@@ -171,13 +171,13 @@
 
 /* a row's number is a play button under the pointer or focus, a pause button on the song that sounds */
 .mu-table td.n { position: relative; width: 44px; }
-.mu-pc { position: absolute; inset: 0; margin: auto; width: 32px; height: 32px; border: 0; border-radius: 16px; background: none; color: #fff; display: none; align-items: center; justify-content: center; cursor: pointer; }
+.mu-pc { position: absolute; inset: 0; margin: auto; width: 32px; height: 32px; border: 0; border-radius: 16px; background: none; color: #fff; display: none; align-items: center; justify-content: center; cursor: pointer; } /* white on the dark page */
 .mu-pc .i-pause { display: none; }
 .mu-table tr:hover .mu-pc, .mu-table tr:focus .mu-pc, .mu-table tr:focus-within .mu-pc, .mu-table tr.playing .mu-pc { display: inline-flex; }
 .mu-table tr:hover .num, .mu-table tr:focus .num, .mu-table tr:focus-within .num, .mu-table tr.playing .num { visibility: hidden; }
 .mu-table tr.playing .mu-pc .i-play { display: none; }
 .mu-table tr.playing .mu-pc .i-pause { display: inline-block; }
-.mu-pc:hover { background: rgba(255, 255, 255, .12); }
+.mu-pc:hover { background: rgba(255, 255, 255, .12); } /* a veil on the dark page, as the other hovers */
 .mu-table tr.now .mu-pc { color: var(--mu-amber); }
 .mu-rowtitle { display: flex; align-items: center; gap: 12px; }
 .mu-rowtitle .mu-art { width: 40px; height: 40px; flex: none; }
