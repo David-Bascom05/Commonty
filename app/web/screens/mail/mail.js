@@ -1,10 +1,11 @@
 // Mail: folders, the list and the message, opened and searched in the app;
-// writing; the member's addresses. HTML mail shows only in the page's one
+// writing, saved by itself as drafts; the member's addresses. HTML mail shows only in the page's one
 // frame, as the app cleaned it, and a link leaves for the browser only
 // after the person says yes to its real host
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { keeps } from "../../kit/keeps.js";
 import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
@@ -35,7 +36,11 @@ function filter(text) {
 // an address as people write it: the member's own names carry the domain
 const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
-const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", sent: "Sent", spam: "Spam" }[view.folder];
+const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", spam: "Spam" }[view.folder];
+
+const mailDo = (action) => invoke("mail", { action });
+// the window no longer has a draft open: Mail opens on its list
+const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // kept still, Mail only opens on the draft once more
 
 const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
 
@@ -55,7 +60,7 @@ export const mail = {
   frame: "app",
   service: "Mail",
   render(p) {
-    screen = { open: null, message: null, entries: [], query: p.query ?? "" };
+    screen = { open: null, message: null, entries: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
 
@@ -79,7 +84,7 @@ export const mail = {
     screen.title = el("h1");
     const show = el("c-select", { bare: true, size: "small", label: "Show", value: view.show, dataset: { monty: "mail.filters" }, onchange: () => { view.show = show.value; load(); },
       options: [{ value: "all", label: "All" }, { value: "unread", label: "Unread" }, { value: "members", label: "From members" }] });
-    screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
+    screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.items = el("div", { className: "items" });
@@ -93,6 +98,7 @@ export const mail = {
     drawFolders();
     drawReader();
     load().then(() => { if (p.open) open(p.open); });
+    if (!p.open && !p.query) resume(screen);
     return root;
   },
   // another device's mail or marks: the list drawn again in place, the open
@@ -111,6 +117,12 @@ export const mail = {
   },
 };
 
+// a draft left open by a lock, a restart or another screen: back to it
+async function resume(mine) {
+  const at = await mailDo({ do: "draftLastOpen" }).catch((e) => { toast(String(e), "error"); return null; });
+  if (at?.id && screen === mine) go("compose", { draft: at.id, at });
+}
+
 function pick(change) {
   Object.assign(view, { folder: "inbox", to: null, label: null }, change);
   screen.query = "";
@@ -128,6 +140,7 @@ function drawFolders() {
   const plain = !view.to && !view.label;
   f.replaceChildren(
     item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread),
+    item("Drafts", "file", plain && view.folder === "drafts", () => pick({ folder: "drafts" }), screen.drafts.length),
     item("Sent", "sent", plain && view.folder === "sent", () => pick({ folder: "sent" })),
     item("Spam", "spam", plain && view.folder === "spam", () => pick({ folder: "spam" })),
     ...(view.labels.size ? [el("div", { className: "rule" }), el("span", { className: "head", text: "Labels" }),
@@ -146,13 +159,18 @@ async function load() {
 
 async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
-  const asked = filter(screen.query), now = () => screen && JSON.stringify(filter(screen.query)) === JSON.stringify(asked);
+  const asked = filter(screen.query), of = place(), now = () => screen && place() === of;
+  // beside the list, never before it: a draft from another device may still
+  // be on its way
+  readDrafts(screen);
+  // never another folder's messages under this name
+  if (view.folder === "drafts") drawList();
   let l;
   try { l = await invoke("mail", { action: { do: "list", filter: asked } }); }
-  catch (e) { if (now()) notRead(e, asked); return; }
+  catch (e) { if (now()) notRead(e, of); return; }
   // another folder was picked meanwhile: its own answer is the one to show
   if (!now()) return;
-  screen.shown = asked;
+  screen.shown = of;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
   screen.protection.text = l.protectionWarning || "";
@@ -163,13 +181,45 @@ async function read() {
   drawList();
 }
 
-// the list could not be read: the one that stands stays, if it is this one;
-// else what went wrong is said in its place
-function notRead(e, asked) {
-  if (JSON.stringify(screen.shown) === JSON.stringify(asked)) { fail(e); return; }
+// which list is looked at: Drafts asks for the inbox's beside its own
+const place = () => JSON.stringify([view.folder, filter(screen.query)]);
+
+// what could not be read is said in its place
+function sayNotRead(e) {
+  rows(screen.items, [el("c-empty", { className: "nothing", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: load }) })], (x) => x);
+}
+
+// the list could not be read: the one that stands stays, if it is this one.
+// The drafts are read by themselves
+function notRead(e, of) {
+  if (view.folder === "drafts") screen.shown = null;
+  if (view.folder === "drafts" || screen.shown === of) { fail(e); return; }
   screen.shown = null;
   screen.entries = [];
-  screen.items.replaceChildren(el("c-empty", { className: "nothing", failure: e, action: el("c-button", { label: "Try again", variant: "secondary", size: "small", onclick: load }) }));
+  sayNotRead(e);
+}
+
+async function readDrafts(mine) {
+  let read;
+  try { read = await mailDo({ do: "drafts" }); }
+  catch (e) {
+    if (screen !== mine) return;
+    // the drafts that stand stay; else the Drafts list says what went wrong
+    if (!mine.draftsRead) mine.draftsFailed = e;
+    if (view.folder !== "drafts") return;
+    if (mine.draftsRead) fail(e); else drawList();
+    return;
+  }
+  if (screen !== mine) return;
+  mine.draftsRead = true;
+  mine.draftsFailed = null;
+  const all = Array.isArray(read) ? read : [];
+  mine.drafts = all.filter((d) => !d.problem);
+  mine.problems = all.flatMap((d) => d.problem ?? []);
+  // a damaged one is said by one look only: not left to the Drafts list
+  if (view.folder !== "drafts") mine.problems.forEach((p) => toast(p, "error"));
+  drawFolders();
+  if (view.folder === "drafts") drawList();
 }
 
 // new mail taken in behind the list already drawn, one at a time; drawn
@@ -192,6 +242,7 @@ async function takeIn() {
 
 function drawList() {
   const items = screen.items;
+  if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("c-empty", { className: "nothing", icon: view.folder === "sent" ? "sent" : "inbox", title: empty ? "Inbox is empty" : "Nothing here",
@@ -222,6 +273,29 @@ function markOpen() {
   if (screen.open) rowOf(screen.open)?.classList.add("on");
 }
 const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+
+function drawDrafts() {
+  if (screen.draftsFailed) { sayNotRead(screen.draftsFailed); return; }
+  // not answered yet: nothing is said of them
+  if (!screen.draftsRead) { rows(screen.items, [], (x) => x); return; }
+  const problems = (screen.problems ?? []).map((p) => el("c-notice", { tone: "warn", text: p }));
+  if (!screen.drafts.length && !problems.length) {
+    rows(screen.items, [el("c-empty", { className: "nothing", icon: "file", title: "No drafts" })], (e) => e);
+    return;
+  }
+  // (by `rows`, which stops a longer list still being drawn)
+  rows(screen.items, [...problems, ...screen.drafts], (d) => {
+    if (d instanceof Node) return d;
+    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) }, // a list row, as a message's is
+      el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
+        el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
+      el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
+      d.maybeSent ? el("span", { className: "versions", text: "May already have been sent" }) : null,
+      d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
+    row.dataset.id = d.id;
+    return row;
+  });
+}
 
 async function open(id) {
   screen.open = id;
@@ -398,44 +472,167 @@ function reply() {
   go("compose", { to: e.sent ? e.to : e.from, subject: e.subject.startsWith("Re: ") ? e.subject : `Re: ${e.subject}` });
 }
 
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// the draft the window has open
+let writing = null;
+// the last save of the screen left, waited for before a draft is read again
+let settling = Promise.resolve();
+// what was typed and is not saved yet: said until it is
+let banner = null;
+function unsaved(why) {
+  banner?.remove();
+  // said only while the app is open: a lock or a sign-out takes it away
+  const open = status?.setUp && status.unlocked && !status.needsLock;
+  banner = why === null || !open ? null : el("c-notice", { tone: "warn", className: "mail-unsaved", role: "alert" });
+  if (banner) banner.failure = `This draft is not saved yet (${why}). Trying again…`;
+  if (banner) document.body.append(banner);
+}
+// hidden, or closing: what was typed is saved at once
+const flush = () => writing?.atOnce();
+document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+window.addEventListener("pagehide", flush);
+window.addEventListener("commonty-locked", () => unsaved(null));
+window.addEventListener("commonty-closing", flush);
+
 export const compose = {
   frame: "app",
   service: "Mail",
   sub: true,
   render(p) {
-    const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to });
+    let id = p.draft ?? newId();
+    const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
+    const others = el("div", { className: "others" });
     const problem = el("c-notice", { tone: "warn", hidden: true });
     const confirm = el("div", { className: "confirm", hidden: true });
-    const drawAttached = (list) => {
-      if (!list) return;
-      attached.replaceChildren(...list.map((a) => el("span", { className: "chip" }, `${a.name} (${size(a.size)})`,
-        el("button", { type: "button", ariaLabel: `Remove ${a.name}`, onclick: async () => {
-          try { drawAttached(await invoke("mail", { action: { do: "unattach", index: a.index } })); } catch (e) { fail(e); }
+    const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
+    // the draft's files, and what of the draft this window has
+    let files = [], stamp = null;
+
+    const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
+    const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
+    // where the person is in it, to come back to
+    const place = () => {
+      const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
+      return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
+    };
+    const write = async ({ draft, at }) => {
+      // nothing typed yet is no draft
+      if (!stamp && blank(draft)) return;
+      const now = mine.hurry || mine.closed || writing !== mine;
+      mine.hurry = false;
+      try {
+        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp, now });
+        if (r.changed) {
+          // another window saved it: this text is kept as a draft of its own
+          id = newId();
+          at.id = id;
+          r = await mailDo({ do: "draftSave", id, text: draft, on: null, now: true });
+          toast("Changed in another window: kept as its own draft");
+        }
+        stamp = r.stamp;
+        mine.failed = false;
+        unsaved(null);
+        if (r.warning) say(r.warning);
+        await mailDo({ do: "draftKeepOpen", open: at });
+      } catch (e) {
+        mine.failed = true;
+        unsaved(String(e));
+        if (!mine.closed) keeper.changed();
+      }
+    };
+    const keeper = keeps(() => ({ draft: text(), at: place() }), write);
+    // the screen goes: saved with no pause
+    const atOnce = () => {
+      mine.hurry = true;
+      return keeper.now();
+    };
+    const changed = () => keeper.changed();
+    for (const f of [to, subject, body]) f.addEventListener("input", changed);
+
+    const drawAttached = () => {
+      attached.replaceChildren(...files.map((f, i) => el("span", { className: "chip" }, `${f.name} (${size(f.size)})`,
+        el("button", { type: "button", ariaLabel: `Remove ${f.name}`, onclick: () => {
+          files = files.filter((_, n) => n !== i);
+          drawAttached();
+          changed();
+          keeper.now();
         } }, icon("x")))));
     };
+    // the other texts of this draft: shown until the person lets one go
+    const drawOthers = (list) => {
+      others.replaceChildren(...list.map((o) => {
+        const gone = () => mailDo({ do: "draftRemove", draft: { id, stamp: o.stamp } });
+        const act = (label, run) => el("c-button", { label, size: "tiny", variant: "secondary", onclick: async () => {
+          try { await run(); await reload(); } catch (e) { fail(e); }
+        } });
+        return el("div", { className: "other" },
+          el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
+            act("Open as its own draft", async () => {
+              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null, now: true });
+              await gone();
+            }),
+            act("Delete", gone)),
+          el("div", { className: "other-text", text: [o.to && `To ${o.to}`, o.subject, o.body].filter(Boolean).join("\n") }));
+      }));
+    };
+    const show = (d) => {
+      for (const [field, value] of [[to, d.to], [subject, d.subject], [body, d.body]]) if (field.value !== value) field.value = value;
+      files = d.files;
+      stamp = d.stamp;
+      drawAttached();
+    };
+    // the draft as it is now: what another device did with it
+    const reload = async () => {
+      if (keeper.waiting || mine.closed) return;
+      const d = await mailDo({ do: "draftOpen", id }).catch((e) => { say(String(e)); return undefined; });
+      if (d === undefined || keeper.waiting || mine.closed) return;
+      if (d === null) {
+        if (!stamp) return;
+        toast("Sent or discarded on another device");
+        await done();
+        return;
+      }
+      if (d.stamp !== stamp) show(d);
+      drawOthers(d.others ?? []);
+    };
+
+    // leaving for good: nothing more is saved, and Mail opens on its list
+    const done = async () => {
+      mine.closed = true;
+      await keeper.stop();
+      unsaved(null);
+      await forgetOpen();
+      go("mail");
+    };
+    const close = async () => {
+      await atOnce();
+      // not saved: the screen stays, and says why
+      if (!mine.failed) await done();
+    };
+
     const send = btn("Send", undefined, { className: "send", variant: "primary" });
     const sendAs = async (confirmed) => {
       problem.hidden = true;
       confirm.hidden = true;
       send.disabled = true;
-      const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed };
       try {
-        const sent = await invoke("mail", { action: message });
+        await atOnce();
+        const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
+        const sent = await mailDo(message);
         // an alias: only the mail service says whose it is, so the sender confirms
         if (sent.ok === false && sent.aliasOf) {
-          problem.tone = "wait";
-          problem.text = `${message.to} is an alias. The mail service says it reaches ${sent.aliasOf}.`;
-          problem.hidden = false;
+          say(`${message.to} is an alias. The mail service says it reaches ${sent.aliasOf}.`, "wait");
           confirm.replaceChildren(el("c-button", { label: `Send to ${sent.aliasOf}`, size: "tiny", onclick: () => sendAs(sent.aliasOf) }));
           confirm.hidden = false;
           return;
         }
         if (sent.ok) {
           toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
-          go("mail");
+          await done();
         }
       } catch (e) {
         problem.tone = "warn";
@@ -444,29 +641,78 @@ export const compose = {
       } finally { send.disabled = false; }
     };
     send.addEventListener("click", () => {
-      if (!to.value.trim()) { problem.tone = "warn"; problem.text = "Who is it to? A member's username."; problem.hidden = false; to.focus(); return; }
+      if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
       sendAs(null);
     });
     const attach = btn("Attach", async () => {
-      try { drawAttached(await invoke("mail", { action: { do: "attach" } })); } catch (e) { fail(e); }
+      try {
+        const all = await mailDo({ do: "attach", files });
+        if (!Array.isArray(all)) return;
+        files = all;
+        drawAttached();
+        changed();
+        keeper.now();
+      } catch (e) { fail(e); }
     }, { icon: "clip" });
     const discard = btn("Discard", async () => {
-      // what was attached is let go
+      mine.closed = true;
+      await keeper.stop();
       try {
-        let left = await invoke("mail", { action: { do: "unattach", index: 0 } }).catch(() => []);
-        while (left?.length) left = await invoke("mail", { action: { do: "unattach", index: 0 } });
-      } catch { /* nothing attached */ }
-      go("mail");
-    });
+        if (stamp) await mailDo({ do: "draftRemove", draft: { id, stamp } });
+      } catch (e) { mine.closed = false; fail(e); return; }
+      await done();
+    }, { icon: "trash" });
+    const closing = btn("Close", close, { icon: "x" });
+
+    const mine = { keeper, closed: false, failed: false, hurry: false, reload, close, place, atOnce, stamped: () => stamp };
+    writing = mine;
+    if (p.draft) {
+      settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
+        if (mine.closed || writing !== mine) return;
+        // sent or discarded since: nothing to come back to
+        if (!d) { await done(); return; }
+        // typed before it was read: that is saved, and both are kept
+        if (keeper.waiting || stamp) return;
+        show(d);
+        drawOthers(d.others ?? []);
+        // sent with no answer heard: the person decides, nothing is lost
+        if (d.maybeSent) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
+        if (d.problem) say(d.problem);
+        const at = p.at?.id === id ? p.at : null;
+        const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
+        field.focus();
+        if (at) {
+          field.setSelectionRange(at.start, at.end);
+          body.scrollTop = at.top;
+        }
+        await mailDo({ do: "draftKeepOpen", open: place() });
+      }).catch((e) => say(String(e)));
+    }
     return el("div", { className: "compose" },
-      el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : "New email" }),
-        el("div", { className: "buttons" }, attach, discard, send)),
+      el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : p.draft ? "Draft" : "New email" }),
+        el("div", { className: "buttons" }, closing, attach, discard, send)),
       el("div", { className: "compose-form" },
         el("label", { className: "line" }, el("span", { text: "To" }), to),
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, problem, confirm, body));
+        attached, problem, confirm, others, body));
   },
-  back() { go("mail"); return true; },
+  // the screen goes (another one, or the lock): saved at once, and where the
+  // person was
+  leave() {
+    const mine = writing;
+    writing = null;
+    if (!mine || mine.closed) return;
+    const at = mine.place();
+    settling = mine.atOnce().then(async () => {
+      if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: at });
+    }).catch(() => {}); // a save that failed is said by the save itself, and tried again
+  },
+  // the lock button: saved before the app locks
+  flush: () => writing?.atOnce(),
+  changed(services) {
+    if (services.includes("mail")) writing?.reload();
+  },
+  back() { writing?.close(); return true; },
 };
 
 // the member's addresses: the username and its aliases, each on or off
