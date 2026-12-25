@@ -136,7 +136,7 @@ export const files = {
     };
     const remove = () => { const l = pickedThings(); if (mine && l.length && view !== "trash") leaving(l, store.remove); };
     const putBack = () => { const l = pickedThings(); if (l.length) leaving(l, store.putBack); };
-    const rename = (t) => { naming = { name: t.name }; draw(); };
+    const rename = (t) => { naming = { name: t.name, id: idOf(t) }; draw(); };
     const move = () => { const l = pickedThings(); if (l.length) { moving = { list: l, at: parent(l[0].name) }; drawPane(); } };
     const moveTo = (l, to) => {
       const going = l.filter((t) => parent(t.name) !== to && !(t.folder && within(to, t.name)));
@@ -149,7 +149,7 @@ export const files = {
       const there = new Set(inside(l.things, l.folders, folder).map((t) => t.name));
       let name = join(folder, "New folder");
       for (let n = 2; there.has(name); n++) name = join(folder, `New folder (${n})`);
-      naming = { name, fresh: true };
+      naming = { name, id: name, fresh: true };
       draw();
     };
     const doing = (l) => [
@@ -206,7 +206,7 @@ export const files = {
         ondblclick: () => open(t), oncontextmenu: (e) => contextMenu(e, t), onpointerdown: (e) => drag(e, t) };
     };
     const more = (t) => el("button", { type: "button", className: "fs-more", ariaLabel: `More for ${base(t.name)}`, onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom }, t); } }, icon("more", 18));
-    const nameOf = (t) => (naming?.name === t.name ? nameField(t) : null);
+    const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
     const row = (t) => {
       const where = ["recent", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
       const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : t.app && !t.folder ? el("span") : more(t);
