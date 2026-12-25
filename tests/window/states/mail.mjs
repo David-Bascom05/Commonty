@@ -18,7 +18,7 @@ const APP = `(() => {
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "mail") {
-      if (window.__mode === "refused") return Promise.reject("the disk does not answer");
+      if (window.__mode === "refused") return Promise.reject("the disk does not answer").finally(() => { if (args.action.do === "list") window.__asked = (window.__asked ?? 0) + 1; });
       if (window.__mode === "waiting") return new Promise(() => {});
     }
     return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
@@ -35,22 +35,29 @@ await look({
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
   ],
   also: async (p, mode) => {
-    const wait = "new Promise((r) => setTimeout(r, 200))", items = () => p.run("document.querySelector('.items').innerText");
-    const pick = (name) => p.run(`[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("${name}")).click(); ${wait}`);
-    const found = [];
+    // what must come is waited for, up to 10 s: a slow machine shows it later
+    const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
+    const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
+    const expect = async (is, words) => { const said = await until(is); if (said !== null) found.push(`${words}: ${JSON.stringify(said.slice(0, 60))}`); return said === null; };
+    const mail = () => p.run(`import("./app.js").then((m) => { m.go("mail"); })`);
+    const list = (said) => said.includes("About the boiler");
     if (mode === "refused") {
-      await p.run(`import("./app.js").then((m) => { m.go("mail"); return ${wait}; })`);
-      await p.run(`window.__mode = "full"; document.querySelector(".items c-empty c-button button")?.click(); ${wait}`);
-      if (!(await items()).includes("About the boiler")) found.push("Try again did not show the messages");
+      await mail();
+      if (await expect((said) => said.includes("Try again"), "a refused list has no Try again")) {
+        await p.run(`window.__mode = "full"; document.querySelector(".items c-empty c-button button")?.click()`);
+        await expect(list, "Try again did not show the messages");
+      }
     }
     if (mode === "full") {
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
-      await p.run(`import("./app.js").then((m) => { m.go("mail"); return ${wait}; })`);
-      await p.run(`window.__mode = "refused"; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } })); ${wait}`);
-      if (!(await items()).includes("About the boiler")) found.push("the list that stood is gone");
-      await pick("Sent");
-      const sent = await items();
-      if (sent.includes("About the boiler") || !sent.includes(why)) found.push("Sent, refused, shows " + JSON.stringify(sent.slice(0, 60)));
+      await mail();
+      if (!await expect(list, "the list is not there")) return found;
+      await p.run(`window.__asked = 0; window.__mode = "refused"; window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
+      await p.until("window.__asked > 0", "the list read again").catch(() => found.push("a change does not read the list again"));
+      await p.run("new Promise((r) => setTimeout(r, 200))");
+      if (!list(await items())) found.push("the list that stood is gone");
+      await p.run(`[...document.querySelectorAll(".folder, .phone-tabs button")].find((b) => b.checkVisibility() && b.textContent.trim().startsWith("Sent")).click()`);
+      await expect((said) => !list(said) && said.includes(why), "Sent, refused, shows");
     }
     return found;
   },
