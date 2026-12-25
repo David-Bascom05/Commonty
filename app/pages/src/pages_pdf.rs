@@ -299,7 +299,12 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
         }
         y -= gap + lead;
         let mut x = MARGIN + indent;
-        for p in &parts {
+        // (one that was not drawn is words like those beside it)
+        let mut seen = vec![];
+        for p in parts {
+            add(&mut seen, match p { Part::Sign(s) if with.sign(&s, bold).is_none() => Part::Words(with.named(&s).1.to_string()), p => p });
+        }
+        for p in &seen {
             let wide = with.wide(p, size, bold);
             let drawn = match p { Part::Sign(s) => with.sign(s, bold), Part::Words(_) => None };
             match (p, drawn) {
@@ -309,7 +314,7 @@ pub fn export_pdf(title: &str, blocks: &[Value], with: &With) -> Vec<u8> {
                 }
                 (Part::Words(t) | Part::Sign(t), _) => {
                     cur.extend_from_slice(format!("BT /{} {size} Tf {x:.2} {y:.1} Td (", if bold { "F2" } else { "F1" }).as_bytes());
-                    cur.extend(escape(with.named(t).1));
+                    cur.extend(escape(t));
                     cur.extend_from_slice(b") Tj ET\n");
                 }
             }
@@ -467,7 +472,7 @@ mod tests {
         assert!(t.contains("<FEFF003A006300610074003A>") && !t.contains('?'));
         // without its picture: a mark, and one's own by its name
         let t = text(&super::export_pdf("T 🧱", &blocks, &With { own: &own, signs: &Signs::default() }));
-        assert!(t.contains("(T ) Tj") && t.contains("(?) Tj") && t.contains("(:cat:) Tj") && !t.contains("/Image"), "{t}");
+        assert!(t.contains("(T ?) Tj") && t.contains("(go ? now :cat:) Tj") && !t.contains("/Image"), "{t}");
     }
 
     #[test]
