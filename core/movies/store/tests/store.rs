@@ -292,7 +292,7 @@ fn a_read_overtaken_by_a_change_is_gone_over_and_nothing_is_lost() {
     let read = Movies::fetch(me.snapshot(), &lib, &Mine(&mine)).unwrap();
     let mine_now = me.title_for(&lib, Kind::Film, "Mine now", None, 30).unwrap();
     let given_back = me.apply(read).unwrap().expect("this device changed it since: the read is given back");
-    assert!(me.library().titles.get(&theirs).is_none(), "nothing was taken by apply");
+    assert!(!me.library().titles.contains_key(&theirs), "nothing was taken by apply");
     me.apply_over(given_back).unwrap();
     for id in [&kept, &theirs, &mine_now] { assert!(me.library().titles.contains_key(id), "{id}"); }
     // a title this device has is not replaced by an older read, and the next full read finds both sides in agreement

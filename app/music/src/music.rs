@@ -951,7 +951,7 @@ mod tests {
         let cover = format!("/{}/mu/{}", first.token, "0".repeat(24));
         assert_ne!(d.music_art(&cover).err().as_deref(), Some("not open"), "open, the token is this library's");
         d.lock(commonty_app_core::lock::Why::Asked);
-        assert!(open().lock().unwrap().get(&d.dir).is_none(), "the lock let the library go");
+        assert!(!open().lock().unwrap().contains_key(&d.dir), "the lock let the library go");
         assert!(d.music_art(&cover).is_err() && d.unlocked_here().is_err(), "nothing of it is answered while locked");
         d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
         assert_eq!(d.music_art(&cover).err().as_deref(), Some("not open"), "the old token opens nothing");
@@ -960,7 +960,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&again.lib, &first.lib), "a fresh library");
         // no longer a member: nothing of it stays open
         revoked();
-        assert!(open().lock().unwrap().get(&d.dir).is_none());
+        assert!(!open().lock().unwrap().contains_key(&d.dir));
     }
 
     // a person who had folders of these names before the app keeps them as they were
