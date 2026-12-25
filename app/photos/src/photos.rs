@@ -637,6 +637,13 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
+        if what == "shot" {
+            // how it was taken, as its details are looked at: read from the
+            // original, on this device or the boxes, the library let go
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            return Ok(json!(commonty_photos_core::exif::shot(&commonty_photos_store::library::read_original(&b, &at)?)));
+        }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
@@ -667,7 +674,12 @@ impl PhotosExt for Device {
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
                 "trashKept" => Ok(json!({ "days": lib.trash_days() })),
-                "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
+                "details" => {
+                    let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
+                    let mut d = json!(i);
+                    d["near"] = json!(i.place.as_ref().and_then(|p| crate::map::near(p.lat, p.lon)));
+                    Ok(d)
+                }
                 // [id, lat, lon, taken, month] each, for the map's clusters and
                 // the month a photo opened from it stands in
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t, lib.get(i, false).map(|x| commonty_photos_core::library::entry(x).month())])).collect::<Vec<_>>())),

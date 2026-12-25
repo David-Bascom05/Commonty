@@ -90,6 +90,7 @@ FILES = {
     "app/web/screens/photos/glances.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/glances.test.mjs}"),
     "app/web/shared/photo/look.test.mjs": ("tests/default.nix", "${../app/web/shared/photo/look.test.mjs}"),
     "app/web/screens/photos/steps.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/steps.test.mjs}"),
+    "app/web/screens/photos/facts.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/facts.test.mjs}"),
     "app/web/screens/photos/edit.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/edit.test.mjs}"),
     "app/web/screens/photos/frame.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/frame.test.mjs}"),
     "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),

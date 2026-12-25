@@ -23,6 +23,7 @@ crate::map: pub const WORLD_ZOOM: u8
 crate::map: pub fn admins() -> Vec<String>
 crate::map: pub fn glyph(device: &Device, path: &str) -> Result<Vec<u8>, String>
 crate::map: pub fn held(device: &Device) -> u64
+crate::map: pub fn near(lat: f64, lon: f64) -> Option<String>
 crate::map: pub fn planet(device: &Device) -> bool
 crate::map: pub fn recap(device: &Device)
 crate::map: pub fn status(device: &Device) -> Result<serde_json::Value, String>
