@@ -103,6 +103,10 @@ pub struct Engine {
     /// an unknown field here alone, and must open this state to be gone back to
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_battery: BTreeMap<u64, Option<u8>>,
+    /// the tunnels members' sites are reached through (doors.rs); here for
+    /// the same reason
+    #[serde(default, skip_serializing_if = "crate::doors::Doors::is_empty")]
+    pub doors: crate::doors::Doors,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +179,7 @@ impl Engine {
         Ok(Self {
             probe_cursor: 0,
             on_battery: BTreeMap::new(),
+            doors: Default::default(),
             fleet: crate::fleet::Registry::default(),
             accounts_count: 0,
             accounts_head: [0; 32],

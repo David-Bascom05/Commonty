@@ -661,6 +661,14 @@ in
       settings = builtins.fromJSON box.environment.etc."commonty-sites/box.json".source.text;
       front = box.commonty.storage.copies;
       unit = box.systemd.services.commonty-sites.serviceConfig;
+      # with the control agent, which keeps the keys of the sites' tunnel
+      control = {
+        controlUrl = "https://control.invalid";
+        controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+        controlEpoch = 1;
+      };
+      door = storageOf (service // control) (place // { cpus = 4; sites.domain = "sites.example.invalid"; }) none;
+      noDoor = storageOf (service // control) (place // { cpus = 4; }) none;
     in
     assert !without.commonty.sites.enable && !(without.commonty.storage.copies ? member_sites);
     assert settings.listen == "127.0.0.1:7497" && settings.listen == front.member_sites.local;
@@ -683,6 +691,12 @@ in
     assert box.users.users.commonty-sites.uid == box.commonty.sites.uid && box.commonty.sites.uid != box.commonty.ci.uid;
     assert !(without.networking.nftables.tables ? commonty-sites);
     assert !(pkgs.lib.hasInfix "daddr 127.0.0.1 " box.networking.nftables.tables.commonty-sites.content);
+    # a door for sites' visitors only where sites are on: the key of their
+    # tunnel is asked for and used nowhere else
+    assert builtins.elem "sites:door" door.commonty.control.capabilities;
+    assert door.systemd.services ? "commonty-sites-tunnel@";
+    assert noDoor.commonty.control.enable && !(builtins.elem "sites:door" noDoor.commonty.control.capabilities);
+    assert !(noDoor.systemd.services ? "commonty-sites-tunnel@");
     pkgs.writeText "sites-config" box.networking.nftables.tables.commonty-sites.content;
 
   # what a CI job's connections may reach, for tests/lib/egress.sh to try
