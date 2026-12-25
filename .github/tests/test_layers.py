@@ -204,7 +204,7 @@ WRITES = {
     "app/photos/src/photos.rs": (0, 13, "yes: captions, albums and favourites, until storage has them; an import: no, its originals are at their source"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 9, "yes: ratings and lists, until storage has them; the file: no, TMDB's token, asked again"),
-    "app/passwords/src/passwords.rs": (1, 6, "yes: an entry, until storage has it; the file: made from the keys"),
+    "app/passwords/src/passwords.rs": (1, 2, "no: an import, or a large attachment, is still at its source until storage has it; the file: made from the keys"),
     "core/git/remote/src/notify.rs": (1, 0, "yes: which repositories are watched, on this device alone"),
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
     "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
