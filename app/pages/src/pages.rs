@@ -8,7 +8,7 @@
 //! The window's blocks have ids of its own until the engine has given them
 //! real ones (a block it made while typing is `new-…`); `alias` maps one to
 //! the other for the page, so later edits find the block.
-use commonty_pages_engine::{Block, Doc, PageNode};
+use commonty_pages_engine::{Block, Doc, PageNode, Span};
 use commonty_pages_core::update::{DeviceKey, DocId, DocKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -843,12 +843,11 @@ impl Pages {
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
                 let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
-                let text = plain(&blocks[i]);
-                let len = utf16(&text);
+                let len = utf16(&plain(&blocks[i]));
                 let at = at.min(len);
-                let tail: String = String::from_utf16_lossy(&text.encode_utf16().skip(at).collect::<Vec<_>>());
+                let tail = words::part(&blocks[i].text, at, len);
                 let new = d.add_block(None, i + 1, kind).map_err(err)?;
-                d.splice(&new, 0, 0, &tail).map_err(err)?;
+                words::put(d, &new, 0, &tail)?;
                 d.splice(&b, at, len - at, "").map_err(err)?;
                 self.alias.insert((id, s("new")?.to_string()), new);
             }
@@ -857,9 +856,9 @@ impl Pages {
                 let into = self.real(id, s("into")?);
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
-                let text = blocks.iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
+                let text = blocks.iter().find(|x| x.id == b).map(|x| x.text.clone()).ok_or("no such block")?;
                 let end = blocks.iter().find(|x| x.id == into).map(|x| utf16(&plain(x))).ok_or("no such block")?;
-                d.splice(&into, end, 0, &text).map_err(err)?;
+                words::put(d, &into, end, &text)?;
                 d.delete_block(&b).map_err(err)?;
             }
             Some("delete_block") => {
@@ -907,6 +906,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_comments.rs"]
 mod comments;
+#[path = "pages_words.rs"]
+mod words;
 #[path = "pages_sync.rs"]
 mod sync_;
 pub use sync_::{Chain, Objects};
@@ -1061,6 +1062,7 @@ pub(crate) mod tests {
             self.w.files.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
         }
         fn age_secs(&self, path: &str) -> Option<u64> { self.w.times.borrow().get(path).map(|t| self.w.clock.get().saturating_sub(*t)) }
+        fn stamps(&self, _: &str) -> HashMap<String, (u64, u64)> { self.w.times.borrow().iter().map(|(p, t)| (p.clone(), (*t, 0))).collect() }
         fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.w.files.borrow().get(path).cloned().ok_or("none".into()) }
         fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
             if self.fail_puts { return Err("the box is not reachable".into()); }
@@ -2003,6 +2005,99 @@ pub(crate) mod tests {
         for p in [&mut a, &mut b] { assert_eq!(shown(p), ["tea green"]); }
     }
 
+    // Names nobody can read, far past this device's numbers or just past them:
+    // the numbers go on, and what is typed reaches the others
+    #[test]
+    fn a_name_far_past_the_last_number_takes_none() {
+        for far in [vec![LAST_BUT_ONE], vec![LAST_BUT_ONE, LAST_BUT_ONE + 1], vec![900, 1_800, 2_700, LAST_BUT_ONE], vec![3], vec![5_000, 5_001]] {
+            let (mut ma, mb, mut files) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            types(&mut a, &mut ma, &page, &block, "one").unwrap();
+            for n in &far { files.borrow_mut().insert(object_path(&unhex(&page).unwrap(), &public(1), *n), vec![]); }
+            for text in ["one two", "one two three", "one two three four"] {
+                let mut h = NoRead(&mut ma);
+                // the app starts again: the names there are looked at
+                a = Pages::new(h.device());
+                a.restore(&h).unwrap();
+                a.pull(&h).unwrap();
+                types(&mut a, &mut h, &page, &block, text).unwrap();
+                assert!(!a.problems().iter().any(|p| p.contains("is not sent")), "{far:?}: {:?}", a.problems());
+            }
+            b.pull(&NoRead(&mut mem(&mb.w, 2, mb.links.clone()))).unwrap();
+            assert_eq!(texts(&mut b, &page), "one two three four", "{far:?}: {:?}", b.problems());
+            let _ = &mut files;
+        }
+    }
+    const LAST_BUT_ONE: u64 = 9_999_999_999_999_998;
+    // an empty object cannot be read
+    struct NoRead<'a>(&'a mut Mem);
+    impl Objects for NoRead<'_> {
+        fn list(&self, p: &str) -> Vec<String> { self.0.list(p) }
+        fn stamps(&self, p: &str) -> HashMap<String, (u64, u64)> { self.0.stamps(p) }
+        fn get(&self, p: &str) -> Result<Vec<u8>, String> { self.0.get(p).and_then(|b| if b.is_empty() { Err("not now".into()) } else { Ok(b) }) }
+        fn put(&mut self, p: &str, b: &[u8]) -> Result<(), String> { self.0.put(p, b) }
+        fn sign(&self, m: &[u8]) -> [u8; 64] { self.0.sign(m) }
+        fn device(&self) -> DeviceKey { self.0.device() }
+        fn chain(&self) -> Chain { self.0.chain() }
+        fn keep(&mut self, n: &str, b: &[u8]) -> Result<(), String> { self.0.keep(n, b) }
+        fn kept(&self, n: &str) -> Result<Option<Vec<u8>>, String> { self.0.kept(n) }
+    }
+
+    // Refused under a name, then written anew under it by the device it names:
+    // the new one is read, the old one not asked for again before
+    #[test]
+    fn a_refused_object_written_anew_is_read() {
+        let (mut ma, mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, block) = first(&mut a);
+        types(&mut a, &mut ma, &page, &block, "one").unwrap();
+        b.pull(&mb).unwrap();
+        let last = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).count() as u64;
+        let name = object_path(&unhex(&page).unwrap(), &public(1), last + 1);
+        ma.w.clock.set(5);
+        ma.put(&name, b"rubbish").unwrap();
+        b.pull(&mb).unwrap();
+        assert!(!b.problems().is_empty() && b.unread(&mb).is_empty());
+        // (the other has not seen it)
+        files.borrow_mut().remove(&name);
+        ma.w.clock.set(9);
+        types(&mut a, &mut ma, &page, &block, "one two").unwrap();
+        assert!(files.borrow().contains_key(&name));
+        b.pull(&mb).unwrap();
+        assert_eq!(texts(&mut b, &page), "one two");
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+    }
+
+    // Refused, written anew and refused again, this time by the engine: not read
+    // at every pull
+    #[test]
+    fn an_object_refused_twice_is_not_read_again_and_again() {
+        let (mut ma, mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, block) = first(&mut a);
+        types(&mut a, &mut ma, &page, &block, "one").unwrap();
+        let old = ma.disk.borrow().clone();
+        types(&mut a, &mut ma, &page, &block, "one two").unwrap();
+        b.pull(&mb).unwrap();
+        let last = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).count() as u64;
+        let name = |n: u64| object_path(&unhex(&page).unwrap(), &public(1), n);
+        ma.w.clock.set(5);
+        ma.put(&name(last + 1), b"rubbish").unwrap();
+        b.pull(&mb).unwrap();
+        // another writing of the same place, under the next name
+        files.borrow_mut().remove(&name(last + 1));
+        *ma.disk.borrow_mut() = old;
+        ma.w.clock.set(9);
+        let mut a = Pages::new(ma.device());
+        a.restore(&ma).unwrap();
+        types(&mut a, &mut ma, &page, &block, "one other").unwrap();
+        assert!(files.borrow().contains_key(&name(last + 1)), "{:?}", files.borrow().keys());
+        b.pull(&mb).unwrap();
+        assert!(b.problems().iter().any(|p| p.contains("the engine took none")), "{:?}", b.problems());
+        assert!(b.unread(&mb).is_empty(), "asked for again: {:?}", b.unread(&mb));
+    }
+
     // Two devices delete it, neither knowing of the other, and it has come back
     // for one before the other's deletion is heard: that one had not seen the words either
     #[test]
@@ -2531,17 +2626,16 @@ pub(crate) mod tests {
                 types(&mut a, &mut h, &page, &block, "four").unwrap();
                 types(&mut a, &mut h, &page, &block, "five").unwrap();
                 assert!(files.borrow().keys().all(|k| k.rsplit('/').next().unwrap().len() == 16), "{top} {start} {hidden}");
+                assert!(!a.problems().iter().any(|p| p.contains("is not sent")), "{top} {start} {hidden}: {:?}", a.problems());
+                assert!(files.borrow().contains_key(&name(5)), "{top} {start} {hidden}");
+                read("five");
                 if hidden {
-                    assert!(a.problems().iter().any(|p| p.contains("is not sent")), "{:?}", a.problems());
-                    if top == 9_999_999_999_999_999 {
-                        h.hidden = None;
-                        a.pull(&h).unwrap();
-                        a.push(&mut h).unwrap();
-                        read("five");
-                    }
-                } else {
-                    assert!(files.borrow().contains_key(&name(5)));
-                    read("five");
+                    // it can be read after all: the numbers go on from the last one sent
+                    h.hidden = None;
+                    a.pull(&h).unwrap();
+                    types(&mut a, &mut h, &page, &block, "six").unwrap();
+                    assert!(files.borrow().contains_key(&name(6)), "{top} {start}");
+                    read("six");
                 }
             }
         }
@@ -3047,6 +3141,25 @@ pub(crate) mod tests {
         }
         edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "" }]));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "");
+    }
+
+    fn spans(p: &mut Pages, page: &str, i: usize) -> Value { p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][i]["spans"].clone() }
+
+    // Marked words are still that when Enter parts them from their line or
+    // Backspace joins it to another, and make nothing else bold
+    #[test]
+    fn a_line_parted_and_joined_keeps_its_marks() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold plain" }, { "do": "mark", "block": b, "start": 4, "end": 8, "key": "bold" }]));
+        edit(&mut p, &page, json!([{ "do": "split", "block": b, "at": 6, "new": "n", "type": "text" }]));
+        let sp = |t: &str, bold: bool| json!({ "text": t, "marks": if bold { vec!["bold"] } else { vec![] } });
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bo", true)]));
+        assert_eq!(spans(&mut p, &page, 1), json!([sp("ld", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "merge", "block": "n", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold" }, { "do": "add_block", "after": b, "new": "m", "type": "text" }, { "do": "set_text", "block": "m", "text": "no" }, { "do": "merge", "block": "m", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp("no", false)]));
     }
 
     #[test]

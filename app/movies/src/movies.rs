@@ -164,8 +164,7 @@ impl Blobs for Store<'_> {
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -924,7 +923,8 @@ pub fn close_libraries(device: &Device) {
 }
 
 /// The titles of `space` whose place has not reached storage.
-#[cfg(test)]
+// only the Linux test of a place not yet saved uses it (e2e.rs)
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
     opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
 }

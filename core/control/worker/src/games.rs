@@ -670,6 +670,26 @@ mod tests {
         assert_eq!(thing_parts("game:01:craft"), None);
     }
 
+    // Restart powers the VM off and on again; Stop only off, and its server
+    // is kept as not running, which no player's packet wakes
+    #[test]
+    fn restart_starts_again_and_stop_stays_off() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, true, true);
+        let id = "0123456789abcdef";
+        c.create_game(&A, "alice", &ask(id, "craft"), &fleet, 100).unwrap();
+        ack(&mut c, 5);
+        let mut after = |what: &str| {
+            c.change_game(&A, "alice", id, what, None, std::slice::from_ref(&fleet), &p, 101).unwrap();
+            let did: Vec<String> = orders(&c, 5, 0).iter().map(|(_, v)| v["do"].as_str().unwrap().into()).collect();
+            ack(&mut c, 5);
+            (did, c.kept[id].running)
+        };
+        assert_eq!(after("restart"), (vec!["stop".into(), "start".into()], true));
+        assert_eq!(after("stop"), (vec!["stop".into()], false));
+    }
+
     #[test]
     fn placed_on_the_games_image_and_both_networks() {
         let mut c = Computers::default();

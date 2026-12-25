@@ -100,13 +100,16 @@
   width: 100%; padding: 9px 12px; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sm); }
 .games-page details { margin-top: 16px; }
 .games-page summary { cursor: pointer; font-size: 13.5px; color: var(--ink-4); }
-.games-page button:not(.tile):not(.server):not(.close) { padding: 10px 16px; border: 0; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-weight: 600; cursor: pointer; }
+.games-page :where(button:not(.tile):not(.server):not(.close):not(c-tabs button)) { padding: 10px 16px; border: 0; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-weight: 600; cursor: pointer; }
 .games-page button.quiet { background: var(--panel); color: var(--ink); font-weight: 500; }
 .games-page button:disabled { opacity: .6; cursor: default; }
 .games-page .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
 .games-page .row select { width: auto; }
 
 /* a server's page */
+.games-page .ending { margin-top: 16px; }
+.games-page .ending p { margin: 0; }
+.games-page .ending .row { margin-top: 10px; }
 .server-page .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: var(--s4); }
 .spanel { display: grid; grid-template-columns: 220px 1fr; gap: 28px; padding: 24px 28px; background: var(--paper); border-radius: var(--r-lg);
   box-shadow: var(--shadow-card); margin-bottom: var(--s6); }
@@ -126,6 +129,8 @@
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
+.games-page .addmember { display: flex; gap: 8px; align-items: center; margin: 8px 0; max-width: 360px; }
+.games-page .addmember select { flex: 1; min-width: 0; }
 .games-page pre.log { margin: 0; padding: 14px 16px; background: var(--navy-deep); color: #d7e3ea; border-radius: var(--r-sm); font-family: var(--mono);
   font-size: 12.5px; line-height: 1.45; height: 420px; overflow: auto; white-space: pre-wrap; }
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
@@ -134,4 +139,5 @@
 .games-page .check input.mins { width: 84px; flex: none; }
 .games-page .secrets .copy input { width: 260px; }
 .games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
-.games-page .plist .confirm { margin-top: 0; }
+.games-page .row.confirm { margin-top: 0; }
+.games-page .spanel .spec { max-width: 60ch; margin-top: 6px; }

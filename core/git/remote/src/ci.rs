@@ -20,6 +20,7 @@ pub const MASK: &[u8] = b"***";
 pub const SHORTEST_SECRET: usize = 4;
 
 // What a run is, before it is stored
+#[derive(Clone)]
 pub struct Run {
     pub run: String,
     pub commit: String,

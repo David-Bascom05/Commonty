@@ -579,6 +579,18 @@ impl Account {
         }
     }
 
+    /// Every key that was ever a root or a device of the account: who may
+    /// have signed a record that boxes still hold
+    pub fn signers_ever(&self) -> Signers {
+        let mut devices = Vec::new();
+        for l in &self.links {
+            devices.extend(l.devices.iter().map(|d| d.sign));
+            devices.extend(l.hand_over.iter().map(|h| h.root));
+            devices.extend(l.checkpoint.iter().flat_map(|c| c.roots.iter().chain(&c.devices)));
+        }
+        Signers { owner: self.owner, root: Some(self.owner), devices: sorted(devices) }
+    }
+
     pub fn member(&self, sign: &Key) -> Option<&Member> {
         self.devices().iter().find(|d| d.sign == *sign)
     }

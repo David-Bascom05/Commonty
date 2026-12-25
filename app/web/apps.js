@@ -18,17 +18,21 @@ export const catalog = [
     about: "Your photos and videos, backed up and in albums" },
   { key: "movies", name: "Movies", icon: "film", tile: "movies", screen: "movies", service: "Movies",
     about: "Your films and shows, on every device and your TV" },
+  { key: "music", name: "Music", icon: "music", tile: "music", screen: "music", service: "Music",
+    about: "Your songs, kept on your boxes, playing on every device" },
   { key: "pages", name: "Pages", icon: "file", tile: "pages", screen: "pages", service: "Pages",
     about: "Notes, documents and databases, in pages that nest" },
   { key: "git", name: "Git", icon: "branch", tile: "git", screen: "git", service: "Git",
     about: "Code, repositories and pull requests" },
+  { key: "projects", name: "Projects", icon: "issue", tile: "projects", screen: "projects", service: "Projects",
+    about: "Issues, boards and plans for any team" },
   { key: "games", name: "Games", icon: "game", tile: "games", screen: "games", service: "Games",
     about: "Game servers for you and your friends" },
   { key: "computers", name: "Computers", icon: "laptop", tile: "computers", screen: "computers", service: "Computers",
     about: "Computers on your boxes, reached from anywhere" },
   { key: "sites", name: "Sites", icon: "globe", tile: "sites", screen: "sites", service: "Sites",
     about: "Websites served from your boxes" },
-  { key: "passwords", name: "Passwords", icon: "password", tile: "passwords", screen: "passwords", service: "Passwords",
+  { key: "passwords", name: "Passwords", icon: "padlock", tile: "passwords", screen: "passwords", service: "Passwords",
     about: "Your passwords, filled in by the Bitwarden apps" },
 ];
 
@@ -37,8 +41,7 @@ export const byKey = (key) => catalog.find((a) => a.key === key);
 // the apps this build has, as the app says
 export function built() {
   const has = status?.apps ?? [];
-  // Passwords is shown on a device where it was turned on (Settings, Passwords)
-  return catalog.filter((a) => has.includes(a.key) && (a.key !== "passwords" || status?.settings?.passwords));
+  return catalog.filter((a) => has.includes(a.key));
 }
 
 // the person's choices changed here, until the app has them
@@ -117,21 +120,15 @@ export function inHomeOrder(apps) {
 }
 
 // Home arranged: here at once, then the app keeps it. Home is not drawn
-// again for it, as it already shows the order, unless the app said no: then
-// it shows the one that is kept
+// again for it: it already shows the order
 export async function setHomeOrder(keys) {
   const mine = [...keys];
   arranging = mine;
-  let kept = false;
   try {
     const r = await settingsWrite(() => invoke("apps", { action: { do: "order", keys: mine } }));
     if (status?.settings) status.settings.homeOrder = r.homeOrder;
-    kept = true;
   } finally {
-    if (arranging === mine) {
-      arranging = null;
-      if (!kept) changed();
-    }
+    if (arranging === mine) arranging = null;
   }
 }
 
