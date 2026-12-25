@@ -165,6 +165,11 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 impl Engine {
+    /// Whether box `id` is out of placement or unheard long enough to be
+    /// lost (six minutes)
+    fn away(&self, id: u64, now: u64) -> bool {
+        self.state.nodes.get(&id).is_none_or(|n| n.lifecycle != crate::scheduler::Lifecycle::Active || now.saturating_sub(n.seen) >= 360)
+    }
     /// Whether slow mode holds at `now`
     pub fn slow(&self, now: u64) -> bool {
         self.slow_until > now
@@ -431,6 +436,8 @@ impl Engine {
                             "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                             "pending": e.compute.pending(id, k),
+                            // not heard from: what waits for it says so
+                            "boxAway": e.away(k.box_id, now),
                             // its image has a newer version on its box (images.md, Computers)
                             "newerImage": e.state.nodes.get(&k.box_id).is_some_and(|n| n.observed.compute_behind.iter().any(|b| b == id)),
                         });
@@ -462,6 +469,7 @@ impl Engine {
                                 "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
                                 "boxKey": k.box_key, "ours": k.ours, "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                                 "pending": e.compute.pending(id, k),
+                                "boxAway": e.away(k.box_id, now),
                                 "address": format!("{}.{me}.internal", k.name),
                                 "thing": crate::network::game_thing(&k.owner, &k.name),
                                 // the owner sees each giver

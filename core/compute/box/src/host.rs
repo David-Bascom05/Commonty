@@ -301,7 +301,10 @@ impl Host {
         let pins = &self.config.pins;
         self.state.epoch == pins.controller_epoch
             && envelope.sequence <= self.state.sequence
-            && order::verify(pins, envelope, 0, now()).is_ok()
+            // (checked as of its own time when that has passed: one taken
+            // and offered again late, or after the clock jumped, is still
+            // one taken, and "expired" would be read as never done)
+            && order::verify(pins, envelope, 0, now().min(envelope.expires)).is_ok()
     }
 
     /// Check an order against the record and reserve what it needs
