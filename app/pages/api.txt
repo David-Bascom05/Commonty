@@ -113,6 +113,8 @@ crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<St
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
+crate::pages::table: pub const MAX_CELLS: usize
+crate::pages::table: pub const NOTE: &str
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>
@@ -132,6 +134,7 @@ crate::pages_boxes: pub struct Fetched<'a> :: pub got: BTreeMap<String, Result<V
 crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
 crate::pages_md: pub const MAX_NOTES: usize
+crate::pages_md: pub fn cells(b: &Value, write: impl Fn(&Value) -> String) -> Vec<Vec<String>>
 crate::pages_md: pub fn enml_blocks(enml: &str) -> Vec<Value>
 crate::pages_md: pub fn escape(t: &str) -> String
 crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String

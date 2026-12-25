@@ -544,6 +544,17 @@ the document model in JavaScript).
   without links or colours shows the words and keeps the marks.
 - The bar over chosen words (`bar.js`) has the marks, a link, a colour and
   what the line is. It does not take the text's focus.
+- A plain table (`/table`; `pages_table.rs`, `table.js`) is a block that
+  holds `col` and `row` blocks, a row its `cell` blocks, each naming its
+  column. So a cell is typed in, marked, undone and joined like a line, and
+  a row made on one device meets a column made on another in an empty cell.
+  A cell with words that has no place (two devices filled the same one, or
+  its row or column was deleted as someone wrote in it) stands in a row of
+  its own; where the table itself went, it is a line. At most 5,000 cells.
+  A version without tables shows the table's own words, "Table (update
+  Commonty to see it)", and keeps what is in it; what is typed there stands
+  under the table. If that version restores or copies the page, the table is
+  not in the result.
 - Pages are read one at a time, and a read is waited for however long it
   takes. One that never answers holds up every read after it until a lock:
   the open page shows nothing new from other devices and another page does
@@ -587,7 +598,7 @@ the document model in JavaScript).
 ### Pages inside a page
 
 - `/page` makes a page inside the open one, puts a line for it where the
-  cursor is and opens it with the cursor in its title. `/table` does the
+  cursor is and opens it with the cursor in its title. `/database` does the
   same with a database. The line shows the page's icon and title as they
   are now, and a click opens it. Back returns to the same place.
 - The line is a block of the kind `page`, whose property `page` names the

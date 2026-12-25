@@ -11,24 +11,26 @@ pub(super) fn write(d: &mut Doc, blocks: &[Block], mut first: Option<String>, to
         let sub = lines::target(b).and_then(&to);
         // a line without its page is only the words an older app put in it
         if b.kind == LINE && sub.is_none() && b.text.is_empty() { continue; }
-        let kind = if sub.is_some() { LINE } else { KINDS.iter().find(|k| **k == b.kind).copied().unwrap_or("text") };
+        let table = table::is(b);
+        let kind = if sub.is_some() { LINE } else if table { "text" } else { KINDS.iter().find(|k| **k == b.kind).copied().unwrap_or("text") };
         let id = match first.take() {
             Some(f) => { d.set_block_type(&f, kind).map_err(err)?; f }
             None => d.add_block(None, usize::MAX, kind).map_err(err)?,
         };
         // a link to a page that is copied with this one leads to its copy
-        let mut text = b.text.clone();
+        let mut text = words::part(&b.text, table::lead(b), usize::MAX);
         for v in text.iter_mut().filter_map(|s| s.marks.get_mut(links::LINK)) {
             if let Some(p) = v.as_str().and_then(&to) { *v = json!(p); }
         }
         words::put(d, &id, 0, &text)?;
         for k in PROPS { if let Some(v) = b.props.get(*k) { d.set_block_prop(&id, k, v).map_err(err)?; } }
+        if table { table::make(d, &id, &table::json(b), &to)?; }
         if let Some(sub) = sub { d.set_block_prop(&id, LINE, &json!(sub)).map_err(err)?; }
     }
     Ok(())
 }
 
-fn table(from: &Doc, d: &mut Doc, to: &HashMap<String, String>) -> Result<(), String> {
+fn database(from: &Doc, d: &mut Doc, to: &HashMap<String, String>) -> Result<(), String> {
     for (id, mut def) in from.schema() {
         if let Some(t) = def["target"].as_str().and_then(|t| to.get(t)) { def["target"] = json!(t); }
         d.set_schema(&id, &def).map_err(err)?;
@@ -70,7 +72,7 @@ impl Pages {
         for ((n, _), id) in all.iter().zip(&ids) {
             let mut d = Doc::new(*id, &self.device).map_err(err)?;
             let from = self.page_doc(&n.page)?;
-            if n.kind == "database" { table(from, &mut d, &to)?; } else { write(&mut d, &from.blocks(), None, |p| to.get(p).cloned())?; }
+            if n.kind == "database" { database(from, &mut d, &to)?; } else { write(&mut d, &from.blocks(), None, |p| to.get(p).cloned())?; }
             if n.kind != "database" && d.blocks().is_empty() { d.add_block(None, 0, "text").map_err(err)?; }
             docs.push((*id, d));
         }

@@ -67,32 +67,68 @@ fn wrap(text: &str, size: f32, width: f32) -> Vec<String> {
     out
 }
 
+// size, bold, how far in, text (with what stands before it)
+type Line = (f32, bool, f32, String);
+// the text goes beside the line before it
+const BESIDE: char = '\u{2}';
+
+// A table's rows in columns of one width; where those are too narrow to read, a
+// row's cells behind each other
+fn table(b: &Value) -> Vec<Line> {
+    let rows = crate::pages_md::cells(b, |c| c["text"].as_str().unwrap_or_default().to_string());
+    let n = rows.first().map_or(1, Vec::len).max(1);
+    let (size, wide) = (10.0, (W - 2.0 * MARGIN) / n as f32);
+    let mut out = vec![];
+    for (i, r) in rows.iter().enumerate() {
+        let head = i == 0 && b["table"]["header"] == true;
+        let gap = |l: &str| format!("\u{1}4\u{1}{l}");
+        if n > 6 {
+            let all = r.iter().map(String::as_str).collect::<Vec<_>>().join(" | ");
+            for (k, l) in wrap(&all, size, W - 2.0 * MARGIN).iter().enumerate() { out.push((size, head, 0.0, if k == 0 { gap(l) } else { l.clone() })); }
+            continue;
+        }
+        let cells: Vec<Vec<String>> = r.iter().map(|c| wrap(c, size, wide - 8.0)).collect();
+        for k in 0..cells.iter().map(Vec::len).max().unwrap_or(0) {
+            for (j, c) in cells.iter().enumerate() {
+                let l = c.get(k).map_or("", String::as_str);
+                let bold = head || (j == 0 && b["table"]["side"] == true);
+                out.push((size, bold, wide * j as f32, if j > 0 { format!("{BESIDE}{l}") } else if k == 0 { gap(l) } else { l.to_string() }));
+            }
+        }
+    }
+    out
+}
+
 /// The title and blocks (`{type, text, checked?}`) as the bytes of a PDF
 pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8> {
     // (size, bold, indent, text) lines, with the space before each
-    let mut lines: Vec<(f32, bool, f32, String)> = vec![];
-    let mut add = |size: f32, bold: bool, indent: f32, gap: f32, text: String| {
+    let mut lines: Vec<Line> = vec![];
+    let add = |lines: &mut Vec<Line>, size: f32, bold: bool, indent: f32, gap: f32, text: String| {
         for (i, l) in wrap(&text, size, W - 2.0 * MARGIN - indent).into_iter().enumerate() {
             lines.push((size, bold, indent, if i == 0 && gap > 0.0 { format!("\u{1}{gap}\u{1}{l}") } else { l }));
         }
     };
-    add(22.0, true, 0.0, 0.0, title.to_string());
+    add(&mut lines, 22.0, true, 0.0, 0.0, title.to_string());
     let mut n = 0;
     for b in blocks {
+        if b["type"] == "table" {
+            for l in table(b) { lines.push(l); }
+            if b["text"].as_str().is_none_or(str::is_empty) { n = 0; continue; }
+        }
         let (kind, text) = (b["type"].as_str().unwrap_or("text"), b["text"].as_str().unwrap_or_default());
         n = if kind == "number" { n + 1 } else { 0 };
         match kind {
-            "h1" => add(18.0, true, 0.0, 10.0, text.into()),
-            "h2" => add(15.0, true, 0.0, 8.0, text.into()),
-            "h3" => add(13.0, true, 0.0, 6.0, text.into()),
-            "bullet" => add(11.0, false, 14.0, 2.0, format!("\u{2022} {text}")),
-            "number" => add(11.0, false, 14.0, 2.0, format!("{n}. {text}")),
-            "todo" => add(11.0, false, 14.0, 2.0, format!("[{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " })),
-            "quote" => add(11.0, false, 18.0, 4.0, text.into()),
-            "code" => add(10.0, false, 14.0, 4.0, text.into()),
-            "divider" => add(11.0, false, 0.0, 4.0, "-----".into()),
-            "file" => add(11.0, false, 0.0, 4.0, format!("File: {}", b["name"].as_str().unwrap_or_default())),
-            _ => add(11.0, false, 0.0, 5.0, text.into()),
+            "h1" => add(&mut lines, 18.0, true, 0.0, 10.0, text.into()),
+            "h2" => add(&mut lines, 15.0, true, 0.0, 8.0, text.into()),
+            "h3" => add(&mut lines, 13.0, true, 0.0, 6.0, text.into()),
+            "bullet" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("\u{2022} {text}")),
+            "number" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("{n}. {text}")),
+            "todo" => add(&mut lines, 11.0, false, 14.0, 2.0, format!("[{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " })),
+            "quote" => add(&mut lines, 11.0, false, 18.0, 4.0, text.into()),
+            "code" => add(&mut lines, 10.0, false, 14.0, 4.0, text.into()),
+            "divider" => add(&mut lines, 11.0, false, 0.0, 4.0, "-----".into()),
+            "file" => add(&mut lines, 11.0, false, 0.0, 4.0, format!("File: {}", b["name"].as_str().unwrap_or_default())),
+            _ => add(&mut lines, 11.0, false, 0.0, 5.0, text.into()),
         }
     }
     // lines onto pages
@@ -104,8 +140,8 @@ pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8> {
             Some((g, t)) => (g.parse::<f32>().unwrap_or(0.0), t.to_string()),
             None => (0.0, raw),
         };
-        let lead = size * 1.35;
-        if y - gap - lead < MARGIN && !cur.is_empty() {
+        let (lead, text) = match text.strip_prefix(BESIDE) { Some(t) => (0.0, t.to_string()), None => (size * 1.35, text) };
+        if lead > 0.0 && y - gap - lead < MARGIN && !cur.is_empty() {
             if pages.len() + 1 >= MAX_PAGES { break; }
             pages.push(std::mem::take(&mut cur));
             y = H - MARGIN;

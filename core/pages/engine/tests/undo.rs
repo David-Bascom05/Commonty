@@ -273,3 +273,29 @@ proptest! {
         prop_assert_eq!(a.json(), b.json());
     }
 }
+
+#[test]
+fn a_block_added_with_others_in_it_goes_and_comes_back_whole() {
+    let (mut d, _) = doc(1, &["one"]);
+    let (mut row, mut cell) = (String::new(), String::new());
+    step(&mut d, |d| {
+        row = d.add_block(None, 1, "row").unwrap();
+        cell = d.add_block_with(Some(&row), 0, "cell", "col", &json!("x")).unwrap();
+        d.splice(&cell, 0, 0, "mine").unwrap();
+    });
+    let was = json!(d.blocks());
+    // deleted with what is in it, and again after coming back
+    step(&mut d, |d| d.delete_block(&row).unwrap());
+    undo(&mut d);
+    assert_eq!(json!(d.blocks()), was);
+    redo(&mut d);
+    assert_eq!(words(&d), ["one"]);
+    undo(&mut d);
+    // someone wrote in what is in it: it stays, with their words and what it is
+    let mut b = other(&mut d);
+    b.splice(&cell, 4, 0, " and theirs").unwrap();
+    d.import(&b.take().unwrap().unwrap()).unwrap();
+    undo(&mut d);
+    let left = &d.blocks()[1].children[0];
+    assert_eq!((left.text[0].text.as_str(), left.props.get("col")), (" and theirs", Some(&json!("x"))));
+}

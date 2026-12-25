@@ -22,6 +22,7 @@ import { carried, marked, runsOf, toTell, turned, typed } from "./marks.js";
 import { asked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { moved, parted, turns } from "./take.js";
+import { lines, place, step as cellStep, tableEl } from "./table.js";
 import { steps } from "./undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -114,7 +115,7 @@ const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at,
 
 // the cursor or the selection, and the block it is in
 function cursor() {
-  const block = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
+  const block = document.activeElement?.closest(".pages-screen .blocks [data-id]")?.dataset.id;
   const text = block && rowOf(block);
   return text ? { block, ...selection(text) } : undefined;
 }
@@ -148,25 +149,28 @@ function repaint(text, was, now, paint, to) {
   if (at) select(text, to ?? moved(at, was, now));
 }
 
-const rowOf = (id) => document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(id)}"] .txt`);
+// (a table has lines in it that are not its own)
+const rowOf = (id) => [...document.querySelectorAll(`.pages-screen .blocks [data-id="${CSS.escape(id)}"] .txt`)].find((t) => t.closest("[data-id]").dataset.id === id);
 function drawTaken({ mirror, title, icon: field }, data) {
   const now = data.title ?? "";
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, CARDS.includes(b.type) && Boolean(b.text)]);
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, CARDS.includes(b.type) && Boolean(b.text),
+    b.table && [b.table.header, b.table.side, b.table.cols, b.table.rows.map((r) => [r.id, r.cells.map((c) => c.id)])]]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans?.map((x) => [x.text, [...x.marks].sort(), x.color, x.highlight, x.link, x.page, x.title, x.icon, x.gone])]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
-  const on = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
+  const on = document.activeElement?.closest(".pages-screen .blocks [data-id]")?.dataset.id;
   const at = on && rowOf(on) ? selection(rowOf(on)) : null;
-  const had = new Map(mirror.blocks.map((b) => [b.id, b]));
+  const had = new Map(lines(mirror.blocks).map((b) => [b.id, b]));
   let place = null;
-  mirror.blocks = data.blocks.map((nb) => {
-    const b = had.get(nb.id);
+  mirror.blocks = data.blocks.map(function joined(nb) {
+    if (nb.table) for (const r of nb.table.rows) r.cells = r.cells.map(joined);
+    const b = nb.id && had.get(nb.id);
     if (!b) return { ...nb };
     const was = b.text ?? "", changed = words(b) !== words(nb), text = rowOf(b.id);
-    Object.assign(b, { spans: undefined, checked: undefined }, nb);
+    Object.assign(b, { spans: undefined, checked: undefined, table: undefined }, nb);
     if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b), data.at);
     if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
@@ -204,6 +208,28 @@ function turnBack(kind) {
     if (data.more) takeLater();
   }).catch(fail);
 }
+// An edit of a table's shape, which the app makes: then the page is read, and
+// the cursor goes where `to` says
+function shaped(edit, to) {
+  const v = view;
+  closeSlash();
+  step.cut();
+  send(edit);
+  step.cut();
+  reads.next(async () => {
+    await flush();
+    if (!v.title.isConnected || edits.waits(v.mirror.id)) return;
+    const made = edits.made();
+    const data = await readPage(v.mirror.id, v.mirror.drawn);
+    if (!v.title.isConnected) return;
+    if (composing || edits.made() !== made) { takeLater(); return; }
+    drawTaken(v, data);
+    const cell = to(v.mirror.blocks.find((b) => b.id === edit.block)?.table ?? { rows: [], cols: [] });
+    if (cell?.id) v.focusAt(cell.id, "end");
+    if (data.more) takeLater();
+  }).catch(fail);
+}
+
 // in the page, or with nothing chosen on it; a field of its own keeps its own undo
 const onPage = (e) => !e || e === document.body || (e.closest(".pages-screen .pbody") && !e.matches("input:not([type=checkbox]), textarea"));
 document.addEventListener("keydown", (e) => {
@@ -636,8 +662,8 @@ async function historyPopup(page) {
         restore.disabled = false;
         for (const b of list.children) b.ariaPressed = "false";
         here.ariaPressed = "true";
-        preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
-          ...(b.type !== "divider" || b.text ? [el("p", { className: `hblock ${b.type === "divider" ? "text" : b.type}`, text: b.text || b.title || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
+        preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.table ? [el("table", { className: "hblock" }, ...b.table.rows.map((x) => el("tr", {}, ...x.cells.map((c) => el("td", { text: c.text })))))] : []), ...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
+          ...(!["divider", "table"].includes(b.type) || b.text ? [el("p", { className: `hblock ${["divider", "table"].includes(b.type) ? "text" : b.type}`, text: b.text || b.title || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
@@ -786,7 +812,7 @@ function importPopup(section) {
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-const CARDS = ["divider", "photo", "file", "page"];
+const CARDS = ["divider", "photo", "file", "page", "table"];
 function blockEl(b, mirror, index, focusAt) {
   const row = rowEl(b, mirror, index, focusAt);
   if (!CARDS.includes(b.type) || !b.text) return row;
@@ -843,7 +869,7 @@ function stepBack() {
 }
 window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft" && here() === "pages" && stepBack()) e.preventDefault(); });
 
-// "/page" and "/table": made first, so that a refusal leaves the line as it was
+// "/page" and "/database": made first, so that a refusal leaves the line as it was
 async function pageInside(b, mirror, kind) {
   let id;
   try { id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind })).id; } catch (e) { fail(e); return; }
@@ -910,6 +936,18 @@ function rowEl(b, mirror, index, focusAt) {
         send({ do: "delete_block", block: b.id });
         redrawBlocks(mirror, null, 0);
       } }, icon("x", 12)));
+  }
+  if (b.type === "table") {
+    const remove = () => {
+      const last = mirror.blocks.length === 1;
+      if (last) addLine(mirror, 0);
+      mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+      send({ do: "delete_block", block: b.id });
+      redrawBlocks(mirror, (mirror.blocks[index] ?? mirror.blocks.at(-1)).id, 0);
+    };
+    return el("div", { className: "blk tablecard", dataset: { id: b.id } }, tableEl(b, {
+      line: (c) => textEl(c, mirror, focusAt), act: (edit, to) => shaped({ ...edit, block: b.id }, to), remove,
+      turn: (key) => { b.table[key] = !b.table[key]; send({ do: "set_prop", block: b.id, key, value: b.table[key] }); redrawBlocks(mirror, null, 0); } }));
   }
   if (b.type === "page") {
     return el("div", { className: "blk pline", dataset: { id: b.id } },
@@ -1044,12 +1082,12 @@ const bar = {
 const barOf = {
   chosen() {
     const text = document.activeElement?.closest(".pages-screen .blocks .txt");
-    const b = text && view?.mirror.blocks.find((x) => x.id === text.closest("[data-id]")?.dataset.id);
+    const b = text && view && lines(view.mirror.blocks).find((x) => x.id === text.closest("[data-id]")?.dataset.id);
     const at = b && !composing && selection(text);
     return at && at.start !== at.end ? { b, ...at } : null;
   },
   put: (on, key, to) => putMark(on.b, on, key, to),
-  kinds: (b) => (CARDS.includes(b.type) ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => {
+  kinds: (b) => (b.type === "cell" || CARDS.includes(b.type) ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => {
     const at = selection(rowOf(b.id));
     b.type = k.type;
     send({ do: "set_type", block: b.id, type: k.type });
@@ -1114,7 +1152,7 @@ function onInput(b, text, mirror) {
   if (!composing) next = null;
   sendText(b, value, spans);
   if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
-  if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
+  if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else if (at) offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + (value.startsWith("[[", at.from) ? 2 : 1) })));
   else closeSlash();
 }
@@ -1132,6 +1170,7 @@ function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
   if ((e.ctrlKey || e.metaKey) && !e.altKey) return;
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
+  if (b.type === "cell") { cellKey(e, b, text, mirror, focusAt); return; }
   const card = CARDS.includes(b.type);
   const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
   // under a card, Backspace at their start makes a line of the words
@@ -1189,6 +1228,30 @@ function onKey(e, b, text, mirror, focusAt) {
     e.preventDefault();
     focusAt(mirror.blocks[i + 1].id, 0);
   }
+}
+
+function cellKey(e, cell, text, mirror, focusAt) {
+  const where = place(mirror.blocks, cell), chosen = selection(text);
+  if (!where || e.isComposing || e.altKey) return;
+  const none = !chosen || chosen.start === chosen.end;
+  const to = cellStep(where.b.table, where.r, where.c, e.key, e.shiftKey, { first: none && caretOnFirstLine(text), last: none && caretOnLastLine(text),
+    start: none && caret(text) === 0, end: none && caret(text) === text.textContent.length });
+  if (!to) return;
+  e.preventDefault();
+  const i = mirror.blocks.indexOf(where.b);
+  if (to === "row") shaped({ do: "add_row", block: where.b.id }, (t) => t.rows.at(-1).cells[0]);
+  else if (to === "before") { if (i > 0) focusAt(mirror.blocks[i - 1].id, "end"); else document.querySelector(".pages-screen .ptitle").focus(); } else if (to === "behind") {
+    const next = mirror.blocks[i + 1] ?? addLine(mirror, i + 1);
+    focusAt(next.id, 0);
+  } else focusAt(to.id, e.key === "ArrowRight" || e.key === "ArrowDown" ? 0 : "end");
+}
+// an empty line at a place, drawn and sent
+function addLine(mirror, i) {
+  const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
+  mirror.blocks.splice(i, 0, nb);
+  send({ do: "add_block", after: mirror.blocks[i - 1]?.id ?? null, new: nb.id, type: "text" });
+  redrawBlocks(mirror, null, 0);
+  return nb;
 }
 
 const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t.textContent.length : t.textContent.indexOf("\n"));
@@ -1288,8 +1351,12 @@ function pick(k) {
   menuAt = 0;
   if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
   if (k.type === "attach") { own.add(mirror, b); return; }
-  if (k.type === "page" || k.type === "table") { pageInside(b, mirror, k.type === "table" ? "database" : "page"); return; }
+  if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return; }
   sendText(b, "");
+  if (k.type === "table") {
+    shaped({ do: "add_table", block: b.id, rows: 3, cols: 3 }, (t) => t.rows[0]?.cells[0]);
+    return;
+  }
   if (k.type === "divider") {
     b.type = "divider";
     send({ do: "set_type", block: b.id, type: "divider" });
@@ -1322,7 +1389,9 @@ function pageView(page, data) {
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
   const body = el("div", { className: "blocks", ariaLabel: "Page" });
   const focusAt = (id, where) => {
-    const t = body.querySelector(`[data-id="${CSS.escape(id)}"] .txt`);
+    // (into a table from above: its first cell, from below its last line)
+    const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
+    const t = typeof where === "object" ? rowOf(id) : where === "end" ? [...all].at(-1) : all[0];
     if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside`)?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
@@ -1336,7 +1405,7 @@ function pageView(page, data) {
   drawBlocks(mirror);
   body.addEventListener("paste", (e) => {
     const text = e.target.closest?.(".txt"), at = text && selection(text), to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
-    const into = at && mirror.blocks.find((b) => b.id === text.closest("[data-id]")?.dataset.id);
+    const into = at && lines(mirror.blocks).find((b) => b.id === text.closest("[data-id]")?.dataset.id);
     if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { e.preventDefault(); linkTo(into, mirror, to, at.start, at.end); return; }
     const given = [...(e.clipboardData?.files ?? [])];
     if (!given.length || e.clipboardData.getData("text/plain")) return;
@@ -1396,7 +1465,7 @@ export const pages = {
     wrap.addEventListener("compositionend", (e) => setTimeout(() => {
       composing = false;
       next = null;
-      const text = e.target.closest?.(".blocks .txt"), b = text && view?.mirror.blocks.find((x) => x.id === text.closest("[data-id]")?.dataset.id);
+      const text = e.target.closest?.(".blocks .txt"), b = text && view && lines(view.mirror.blocks).find((x) => x.id === text.closest("[data-id]")?.dataset.id);
       if (b && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
       if (late) takeIn();
     }));

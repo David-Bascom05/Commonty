@@ -399,6 +399,16 @@ impl Doc {
         Ok(id.to_string())
     }
 
+    /// A new block that is what it is by a property: the two are one edit to
+    /// take back, and where the block stays for others' words, the property does
+    pub fn add_block_with(&mut self, parent: Option<&str>, index: usize, kind: &str, key: &str, value: &serde_json::Value) -> Result<String, Error> {
+        let id = self.add_block(parent, index, kind)?;
+        let on = self.steps.pause();
+        let set = self.set_block_prop(&id, key, value);
+        self.steps.resume(on);
+        set.map(|()| id)
+    }
+
     pub fn move_block(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error> {
         let t = self.blocks_tree();
         let name = id;

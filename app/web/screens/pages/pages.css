@@ -76,6 +76,27 @@
 .pages-screen .blk .mark { width: 22px; flex-shrink: 0; text-align: center; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .pages-screen .blk .tick { margin: 0 4px; align-self: center; }
 .pages-screen .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
+/* a plain table: as wide as its cells need, scrolled in itself */
+.pages-screen .blk.tablecard { padding: 8px 0; }
+.pages-screen .ptable { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 36px; }
+.pages-screen .ptscroll { overflow-x: auto; }
+.pages-screen .ptable table { width: 100%; border-collapse: collapse; }
+.pages-screen .ptable td,
+.pages-screen .ptable th { min-width: 120px; padding: 6px 10px; border: 1px solid var(--edge); text-align: left; vertical-align: top; font-weight: inherit; cursor: text; }
+.pages-screen .ptable th { background: var(--panel); }
+.pages-screen .ptable th .txt { font-weight: 700; }
+.pages-screen .ptable td:focus-within,
+.pages-screen .ptable th:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
+.pages-screen .ptable .txt { min-height: 1.6em; }
+.pages-screen .ptmore { position: relative; }
+.pages-screen .ptmore c-iconbutton { position: absolute; top: var(--row, 0); left: 4px; }
+.pages-screen .ptable:not(:focus-within) .ptmore { visibility: hidden; }
+.pages-screen .ptadds { display: flex; gap: 4px; margin-top: 4px; opacity: 0; }
+.pages-screen .ptable:hover .ptadds,
+.pages-screen .ptable:focus-within .ptadds { opacity: 1; }
+@media (pointer: coarse) { .pages-screen .ptadds { opacity: 1; } }
+.pages-pop table.hblock { border-collapse: collapse; }
+.pages-pop .hblock td { min-width: 40px; padding: 4px 8px; border: 1px solid var(--edge); }
 .pages-screen .blk.cardwords { flex-direction: column; align-items: stretch; gap: 0; }
 .pages-screen hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width: 100%; }
 .pages-screen .tail { height: 120px; margin-top: 8px; border: 0; background: none; cursor: text; width: 100%; }

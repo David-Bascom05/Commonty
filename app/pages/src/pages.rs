@@ -273,9 +273,10 @@ impl Pages {
         let at = &a["at"];
         if let (Some(b), Some(start), Some(end)) = (at["block"].as_str(), at["start"].as_u64(), at["end"].as_u64()) {
             let b = self.real(id, b);
+            let lead = self.pages.get(&id).map_or(0, |d| d.blocks().iter().find(|x| x.id == b).map_or(0, table::lead));
             let was = self.views.get(&id).and_then(|v| v.iter().find(|v| Some(v.n) == on)?.doc.as_ref());
             if let (Some(was), Some(doc)) = (was, self.pages.get(&id)) {
-                let to = |p: u64, ahead| doc.place(was, &b, p as usize, ahead);
+                let to = |p: u64, ahead| doc.place(was, &b, p as usize + lead, ahead).map(|p| p.saturating_sub(lead));
                 if let (Some(start), Some(end)) = (to(start, start != end), to(end, false)) { out["at"] = json!({ "start": start.min(end), "end": end }); }
             }
         }
@@ -428,7 +429,9 @@ impl Pages {
             // nothing left of that one: the one before it
             if did { break u; }
         };
+        let blocks = self.page_doc(page)?.blocks();
         let at = u.at.map(|(b, at)| {
+            let at = at.saturating_sub(blocks.iter().find(|x| x.id == b).map_or(0, table::lead));
             // by the name the window knows it by
             let line = self.pages.get(&id).and_then(|d| d.blocks().iter().find(|x| x.id == b).and_then(lines::target).map(|p| format!("{}{p}", lines::ID)));
             let b = line.or_else(|| self.alias.iter().find(|((p, _), real)| *p == id && **real == b).map(|((_, k), _)| k.clone())).unwrap_or(b);
@@ -443,8 +446,12 @@ impl Pages {
         let blocks = self.shown(page)?;
         // the window's own ids stay what it knows them by
         let back: HashMap<&String, &String> = self.alias.iter().filter(|((p, _), _)| *p == id).map(|((_, k), v)| (v, k)).collect();
+        let named = |b: &mut Value| if let Some(k) = b["id"].as_str().and_then(|i| back.get(&i.to_string())) { b["id"] = json!(k); };
         let blocks = blocks.into_iter().map(|mut b| {
-            if let Some(k) = back.get(&b["id"].as_str().unwrap_or_default().to_string()) { b["id"] = json!(k); }
+            named(&mut b);
+            if let Some(rows) = b.pointer_mut("/table/rows").and_then(Value::as_array_mut) {
+                for c in rows.iter_mut().filter_map(|r| r["cells"].as_array_mut()).flatten() { named(c); }
+            }
             b
         }).collect::<Vec<_>>();
         self.last = Some(page.to_string());
@@ -727,7 +734,7 @@ impl Pages {
         for (section, n, _) in self.all_nodes() {
             let in_title = { let t = n.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
             let body: Vec<String> = match unhex(&n.page).and_then(|id| self.pages.get(&id)) {
-                Some(d) => d.blocks().iter().map(plain).collect(),
+                Some(d) => d.blocks().iter().flat_map(table::words).collect(),
                 None => vec![],
             };
             let whole = format!("{} {}", n.title, body.join(" ")).to_lowercase();
@@ -803,7 +810,7 @@ impl Pages {
         let (real, placed) = (self.real(id, block), self.placed.get(&key).cloned());
         let d = self.page_doc(page)?;
         // deleted since: another
-        let placed = placed.filter(|p| d.blocks().iter().any(|b| b.id == *p));
+        let placed = placed.filter(|p| table::find(&d.blocks(), p).is_some());
         let (parent, i, text) = match d.behind(&real) {
             Some((parent, i, has)) => (parent, i, diff(&has, text).2),
             None => (None, usize::MAX, text.to_string()),
@@ -813,7 +820,7 @@ impl Pages {
             None if text.is_empty() => return Ok(()),
             None => d.add_block(parent.as_deref(), i, "text").map_err(err)?,
         };
-        let has = d.blocks().iter().find(|b| b.id == into).map(plain).unwrap_or_default();
+        let has = table::find(&d.blocks(), &into).map(plain).unwrap_or_default();
         let (at, del, ins) = diff(&has, &text);
         d.splice(&into, at, del, &ins).map_err(err)?;
         self.placed.insert(key, into);
@@ -859,7 +866,7 @@ impl Pages {
     fn one(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
         let s = |k: &str| e[k].as_str().ok_or_else(|| format!("no {k}"));
         let text_ok = |t: &str| if t.len() > MAX_TEXT { Err("too long".to_string()) } else { Ok(()) };
-        let text_of = |p: &mut Pages, b: &str| if Self::line_of(b).is_some() { Err("a page's line has no words of its own".to_string()) } else { p.block(page, id, b) };
+        let text_of = |p: &mut Pages, b: &str| if Self::line_of(b).is_some() { Err("a page's line has no words of its own".to_string()) } else if b.contains('/') { p.text_of(page, id, b) } else { p.block(page, id, b) };
         match e["do"].as_str() {
             Some("set_title") => {
                 let t = s("title")?;
@@ -887,9 +894,9 @@ impl Pages {
                 text_ok(t)?;
                 let b = text_of(self, s("block")?)?;
                 let d = self.page_doc(page)?;
-                let old = d.blocks().iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
-                let (at, del, ins) = diff(&old, t);
-                d.splice(&b, at, del, &ins).map_err(err)?;
+                let (old, lead) = table::find(&d.blocks(), &b).map(|b| (plain(b), table::lead(b))).ok_or("no such block")?;
+                let (at, del, ins) = diff(if lead > 0 { &old[table::NOTE.len()..] } else { &old }, t);
+                d.splice(&b, at + lead, del, &ins).map_err(err)?;
             }
             Some("mark") => {
                 let key = s("key")?;
@@ -903,7 +910,9 @@ impl Pages {
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
                 if start > end { return Err("a range runs forward".into()); }
                 let b = text_of(self, s("block")?)?;
-                self.page_doc(page)?.mark(&b, start, end, key, &value).map_err(err)?;
+                let d = self.page_doc(page)?;
+                let lead = d.blocks().iter().find(|x| x.id == b).map_or(0, table::lead);
+                d.mark(&b, start + lead, end + lead, key, &value).map_err(err)?;
             }
             Some("link") => {
                 let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
@@ -919,7 +928,8 @@ impl Pages {
             Some("set_prop") => {
                 let b = text_of(self, s("block")?)?;
                 let key = s("key")?;
-                if !["checked", "language", "name", "namespace", "photo", "size"].contains(&key) { return Err("unknown property".into()); }
+                if matches!(key, "header" | "side") && !e["value"].is_boolean() { return Err("on or off".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size", "header", "side"].contains(&key) { return Err("unknown property".into()); }
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
@@ -947,7 +957,7 @@ impl Pages {
                 let blocks = d.blocks();
                 let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
                 let len = utf16(&plain(&blocks[i]));
-                let at = at.min(len);
+                let at = (at + table::lead(&blocks[i])).min(len);
                 let tail = words::part(&blocks[i].text, at, len);
                 let new = d.add_block(None, i + 1, kind).map_err(err)?;
                 words::put(d, &new, 0, &tail)?;
@@ -970,9 +980,26 @@ impl Pages {
                 let b = text_of(self, s("block")?)?;
                 self.page_doc(page)?.delete_block(&b).map_err(err)?;
             }
+            Some("add_table" | "add_row" | "add_col" | "delete_row" | "delete_col") => {
+                let (b, mut e) = (text_of(self, s("block")?)?, e.clone());
+                if let Some(x) = e["of"].as_str() { e["of"] = json!(self.real(id, x)); }
+                table::edit(self.page_doc(page)?, &e, &b)?;
+            }
             _ => return Err("unknown edit".into()),
         }
         Ok(())
+    }
+
+    // the block a window writes in; a table's cell may not be made yet
+    fn text_of(&mut self, page: &str, id: DocId, block: &str) -> Result<String, String> {
+        let real = self.real(id, block);
+        if !block.contains('/') { return Ok(real); }
+        let d = self.page_doc(page)?;
+        // (one made and since undone is made again)
+        if real != block && table::find(&d.blocks(), &real).is_some() { return Ok(real); }
+        let new = table::cell(d, block)?;
+        self.alias.insert((id, block.to_string()), new.clone());
+        Ok(new)
     }
 }
 
@@ -1022,6 +1049,8 @@ mod files;
 mod links;
 #[path = "pages_words.rs"]
 mod words;
+#[path = "pages_table.rs"]
+mod table;
 pub use files::{file_name, file_parts, file_path};
 #[path = "pages_sync.rs"]
 mod sync_;
@@ -1067,7 +1096,16 @@ fn fits(key: &str, v: &str) -> bool {
 }
 
 fn block_json(b: &Block) -> Value {
-    let mut v = json!({ "id": b.id, "type": b.kind, "text": plain(b) });
+    if table::is(b) {
+        let text = words::part(&b.text, table::lead(b), usize::MAX);
+        let mut v = block_json(&Block { id: b.id.clone(), kind: "text".into(), props: Default::default(), text, children: vec![] });
+        v["type"] = json!("table");
+        v["table"] = table::json(b);
+        return v;
+    }
+    // (a cell that outlived its table is a line)
+    let kind = if b.kind == "cell" { "text" } else { &b.kind };
+    let mut v = json!({ "id": b.id, "type": kind, "text": plain(b) });
     // the runs of text with the offered marks on them, when there are any
     let mut any = false;
     let spans: Vec<Value> = b.text.iter().map(|sp| {
@@ -1093,15 +1131,15 @@ pub(crate) mod tests {
     use super::sync_::{object_path, parse_path, snapshot_path, Put};
     use commonty_pages_core::update;
 
-    fn pages() -> Pages { Pages::new([7; 32]) }
+    pub(crate) fn pages() -> Pages { Pages::new([7; 32]) }
 
-    fn first(p: &mut Pages) -> (String, String) {
+    pub(crate) fn first(p: &mut Pages) -> (String, String) {
         let page = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
         let b = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
         (page, b)
     }
 
-    fn edit(p: &mut Pages, page: &str, edits: Value) {
+    pub(crate) fn edit(p: &mut Pages, page: &str, edits: Value) {
         p.handle(&json!({ "do": "edit", "page": page, "edits": edits })).unwrap();
     }
 

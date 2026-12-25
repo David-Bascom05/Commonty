@@ -85,6 +85,7 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             // words another device wrote in the line it was made of
             "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
+            "table" => md_table(b, text),
             "file" => format!("File: {}", s(b, "name")),
             _ => text.to_string(),
         };
@@ -100,6 +101,40 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
 
 fn one_line(t: &str) -> String {
     t.replace(['\n', '\r'], " ")
+}
+
+/// A table's cells, row by row, each written by `write`
+pub fn cells(b: &Value, write: impl Fn(&Value) -> String) -> Vec<Vec<String>> {
+    let rows = b["table"]["rows"].as_array().into_iter().flatten();
+    rows.map(|r| r["cells"].as_array().into_iter().flatten().map(&write).collect()).collect()
+}
+
+// Markdown's tables have a head: an empty one where this one has none
+fn md_table(b: &Value, under: &str) -> String {
+    let mut rows = cells(b, |c| runs(c, md_run).unwrap_or_else(|| s(c, "text").to_string()).trim().replace('|', "\\|").replace('\n', "<br>"));
+    let n = b["table"]["cols"].as_array().map_or(1, Vec::len);
+    if b["table"]["header"] != true || rows.is_empty() { rows.insert(0, vec![String::new(); n]); }
+    let line = |r: &Vec<String>| format!("| {} |", r.join(" | "));
+    let mut out = vec![line(&rows[0]), line(&vec!["---".into(); n])];
+    out.extend(rows[1..].iter().map(line));
+    if !under.is_empty() { out.extend([String::new(), under.to_string()]); }
+    out.join("\n")
+}
+
+fn html_table(b: &Value, under: &str) -> String {
+    let (header, side) = (b["table"]["header"] == true, b["table"]["side"] == true);
+    let mut out = "<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\">\n".to_string();
+    for (i, r) in cells(b, |c| runs(c, html_run).unwrap_or_else(|| escape(s(c, "text"))).replace('\n', "<br>")).iter().enumerate() {
+        out.push_str("<tr>");
+        for (j, c) in r.iter().enumerate() {
+            let tag = if (header && i == 0) || (side && j == 0) { "th" } else { "td" };
+            out.push_str(&format!("<{tag}>{c}</{tag}>"));
+        }
+        out.push_str("</tr>\n");
+    }
+    out.push_str("</table>\n");
+    if !under.is_empty() { out.push_str(&format!("<p>{under}</p>\n")); }
+    out
 }
 
 /// The characters that could start markup in HTML, as text
@@ -140,6 +175,7 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "code" => format!("<pre>{text}</pre>\n"),
             "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),
+            "table" => html_table(b, &text),
             "file" => format!("<p>File: {}</p>\n", escape(s(b, "name"))),
             _ => format!("<p>{text}</p>\n"),
         });

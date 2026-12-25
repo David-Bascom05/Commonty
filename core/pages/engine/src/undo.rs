@@ -78,6 +78,8 @@ impl Steps {
     fn letters(&self, of: impl IntoIterator<Item = Letters>) -> HashSet<ID> {
         of.into_iter().flat_map(|(id, n)| (0..n as i32).map(move |i| ID::new(id.peer, id.counter + i))).map(|id| self.letter(id)).collect()
     }
+    pub(crate) fn pause(&mut self) -> bool { std::mem::take(&mut self.on) }
+    pub(crate) fn resume(&mut self, on: bool) { self.on = on; }
     fn push(&mut self, d: Did) {
         add(&mut self.did, d);
     }
@@ -330,9 +332,11 @@ impl Doc {
                     return Ok(());
                 };
                 let mine = self.steps.letters(had.iter().copied());
-                // someone else has written in it: their words stay, in it
-                if (0..t.len_unicode()).filter_map(|i| id_at(&t, i)).any(|id| !mine.contains(&id)) {
-                    self.cut(&block, &had)?;
+                // someone else has written in it, or in what is in it: their words stay
+                let not_mine = |t: &LoroText| (0..t.len_unicode()).filter_map(|i| id_at(t, i)).any(|id| !mine.contains(&id));
+                let inside = self.inside(&block);
+                if not_mine(&t) || inside.iter().any(|b| self.text_there(b).is_some_and(|t| not_mine(&t))) {
+                    for b in inside.iter().chain([&block]) { self.cut(b, &had)?; }
                     return Ok(());
                 }
                 let (tree, n) = (self.blocks_tree(), tree_id(&block)?);
@@ -355,7 +359,8 @@ impl Doc {
                 if tree.is_node_deleted(&n).unwrap_or(false) {
                     self.undelete("blocks", n)?;
                     self.put_at(n, parent, behind, index)?;
-                    let had = self.text_there(&block).map_or(vec![], |t| ids(&t, 0, t.len_unicode()));
+                    let mut had = vec![];
+                    for t in self.inside(&block).iter().chain([&block]).filter_map(|b| self.text_there(b)) { had.extend(ids(&t, 0, t.len_unicode())); }
                     self.steps.push(Did::Added { block: block.clone(), had });
                 }
                 // letters of it that another device's change has taken meanwhile
@@ -365,6 +370,18 @@ impl Doc {
             Did::Other { .. } => {}
         }
         Ok(())
+    }
+
+    // every block in this one, however deep
+    fn inside(&self, block: &str) -> Vec<String> {
+        let (t, mut out) = (self.blocks_tree(), vec![]);
+        let mut look: Vec<TreeID> = tree_id(block).into_iter().collect();
+        while let Some(n) = look.pop() {
+            let kids = t.children(TreeParentId::Node(n)).unwrap_or_default();
+            out.extend(kids.iter().map(TreeID::to_string));
+            look.extend(kids);
+        }
+        out
     }
 
     // back to a place it had

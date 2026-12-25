@@ -1025,6 +1025,8 @@ in
         cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
         cp ${../app/web/screens/pages/marks.js} screens/marks.js
         cp ${../app/web/screens/pages/marks.test.mjs} screens/marks.test.mjs
+        cp ${../app/web/screens/pages/table.js} screens/table.js
+        cp ${../app/web/screens/pages/table.test.mjs} screens/table.test.mjs
         cp ${../app/web/screens/pages/undo.js} screens/undo.js
         cp ${../app/web/screens/pages/undo.test.mjs} screens/undo.test.mjs
         cp ${../app/web/screens/pages/cell.js} screens/cell.js
@@ -1049,7 +1051,7 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/marks.test.mjs screens/take.test.mjs screens/undo.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/marks.test.mjs screens/table.test.mjs screens/take.test.mjs screens/undo.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation

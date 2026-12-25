@@ -37,6 +37,7 @@ crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLarge
 crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Waiting
 crate: impl Doc
 crate: impl Doc :: pub fn add_block(&mut self, parent: Option<&str>, index: usize, kind: &str) -> Result<String, Error>
+crate: impl Doc :: pub fn add_block_with(&mut self, parent: Option<&str>, index: usize, kind: &str, key: &str, value: &serde_json::Value) -> Result<String, Error>
 crate: impl Doc :: pub fn add_page(&mut self, parent: Option<&str>, index: usize, page: &str, title: &str, kind: &str) -> Result<String, Error>
 crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error>
 crate: impl Doc :: pub fn behind(&self, id: &str) -> Option<(Option<String>, usize, String)>

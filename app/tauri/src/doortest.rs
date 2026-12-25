@@ -292,6 +292,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
+            "add_table", "add_col",
             "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save",
         ]),
         ("passwords", &[
