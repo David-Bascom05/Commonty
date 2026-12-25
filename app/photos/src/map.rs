@@ -408,7 +408,7 @@ fn towns(tile: &[u8]) -> Vec<(f64, f64, String)> {
                 let into = match k { 2 => &mut tags, 4 => &mut at, _ => continue };
                 while let Some(n) = varint(&mut b) { into.push(n); }
             }
-            let of = |key: &str| tags.chunks_exact(2).find(|t| usize::try_from(t[0]).ok().and_then(|k| keys.get(k)).is_some_and(|k| k == key))
+            let of = |key: &str| tags.as_chunks::<2>().0.iter().find(|t| usize::try_from(t[0]).ok().and_then(|k| keys.get(k)).is_some_and(|k| k == key))
                 .and_then(|t| values.get(usize::try_from(t[1]).ok()?)?.clone());
             // a point: one move, then x and y
             let ([_, x, y, ..], Some("locality")) = (&at[..], of("kind").as_deref()) else { continue };
