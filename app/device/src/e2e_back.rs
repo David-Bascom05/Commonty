@@ -135,7 +135,7 @@ fn a_save_is_there_whichever_step_the_app_ends_at() {
         add(d, "stored");
     };
     let shows = |d: &Device| format!("{:?} {:?} {:?}", text(d, TYPED), text(d, HIDDEN), words(d));
-    let changes: [&(dyn Fn(&Device) -> Result<(), String> + Sync); 5] = [
+    let changes: [crate::testing::Change; 5] = [
         &|d| { let s = d.saves("mail"); s.save(TYPED, b"Dear Bob", s.stamp(TYPED)?).map(drop).map_err(|e| e.to_string()) },
         &|d| { let s = d.saves("mail"); s.remove(TYPED, s.stamp(TYPED)?.unwrap()).map_err(|e| e.to_string()) },
         &|d| d.saves("mail").update_joined(WORDS, join, &mut |now| Ok(join(None, now.unwrap_or_default(), b"new"))).map(drop),
