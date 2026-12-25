@@ -138,6 +138,9 @@
 .pages-screen .dbtable th:last-child,
 .pages-screen .dbtable td:last-child { border-right: 0; width: 1%; }
 .pages-screen .dbtable th { position: relative; background: var(--panel); font-weight: 600; color: var(--ink-3); }
+/* the name stays in view while the other columns scroll */
+.pages-screen .dbtable tr > :first-child { position: sticky; z-index: 1; left: 0; min-width: 220px; background: var(--paper); }
+.pages-screen .dbtable th:first-child { background: var(--panel); }
 .pages-screen .dbtable tbody tr:last-child td { border-bottom: 0; }
 .pages-screen .dbsort { display: inline-flex; gap: 6px; align-items: center; height: 36px; padding: 0 12px; border: 0; background: none; font: 600 13px var(--sans); color: inherit; cursor: pointer; }
 .pages-screen .dbtable td input:not([type="checkbox"]),
@@ -209,6 +212,7 @@
 .pages-screen .calnum { align-self: flex-start; width: 26px; height: 22px; border: 0; border-radius: var(--r-sm); background: none; font: 12px var(--sans); color: var(--ink-3); cursor: pointer; }
 .pages-screen .calnum:hover { background: var(--panel); color: var(--navy); }
 .pages-screen .calrow { border: 0; border-radius: 4px; padding: 2px 6px; background: var(--navy); color: #fff; font: 12px var(--sans); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.pages-screen .calwd { display: none; }
 .pages-screen .dbrel,
 .pages-pop .dbrel { min-height: 64px; }
 .pages-screen .blk .txt code { font: .92em var(--mono, monospace); background: var(--panel); border-radius: 4px; padding: 1px 4px; }
@@ -238,7 +242,22 @@
 .pages-screen .tltick { position: absolute; top: 6px; padding-left: 4px; border-left: 1px solid var(--edge); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .pages-screen .tlrow { position: relative; height: 38px; border-bottom: 1px solid var(--line-soft, var(--edge)); }
 .pages-screen .tlbar { position: absolute; top: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--navy); color: #fff; font: 13px var(--sans); text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pages-screen .tlhead,
+.pages-screen .tlrow { min-width: 100%; }
+.pages-screen .tlbar.short { overflow: visible; }
+.pages-screen .tlbar.short > span { position: absolute; top: 4px; left: calc(100% + 6px); max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
 .pages-screen .tlnone { padding: 8px 12px; font-size: 13px; color: var(--ink-4); }
+/* on a phone a month is a list of its days, each row in full */
+@media (max-width: 720px) {
+  .pages-screen .dbtable tr > :first-child { min-width: 140px; max-width: 140px; }
+  .pages-screen .calgrid { grid-template-columns: minmax(0, 1fr); }
+  .pages-screen .calh,
+  .pages-screen .calday.blank { display: none; }
+  .pages-screen .calday { flex-flow: row wrap; align-items: center; gap: 4px; min-height: 44px; }
+  .pages-screen .calnum { align-self: center; width: 36px; height: 36px; }
+  .pages-screen .calwd { display: inline; width: 40px; font-size: var(--t-sm); color: var(--ink-4); }
+  .pages-screen .calrow { flex: 1 0 100%; padding: 8px 10px; }
+}
 .pages-screen .hwrap,
 .pages-pop .hwrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; }
 .c-popup.pages-history { width: min(700px, 100%); }
