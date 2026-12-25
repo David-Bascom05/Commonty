@@ -7,6 +7,7 @@
 
 import { el, icon, link } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
+import "../../kit/property.js";
 import { invoke, fail, go, toast, when } from "../../app.js";
 import { to as gitTo } from "../git/git.js";
 import { timeline } from "./timeline.js";
@@ -213,10 +214,32 @@ function milestonesOf(ids) {
   return own.size === 1 ? (meta(teamOf(ids))?.milestones ?? []).filter((x) => own.has(x.project)) : [];
 }
 
+// Each property's symbol, and what an issue has of it: the value, that in
+// words, and marks that show it. Nothing where it has none
+const PROPERTY = {
+  Status: ["issue", (r, m) => { const s = statusOf(m, r.status); return [r.status, s?.name ?? "", el("span", { className: `pj-dot k-${s?.kind ?? "backlog"}` })]; }],
+  Priority: ["warn", (r) => r.priority && [r.priority, PRIORITY[r.priority], el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[r.priority] })]],
+  Assignee: ["person", (r, m) => r.assignee && [r.assignee, personName(m, r.assignee), el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) })]],
+  Labels: ["label", (r, m) => { const l = (m?.labels ?? []).filter((x) => r.labels?.includes(x.id)); return l.length && [l.map((x) => x.id).join(), l.map((x) => x.name).join(", "), ...l.map((x) => el("span", { className: "pj-swatch", style: `--c:${x.color}` }))]; }],
+  Estimate: ["estimate", (r, m) => (r.estimate ?? null) !== null && [r.estimate, m?.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)]],
+  "Due date": ["calendar", (r) => r.due && [r.due, shortDate(r.due)]],
+  Cycle: ["cycle", (r, m) => r.cycle && [r.cycle, `Cycle ${m?.cycles.find((c) => c.id === r.cycle)?.number ?? ""}`]],
+  Project: ["box", (r, m) => r.project && [r.project, m?.projects.find((p) => p.id === r.project)?.name ?? ""]],
+  Milestone: ["flag", (r, m) => r.milestone && [r.milestone, m?.milestones.find((x) => x.id === r.milestone)?.name ?? ""]],
+};
+
+function property(ids, label, run, key) {
+  const [symbol, of] = PROPERTY[label];
+  const all = new Map(rowsOf(ids).map((r) => { const [v, ...shown] = of(r, meta(r.team)) || [null]; return [v, shown]; }));
+  // the words of one value only: several are "Mixed", with a mark of each
+  const mixed = all.size > 1, value = [...all.values()].flatMap((shown) => (mixed ? shown.slice(1, 2) : shown));
+  return el("c-property", { compact: true, mixed, label, key, icon: symbol, value, dataset: { name: label }, onopen: run });
+}
+
 function pickedBar() {
   const ids = [...selected];
   if (place.scope === "deleted") return bar(ids, [act("Restore", () => restoreIssues(ids))]);
-  return bar(ids, [...issueActions(ids).map(([label, run, key]) => act(label, run, { title: key && `${label} (${key})` })), act("Delete", () => deleteIssues(ids), { variant: "danger" })]);
+  return bar(ids, [...issueActions(ids).map(([label, run, key]) => property(ids, label, run, key)), act("Delete", () => deleteIssues(ids), { variant: "danger" })]);
 }
 
 function bar(ids, acts) {
@@ -965,9 +988,21 @@ const CELL_PICK = { Priority: pickPriority, Status: pickStatus, Labels: pickLabe
 function spot(ids, what, row) {
   const seen = (e) => (e?.getClientRects().length ? e : null);
   const line = seen(root.querySelector(`[data-id="${CSS.escape(row ?? ids[0])}"]`));
-  return (!row && [...root.querySelectorAll(".pj-picked .pj-act")].find((b) => b.label === what))
+  return (!row && root.querySelector(`.pj-picked [data-name="${what}"]`))
     || (line && CELL[what] && seen(line.querySelector(CELL[what]))) || line
     || root.querySelector(`.pj-prop[data-name="${what}"]`) || root.querySelector(".pj-title") || root;
+}
+
+const rowsOf = (ids) => ids.map(rowOf).filter(Boolean);
+
+// What the list ticks: what all these issues have, or what only some have
+function held(ids, field, none = "") {
+  const all = [...new Set(rowsOf(ids).map((r) => r[field] ?? none))];
+  return all.length > 1 ? { some: all } : { value: all[0] };
+}
+function heldLabels(ids) {
+  const rows = rowsOf(ids), all = [...new Set(rows.flatMap((r) => r.labels ?? []))], every = all.filter((l) => rows.every((r) => r.labels?.includes(l)));
+  return { value: every, some: all.filter((l) => !every.includes(l)) };
 }
 
 function pick(ids, what, items, opts) {
@@ -980,27 +1015,27 @@ function pickStatus(ids, row) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   pick(ids, "Status", m.statuses.map((s) => ({ value: s.id, label: s.name, mark: () => el("span", { className: `pj-dot k-${s.kind}` }) })),
-    { row, value: rowOf(ids[0])?.status, onpick: (v) => setField(ids, "status", v) });
+    { row, ...held(ids, "status"), onpick: (v) => setField(ids, "status", v) });
 }
 
 function pickPriority(ids, row) {
   if (!ids.length) return;
   pick(ids, "Priority", [1, 2, 3, 4, 0].map((p) => ({ value: p, label: PRIORITY[p], mark: () => el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[p] }) })),
-    { row, value: rowOf(ids[0])?.priority, onpick: (v) => setField(ids, "priority", v) });
+    { row, ...held(ids, "priority"), onpick: (v) => setField(ids, "priority", v) });
 }
 
 function pickAssignee(ids, row) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   pick(ids, "Assignee", [{ value: "", label: "No assignee" }, ...m.people.filter((p) => p.kind !== "guest").map((p) => ({ value: p.account, label: p.name, mark: () => el("span", { className: "pj-avatar", text: initials(p.name) }) }))],
-    { row, value: rowOf(ids[0])?.assignee ?? "", onpick: (v) => setField(ids, "assignee", v || null) });
+    { row, ...held(ids, "assignee"), onpick: (v) => setField(ids, "assignee", v || null) });
 }
 
 function pickLabels(ids, row) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   pick(ids, "Labels", m.labels.map((l) => ({ value: l.id, label: l.name, mark: () => el("span", { className: "pj-swatch", style: `--c:${l.color}` }) })),
-    { row, many: true, value: rowOf(ids[0])?.labels ?? [], none: "No labels", onpick: async (label, on) => {
+    { row, many: true, ...heldLabels(ids), none: "No labels", onpick: async (label, on) => {
       paintRows(ids, (r) => { r.labels = on ? [...new Set([...(r.labels ?? []), label])] : (r.labels ?? []).filter((x) => x !== label); });
       try { await ask({ do: "label", ids, label, on }); } catch (e) { fail(e); }
       refresh();
@@ -1012,7 +1047,7 @@ function pickEstimate(ids) {
   if (!ids.length || !m) return;
   if (!m.scale.length) { toast("Estimates are off for this team"); return; }
   pick(ids, "Estimate", [{ value: null, label: "No estimate" }, ...m.scale.map((s) => ({ value: s.value, label: s.word }))],
-    { value: rowOf(ids[0])?.estimate ?? null, onpick: (v) => setField(ids, "estimate", v) });
+    { ...held(ids, "estimate", null), onpick: (v) => setField(ids, "estimate", v) });
 }
 
 function pickDue(ids) {
@@ -1028,19 +1063,19 @@ function pickCycle(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   pick(ids, "Cycle", [{ value: "", label: "No cycle" }, ...m.cycles.map((c) => ({ value: c.id, label: `Cycle ${c.number}`, hint: `${shortDate(c.start)} to ${shortDate(c.end)}` }))],
-    { value: rowOf(ids[0])?.cycle ?? "", onpick: (v) => setField(ids, "cycle", v || null) });
+    { ...held(ids, "cycle"), onpick: (v) => setField(ids, "cycle", v || null) });
 }
 
 function pickProject(ids) {
   const m = meta(teamOf(ids));
   if (!ids.length || !m) return;
   pick(ids, "Project", [{ value: "", label: "No project" }, ...m.projects.map((p) => ({ value: p.id, label: p.name }))],
-    { value: rowOf(ids[0])?.project ?? "", onpick: (v) => setField(ids, "project", v || null) });
+    { ...held(ids, "project"), onpick: (v) => setField(ids, "project", v || null) });
 }
 
 function pickMilestone(ids) {
   pick(ids, "Milestone", [{ value: "", label: "No milestone" }, ...milestonesOf(ids).map((x) => ({ value: x.id, label: x.name }))],
-    { value: rowOf(ids[0])?.milestone ?? "", onpick: (v) => setField(ids, "milestone", v || null) });
+    { ...held(ids, "milestone"), onpick: (v) => setField(ids, "milestone", v || null) });
 }
 
 async function copyBranch(id = targets()[0]) {
@@ -1276,10 +1311,8 @@ function openIssue(id) {
 
 // one property in the issue's side column: its name, and its value as a
 // button that opens the picker
-function prop(label, value, onclick, key) {
-  return el("div", { className: "pj-prop", dataset: { name: label } }, el("span", { className: "k", text: label }),
-    el("button", { type: "button", className: "v", onclick, title: key ? `${label} (${key})` : label }, value));
-}
+// `run` none: shown, and not changed here
+const prop = (label, value, run, { key, none } = {}) => el("c-property", { className: "pj-prop", dataset: { name: label }, label, value, key, none, fixed: !run, onopen: run });
 
 function drawIssue() {
   const v = issues.get(place.id);
@@ -1298,17 +1331,17 @@ function drawIssue() {
     onblur: (e) => { const t = e.target.value.trim(); if (t && t !== r.title) setField(ids, "title", t); } });
   const desc = description({ text: v.description, open: openSite, save: (text) => { v.description = text; ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
-    prop("Status", [el("span", { className: `pj-dot k-${st?.kind}` }), st?.name ?? ""], () => pickStatus(ids), "S"),
-    prop("Priority", [el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[r.priority] }), PRIORITY[r.priority]], () => pickPriority(ids), "P"),
-    prop("Assignee", r.assignee ? [el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }), personName(m, r.assignee)] : "Nobody", () => pickAssignee(ids), "A"),
-    prop("Labels", labels.length ? labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })) : "None", () => pickLabels(ids), "L"),
-    m.scale.length ? prop("Estimate", r.estimate ? (m.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)) : "None", () => pickEstimate(ids), "E") : null,
-    prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : "None", () => pickCycle(ids)),
-    prop("Project", proj?.name ?? "None", () => pickProject(ids)),
-    milestonesOf(ids).length ? prop("Milestone", m.milestones.find((x) => x.id === r.milestone)?.name ?? "None", () => pickMilestone(ids)) : null,
-    prop("Due", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
+    prop("Status", [el("span", { className: `pj-dot k-${st?.kind}` }), st?.name ?? ""], () => pickStatus(ids), { key: "S" }),
+    prop("Priority", [el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[r.priority] }), PRIORITY[r.priority]], () => pickPriority(ids), { key: "P" }),
+    prop("Assignee", r.assignee ? [el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }), personName(m, r.assignee)] : null, () => pickAssignee(ids), { key: "A", none: "Nobody" }),
+    prop("Labels", labels.length ? labels.map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })) : null, () => pickLabels(ids), { key: "L" }),
+    m.scale.length ? prop("Estimate", r.estimate ? (m.scale.find((s) => s.value === r.estimate)?.word ?? String(r.estimate)) : null, () => pickEstimate(ids), { key: "E" }) : null,
+    prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : null, () => pickCycle(ids)),
+    prop("Project", proj?.name, () => pickProject(ids)),
+    milestonesOf(ids).length ? prop("Milestone", m.milestones.find((x) => x.id === r.milestone)?.name, () => pickMilestone(ids)) : null,
+    prop("Due", r.due ? shortDate(r.due) : null, () => pickDue(ids), { key: "Shift D" }),
     ...ex.issueProps(v, prop, ids),
-    el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
+    prop("Created", `${v.creatorName}, ${when(r.created)}`));
   const head = el("div", { className: "pj-issue-head" },
     backTo(),
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
@@ -1535,14 +1568,15 @@ function drawProject() {
   const dateIn = (field, label) => el("label", { className: "pj-date" }, el("span", { text: label }), el("input", { type: "date", value: p[field] ?? "", onchange: (e) => setProject(field, e.target.value) }));
   const people = m.people.filter((x) => x.kind !== "guest" || p.members.includes(x.account));
   const face = (a) => el("span", { className: "pj-avatar", title: personName(m, a), text: initials(personName(m, a)) });
-  const pickLead = () => picker("Lead", [{ value: "", label: "No lead" }, ...people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) }))], { onpick: (a) => setProject("lead", a) });
-  const pickMembers = () => picker("Members", people.map((x) => ({ value: x.account, label: x.name, mark: face(x.account) })), { multi: true, current: p.members, onpick: (a, on) => {
+  const option = (x) => ({ value: x.account, label: x.name, mark: () => face(x.account) });
+  const pickLead = () => pick([], "Lead", [{ value: "", label: "No lead" }, ...people.map(option)], { value: p.lead ?? "", onpick: (a) => setProject("lead", a) });
+  const pickMembers = () => pick([], "Members", people.map(option), { many: true, value: p.members, onpick: (a, on) => {
     p.members = on ? [...p.members, a] : p.members.filter((y) => y !== a);
     setProject(`member:${a}`, on);
   } });
   const who = el("aside", { className: "pj-props pj-project-people", ariaLabel: "People" },
-    prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : "Nobody", pickLead),
-    prop("Members", p.members.length ? p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))) : "Nobody", pickMembers));
+    prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : null, pickLead, { none: "Nobody" }),
+    prop("Members", p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))), pickMembers, { none: "Nobody" }));
   const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
   const head = el("div", { className: "pj-bar" },
     backTo(),

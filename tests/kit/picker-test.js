@@ -3,6 +3,7 @@
 // several, new ones, late ones. Counts and places, no clock
 import { el } from "/kit/dom.js";
 import { picker } from "/kit/picker.js";
+import "/kit/property.js";
 
 const bad = [], said = {};
 const check = (what, ok) => { if (!ok) bad.push(what); };
@@ -132,5 +133,50 @@ async function late() {
   b.remove();
 }
 
-try { for (const t of [places, keys, several, late]) await t(); } catch (e) { bad.push(`stopped: ${e.stack ?? e}`); }
+// a property (kit/property.js) and the list opened at it
+async function property() {
+  const got = [], b = button(0, 0);
+  const put = (props) => { const p = el("c-property", { label: "Status", style: "position:fixed;left:20px;top:80px;width:260px", ...props }); document.getElementById("view").append(p); return p; };
+  let p = put({ key: "S", value: ["Chore"], list: () => ({ items: few, value: "c", onpick: (v) => got.push(v) }) });
+  check("a property says its name, what it is and its key", p.button.ariaLabel === "Status, Chore" && p.button.title === "Status (S)" && p.textContent === "StatusChore");
+  press(p.button); await sleep(50);
+  const l = panel().getBoundingClientRect();
+  check("the list at the property", at() === "Chore" && p.expanded && (phone || l.top >= p.getBoundingClientRect().bottom));
+  key("ArrowUp"); key("ArrowUp"); key("Enter");
+  check("picked at a property", got.join() === "a" && !p.expanded && document.activeElement === p.button);
+  p.value = [];
+  check("a property with nothing", p.textContent === "StatusNone" && p.querySelector(".prop-none"));
+  p.remove();
+  p = put({ bare: true, icon: "issue", onopen: () => got.push("open") });
+  p.button.click();
+  check("a bare one", p.textContent === "Status" && got.at(-1) === "open" && !panel());
+  p.remove();
+  p = put({ fixed: true, value: "Today" });
+  check("a fixed one is no button", !p.querySelector("button") && p.textContent === "StatusToday");
+  p.remove();
+  // a symbol alone, for one thing and for several that differ
+  const dot = (c) => el("span", { style: `width:12px;height:12px;border-radius:50%;background:${c}` });
+  p = put({ style: "position:fixed;left:20px;top:80px", compact: true, icon: "issue", key: "S", value: ["Todo", dot("red")] });
+  check("compact: its mark alone, the words in the title", p.textContent === "" && !p.querySelector(".icon") && p.button.title === "Status: Todo (S)" && p.button.ariaLabel === "Status, Todo");
+  check("compact: as small as a symbol", p.getBoundingClientRect().width <= 44);
+  p.value = [];
+  check("compact: its icon for nothing", p.querySelector(".i-issue") && p.button.title === "Status: None (S)");
+  p.update({ mixed: true, value: ["red", "green", "blue", "navy"].map(dot), list: () => ({ items: few, some: ["a", "c"], onpick: (v) => got.push(v) }) });
+  check("mixed: three marks and the word", p.button.children.length === 3 && p.button.ariaLabel === "Status, Mixed");
+  p.button.click(); await sleep(50);
+  const row = (n) => panel().querySelectorAll("[role=option]")[n];
+  check("mixed: a dash at what some have, a tick at none", [0, 1, 2].map((n) => Boolean(row(n).querySelector(".i-minus"))).join() === "true,false,true" && !panel().querySelector(".i-check") && row(0).ariaDescription === "Some of them");
+  key("Enter");
+  check("mixed: a pick is for all", got.at(-1) === "a" && !panel());
+  p.remove();
+  picker(b, { label: "Labels", items: few, many: true, value: ["c"], some: ["a"], onpick: (...a) => got.push(a.join()) });
+  row(0).click();
+  check("several, one that some had: given to all", got.at(-1) === "a,true" && row(0).querySelector(".i-check"));
+  row(0).click();
+  check("and taken from all", got.at(-1) === "a,false" && !row(0).querySelector(".icon"));
+  key("Escape");
+  b.remove();
+}
+
+try { for (const t of [places, keys, several, late, property]) await t(); } catch (e) { bad.push(`stopped: ${e.stack ?? e}`); }
 parent.postMessage({ said, bad }, "*");

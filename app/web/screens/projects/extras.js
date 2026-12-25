@@ -80,7 +80,7 @@ export function issueProps(v, prop, ids) {
   const r = v.issue;
   const out = (m.fields ?? []).map((f) => {
     const words = customWords(f, r.custom?.[f.id], m);
-    return prop(f.name, words || el("span", { className: "plain", text: "None" }), () => customPick(f, r, ids));
+    return prop(f.name, words, () => customPick(f, r, ids));
   });
   const e = v.extras;
   if (e?.extras?.gantt) {
@@ -88,12 +88,12 @@ export function issueProps(v, prop, ids) {
     const schedSet = (change) => schedule(r.id, e, change);
     out.push(prop("Schedule", MODE_WORD[e.mode] ?? "Automatic", () => schedSet({ mode: manual ? "automatic" : "manual" })));
     if (manual) {
-      out.push(prop("Start", e.start ? x.shortDate(e.start) : "None", () => dateAsk("Start", (d) => schedSet({ start: d }))));
-      out.push(prop("Finish", e.finish ? x.shortDate(e.finish) : "None", () => dateAsk("Finish", (d) => schedSet({ finish: d }))));
+      out.push(prop("Start", e.start ? x.shortDate(e.start) : null, () => dateAsk("Start", (d) => schedSet({ start: d }))));
+      out.push(prop("Finish", e.finish ? x.shortDate(e.finish) : null, () => dateAsk("Finish", (d) => schedSet({ finish: d }))));
     } else {
-      out.push(prop("Not before", e.notBefore ? x.shortDate(e.notBefore) : "None", () => dateAsk("Not before", (d) => schedSet({ notBefore: d }))));
+      out.push(prop("Not before", e.notBefore ? x.shortDate(e.notBefore) : null, () => dateAsk("Not before", (d) => schedSet({ notBefore: d }))));
       out.push(prop("Duration", `${e.duration} working day${e.duration === 1 ? "" : "s"}`, () => durationAsk(e.duration, (n) => schedSet({ duration: n }))));
-      if (e.start) out.push(el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Dates" }), el("span", { className: "plain", text: `${x.shortDate(e.start)} to ${x.shortDate(e.finish)}${e.spans ? ", its sub-issues" : ""}` })));
+      if (e.start) out.push(prop("Dates", `${x.shortDate(e.start)} to ${x.shortDate(e.finish)}${e.spans ? ", its sub-issues" : ""}`));
     }
   }
   return out;
