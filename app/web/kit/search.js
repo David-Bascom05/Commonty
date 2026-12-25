@@ -41,6 +41,8 @@ class Search extends Kit {
     this.clear = el("button", { type: "button", ariaLabel: "Clear", hidden: !this.input.value, onclick: () => this.empty() }, icon("x", 14));
     this.append(el("span", { className: "box", onclick: (e) => { if (e.target !== this.input) this.input.focus(); } }, icon("search", 16), this.input, this.clear));
   }
+  // what is typed stays through a change to the rest (dom.js, update)
+  hold() { if (this.input) this._value = this.input.value; }
   tell(kind = "input") { this.dispatchEvent(new CustomEvent(kind, { detail: this.value.trim() })); }
   empty() { clearTimeout(this.timer); this.value = ""; this.input.focus(); this.tell(); }
   get value() { return this.input ? this.input.value : (this._value ?? ""); }

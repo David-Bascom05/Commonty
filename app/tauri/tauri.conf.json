@@ -91,6 +91,7 @@
           "libjavascriptcoregtk-4.1-0",
           "libdbus-1-3",
           "libudev1",
+          "libasound2t64 | libasound2",
           "libgstreamer1.0-0",
           "libgcc-s1"
         ],
@@ -105,6 +106,7 @@
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
           "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
           "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt",
+          "/usr/share/doc/commonty/unicode.txt": "../web/licences/unicode.txt",
           "/usr/share/icons/hicolor/16x16/apps/org.commonty.app.png": "icons/linux/hicolor/16x16/apps/org.commonty.app.png",
           "/usr/share/icons/hicolor/20x20/apps/org.commonty.app.png": "icons/linux/hicolor/20x20/apps/org.commonty.app.png",
           "/usr/share/icons/hicolor/24x24/apps/org.commonty.app.png": "icons/linux/hicolor/24x24/apps/org.commonty.app.png",
@@ -123,7 +125,8 @@
           "gstreamer1-plugins-base",
           "gstreamer1-plugins-good",
           "gstreamer1-plugin-libav",
-          "tpm2-tss"
+          "tpm2-tss",
+          "alsa-lib"
         ],
         "recommends": [
           "gstreamer1-plugins-bad-free",
@@ -137,6 +140,7 @@
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
           "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
           "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt",
+          "/usr/share/doc/commonty/unicode.txt": "../web/licences/unicode.txt",
           "/usr/share/icons/hicolor/16x16/apps/org.commonty.app.png": "icons/linux/hicolor/16x16/apps/org.commonty.app.png",
           "/usr/share/icons/hicolor/20x20/apps/org.commonty.app.png": "icons/linux/hicolor/20x20/apps/org.commonty.app.png",
           "/usr/share/icons/hicolor/24x24/apps/org.commonty.app.png": "icons/linux/hicolor/24x24/apps/org.commonty.app.png",
@@ -158,6 +162,7 @@
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
           "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
           "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt",
+          "/usr/share/doc/commonty/unicode.txt": "../web/licences/unicode.txt",
           "/usr/share/icons/hicolor/16x16/apps/org.commonty.app.png": "icons/linux/hicolor/16x16/apps/org.commonty.app.png",
           "/usr/share/icons/hicolor/20x20/apps/org.commonty.app.png": "icons/linux/hicolor/20x20/apps/org.commonty.app.png",
           "/usr/share/icons/hicolor/24x24/apps/org.commonty.app.png": "icons/linux/hicolor/24x24/apps/org.commonty.app.png",

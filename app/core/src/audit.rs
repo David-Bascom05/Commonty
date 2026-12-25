@@ -280,11 +280,9 @@ pub const VENDORED: &[Vendored] = &[
 /// The app's own workers, which no frame can be: each file's one way of
 /// posting to its worker, or as the worker back to the page, as often as
 /// reviewed. Any other `postMessage` in the app's code still fails
-pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] = &[
-    // the Photos grid's decoding worker (screens/photos/tiles.js), reviewed 2026-12-19
-    ("screens/photos/photos.js", "worker.postMessage(", 1),
-    ("screens/photos/tiles.js", "self.postMessage(", 3),
-];
+///
+/// None now. A new worker is reviewed and listed here first
+pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] = &[];
 
 fn vendored(v: &Vendored, text: &str) -> Vec<String> {
     use sha2::{Digest, Sha256};
@@ -318,6 +316,12 @@ fn vendored(v: &Vendored, text: &str) -> Vec<String> {
 /// markup. `scripts` are every script of the page by its path under the
 /// page's folder; a VENDORED one is held to its review instead
 pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String> {
+    audit_page_with(html, scripts, OWN_WORKER_CALLS)
+}
+
+/// `audit_page` with the table of the app's own workers' calls given (the
+/// tests' own, to hold the mechanism to its promise while the app has none)
+fn audit_page_with(html: &str, scripts: &[(&str, &str)], worker_calls: &[(&str, &str, usize)]) -> Vec<String> {
     let mut bad = Vec::new();
     let mut no = |cond: bool, why: String| {
         if cond {
@@ -351,7 +355,7 @@ pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String> {
             Some(v) => vendored(v, text).into_iter().for_each(|why| no(true, why)),
             None => {
                 let mut text = text.to_string();
-                for (file, call, reviewed) in OWN_WORKER_CALLS.iter().filter(|(f, _, _)| f == name) {
+                for (file, call, reviewed) in worker_calls.iter().filter(|(f, _, _)| f == name) {
                     let found = text.matches(call).count();
                     no(found != *reviewed, format!("{file} makes {call} {found} times, reviewed {reviewed}"));
                     text = text.replace(call, "");
@@ -567,13 +571,25 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
     // alone, as often as reviewed; nothing else in its file or any other
     #[test]
     fn the_apps_own_worker_calls_are_held_to_their_review() {
-        let page = |name: &'static str, text: &'static str| audit_page(PAGE, &[("main.js", CODE), (name, text)]);
+        // a table of the test's own: the app has no worker now
+        const REVIEWED: &[(&str, &str, usize)] = &[
+            ("screens/photos/photos.js", "worker.postMessage(", 1),
+            ("screens/photos/tiles.js", "self.postMessage(", 3),
+        ];
+        let page = |name: &'static str, text: &'static str| audit_page_with(PAGE, &[("main.js", CODE), (name, text)], REVIEWED);
         assert_eq!(page("screens/photos/photos.js", "worker.postMessage({ job });"), Vec::<String>::new());
         assert_eq!(page("screens/photos/tiles.js", "self.postMessage(a); self.postMessage(b); self.postMessage(c, [c]);"), Vec::<String>::new());
         assert!(!page("screens/photos/photos.js", "worker.postMessage(a); worker.postMessage(b);").is_empty(), "more than reviewed");
         assert!(!page("screens/photos/photos.js", "worker.postMessage(a); frame.contentWindow.postMessage(x, '*');").is_empty());
         assert!(!page("screens/photos/photos.js", "worker.postMessage(a); parent.postMessage(x, '*');").is_empty());
         assert!(!page("screens/other.js", "worker.postMessage(a);").is_empty(), "another file");
+    }
+
+    // with no worker reviewed, any call to one fails
+    #[test]
+    fn the_app_has_no_worker_of_its_own_unreviewed() {
+        assert!(OWN_WORKER_CALLS.is_empty());
+        assert!(!audit_page(PAGE, &[("main.js", CODE), ("screens/photos/photos.js", "worker.postMessage({ job });")]).is_empty());
     }
 
     #[test]

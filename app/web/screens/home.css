@@ -2,6 +2,7 @@
 
 .home-page { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 110px 20px 40px; gap: 40px; }
 .home-page h1 { font-size: 40px; font-weight: 800; letter-spacing: -0.02em; color: var(--navy); text-align: center; }
+.home-page .home-across { position: absolute; left: 0; right: 0; height: 0; }
 .home-page .big-search { display: flex; align-items: center; gap: 14px; width: 620px; max-width: 100%; height: 56px; padding: 0 20px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-xl); color: var(--ink-3); box-shadow: 0 1px 2px rgba(22, 48, 79, .05), 0 10px 28px rgba(22, 48, 79, .08); }
 .home-page .big-search .icon { width: 20px; height: 20px; }
 .home-page .big-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 17px var(--sans); color: var(--ink); }
@@ -22,7 +23,9 @@
 .home-page .tile.computers { background: var(--mark); color: var(--navy-deep); }
 .home-page .tile.sites { background: var(--picked); color: var(--navy); }
 .home-page .tile.movies { background: #2E6F8E; }
-.home-page .tile.pages { background: var(--navy-deep, var(--navy)); }
+.home-page .tile.projects { background: #6F7A2E; }
+.home-page .tile.music { background: #8C4A6E; }
+.home-page .tile.pages { background: #56616F; }
 .home-page .tile.passwords { background: #5B3E96; }
 .home-page .tile .icon { width: 40px; height: 40px; }
 .home-page .count { position: absolute; top: -6px; right: -6px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--amber); color: var(--navy); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid var(--ground); }
