@@ -13,6 +13,8 @@
 //! read here ([`Door`]); a box answers only for a copy it agreed to hold. Each
 //! request goes its own way, for the tunnel's connector may send requests for
 //! many sites down one connection; a box that does not answer is passed over.
+//! Each answer says which box gave it and which door passed it on
+//! ([`answerer`]), for the member's devices to find one that changes a site.
 use crate::copies::{Copies, FleetService, MemberSites};
 use crate::replica::{addr_of, path_ok};
 use commonty_transport::{Conn, Kind, Transport};
@@ -96,6 +98,20 @@ pub fn site_of<'a>(host: &'a str, domain: &str) -> Option<&'a str> {
     })
 }
 
+/// A box as a site's answers name it: its owner's devices know it by its key,
+/// visitors only that it is the same one, and not across sites.
+pub fn answerer(label: &str, key: &[u8; 32]) -> String {
+    let mut h = blake3::Hasher::new_derive_key("commonty 2026-12-25 site answerer");
+    h.update(key).update(label.as_bytes());
+    hex::encode(&h.finalize().as_bytes()[..8])
+}
+
+// said first of all headers: one the box sent itself comes after, and does
+// not count
+fn named(label: &str, by: &[u8; 32], door: &[u8; 32]) -> Vec<u8> {
+    format!("commonty-box: {}\r\ncommonty-door: {}\r\n", answerer(label, by), answerer(label, door)).into_bytes()
+}
+
 // the head with this request the connection's last
 fn last_request(head: &[u8]) -> Vec<u8> {
     let end = head.windows(4).position(|w| w == b"\r\n\r\n").map_or(head.len(), |i| i + 2);
@@ -112,20 +128,34 @@ fn last_request(head: &[u8]) -> Vec<u8> {
     out
 }
 
-// Asks one box. The visitor's connection comes back when nothing was answered
-async fn ask(first: &[u8], client: TcpStream, mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin) -> Result<(), TcpStream> {
-    let mut begun = vec![0u8; 16 * 1024];
+// Asks one box, and adds `named` to its answer. The visitor's connection comes
+// back when nothing was answered
+async fn ask(first: &[u8], named: &[u8], client: TcpStream, mut r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin) -> Result<(), TcpStream> {
+    let mut begun = Vec::with_capacity(16 * 1024);
     let begin = async {
         w.write_all(first).await?;
         w.flush().await?;
-        r.read(&mut begun).await
+        loop {
+            if r.read_buf(&mut begun).await? == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+            }
+            if let Some(i) = begun.windows(2).position(|b| b == b"\r\n") {
+                return Ok(i + 2);
+            }
+            if begun.len() > MOST_HEAD {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
     };
-    let n = match tokio::time::timeout(BEGIN, begin).await {
-        Ok(Ok(n)) if n > 0 => n,
+    let line = match tokio::time::timeout(BEGIN, begin).await {
+        // an answer before the answer (100 and its like) would take the names
+        // in place of the one that counts
+        Ok(Ok(n)) if begun.starts_with(b"HTTP/1.1 ") && begun.get(9) != Some(&b'1') => n,
         _ => return Err(client),
     };
     let (cr, mut cw) = client.into_split();
-    if cw.write_all(&begun[..n]).await.is_ok() {
+    let head = [&begun[..line], named, &begun[line..]].concat();
+    if cw.write_all(&head).await.is_ok() {
         splice(cr, cw, r, w).await;
     }
     Ok(())
@@ -140,7 +170,7 @@ async fn member_site(copies: &Copies, sites: &MemberSites, label: &str, transpor
     if held || door.is_none() {
         if let Ok(to) = TcpStream::connect(&sites.local).await {
             let (r, w) = to.into_split();
-            match ask(&head, client, r, w).await {
+            match ask(&head, &named(label, &copies.me, &copies.me), client, r, w).await {
                 Ok(()) => return,
                 Err(c) => client = c,
             }
@@ -162,7 +192,7 @@ async fn member_site(copies: &Copies, sites: &MemberSites, label: &str, transpor
                 Some((conn, s))
             });
             if let Ok(Some((_conn, s))) = reached.await {
-                match ask(&first, client, s.recv, s.send).await {
+                match ask(&first, &named(label, &to, &copies.me), client, s.recv, s.send).await {
                     Ok(()) => return,
                     Err(c) => client = c,
                 }

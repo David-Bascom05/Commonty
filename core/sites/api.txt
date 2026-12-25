@@ -29,10 +29,15 @@ crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
 crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: None
 crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Right
 crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Wrong
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By :: pub by: String
+crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct By :: pub door: String
 crate::checks: pub fn ask(d: &Deployment, pick: u64) -> Vec<(String, String)>
 crate::checks: pub fn verdict<'a>(name: &str, got: &Got, mut kept: impl Iterator<Item = &'a Deployment>) -> Verdict
+crate::checks: pub fn who(wrong: &By, right: &[By]) -> Vec<String>
 crate::checks: pub struct Got
 crate::checks: pub struct Got :: pub body: Vec<u8>
+crate::checks: pub struct Got :: pub by: Option<By>
 crate::checks: pub struct Got :: pub kind: String
 crate::checks: pub struct Got :: pub status: u16
 crate::detect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Not

@@ -17,9 +17,11 @@ use commonty_sites::record::{site_ok, Build, Choice, Deployment, Live, Record as
 use commonty_sites::rules::Rules;
 use commonty_sites::way::Way;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+const MOST_OUT: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +38,10 @@ pub struct Site {
     pub open_previews: bool,
     /// My hardware only, for its visitors too.
     pub mine_only: bool,
+    /// Boxes taken out for an answer the member never signed: none of them
+    /// holds the site until the member lets them again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub out: BTreeSet<Key>,
     pub choice: Choice,
     /// Starts at the time it was set up, so a site made again under the same
     /// name is later than all its boxes saw before.
@@ -98,6 +104,7 @@ impl Record for Site {
         site_ok(&self.label)
             && commonty_git_core::name::ref_ok(format!("refs/heads/{}", self.branch).as_bytes())
             && self.rules.ok()
+            && self.out.len() <= MOST_OUT
             && self.choice.production.as_ref().is_none_or(|p| hex_ok(p, 64))
             && self.seq > 0
     }
@@ -203,6 +210,7 @@ pub fn set_up(c: &mut dyn Storage, repo: &str, label: &str, branch: &str, rules:
         rules,
         open_previews: old.is_some_and(|s| s.open_previews),
         mine_only: old.is_some_and(|s| s.mine_only),
+        out: old.map(|s| s.out.clone()).unwrap_or_default(),
         choice: old.map(|s| s.choice.clone()).unwrap_or_default(),
         seq: before.map_or(0, |s| s.seq + 1).max(crate::repo::now()),
         deleted: false,
@@ -223,6 +231,25 @@ pub fn mine_only(c: &mut dyn Storage, repo: &str, only: bool, fresh: &Fresh) -> 
     let at = need(c, repo)?;
     let public = writable(c, repo, fresh)?;
     write(c, repo, public, &Site { mine_only: only, seq: at.site.seq + 1, ..at.site })
+}
+
+/// Takes boxes out: they hold the site no more.
+pub fn take_out(c: &mut dyn Storage, repo: &str, boxes: &[Key], fresh: &Fresh) -> Result<(), String> {
+    let at = need(c, repo)?;
+    let mut out = at.site.out.clone();
+    out.extend(boxes);
+    if out == at.site.out {
+        return Ok(());
+    }
+    let public = writable(c, repo, fresh)?;
+    write(c, repo, public, &Site { out, seq: at.site.seq + 1, ..at.site })
+}
+
+/// Lets every box that was taken out hold the site again.
+pub fn let_back(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<(), String> {
+    let at = need(c, repo)?;
+    let public = writable(c, repo, fresh)?;
+    write(c, repo, public, &Site { out: BTreeSet::new(), seq: at.site.seq + 1, ..at.site })
 }
 
 /// What the run that made a build says of it.
@@ -490,11 +517,21 @@ fn shown(c: &mut dyn Storage, repo: &str) -> Result<Vec<Deployment>, String> {
     Ok(out)
 }
 
+/// An answer the member never signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    pub path: String,
+    /// The boxes it is laid to (checks.rs, `who`), as their answers name them.
+    pub by: Vec<String>,
+}
+
+/// How often a wrong answer's address is asked again, to hear other boxes.
+const AGAIN: usize = 12;
+
 /// Fetches the front page and one other file (by `pick`) from `address`, the
-/// site's own, and holds them against what the member signed. The address
-/// whose answer the member never signed, if one was.
-pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, way: Way) -> Result<Option<String>, String> {
-    use commonty_sites::checks::{ask, verdict, Verdict};
+/// site's own, and holds them against what the member signed.
+pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, way: Way) -> Result<Option<Wrong>, String> {
+    use commonty_sites::checks::{ask, verdict, who, Verdict};
     let mut kept = shown(c, repo)?;
     let Some(live) = kept.first() else { return Ok(None) };
     for (at, name) in ask(live, pick) {
@@ -506,9 +543,16 @@ pub fn check(c: &mut dyn Storage, repo: &str, address: &str, pick: u64, way: Way
         // another device may have deployed since this one looked
         c.sync()?;
         kept = shown(c, repo)?;
-        if !kept.is_empty() && verdict(&name, &got, kept.iter()) == Verdict::Wrong {
-            return Ok(Some(at));
+        if kept.is_empty() || verdict(&name, &got, kept.iter()) != Verdict::Wrong {
+            continue;
         }
+        let mut by = Vec::new();
+        if let Some(wrong) = &got.by {
+            let again = (0..AGAIN).filter_map(|_| fetch(&format!("{address}{at}"), way.file).ok());
+            let right: Vec<_> = again.filter(|g| verdict(&name, g, kept.iter()) == Verdict::Right).filter_map(|g| g.by).collect();
+            by = who(wrong, &right);
+        }
+        return Ok(Some(Wrong { path: at, by }));
     }
     Ok(None)
 }
@@ -524,8 +568,11 @@ fn fetch(url: &str, most: u64) -> Result<commonty_sites::checks::Got, String> {
     let mut r = agent.get(url).call().map_err(|e| e.to_string())?;
     let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let status = r.status().as_u16();
+    // the first of each is the door's own
+    let said = |h: &str| r.headers().get(h).and_then(|v| v.to_str().ok()).map(String::from);
+    let by = said("commonty-box").zip(said("commonty-door")).map(|(by, door)| commonty_sites::checks::By { by, door });
     // one byte past the most a site's file may be: longer is wrong as it is
     let mut body = Vec::new();
     r.body_mut().as_reader().take(most + 1).read_to_end(&mut body).map_err(|e| e.to_string())?;
-    Ok(commonty_sites::checks::Got { status, kind, body })
+    Ok(commonty_sites::checks::Got { by, status, kind, body })
 }

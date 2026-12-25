@@ -182,18 +182,30 @@ A browser cannot check our signature, so:
   with the signed deployment. Built for the member's devices: each half hour
   the front page and one other file of every live site, by chance
   (`core/sites/src/checks.rs`). What is wrong stands on the Site tab for a
-  month. It does not say which box it was, so nothing is taken out by itself
-  yet. The sites' zone must have every Cloudflare feature that rewrites pages
+  month. The sites' zone must have every Cloudflare feature that rewrites pages
   off, or right answers look wrong.
-- An answer that is not in the deployment takes the box out at once: off the
-  site and off the tunnel, whose key is changed. The owner is told, with what
-  was sent. Not reaching a box is not a wrong answer.
+- **Who it was.** The door puts two headers before the box's own: a name for
+  the box that answered and one for itself (`answerer`, front.rs). A name is a
+  hash of the box's key and the site: the member's device knows it, a visitor
+  learns only that it is the same box, and not across sites.
+- **Out at once.** After a wrong answer the device asks for the same file 12
+  times more. When another box answers rightly, the one that did not is taken
+  out: the member's signed site record names it, the site is placed on others,
+  and their doors ask it no more. The door is taken out too when it passed on
+  nothing right. When nobody answers rightly, the pages are changed on the way
+  there (or by every box): the owner is told and nobody is taken out, for that
+  would only take the site down. Not reaching a box is not a wrong answer.
+- The owner reads it on the Site tab and can let the boxes back in there, or
+  with `commonty site let-back`.
+- Off the tunnel, whose key is then changed, only an admin can take a box:
+  until then it still answers the visitors Cloudflare sends straight to it.
 
 What stays possible: a box that lies only to some visitors, or for a short
 time, can go unseen. A door and a box see who visits and what they ask for. A
 check through Cloudflare cannot tell whether Cloudflare, the door or the box
-changed an answer, so the door names itself and the box in each answer; a liar
-can lie there as well, and then both are taken out.
+changed an answer. A door can lie in the names it gives as well, and have
+another box taken out in its place: the owner sees that a box was, and can let
+it back.
 
 ## Serving
 
@@ -286,7 +298,7 @@ same as a VM test; its first run on a machine with KVM is still to come.
 | Someone else suspends a site, or an old list lifts a suspension | an admin's SSH signature, versions only go up, a list that does not open lifts nothing | `what_is_suspended_is_an_admins_word_and_never_goes_back_to_an_older_one` (`core/storage/net/src/public.rs`) |
 | Bytes altered in storage | each chunk against its hash before it is sent | `over_http_an_altered_file_is_cut_off_and_never_sent` |
 | A script on one site sets a cookie for the whole domain | **not met**: only the domain being on the Public Suffix List stops it | |
-| A hostile box or door serves something else | **not stopped**: the member's devices check at random and say so; no box is taken out by itself yet (A box is not trusted) | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
+| A hostile box or door serves something else | **not stopped, found by chance**: the member's devices check at random, take the box out of the site and say so (A box is not trusted) | `a_box_that_changes_a_site_is_named_and_taken_out` (`core/sites/box/tests/homes.rs`), `sites_in_storage` (`core/git/box/tests/releases.rs`) |
 | Another account of the computer, or a web page, reads a preview open on it | the address has 128 random bits, and any other name gets 404 | `a_preview_answers_only_who_has_its_address_and_closes_when_the_app_locks` |
 | A device taken off the account deploys | a box takes only the keys the account has now | `any_device_of_the_member_deploys_and_a_lost_one_no_longer` |
 | Two devices deploy at once, or a run is read twice | live is worked out from all builds; one run is one deployment | `sites_in_storage` (`core/git/box/tests/releases.rs`) |
@@ -311,7 +323,7 @@ laptop and not in a job; and the Site tab in the app's walk, with a domain the
 walk sets. Not tried: a member's own box, the tunnel, and a site's build in
 CI's VM.
 
-Not yet: checks by other boxes, taking a lying box out by itself, the tunnel's
+Not yet: checks by other boxes, taking a lying box off the tunnel, the tunnel's
 wildcard route, the users Worker's order for withdrawals, the check on the pull
 request, a page to report a site on, automatic scanning, own domains, a
 list of all sites, and a build's log on the Site tab. Each deployment keeps all

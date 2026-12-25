@@ -5,8 +5,32 @@ use crate::record::Deployment;
 use commonty_buckets::public::File;
 use sha2::{Digest, Sha256};
 
+/// Which box gave an answer and which door passed it on, as the door says
+/// (front.rs, `answerer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct By {
+    pub by: String,
+    pub door: String,
+}
+
+/// Which boxes a wrong answer is laid to, by the right ones to the same
+/// question. Nobody unless another box answered it rightly: what every box
+/// gets wrong was changed on the way, and taking them all out would only take
+/// the site down. The door too, when it passed on nothing right.
+pub fn who(wrong: &By, right: &[By]) -> Vec<String> {
+    if !right.iter().any(|r| r.by != wrong.by) {
+        return vec![];
+    }
+    let mut out = vec![wrong.by.clone()];
+    if wrong.door != wrong.by && !right.iter().any(|r| r.door == wrong.door || r.by == wrong.door) {
+        out.push(wrong.door.clone());
+    }
+    out
+}
+
 /// What came back for one address.
 pub struct Got {
+    pub by: Option<By>,
     pub status: u16,
     pub kind: String,
     pub body: Vec<u8>,
