@@ -360,8 +360,7 @@ impl Runs {
             never: BTreeSet::new(),
         };
         let mut run = run;
-        let mut base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
-        typed_inputs(&mut base, &run.source);
+        let base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
         run.group = graph.concurrency(&base)?;
         let repo = run.jobs.values().next().ok_or("a run of no job")?.repo.clone();
         let mut moved = self.advance(&key, &graph, run, queue, now)?;
