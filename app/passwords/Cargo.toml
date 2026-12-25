@@ -19,6 +19,8 @@ serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+# a device unlocked with no account (passwords.rs tests)
+commonty-app-device = { path = "../device", features = ["testing"] }
 tempfile = "3"
 # the door, for the browser extension's stand-in app (examples/passwords_stand_in.rs)
 commonty-agent = { path = "../agent" }

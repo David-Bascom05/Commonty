@@ -43,6 +43,9 @@ pub struct Settings {
     /// a report has been shown to the person, so Always send may be offered.
     /// Set by the `crash` command, never by `set`
     pub crash_seen: bool,
+    /// Files as a folder in the system's file manager, to read
+    /// (docs/design/files-drive.md)
+    pub drive: bool,
     /// Passwords on this device (docs/design/passwords.md): off until the
     /// person turns it on in Settings while it is being built; changed by
     /// the `passwords` command, never by `set`
@@ -89,6 +92,7 @@ impl Default for Settings {
             crash_reports: false,
             crash_always: false,
             crash_seen: false,
+            drive: false,
             passwords: false,
             passwords_minutes: DEFAULT_PASSWORDS_MINUTES,
             passwords_icons: true,
@@ -151,6 +155,7 @@ impl Settings {
                 }
                 self.cache_mb = mb;
             }
+            "drive" => self.drive = value.as_bool().ok_or("the folder is on or off")?,
             "space" => {
                 self.space = match value {
                     serde_json::Value::Null => None,
@@ -285,6 +290,9 @@ mod tests {
         }
         assert!(s.set("apps", &json!({ "git": { "on": false, "at": 1 } })).is_err(), "only by the apps command");
         assert_eq!(s.idle_minutes, 5);
+        assert!(!s.drive, "off until it is turned on");
+        s.set("drive", &json!(true)).unwrap();
+        assert!(s.drive && s.set("drive", &json!("on")).is_err());
         s.set("cacheMb", &json!(1000)).unwrap();
         assert_eq!(s.cache_mb, 1000);
         // 0 keeps nothing viewed on this device

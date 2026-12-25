@@ -197,6 +197,23 @@ pub struct Reg {
     pub position: u64,
 }
 
+/// Which of two edits of one field stands: the one this puts last, on every
+/// device. The one place that says so: the registers and the activity's order
+/// both ask here. Now by the stamp alone, so of two edits made apart the one
+/// from the device that had seen more changes stands, whatever the writers'
+/// clocks (`_at`) say
+fn standing(stamp: Stamp, _at: i64) -> impl Ord {
+    stamp
+}
+
+/// A team's field in which a device says that its changes up to a Lamport time
+/// have reached the account's storage, with its peer after it (Numbers)
+const SENT: &str = "sent:";
+
+pub fn sent_field(peer: u64) -> String {
+    format!("{SENT}{peer:016x}")
+}
+
 /// The longest a writer's clock may be ahead of the reader's (P15)
 pub const SKEW: i64 = 300;
 
@@ -223,6 +240,13 @@ pub struct Team {
     lamport: u64,
     issues: HashMap<String, Issue>,
     numbers: HashMap<u64, HashSet<String>>,
+    /// every number an issue was ever given: by issue in the order of the
+    /// claims, with the reader's clock when each came, and by number
+    given: HashMap<String, Vec<(Stamp, u64, i64)>>,
+    ever: BTreeMap<u64, Vec<(Stamp, String)>>,
+    /// what each device said had reached the account's storage: the word's
+    /// stamp, and the Lamport time up to which
+    sent: HashMap<u64, Vec<(Stamp, u64)>>,
     parents: std::cell::RefCell<Option<Arc<HashMap<String, String>>>>,
     /// Git's records as this device holds them, for status changes that
     /// cite a pull request (P9)
@@ -249,6 +273,9 @@ impl Team {
             lamport: 0,
             issues: HashMap::new(),
             numbers: HashMap::new(),
+            given: HashMap::new(),
+            ever: BTreeMap::new(),
+            sent: HashMap::new(),
             parents: Default::default(),
             git: Arc::new(crate::links::NoGit),
             version: 0,
@@ -330,6 +357,9 @@ impl Team {
                 if !self.allowed(&c) {
                     return;
                 }
+                if self.note(&c, now) {
+                    return;
+                }
                 if !self.put(&c) {
                     return;
                 }
@@ -351,8 +381,8 @@ impl Team {
     // the oldest counted one: the first create stands, never a later one
     fn put(&mut self, c: &Change) -> bool {
         if let Some(r) = self.regs.get(&c.key) {
-            let first_stands = c.key.field == "created";
-            if (first_stands && r.stamp <= c.stamp) || (!first_stands && r.stamp >= c.stamp) {
+            let stays = if c.key.field == "created" { r.stamp <= c.stamp } else { standing(r.stamp, r.at) >= standing(c.stamp, c.at) };
+            if stays {
                 return false;
             }
         }
@@ -361,6 +391,97 @@ impl Team {
             Reg { stamp: c.stamp, value: c.value.clone(), author: c.author.clone(), device: c.device.clone(), at: c.at, position: c.position },
         );
         true
+    }
+
+    // what numbering reads of a counted write, whether or not it is the newest
+    // of its register. True: that is all it is, no register
+    fn note(&mut self, c: &Change, came: i64) -> bool {
+        if c.key.entity == Entity::Team && c.key.field.starts_with(SENT) {
+            let upto = c.value.as_u64().unwrap_or(0);
+            let all = self.sent.entry(c.stamp.peer).or_default();
+            let at = all.partition_point(|s| s.0 < c.stamp);
+            if all.get(at).is_none_or(|s| s.0 != c.stamp) {
+                all.insert(at, (c.stamp, upto));
+            }
+            return true;
+        }
+        if c.key.entity == Entity::Issue && c.key.field == "number" {
+            if let Some(n) = self.number_of(&c.value, &c.device) {
+                let all = self.given.entry(c.key.id.clone()).or_default();
+                let at = all.partition_point(|g| g.0 < c.stamp);
+                if all.get(at).is_none_or(|g| g.0 != c.stamp) {
+                    all.insert(at, (c.stamp, n, came));
+                    self.ever.entry(n).or_default().push((c.stamp, c.key.id.clone()));
+                }
+            }
+        }
+        false
+    }
+
+    // which of two claims to one number is first: one its device said had
+    // reached the storage before one it had not said so of, then the earlier
+    // said. A device says so only when it has read what was there, so one
+    // that comes back late says it after, and takes no number away from an
+    // issue others have seen under it
+    fn rank(&self, claim: Stamp) -> (bool, Stamp) {
+        match self.sent.get(&claim.peer).and_then(|all| all.iter().find(|s| s.1 >= claim.lamport)) {
+            Some(s) => (false, s.0),
+            None => (true, claim),
+        }
+    }
+
+    fn claim_of(&self, id: &str) -> Option<Stamp> {
+        self.reg(&Key::new(Entity::Issue, id, "number")).map(|r| r.stamp)
+    }
+
+    /// Whether an issue's number is also another's that keeps it: this one is
+    /// given a new number. The same on every device that holds the same
+    /// changes
+    pub fn yields(&self, id: &str) -> bool {
+        let Some(all) = self.issues.get(id).and_then(|i| i.number).and_then(|n| self.numbers.get(&n)).filter(|all| all.len() > 1) else {
+            return false;
+        };
+        let rank = |i: &str| self.claim_of(i).map(|c| (self.rank(c), i.to_string()));
+        let mine = rank(id);
+        all.iter().any(|o| o != id && rank(o) < mine)
+    }
+
+    /// The issues ever called `n`, for a key someone wrote down: the one that
+    /// keeps the number first, then those that had it once
+    pub fn called(&self, n: u64) -> Vec<String> {
+        let mut out: Vec<(bool, (bool, Stamp), &String)> = vec![];
+        for (stamp, id) in self.ever.get(&n).into_iter().flatten() {
+            let now = self.issues.get(id).is_some_and(|i| i.number == Some(n));
+            if !out.iter().any(|o| o.2 == id) {
+                out.push((!now, self.rank(*stamp), id));
+            }
+        }
+        out.sort();
+        out.into_iter().map(|o| o.2.clone()).collect()
+    }
+
+    /// Whether the numbers of a block are still this device's to give: not
+    /// when another device gave some of them first
+    pub fn keeps_block(&self, first: u64, last: u64, peer: u64) -> bool {
+        let firsts = |mine: bool| self.ever.range(first..=last).flat_map(|(_, all)| all).filter(|c| (c.0.peer == peer) == mine).map(|c| self.rank(c.0)).min();
+        match (firsts(true), firsts(false)) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some(mine), Some(other)) => mine < other,
+        }
+    }
+
+    /// When this device first heard of an issue's number, by its own clock
+    pub fn number_came(&self, id: &str) -> Option<i64> {
+        self.given.get(id)?.last().map(|g| g.2)
+    }
+
+    /// Up to which Lamport time this device's numbers wait to be said sent;
+    /// None when all are
+    pub fn numbers_unsaid(&self, peer: u64) -> Option<u64> {
+        let newest = self.given.values().flatten().filter(|g| g.0.peer == peer).map(|g| g.0.lamport).max()?;
+        let said = self.sent.get(&peer).into_iter().flatten().map(|s| s.1).max().unwrap_or(0);
+        (newest > said).then_some(newest)
     }
 
     fn touched(&mut self, key: &Key) {
@@ -380,6 +501,9 @@ impl Team {
         self.by_entity.clear();
         self.issues.clear();
         self.numbers.clear();
+        self.given.clear();
+        self.ever.clear();
+        self.sent.clear();
         self.parents.replace(None);
         self.version += 1;
         let all: Vec<Change> = self.log.changes().to_vec();
@@ -405,8 +529,8 @@ impl Team {
         // order among themselves does not matter; statuses and team settings
         // are judged the same way
         for p in 0..4 {
-            for c in all.iter().filter(|c| phase(c) == p) {
-                if self.allowed(c) {
+            for (i, c) in all.iter().enumerate().filter(|(_, c)| phase(c) == p) {
+                if self.allowed(c) && !self.note(c, self.received[i]) {
                     self.put(c);
                 }
             }
@@ -427,9 +551,9 @@ impl Team {
         }
         let idx = self.by_entity.get(&(entity, id.to_string())).cloned().unwrap_or_default();
         let all = self.log.changes();
-        let cs: Vec<Change> = idx.iter().map(|&i| all[i].clone()).filter(|c| c.key.field != "created").collect();
-        for c in cs {
-            if self.allowed(&c) {
+        let cs: Vec<(Change, i64)> = idx.iter().map(|&i| (all[i].clone(), self.received[i])).filter(|(c, _)| c.key.field != "created").collect();
+        for (c, came) in cs {
+            if self.allowed(&c) && !self.note(&c, came) {
                 self.put(&c);
             }
         }
@@ -572,6 +696,10 @@ impl Team {
         let may = |need: Rung, limit: Option<Limit>| rung >= need && limit.is_none_or(|l| !role.forbids(l));
         let guest = self.access.kind(&c.author) == Kind::Guest;
         match c.key.entity {
+            // a device's word about its own changes, and no other's
+            Entity::Team if c.key.field.starts_with(SENT) => {
+                !guest && may(Rung::Write, None) && c.key.field == sent_field(c.stamp.peer) && c.value.as_u64().is_some_and(|upto| upto < c.stamp.lamport)
+            }
             Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person => !guest && base >= Rung::Manage,
             // a template's fields are what its author may set: its status
             // closes nothing their role may not close
@@ -646,8 +774,10 @@ impl Team {
             },
             // a guest's own words, and nothing else of the issue
             "title" | "description" => may(others) || (own && rung >= Rung::Comment),
-            // the creating device's number, from its block
-            "number" => created.is_some_and(|r| r.device == c.device),
+            // a number from the writing device's own block, by a device of the
+            // account whose device made the issue: another of its devices gives
+            // a new one where the first never comes back to
+            "number" => created.is_some_and(|r| r.author == c.author),
             "status" => {
                 let closing = crate::links::status_of(&c.value).and_then(|s| self.status_kind(s)).is_some_and(|k| k.closed());
                 // a change citing Git: only as Git's signed records say,
@@ -744,6 +874,7 @@ impl Team {
             id: id.into(),
             number: None,
             clash: false,
+            was: vec![],
             title: String::new(),
             description: String::new(),
             status: String::new(),
@@ -806,7 +937,7 @@ impl Team {
                 "archived" => i.archived = s(v),
                 "deleted" => i.deleted = v.as_bool().unwrap_or(false),
                 "declineReason" => i.decline_reason = s(v),
-                "number" => i.number = self.number_of(v, r),
+                "number" => i.number = self.number_of(v, &r.device),
                 _ => {
                     if let Some(l) = f.strip_prefix("label:") {
                         i.labels.retain(|x| x != l);
@@ -819,6 +950,11 @@ impl Team {
                         }
                     }
                 }
+            }
+        }
+        for (_, n, _) in self.given.get(id).into_iter().flatten() {
+            if Some(*n) != i.number && !i.was.contains(n) {
+                i.was.push(*n);
             }
         }
         // labels the team no longer has are left out
@@ -841,16 +977,21 @@ impl Team {
         Some(i)
     }
 
-    fn number_of(&self, v: &Value, r: &Reg) -> Option<u64> {
+    fn number_of(&self, v: &Value, device: &str) -> Option<u64> {
         let n = v.get("n")?.as_u64()?;
         let block: crate::numbers::Block = serde_json::from_value(v.get("block")?.clone()).ok()?;
-        (block.team == self.id && block.device == r.device && block.first <= n && n <= block.last && self.blocks.valid(&block)).then_some(n)
+        (block.team == self.id && block.device == device && block.first <= n && n <= block.last && self.blocks.valid(&block)).then_some(n)
     }
 
     /// Every issue the team holds that is not deleted, archived ones
     /// included, with clashes marked
     pub fn issues(&self) -> Vec<Issue> {
         self.issues.values().filter(|i| !i.deleted).map(|i| self.with_parent(i)).collect()
+    }
+
+    /// Those deleted, which can be brought back
+    pub fn deleted_issues(&self) -> Vec<Issue> {
+        self.issues.values().filter(|i| i.deleted).map(|i| self.with_parent(i)).collect()
     }
 
     pub fn issue(&self, id: &str) -> Option<Issue> {
@@ -871,6 +1012,13 @@ impl Team {
         let mut i = i.clone();
         i.clash = i.number.is_some_and(|n| self.numbers.get(&n).is_some_and(|s| s.len() > 1));
         i.parent = tree.get(&i.id).cloned();
+        // a milestone is its project's: none once it is deleted or the issue
+        // is in another project. Read here, as the milestone may change or
+        // come after the issue
+        i.milestone = i.milestone.take().filter(|m| {
+            let is = |f| self.val(Entity::Milestone, m, f);
+            is("project").and_then(|v| v.as_str()) == i.project.as_deref() && is("deleted").and_then(|v| v.as_bool()) != Some(true)
+        });
         i
     }
 
@@ -941,7 +1089,7 @@ impl Team {
         };
         let all = self.log.changes();
         let mut cs: Vec<(usize, &Change)> = idx.iter().map(|&i| (i, &all[i])).filter(|(_, c)| self.allowed(c)).collect();
-        cs.sort_by_key(|(_, c)| c.stamp);
+        cs.sort_by_key(|(_, c)| standing(c.stamp, c.at));
         let mut last: HashMap<&str, Value> = HashMap::new();
         let mut prev_t = i64::MIN;
         let mut out = Vec::new();
@@ -991,11 +1139,17 @@ impl Team {
                 name: self.text(Entity::Project, &id, "name"),
                 icon: self.text(Entity::Project, &id, "icon"),
                 lead: Some(self.text(Entity::Project, &id, "lead")).filter(|s| !s.is_empty()),
+                members: {
+                    let mut m: Vec<String> = self.fields(Entity::Project, &id).filter_map(|(f, r)| f.strip_prefix("member:").filter(|_| r.value.as_bool() == Some(true)).map(|a| a.to_string())).collect();
+                    m.sort();
+                    m
+                },
                 state: self.val(Entity::Project, &id, "state").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
                 start: self.val(Entity::Project, &id, "start").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 target: self.val(Entity::Project, &id, "target").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
                 description: self.text(Entity::Project, &id, "description"),
                 order: self.text(Entity::Project, &id, "order"),
+                initiative: Some(self.text(Entity::Project, &id, "initiative")).filter(|s| !s.is_empty()),
                 id,
             })
             .collect();
@@ -1092,6 +1246,32 @@ impl Team {
                 Some(v)
             })
             .collect()
+    }
+
+    pub fn initiatives(&self) -> Vec<Initiative> {
+        self.ids(Entity::View)
+            .into_iter()
+            .filter(|id| self.val(Entity::View, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let i: Initiative = serde_json::from_value(self.val(Entity::View, &id, "initiative")?.clone()).ok()?;
+                Some(Initiative { id, ..i })
+            })
+            .collect()
+    }
+
+    /// What new issues can start from, by name
+    pub fn issue_templates(&self) -> Vec<IssueTemplate> {
+        let mut out: Vec<IssueTemplate> = self
+            .ids(Entity::View)
+            .into_iter()
+            .filter(|id| self.val(Entity::View, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let t: IssueTemplate = serde_json::from_value(self.val(Entity::View, &id, "issue")?.clone()).ok()?;
+                Some(IssueTemplate { id, ..t })
+            })
+            .collect();
+        out.sort_by(|a, b| (a.name.to_lowercase(), &a.id).cmp(&(b.name.to_lowercase(), &b.id)));
+        out
     }
 
     pub fn templates(&self) -> Vec<Template> {
