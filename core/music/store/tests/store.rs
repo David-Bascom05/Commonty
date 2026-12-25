@@ -1216,3 +1216,26 @@ fn a_song_is_stored_with_no_library_held_and_shows_once_added() {
     assert_eq!(m.tracks().count(), 1);
     assert_eq!(m.track_range(&lib, &id, Quality::Original, 0, 10).unwrap().0, audio[..10]);
 }
+
+// A read that this device's change overtook is taken in all the same: what another device added is there at
+// once, and the change is kept (the Trash state of the one that changed it more stands)
+#[test]
+fn a_change_in_the_middle_of_a_refresh_keeps_both_the_change_and_the_other_devices_addition() {
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut me, mut other) = (own(d1.path(), 1), own(d2.path(), 2));
+    let had = add(&mut me, &lib, &bytes(3000, 1), None, "Had");
+    me.refresh(&lib, &Mine(&mine), &none, 1_000).unwrap();
+    // another device adds a song; this device reads storage; then this device trashes a song and adds one
+    let theirs = add(&mut other, &lib, &bytes(3000, 2), None, "Theirs");
+    let read = Music::fetch(me.snapshot(), &lib, &Mine(&mine)).unwrap();
+    me.remove(&lib, &had, 2_000).unwrap();
+    let mine_now = add(&mut me, &lib, &bytes(3000, 3), None, "Mine now");
+    me.apply(read, &none, 3_000).unwrap();
+    assert!(me.track(&theirs).is_some(), "the other device's addition is there now, not at the next refresh");
+    assert!(me.track(&mine_now).is_some(), "the change is kept");
+    assert!(me.tracks().all(|t| t.id != had) && me.trash().iter().any(|(t, _)| t.id == had), "the older read does not undo the Trash");
+    // and the next full read agrees
+    me.refresh(&lib, &Mine(&mine), &none, 4_000).unwrap();
+    assert_eq!((me.tracks().count(), me.trash().len()), (2, 1));
+}

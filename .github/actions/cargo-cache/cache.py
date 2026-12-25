@@ -10,9 +10,8 @@
 #       after the build: how many crates cargo compiled since the restore
 #   cache.py prune <target>
 #       before main saves: what no later run reads left out (incremental
-#       state, packaged bundles), and the commit written beside it. Test and
-#       program executables stay: linking them again took 213 s on four cores
-#       against 14 s to move them (2026-12-22)
+#       state, packaged bundles, the tests' executables: a run tests what
+#       changed, and links that again), and the commit written beside it
 #   cache.py tidy
 #       main's caches: the newest of each job and system kept, older ones
 #       and the caches no workflow writes any more deleted (GH_TOKEN with
@@ -37,11 +36,11 @@ GB = 10**9
 # with room to spare, and tidy warns when a cache outgrows its line
 # (docs/design/ci.md, Caches from main)
 BUDGET = {
-    "cargo-Linux-X64-linux-test": 2.6 * GB,
-    "cargo-Linux-X64-android": 0.8 * GB,
-    "cargo-Windows-X64-platforms": 1.7 * GB,
-    "cargo-macOS-ARM64-platforms": 1.6 * GB,
-    "cargo-macOS-X64-platforms": 1.6 * GB,
+    "cargo-Linux-X64-linux-test": 3.6 * GB,
+    "cargo-Linux-X64-android": 0.5 * GB,
+    "cargo-Windows-X64-platforms": 1.4 * GB,
+    "cargo-macOS-ARM64-platforms": 1.4 * GB,
+    "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
 }
 ROOM = 9 * GB
@@ -163,9 +162,20 @@ def drop(path):
     return n
 
 
+def linked_test(unit):
+    """Whether a unit's folder (cargo's build/<crate>/<hash>) holds a test's
+    executable; what clippy leaves of a test is a few bytes, and stays"""
+    out = os.path.join(unit, "out")
+    return os.path.isdir(out) and any(f.startswith("test-") for f in os.listdir(os.path.join(unit, "fingerprint"))) \
+        and any(os.path.getsize(os.path.join(out, f)) > 100_000 for f in os.listdir(out))
+
+
 def prune(target):
     gone = 0
     for root, dirs, _ in os.walk(target):
+        if "fingerprint" in dirs and linked_test(root):
+            gone += drop(os.path.join(root, "out"))
+            dirs.clear()
         # incremental state (CI builds none, a hand's run may), and the
         # packages a bundle made (target/<profile>/bundle): uploaded already
         for unread in ("incremental", "bundle"):
@@ -220,7 +230,7 @@ def stale(caches):
         elif k.startswith(STORAGE):
             if c is not storage:
                 out.append(c)
-        elif k.startswith("v0-rust-") or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
+        elif k.startswith(("v0-rust-", "elan-")) or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
             out.append(c)
     return out
 
