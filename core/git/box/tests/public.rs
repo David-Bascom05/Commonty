@@ -270,7 +270,7 @@ fn a_visitor_reaches_everything_from_the_front_page() {
 
     let r = "/api/v1/repos/ann/tide-clock";
     let card = w.json(r);
-    assert_eq!((&card["openIssues"], &card["openPulls"], &card["takes"]), (&1.into(), &1.into(), &"members".into()), "{card}");
+    assert_eq!((&card["openIssues"], &card["openPulls"], &card["takes"]["openPulls"]), (&1.into(), &1.into(), &"members".into()), "{card}");
     w.ok("anon", w.tmp.path(), &["clone", "-q", card["cloneUrl"].as_str().unwrap(), "cloned"]);
     assert!(w.p("cloned/later.txt").exists());
 
@@ -445,6 +445,62 @@ fn stand_in(real: &str, answer: Value) -> String {
         })
     });
     url
+}
+
+// The owner says who may take part, way by way: the app says so before it
+// writes, the box refuses what an app that does not ask sends anyway, and
+// apps and boxes from before the setting refuse at least as much
+#[test]
+fn the_owner_says_who_may_take_part() {
+    use commonty_git_core::collab::{Body, Field};
+    let mut w = world();
+    let takes = |w: &World, set: &[(&str, &str)]| {
+        let set = (!set.is_empty()).then(|| set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
+        w.ann.run(&mut w.client("ann"), Action::Takes { repo: "tide-clock".into(), set })
+    };
+    let all = |v: &str| serde_json::json!({ "openIssues": v, "commentIssues": v, "openPulls": v, "commentPulls": v, "react": v });
+    assert_eq!(takes(&w, &[]).unwrap(), all("members"));
+    assert!(takes(&w, &[("openIssues", "anyone")]).unwrap_err().contains("not who may take part"));
+    let bob = |w: &World, a: Action| w.bob.run(&mut w.client("bob"), a);
+    let issue = || Action::NewIssue { owner: Some("ann".into()), repo: "tide-clock".into(), title: "Late".into(), body: String::new() };
+    let comment = |number| Action::Comment { owner: Some("ann".into()), repo: "tide-clock".into(), number, text: "Me too".into() };
+
+    let now = takes(&w, &[("openIssues", "people"), ("commentIssues", "off")]).unwrap();
+    assert_eq!((&now["openIssues"], &now["commentIssues"], &now["openPulls"]), (&"people".into(), &"off".into(), &"members".into()));
+    // the box has not read it yet: an app that asked it only then writes
+    bob(&w, comment(1)).unwrap();
+    w.scanner.scan();
+    let r = "/api/v1/repos/ann/tide-clock";
+    assert_eq!(w.json(r)["takes"], now);
+    let one = w.json(&format!("{r}/issues/1"));
+    assert_eq!((one["comments"].as_array().unwrap().len(), &one["comments"][0]["text"]), (1, &"Here too".into()), "what was there stays, what came later does not: {one}");
+    assert!(bob(&w, issue()).unwrap_err().contains("own people"));
+    assert!(bob(&w, comment(1)).unwrap_err().contains("takes no comments"));
+    // the ways left open stay open, and her own people are not asked
+    bob(&w, comment(2)).unwrap();
+    w.ann.run(&mut w.client("ann"), Action::NewIssue { owner: None, repo: "tide-clock".into(), title: "Hers".into(), body: String::new() }).unwrap();
+    // off is off for her too
+    assert!(w.ann.run(&mut w.client("ann"), Action::Comment { owner: None, repo: "tide-clock".into(), number: 1, text: "x".into() }).is_err());
+    w.scanner.scan();
+    assert_eq!(w.json(&format!("{r}/issues/2"))["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(w.json(r)["openIssues"], 2);
+
+    // a reader from before the setting drops its batch whole and finds the
+    // one rule for all ways set to the repository's people
+    let old = |w: &World| {
+        let rid = commonty_git::repo::locate(&mut w.client("ann"), "tide-clock").0.unwrap().1.rid.unwrap();
+        let c = w.client("ann");
+        let recs = commonty_git::talk::load(commonty_git::repo::area(&mut w.client("ann"), "tide-clock", true).as_mut(), &c.owner(), &rid, &c.signers(), &[], Some(&w.nk));
+        let recs: Vec<_> = recs.into_iter().filter(|r| !matches!(&r.body, Body::Set(s) if s.field == Field::Ways)).collect();
+        commonty_git_core::collab::fold(&commonty_git::talk::access(&c.owner(), true), &recs).posting
+    };
+    assert_eq!(old(&w), 1);
+    assert_eq!(takes(&w, &[("openIssues", "members"), ("commentIssues", "members")]).unwrap(), all("members"));
+    assert_eq!(old(&w), 0);
+    w.scanner.scan();
+    let opened = bob(&w, issue()).unwrap();
+    w.scanner.scan();
+    assert_eq!(w.json(&format!("{r}/issues/{}", opened["number"]))["author"], "bob");
 }
 
 // Each address has its own title and preview, with all a member wrote kept

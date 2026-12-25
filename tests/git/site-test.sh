@@ -71,7 +71,7 @@ show /david/commonty/issues/1 issue.html
 has issue.html 'Here too'
 hasnt issue.html '<img src="x"'
 hasnt issue.html '<textarea'
-has issue.html 'Comments are written in the Commonty app.'
+has issue.html 'takes no comments here'
 
 show /david/commonty/blame/src/main.rs blame.html
 has blame.html 'Start &lt;here&gt;'

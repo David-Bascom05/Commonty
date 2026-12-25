@@ -314,6 +314,13 @@ pub enum Action {
         #[serde(default)]
         level: Option<String>,
     },
+    // who may take part in the member's public repository, way by way
+    // (ways.rs); changed for those named in `set`
+    Takes {
+        repo: String,
+        #[serde(default)]
+        set: Option<BTreeMap<String, String>>,
+    },
     // a repository's stars, and this member's given (`on`) or taken back
     // (stars.rs); asked when `on` is left out
     Star {
@@ -1211,6 +1218,7 @@ impl Local {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, true)?.ok_or("this repository takes no issues yet")?;
                 h.writable()?;
+                crate::ways::may(&h, &c.owner(), commonty_git_core::collab::Way::OpenIssue)?;
                 let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
                 let me = c.owner();
                 let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Issue, title.trim(), &body, None)?;
@@ -1221,6 +1229,7 @@ impl Local {
             Action::NewForkPull { repo, title, body, base, head, draft } => self.fork_pull(c, &repo, &title, &body, &base, &head, draft),
             Action::NewPull { repo, title, body, base, head, draft } => {
                 let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, true)?.ok_or("no such repository")?;
+                crate::ways::may(&h, &c.owner(), commonty_git_core::collab::Way::OpenPull)?;
                 let (l, _) = self.fill(c, &repo)?;
                 let git = Git::at(&self.bare(&repo));
                 let base_tip = l.target(&format!("refs/heads/{base}")).ok_or("no such base branch")?;
@@ -1246,6 +1255,7 @@ impl Local {
                 if t.locked != 0 && !h.mine {
                     return Err("this conversation is locked".into());
                 }
+                crate::ways::may(&h, &c.owner(), commonty_git_core::collab::speak(t.kind))?;
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Comment { thread: number, text: text.into_bytes() }])?;
                 Ok(Value::Null)
             }
@@ -1257,6 +1267,7 @@ impl Local {
                 if t.locked != 0 && !h.mine {
                     return Err("this conversation is locked".into());
                 }
+                crate::ways::may(&h, &c.owner(), commonty_git_core::collab::Way::SpeakPull)?;
                 let rev = t.revisions.len() as u64;
                 if rev == 0 {
                     return Err("not a pull request with a revision".into());
@@ -1336,6 +1347,7 @@ impl Local {
                 if rev == 0 {
                     return Err("not a pull request with a revision".into());
                 }
+                crate::ways::may(&h, &c.owner(), commonty_git_core::collab::Way::SpeakPull)?;
                 if t.author == c.owner() {
                     return Err("you cannot review your own pull request".into());
                 }
@@ -1362,6 +1374,7 @@ impl Local {
                 }
                 Ok(json!({ "level": crate::notify::watch_of(self, &owner, &repo) }))
             }
+            Action::Takes { repo, set } => crate::ways::set(c, self, &repo, set),
             Action::Star { owner, repo, on } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 crate::stars::star(c, self, &owner, &repo, on)
@@ -1570,6 +1583,7 @@ impl Local {
         let head_tip = l.target(&format!("refs/heads/{head}")).ok_or("no such branch")?;
         let h = crate::collabapp::held(c, self, &from.username, &from.repo, false)?.ok_or("the original takes no pull requests yet")?;
         h.writable()?;
+        crate::ways::may(&h, &c.owner(), commonty_git_core::collab::Way::OpenPull)?;
         if h.owner != from.owner {
             return Err("the original's owner is not the one this fork names".into());
         }

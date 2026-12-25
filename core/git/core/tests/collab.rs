@@ -333,6 +333,44 @@ fn a_star_is_one_for_each_account() {
     assert!(!star(1, 3).shape_ok());
 }
 
+// a narrower rule stops what comes after it, takes away nothing before it,
+// and only its owner makes one
+#[test]
+fn who_may_take_part_is_held_by_every_reader() {
+    let mut recs = vec![
+        rec(5, at(1, 0), 10, open(1, "before")),
+        rec(6, at(2, 0), 11, Body::Comment { thread: 1, text: b"before".to_vec() }),
+        // a number nobody was given, only mentioned: it opens nothing later
+        rec(6, at(2, 1), 11, Body::Comment { thread: 1 << 40, text: b"far".to_vec() }),
+    ];
+    let level = [PEOPLE, OFF, MEMBERS, MEMBERS, MEMBERS];
+    let w = fold(&public(), &recs).say(level, 1_000);
+    assert_eq!((w.last, Ways::decode(&w.encode())), (1, Some(w)));
+    let say = |who: u8, n: u8, w: Ways| rec(who, at(n, 0), 1_000, set(0, Field::Ways, b"", 1, &w.encode()));
+    // someone else's rule is no rule
+    recs.push(say(6, 3, fold(&public(), &recs).say([OFF; WAYS], 5)));
+    assert_eq!(fold(&public(), &recs).takes(), [MEMBERS; WAYS]);
+    recs.push(say(1, 4, w));
+    recs.extend([
+        rec(5, at(5, 0), 12, open(2, "after, whatever time it gives")),
+        rec(1, at(6, 0), 2_000, open(3, "the owner's")),
+        rec(6, at(7, 0), 2_000, Body::Comment { thread: 1, text: b"after".to_vec() }),
+        rec(1, at(8, 0), 2_000, Body::Comment { thread: 1, text: b"the owner's".to_vec() }),
+        rec(6, at(9, 0), 2_000, set(1, Field::Reaction, &[key_of(&at(2, 0)), vec![0]].concat(), 1, &[1])),
+        // their own issue is still theirs to close
+        rec(5, at(10, 0), 2_000, set(1, Field::State, b"", 1, &[1])),
+    ]);
+    let f = fold(&public(), &recs);
+    assert_eq!(f.threads.iter().map(|t| t.number).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(f.threads[0].comments.iter().map(|c| c.text.as_slice()).collect::<Vec<_>>(), [&b"before"[..], b"the owner's"]);
+    assert_eq!((f.threads[0].comments[0].reactions.len(), f.threads[0].state), (1, 1));
+    // a private repository's people are its access record's alone
+    let private = Access { public: false, rungs: vec![(key(1), Rung::Owner), (key(5), Rung::Comment)], ..Default::default() };
+    assert_eq!(fold(&private, &recs).threads.len(), 3);
+    // a level past the last is no rule
+    assert!(Ways::decode(&Ways { level: [MEMBERS + 1, 0, 0, 0, 0], last: 0, since: 0 }.encode()).is_none());
+}
+
 fn arb_rec() -> impl Strategy<Value = Rec> {
     let body = prop_oneof![
         (1u64..4).prop_map(|n| open(n, "t")),

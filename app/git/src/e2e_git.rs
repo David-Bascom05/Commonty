@@ -81,6 +81,22 @@ fn a_star_given_in_the_window_is_there_at_the_next_look() {
     assert_eq!(ask(&w, json!({ "do": "star", "repo": "tool" }))["starred"], true);
 }
 
+// Who may take part, set in the window, is there at the next look
+#[test]
+fn who_may_take_part_is_there_at_the_next_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "garden", "public": true }));
+    let open = json!({ "openIssues": "members", "commentIssues": "members", "openPulls": "members", "commentPulls": "members", "react": "members" });
+    assert_eq!(ask(&w, json!({ "do": "takes", "repo": "garden" })), open);
+    ask(&w, json!({ "do": "takes", "repo": "garden", "set": { "openPulls": "people", "react": "off" } }));
+    let mut now = open;
+    now["openPulls"] = json!("people");
+    now["react"] = json!("off");
+    assert_eq!(ask(&w, json!({ "do": "takes", "repo": "garden" })), now);
+    assert!(crate::git::action(json!({ "do": "takes", "repo": "garden", "set": { "openPulls": "anyone" } })).is_err());
+}
+
 // A repository opened cold (the app started again, nothing in memory)
 // answers its page from the copy the fresh look of the list mirrored, with
 // no storage: its card kept beside the copy, the tree, README and history
