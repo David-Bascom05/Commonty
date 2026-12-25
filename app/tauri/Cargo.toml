@@ -33,6 +33,8 @@ commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
+commonty-shared-pdf = { path = "../shared/pdf" }
+commonty-pdf = { path = "../../core/pdf" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-projects = { path = "../projects" }
 commonty-app-git = { path = "../git" }
@@ -157,6 +159,7 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# a device of its own, set up and unlocked (pdf.rs)
 # the certificate trusted from inside the app (nsstest.rs)
 commonty-loopback = { path = "../../core/loopback" }
 # a device unlocked with no account (agent.rs tests)

@@ -81,6 +81,8 @@ let
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # the PDF library's stand-in fonts, compiled in (core/pdf fonts.rs)
+    ../core/pdf/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
     ../core/passwords/pages
     # the Ente fixtures the Photos import's end-to-end test reads
