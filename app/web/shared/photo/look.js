@@ -45,6 +45,10 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
   const say = (to, at = null) => { full = at; v = to; stage.classList.toggle("zoomed", v.s > 1); drawn(api); };
   const point = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - off.l, e.clientY - r.top - off.t]; };
   const middle = () => [box.w / 2, box.h / 2];
+  const fit = () => within({ s: 1, x: 0, y: 0 }, box, pic);
+  // from fitted to the original's own pixels at a point; twice as big where
+  // it has no more of them than the screen shows
+  const own = (at) => { const w = whole(pic, original, devicePixelRatio); say(zoomed(fit(), w > 1.05 ? w : 2, ...at, box, pic, most()), at); };
   const api = {
     get view() { return { ...v, x: v.x + off.l, y: v.y + off.t }; },
     get pic() { return pic; },
@@ -55,7 +59,7 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     // screen pixels to one of the original's
     pixel: () => (v.s * pic.w * devicePixelRatio) / original.w,
     // the picture there now: its size on the page when fitted, and its original's
-    show(p, o) { pic = p; original = o; say(within({ s: 1, x: 0, y: 0 }, box, pic)); },
+    show(p, o) { pic = p; original = o; say(fit()); },
     // its original's size learnt, or the box changed: the same place kept
     known(o) {
       original = o;
@@ -63,26 +67,28 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
       const h = (pic.w * o.h) / o.w;
       if (Math.abs(h - pic.h) < 2) pic = { w: pic.w, h };
       // its own pixels are the learnt original's, not the size its record had
-      if (full) say(zoomed(within({ s: 1, x: 0, y: 0 }, box, pic), whole(pic, original, devicePixelRatio), ...full, box, pic, most()), full);
+      if (full) own(full);
       else say(zoomed(v, v.s, ...middle(), box, pic, most()));
     },
     resize(p) {
       const r = room();
+      const old = fit(), spot = full && [(full[0] - old.x) / pic.w, (full[1] - old.y) / pic.h];
       const mid = [(box.w / 2 - v.x) / (pic.w * v.s), (box.h / 2 - v.y) / (pic.h * v.s)];
       off = { l: r.l, t: r.t };
       box = { w: Math.max(1, stage.clientWidth - r.l - r.r), h: Math.max(1, stage.clientHeight - r.t - r.b) };
       if (p) pic = p(box);
+      // the same place of the photo, its own pixels still to be shown
+      if (spot) { const now = fit(); own([now.x + spot[0] * pic.w, now.y + spot[1] * pic.h]); return; }
       say(within({ s: v.s, x: box.w / 2 - mid[0] * pic.w * v.s, y: box.h / 2 - mid[1] * pic.h * v.s }, box, pic));
     },
     box: () => box,
-    fit: () => say(within({ s: 1, x: 0, y: 0 }, box, pic)),
+    fit: () => say(fit()),
     by: (k, at = middle()) => say(zoomed(v, v.s * k, ...at, box, pic, most())),
     pan: (dx, dy) => say(within({ s: v.s, x: v.x + dx, y: v.y + dy }, box, pic)),
     // its own pixels at that point, and back
     toggle(at = middle()) {
       if (v.s > 1) { api.fit(); return; }
-      const w = whole(pic, original, devicePixelRatio);
-      say(zoomed(v, w > 1.05 ? w : 2, ...at, box, pic, most()), at);
+      own(at);
     },
     point,
   };

@@ -97,6 +97,35 @@ test("however fast a photo is moved, no more pieces are held than the limit", ()
   delete globalThis.document;
 });
 
+test("a double click still shows the original's own pixels when a new picture or a new window size comes before its size is learnt", () => {
+  globalThis.devicePixelRatio = 1;
+  for (const [w, h] of [[1280, 740], [1000, 900], [1600, 600]]) {
+    const stage = Object.assign(new EventTarget(), { clientWidth: 1280, clientHeight: 740, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+    const eye = look(stage, { drawn() {} });
+    eye.resize();
+    eye.show(fitted({ w: 1280, h: 740 }, { w: 4000, h: 3000 }), { w: 4000, h: 3000 });
+    const x = eye.view.x + eye.pic.w * 0.3;
+    eye.toggle([x, 370]);
+    Object.assign(stage, { clientWidth: w, clientHeight: h });
+    eye.resize((box) => fitted(box, { w: 4000, h: 3000 }));
+    assert.ok(Math.abs(eye.pixel() - 1) < 1e-9, `${w}x${h}: ${eye.pixel()} before its size is learnt`);
+    eye.known({ w: 8000, h: 6000 });
+    assert.ok(Math.abs(eye.pixel() - 1) < 1e-9, `${w}x${h}: ${eye.pixel()}`);
+    // what was double-clicked stays where the fitted photo has it
+    const at = (w - eye.pic.w) / 2 + eye.pic.w * 0.3;
+    assert.ok(Math.abs((at - eye.view.x) / (eye.pic.w * eye.view.s) - 0.3) < 1e-9, `${w}x${h}: another place`);
+  }
+  // a photo with no more pixels than the screen shows is twice as big, and stays so
+  const stage = Object.assign(new EventTarget(), { clientWidth: 1000, clientHeight: 750, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const eye = look(stage, { drawn() {} });
+  eye.resize();
+  eye.show({ w: 1000, h: 750 }, { w: 1000, h: 750 });
+  eye.toggle();
+  eye.resize(() => ({ w: 1000, h: 750 }));
+  eye.known({ w: 1000, h: 750 });
+  assert.equal(eye.view.s, 2);
+});
+
 test("a pinch keeps what is under the fingers there, also from a photo narrower than the window", () => {
   const stage = Object.assign(new EventTarget(), { clientWidth: 1280, clientHeight: 740, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
   const eye = look(stage, { drawn() {} });
