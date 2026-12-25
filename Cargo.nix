@@ -7555,6 +7555,11 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
