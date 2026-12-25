@@ -142,15 +142,12 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-create-body { display: flex; flex-direction: column; gap: var(--s3); }
 .pj-in-title { font: 600 18px var(--sans); border: 0; outline: none; padding: 4px 0; }
 .pj-in-desc { font: inherit; border: 0; outline: none; resize: vertical; color: var(--ink-2); }
-.pj-create-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s3); }
-/* WebKit counts a long choice past its dropdown: cut here, and the ring inside */
-.pj-create-field { overflow: hidden; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; font-weight: 600; color: var(--ink-3); }
-.pj-create-field[hidden] { display: none; }
-.pj-create-fields select, .pj-create-fields input { width: 100%; min-width: 0; outline-offset: -2px; overflow: hidden; text-overflow: ellipsis; font: 400 14px var(--sans); color: var(--ink); }
-.pj-create-fields select, .pj-create-fields input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
-.pj-create-labels { display: flex; flex-wrap: wrap; gap: 6px; }
-.pj-create-labels .pj-label { cursor: pointer; outline-offset: -2px; }
-.pj-create-labels .pj-label[aria-pressed="true"] { border-color: var(--navy); background: var(--picked); font-weight: 700; }
+.pj-create-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pj-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); font: 500 var(--t-sm) var(--sans); cursor: pointer; }
+.pj-chip[hidden] { display: none; } .pj-chip.unset { color: var(--ink-4); } .pj-chip:hover { background: var(--bar); border-color: var(--edge); }
+.pj-chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-chip .pj-avatar { width: 18px; height: 18px; font-size: 8px; } .pj-chip .pj-swatch { flex: none; }
+@media (pointer: coarse) { .pj-chip { height: 40px; } }
 .pj-form select, .pj-form textarea { max-width: 100%; font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
 .pj-form { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .pj-form:not(.row) > select { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

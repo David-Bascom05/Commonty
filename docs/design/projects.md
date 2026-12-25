@@ -332,6 +332,10 @@ links         Git links, page links, attachments (Integrations)
   it, and Display, which holds the layout, grouping, order, shown fields and
   saving it as a view. Filters in use are a row of chips under it. On a
   phone or in a narrow window the tools wrap under the name.
+- New issue is a title, a description and a row of chips: each says what a
+  property is, or its name while it is not set, and opens its list. What was
+  typed and not made is kept until it is made, discarded or the app is
+  locked, one draft for new issues and one under each parent.
 - What is pressed opens there: a property, a button of the bar for picked
   issues, or a cell of a row (status, priority, project, labels, due date,
   assignee) opens a small list at itself, with a field to narrow it and the

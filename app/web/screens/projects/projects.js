@@ -50,7 +50,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
-  boardMemo = null; cards = new Map(); drafts.clear();
+  boardMemo = null; cards = new Map(); drafts.clear(); unmade.clear();
   opened?.close(); opened = null; pressed = null; parts = null;
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
@@ -1200,76 +1200,101 @@ function cycleNamed(m, word) {
 
 // `given`: what it starts with beside the place's own. `tpl`: a template of
 // the team's is made or changed in the same form, `tpl.save` given what it holds
+// issues typed and not made yet, by the issue they were to be under: kept
+// until they are made, discarded or the app is locked
+const unmade = new Map();
+
 function createIssue(given = {}, tpl = null) {
+  if (!parts) { loadParts().then(() => createIssue(given, tpl), fail); return; }
   const here = tpl ? {} : fromHere();
-  const defaults = !given.team || given.team === here.team ? { ...here, ...given } : given;
+  // what was typed and not made is there again, as it was left
+  const kept = tpl || given.title ? null : unmade.get(given.parent ?? "");
+  const defaults = !given.team || given.team === here.team ? { ...here, ...kept, ...given } : { ...kept, ...given };
   if (!meta(defaults.team)) { newTeam(); return; }
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: true, maxLength: 500, value: defaults.title ?? "" });
   const desc = writing(el("textarea", { className: "pj-in-desc", value: defaults.description ?? "", placeholder: "Add a description", ariaLabel: "Description", rows: 4 }));
-  // a dropdown under its name; `options` are [value, words]
-  const drop = (label) => {
-    const sel = el("select", { ariaLabel: label, onchange: () => { sel.title = sel.selectedOptions[0]?.text ?? ""; } });
-    const box = el("label", { className: "pj-create-field" }, el("span", { text: label }), sel);
-    const fill = (options, now) => {
-      sel.replaceChildren(...options.map(([value, text]) => el("option", { value, text, selected: String(value) === String(now ?? "") })));
-      sel.title = sel.selectedOptions[0]?.text ?? "";
-      box.hidden = options.length < 2;
-    };
-    return { sel, box, fill };
+  // a property as a chip: what it is now, or its name while it is not set;
+  // pressed, its list opens there. `options` are [value, words, mark]
+  const chip = (label, onclick) => el("button", { type: "button", className: "pj-chip", title: label, dataset: { prop: label }, ariaHasPopup: "dialog", onclick }); // a chip, not a button of the kit's
+  const say = (b, label, words, mark) => { b.replaceChildren(...[mark, el("span", { text: words || label })].filter(Boolean)); b.classList.toggle("unset", !words); b.ariaLabel = words ? `${label}: ${words}` : label; };
+  const drop = (label, onpick) => {
+    const d = { value: "", options: [], fill(options, now) {
+      d.options = options;
+      d.value = (options.find((o) => String(o[0]) === String(now ?? "")) ?? options[0])?.[0] ?? "";
+      d.box.hidden = options.length < 2;
+      d.draw();
+    }, draw() {
+      const o = d.options.find((x) => x[0] === d.value);
+      say(d.box, label, d.value === "" || (label === "Priority" && !d.value) ? "" : o?.[1], o?.[2]?.());
+    } };
+    d.box = chip(label, () => openAt(label, () => d.box, (at) => parts.pick(at, label, d.options.map(([value, words, mark]) => ({ value, label: words, mark: mark?.() })), { current: [d.value],
+      onpick: (v) => { d.value = v; d.draw(); onpick?.(); keep(); d.box.focus(); } })));
+    return d;
   };
-  const [template, team, status, prio, who, project, milestone, cycle, estimate, parent] = ["Template", "Team", "Status", "Priority", "Assignee", "Project", "Milestone", "Cycle", "Estimate", "Parent"].map(drop);
-  const due = el("input", { type: "date", ariaLabel: "Due date", value: defaults.due ?? "" });
-  const labelBox = el("div", { className: "pj-create-labels", role: "group", ariaLabel: "Labels" });
-  const labelField = el("div", { className: "pj-create-field" }, el("span", { text: "Labels" }), labelBox);
+  const template = drop("Template", () => fromTemplate()), team = drop("Team", () => toTeam()), project = drop("Project", () => offerMiles());
+  const [status, prio, who, milestone, cycle, estimate, parent] = ["Status", "Priority", "Assignee", "Milestone", "Cycle", "Estimate", "Parent"].map((l) => drop(l));
+  let due = defaults.due ?? "";
+  const drawDue = () => say(dueBox, "Due date", due && shortDate(due));
+  const setDue = (v) => { due = v; drawDue(); keep(); dueBox.focus(); };
+  const dueBox = chip("Due date", () => askOne("Due date", field("Due on", { type: "date", value: due, autofocus: true }), setDue, () => setDue(""), { at: () => dueBox, clear: "No due date" }));
+  drawDue();
   let labels = new Set(defaults.labels ?? []);
   const drawLabels = (m) => {
-    labelField.hidden = !m.labels.length;
-    labelBox.replaceChildren(...m.labels.map((l) => {
-      const b = el("button", { type: "button", className: "pj-label", style: `--c:${l.color}`, text: l.name, ariaPressed: String(labels.has(l.id)),
-        onclick: () => { if (!labels.delete(l.id)) labels.add(l.id); b.ariaPressed = String(labels.has(l.id)); } });
-      return b;
-    }));
+    labelBox.hidden = !m.labels.length;
+    const on = m.labels.filter((l) => labels.has(l.id));
+    say(labelBox, "Labels", on.map((l) => l.name).join(", "), on.length ? el("span", { className: "pj-swatch", style: `--c:${on[0].color}` }) : null);
   };
-  const offerMiles = (now) => milestone.fill([["", "No milestone"], ...(meta(team.sel.value)?.milestones ?? []).filter((x) => x.project === project.sel.value).map((x) => [x.id, x.name])], now);
-  project.sel.addEventListener("change", () => offerMiles());
+  const labelBox = chip("Labels", () => {
+    const m = meta(team.value);
+    openAt("Labels", () => labelBox, (at) => parts.pick(at, "Labels", m.labels.map((l) => ({ value: l.id, label: l.name, mark: el("span", { className: "pj-swatch", style: `--c:${l.color}` }) })), { multi: true, current: [...labels],
+      onpick: (id, on) => { if (on) labels.add(id); else labels.delete(id); drawLabels(m); keep(); } }));
+  });
+  const offerMiles = (now) => milestone.fill([["", "No milestone"], ...(meta(team.value)?.milestones ?? []).filter((x) => x.project === project.value).map((x) => [x.id, x.name])], now);
   // what a template holds goes in; what it leaves open stays as it was
-  template.sel.addEventListener("change", () => {
-    const t = meta(team.sel.value).issueTemplates.find((x) => x.id === template.sel.value);
+  const fromTemplate = () => {
+    const t = meta(team.value).issueTemplates.find((x) => x.id === template.value);
     if (!t) return;
     if (t.title) titleIn.value = t.title;
     if (t.description) desc.value = t.description;
-    if (t.priority) prio.sel.value = t.priority;
+    if (t.priority) { prio.value = t.priority; prio.draw(); }
     labels = new Set([...labels, ...t.labels]);
-    offer(team.sel.value, { template: t.id, status: t.status ?? status.sel.value, assignee: t.assignee ?? who.sel.value, project: t.project ?? project.sel.value,
-      milestone: t.project ? t.milestone : milestone.sel.value, cycle: cycle.sel.value, estimate: t.estimate ?? estimate.sel.value, parent: parent.sel.value });
-    titleIn.focus();
-  });
+    offer(team.value, { template: t.id, status: t.status ?? status.value, assignee: t.assignee ?? who.value, project: t.project ?? project.value,
+      milestone: t.project ? t.milestone : milestone.value, cycle: cycle.value, estimate: t.estimate ?? estimate.value, parent: parent.value });
+  };
   // everything a team decides, offered anew for the one picked: a value the
   // new team has too (a status or label of that name, a person) is kept
   const offer = (id, now, before) => {
     const m = meta(id);
     const same = (list, was) => list.find((x) => x.id === was) ?? list.find((x) => x.name === before?.[list === m.statuses ? "statuses" : "labels"].find((y) => y.id === was)?.name);
     template.fill([["", "No template"], ...(tpl ? [] : m.issueTemplates ?? []).map((x) => [x.id, x.name])], now.template);
-    status.fill(m.statuses.map((x) => [x.id, x.name]), (same(m.statuses, now.status) ?? m.statuses.find((x) => x.kind === "unstarted"))?.id);
-    who.fill([["", "No assignee"], ...m.people.filter((p) => p.kind !== "guest").map((p) => [p.account, p.name])], now.assignee);
-    project.fill([["", "No project"], ...m.projects.map((p) => [p.id, p.name])], now.project ?? m.milestones.find((x) => x.id === now.milestone)?.project);
+    status.fill(m.statuses.map((x) => [x.id, x.name, () => el("span", { className: `pj-dot k-${x.kind}` })]), (same(m.statuses, now.status) ?? m.statuses.find((x) => x.kind === "unstarted"))?.id);
+    who.fill([["", "No assignee"], ...m.people.filter((p) => p.kind !== "guest").map((p) => [p.account, p.name, () => el("span", { className: "pj-avatar", text: initials(p.name) })])], now.assignee);
+    project.fill([["", "No project"], ...m.projects.map((p) => [p.id, p.name, () => icon(projectIcon(p), 14)])], now.project ?? m.milestones.find((x) => x.id === now.milestone)?.project);
     offerMiles(now.milestone);
     cycle.fill([["", "No cycle"], ...m.cycles.map((c) => [c.id, `Cycle ${c.number} · ${shortDate(c.start)} to ${shortDate(c.end)}`])], now.cycle);
     estimate.fill([["", "No estimate"], ...m.scale.map((x) => [x.value, x.word])], now.estimate);
     labels = new Set([...labels].map((l) => same(m.labels, l)?.id).filter(Boolean));
     drawLabels(m);
     parent.fill([["", "No parent"], ...(now.parent ? [[now.parent, "…"]] : [])], now.parent);
-    others({ team: id }).then((list) => { if (team.sel.value === id) parent.fill([["", "No parent"], ...list.map((o) => [o.value, o.label])], parent.sel.value || now.parent); }, fail);
+    others({ team: id }).then((list) => { if (team.value === id) parent.fill([["", "No parent"], ...list.map((o) => [o.value, o.label])], parent.value || now.parent); }, fail);
   };
   team.fill(home.teams.filter((t) => meta(t.id)).map((t) => [t.id, t.name]), defaults.team);
-  prio.fill(PRIORITY.map((w, i) => [i, w]), defaults.priority ?? 0);
+  prio.fill(PRIORITY.map((w, i) => [i, w, i ? () => el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[i] }) : undefined]), defaults.priority ?? 0);
   offer(defaults.team, defaults);
   let shown = defaults.team;
-  team.sel.addEventListener("change", () => {
+  const toTeam = () => {
     const before = meta(shown);
-    shown = team.sel.value;
-    offer(shown, { status: status.sel.value, assignee: who.sel.value, estimate: estimate.sel.value }, before);
-  });
+    shown = team.value;
+    offer(shown, { status: status.value, assignee: who.value, estimate: estimate.value }, before);
+  };
+  // kept as it is typed: closing the window, or a slip of the mouse, loses none
+  const keep = () => {
+    if (tpl) return;
+    const at = given.parent ?? "";
+    if (!titleIn.value.trim() && !desc.value.trim()) { unmade.delete(at); return; }
+    unmade.set(at, { team: team.value, title: titleIn.value, description: desc.value, status: status.value, priority: Number(prio.value), assignee: who.value || undefined, project: project.value || undefined, milestone: milestone.value || undefined,
+      cycle: cycle.value || undefined, estimate: estimate.value || undefined, due: due || undefined, labels: [...labels] });
+  };
   const nameIn = field("Template name", { value: tpl?.name ?? "", autofocus: true });
   const make = async (again) => {
     const t = titleIn.value.trim();
@@ -1277,16 +1302,17 @@ function createIssue(given = {}, tpl = null) {
       const name = nameIn.value.trim();
       if (!name) { nameIn.focus(); return; }
       p.close();
-      tpl.save(name, { title: t, description: desc.value, status: status.sel.value || null, priority: Number(prio.sel.value), assignee: who.sel.value || null, project: project.sel.value || null,
-        milestone: milestone.sel.value || null, estimate: estimate.sel.value ? Number(estimate.sel.value) : null, labels: [...labels] });
+      tpl.save(name, { title: t, description: desc.value, status: status.value || null, priority: Number(prio.value), assignee: who.value || null, project: project.value || null,
+        milestone: milestone.value || null, estimate: estimate.value ? Number(estimate.value) : null, labels: [...labels] });
       return;
     }
     if (!t) { titleIn.focus(); return; }
-    const a = { do: "create", team: team.sel.value, title: t, description: desc.value, status: status.sel.value, priority: Number(prio.sel.value), assignee: who.sel.value || undefined,
-      project: project.sel.value || undefined, milestone: milestone.sel.value || undefined, cycle: cycle.sel.value || undefined, parent: parent.sel.value || undefined, due: due.value || undefined,
-      estimate: estimate.sel.value ? Number(estimate.sel.value) : undefined, labels: [...labels] };
+    const a = { do: "create", team: team.value, title: t, description: desc.value, status: status.value, priority: Number(prio.value), assignee: who.value || undefined,
+      project: project.value || undefined, milestone: milestone.value || undefined, cycle: cycle.value || undefined, parent: parent.value || undefined, due: due || undefined,
+      estimate: estimate.value ? Number(estimate.value) : undefined, labels: [...labels] };
     // in the list at once and the popup away, saved behind; refused: what
     // they wrote is in a popup again
+    unmade.delete(given.parent ?? "");
     if (again) { titleIn.value = ""; desc.value = ""; titleIn.focus(); } else p.close();
     paintNew({ id: `new-${++made}`, key: "", title: t, team: a.team, status: a.status, priority: a.priority, assignee: a.assignee ?? null, project: a.project ?? null, milestone: a.milestone ?? null, cycle: a.cycle ?? null, due: a.due ?? null, estimate: a.estimate ?? null, labels: a.labels });
     try { toast(`${(await ask(a)).key} made`); } catch (e) {
@@ -1298,9 +1324,10 @@ function createIssue(given = {}, tpl = null) {
   };
   const p = popup({ title: tpl ? (tpl.remove ? "Template" : "New template") : given.parent ? "New sub-issue" : "New issue", className: "pj-create",
     body: el("div", { className: "pj-create-body", onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); make(false); } } },
-      tpl ? nameIn : null, titleIn, desc, el("div", { className: "pj-create-fields" }, template.box, tpl ? null : team.box, status.box, prio.box, who.box, project.box, milestone.box, tpl ? null : cycle.box, estimate.box,
-        ...(tpl ? [] : [el("label", { className: "pj-create-field" }, el("span", { text: "Due date" }), due), parent.box])), labelField),
-    foot: tpl ? [tpl.remove ? el("c-button", { label: "Delete", variant: "danger", onclick: () => { p.close(); tpl.remove(); } }) : null, el("c-button", { label: "Save", onclick: () => make(false) })].filter(Boolean) : [el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })] });
+      tpl ? nameIn : null, titleIn, desc, el("div", { className: "pj-create-chips", role: "group", ariaLabel: "Properties" }, tpl ? null : team.box, status.box, prio.box, who.box, labelBox, project.box, milestone.box, tpl ? null : cycle.box,
+        estimate.box, tpl ? null : dueBox, tpl ? null : parent.box, template.box)),
+    foot: tpl ? [tpl.remove ? el("c-button", { label: "Delete", variant: "danger", onclick: () => { p.close(); tpl.remove(); } }) : null, el("c-button", { label: "Save", onclick: () => make(false) })].filter(Boolean) : [kept ? el("c-button", { label: "Discard draft", variant: "quiet", onclick: () => { unmade.delete(given.parent ?? ""); p.close(); } }) : null, el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })].filter(Boolean) });
+  for (const x of [titleIn, desc]) x.addEventListener("input", keep);
   titleIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); make(false); } });
 }
 
