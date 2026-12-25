@@ -306,6 +306,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.platforms != '[]'
     env:
+      MODE: ${{ needs.changes.outputs.mode }}
       NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}
       DENY: ${{ needs.changes.outputs.mode == 'cache' && '' || '-D warnings' }}
     strategy:
@@ -389,7 +390,7 @@ jobs:
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
       - name: The app starts
-        if: env.CARGO_CACHE_FRESH != 'true' && env.MODE == 'test'
+        if: env.MODE == 'test'
         timeout-minutes: 3
         shell: bash
         run: commonty-app --smoke
@@ -397,7 +398,7 @@ jobs:
       # promises 1 and 3 on each system (doortest.rs): a locked app answers
       # nothing it should not. A device of its own in a temporary folder
       - name: A locked app gives nothing away
-        if: env.CARGO_CACHE_FRESH != 'true' && env.MODE == 'test'
+        if: env.MODE == 'test'
         timeout-minutes: 3
         shell: bash
         run: commonty-app --door-test

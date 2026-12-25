@@ -1147,6 +1147,10 @@ mod tests {
                 let _ = s.read(&mut [0; 65536]);
                 let body = format!("stale request: signed {}, the relay's clock {}", now(), now() + 3600);
                 let _ = write!(s, "HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                // the request may come in two parts: closed with one unread, the
+                // connection is reset and the refusal lost with it
+                let _ = s.shutdown(std::net::Shutdown::Write);
+                let _ = std::io::copy(&mut s, &mut std::io::sink());
             }
         });
         let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
