@@ -25,6 +25,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   let last = null;           // the place the person was at
   let filling = false;
   let saving = false;
+  let lost = false;          // saved, and not read again: the fields' numbers may be others' now
   let closed = false;
 
   // how large a point of the PDF is on the screen, for the letters
@@ -52,13 +53,13 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   };
 
   function show() {
-    undoes.disabled = saving || !before.length;
+    undoes.disabled = saving || lost || !before.length;
     saves.disabled = saving || !holds();
     leaves.disabled = saving;
     const label = holds() ? "Cancel" : "Done";
     if (leaves.label !== label) leaves.label = label;
     const list = asked(), left = list.filter(({ f }) => !value(f)).length;
-    nexts.disabled = saving || !left;
+    nexts.disabled = saving || lost || !left;
     said.textContent = saving ? "Saving…" : list.length ? `${list.length - left} of ${list.length} filled in` : "";
     near.forEach((p) => p.at.forEach(([f, c, place]) => {
       const v = value(f);
@@ -67,7 +68,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       // one the file has without how it looks is not in the picture
       place.classList.toggle("pdfv-new", now.has(f.of) || !f.drawn);
     }));
-    pages.inert = saving;
+    pages.inert = saving || lost;
   }
 
   // the options of a list, with an empty one and any words of the person's own
@@ -182,6 +183,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
   // the form is there to be filled in; false: this PDF has none
   async function open() {
     form = [];
+    lost = false;
     const r = await read();
     if (closed || !all().length) return false;
     filling = true;
@@ -223,6 +225,7 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
       // what was typed stays over a page until its new picture is there
       const typed = [...near].map(([page, p]) => [page, p.at.filter(([f]) => now.has(f.of)).map(([, , place]) => place)]);
       const drawn = new Set(typed.map(([page]) => page));
+      form.flat().forEach((f) => { f.value = value(f); });
       now = new Map();
       before = [];
       onSaved(session, (page) => {
@@ -230,10 +233,13 @@ export function pdfForm(root, pages, { ask, onSaved, onDone }) {
         typed.find(([p]) => p === page)[1].forEach((place) => place.classList.remove("pdfv-kept"));
       });
       typed.forEach(([, list]) => list.forEach((place) => place.classList.add("pdfv-kept")));
-      await read();
-      if (closed) return;
       word = "Saved";
-      if (beside) wrong.replaceChildren(el("c-notice", { text: "Another device changed this file too. Both versions are kept in Files." }));
+      if (beside) wrong.append(el("c-notice", { text: "Another device changed this file too. Both versions are kept in Files." }));
+      await read().catch((e) => {
+        lost = true;
+        wrong.append(el("c-notice", { tone: "warn", text: `Your answers are saved, but the form could not be read again. To go on, choose Done and then Fill in. ${String(e)}` }));
+      });
+      if (closed) return;
     } catch (e) {
       if (closed) return;
       wrong.replaceChildren(el("c-notice", { tone: "warn", text: `Not saved. ${String(e)}` }));
