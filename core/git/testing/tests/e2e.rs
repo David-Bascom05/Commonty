@@ -227,6 +227,39 @@ fn fetch_recovers_cached_objects_pruned_before_their_refs_exist() {
         .contains("fetched after pruning"));
 }
 
+// A program waits for a change and asks again only then (git.md, Programs)
+#[test]
+fn a_waiting_program_is_woken_by_a_push() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "main.txt", b"main branch\n");
+    let at = w.ask("laptop", Request::GitWait { since: None, seconds: 60 }).unwrap();
+    assert_eq!(at["changed"], false);
+    let since = at["at"].as_u64();
+    let address = w.agent("laptop");
+    // as a program does: look, and if it is not there yet, wait and look again
+    let program = std::thread::spawn(move || {
+        let ask = |req: Request| Agent::connect_at(&address, Service::Git, false).unwrap().0.call(&req);
+        let mut since = since;
+        loop {
+            if let Ok(listed) = ask(Request::GitList { repo: "waited".into() }) {
+                if listed["refs"].as_array().is_some_and(|r| !r.is_empty()) {
+                    return since;
+                }
+            }
+            let woken = ask(Request::GitWait { since, seconds: 600 }).unwrap();
+            assert_eq!(woken["changed"], true);
+            assert!(woken["at"].as_u64() > since);
+            since = woken["at"].as_u64();
+        }
+    });
+    w.git("laptop", "a", &["push", "-q", "commonty://ann/waited", "main"]);
+    program.join().unwrap();
+    assert!(w.ask("laptop", Request::GitWait { since, seconds: 0 }).is_err());
+}
+
 #[test]
 fn stock_git_end_to_end() {
     let w = World::new();
@@ -585,4 +618,28 @@ fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
     let refs = after["refs"].as_array().unwrap();
     assert_eq!(refs.len(), 1, "the ordinary update must not run after cancellation");
     assert_eq!(refs[0], serde_json::json!([tip, "refs/heads/main"]));
+}
+
+// A program stopped in a wait leaves none of the app's connections held
+#[test]
+fn a_stopped_wait_frees_its_connection() {
+    use commonty_agent::{frame, ipc, proto};
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    let since = w.ask("laptop", Request::GitWait { since: None, seconds: 60 }).unwrap()["at"].as_u64();
+    let address = w.agent("laptop");
+    // more than the app holds at once, each gone while it waits
+    for _ in 0..40 {
+        let mut s = ipc::connect(&address).unwrap();
+        let hello = proto::Hello { version: proto::VERSION, service: Service::Git, interactive: false };
+        frame::write_json(&mut s, &hello).unwrap();
+        let hello = frame::read_answer(&mut s).unwrap();
+        assert!(matches!(hello, proto::Answer::Ok(_)), "{hello:?}");
+        frame::write_json(&mut s, &Request::GitWait { since, seconds: 600 }).unwrap();
+        drop(s);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    w.ask("laptop", Request::GitRepos).unwrap();
 }

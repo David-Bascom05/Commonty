@@ -1,0 +1,47 @@
+# The few parts of the VM tests' machines that take minutes to build and
+# change only with flake.lock (tests/kept.nix), kept in main's cache for
+# every run. GitHub lets no branch write what main's runs saved
+name: kept
+on:
+  push:
+    branches: [main]
+    paths: [flake.lock, tests/kept.nix, .github/kept.py, .github/workflows/kept.yml, os/base/system/kernel.nix]
+  # GitHub drops what no run read for a week
+  schedule:
+    - cron: "45 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kept
+  cancel-in-progress: false
+
+jobs:
+  kept:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        run: python3 .github/no_live.py
+      - uses: ./.github/actions/vm-test
+      - id: key
+        run: echo "key=$(python3 -P .github/kept.py key)" >> "$GITHUB_OUTPUT"
+      - id: there
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kept
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: steps.there.outputs.cache-hit != 'true'
+        run: python3 -P .github/kept.py make "$RUNNER_TEMP/kept"
+      - if: github.ref == 'refs/heads/main' && steps.there.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kept
+          key: ${{ steps.key.outputs.key }}

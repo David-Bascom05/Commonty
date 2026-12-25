@@ -2469,6 +2469,23 @@ pub(crate) mod tests {
         }
     }
 
+    // a new device reads by name: what the second device wrote comes before
+    // what it builds on. One pull has all of it and says nothing
+    #[test]
+    fn a_new_device_takes_in_one_pull_what_was_read_before_what_it_builds_on() {
+        let (ma, mut mb, _, _, page, block, _) = written(true);
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        types(&mut b, &mut mb, &page, &block, "one two three four").unwrap();
+        let names = ma.list(&format!("{ROOT}{page}/u/"));
+        assert_eq!(names[0], object_path(&unhex(&page).unwrap(), &mb.device(), 1));
+        let mc = mem(&ma.w, 3, ma.links.clone());
+        let mut c = Pages::new(mc.device());
+        c.pull(&mc).unwrap();
+        assert_eq!(texts(&mut c, &page), "one two three four");
+        assert!(c.problems().is_empty() && c.unread(&mc).is_empty(), "{:?} {:?}", c.problems(), c.unread(&mc));
+    }
+
     // the earlier one is lost for good: said, and a snapshot that holds it
     // brings all of it
     #[test]

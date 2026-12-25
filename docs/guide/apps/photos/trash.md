@@ -1,0 +1,20 @@
+---
+title: Delete and get back
+description: Move photos to Trash, restore them, or empty it.
+---
+
+## Delete
+
+1. Open the photo.
+2. Click **Move to Trash**.
+
+## Get it back
+
+1. Open **Photos**, then **Trash**.
+2. Open the photo and click **Restore**.
+
+## Empty it
+
+Click **Empty Trash** to remove everything in it for good.
+
+Photos leave Trash by themselves after 30 days. To change that, open **Backup and Trash** and set **Keep photos in Trash for**. Photos in Trash still count against your storage.
