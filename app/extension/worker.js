@@ -83,15 +83,19 @@ async function popup(p) {
   p.postMessage(site ? await ask({ do: "passwords.fits", origin: site }) : { ...(await ask({ do: "passwords.fits", origin: "https://commonty.invalid" })), site: null });
 }
 
-// what a person may do in either
+// what a person may do in either. The popup is gone when Commonty's own
+// window came up to ask: the login is filled all the same, with nobody to tell
 function serve(p, site, fill) {
+  let there = true;
+  p.onDisconnect.addListener(() => { there = false; });
+  const say = (v) => { if (there) p.postMessage(v); };
   p.onMessage.addListener(async (m) => {
-    if (m.do === "unlock") p.postMessage(await ask({ do: "passwords.fits", origin: site() }, true));
-    else if (m.do === "open") { await ask({ do: "passwords.open" }, true); p.disconnect(); }
+    if (m.do === "unlock") say(await ask({ do: "passwords.fits", origin: site() }, true));
+    else if (m.do === "open") { await ask({ do: "passwords.open" }, true); if (there) p.disconnect(); }
     else if (m.do === "fill") {
       const v = await ask({ do: "passwords.fill", origin: site(), id: m.id, near: m.near === true }, true);
-      if (!v.ok) p.postMessage(v);
-      else p.postMessage({ filled: await fill(v.ok) !== false });
+      if (!v.ok) say(v);
+      else say({ filled: await fill(v.ok) !== false });
     }
   });
 }

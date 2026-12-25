@@ -637,6 +637,36 @@ fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
     }
     assert!(fill("https://shop.example", &ids[10]).unwrap_err().contains("wait"));
     assert!(fill("https://shop.example", &ids[2]).is_ok(), "one filled already goes on");
+    // different sites: thirty a minute, then the person is asked, and a no holds
+    for i in 0..28 {
+        assert!(fits(&format!("https://{i}.example")).unwrap()["logins"].is_array(), "{i}");
+    }
+    assert_eq!(fits("https://more.example").unwrap(), json!({ "ask": { "what": "sites", "most": 30 } }));
+    assert!(fits("https://shop.example").unwrap()["logins"].is_array(), "one asked about already goes on");
+    let answered = |v: Value| api.screen(&v).unwrap();
+    answered(json!({ "do": "answered", "what": "sites", "yes": true }));
+    assert!(fits("https://more.example").unwrap()["logins"].is_array());
+}
+
+// a login that asks for the PIN each time (extension.md): listed and marked,
+// given once after the PIN, to the site it was given for
+#[test]
+fn a_pin_login_is_given_once_after_the_pin() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let item = json!({ "type": 1, "name": "Bank", "reprompt": 1, "login": { "username": "ana", "password": "p", "uris": [{ "uri": "https://bank.example" }] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let fill = |o: &str| api.screen(&json!({ "do": "fill", "origin": o, "id": id }));
+    let pin = |o: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": "pin", "yes": yes, "origin": o, "id": id })).unwrap();
+    let asked = json!({ "ask": { "what": "pin", "name": "Bank", "site": "bank.example" } });
+    assert!(fill("https://evil.example").is_err(), "another site is not even asked about");
+    assert_eq!(fill("https://bank.example").unwrap(), asked);
+    pin("https://bank.example", false);
+    assert_eq!(fill("https://bank.example").unwrap(), asked, "a no gives nothing");
+    pin("https://bank.example", true);
+    assert_eq!(fill("https://bank.example").unwrap()["password"], "p");
+    assert_eq!(fill("https://bank.example").unwrap(), asked, "asked again the next time");
 }
 
 // Website icons (passwords.md, Website icons; threats: a site that sends the
