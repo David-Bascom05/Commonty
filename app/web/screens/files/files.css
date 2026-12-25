@@ -43,9 +43,9 @@
 .fs-box { position: absolute; z-index: 3; border: 1px solid var(--navy-2); border-radius: 3px; pointer-events: none; }
 .fs-box::before { content: ""; position: absolute; inset: 0; background: var(--navy-2); opacity: .1; }
 
-.fs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; padding: 6px 0 14px; }
-.fs-card { position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); overflow: hidden; content-visibility: auto; contain-intrinsic-size: auto 176px; }
-.fs-card.dir { contain-intrinsic-size: auto 48px; }
+.fs-grid { padding-top: 6px; }
+.fs-cards { display: grid; grid-template-columns: repeat(var(--across), minmax(0, 1fr)); column-gap: 14px; padding-bottom: 14px; }
+.fs-card { position: relative; min-width: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); overflow: hidden; }
 .fs-card:hover { border-color: var(--edge); }
 .fs-card.on { border-color: var(--navy-2); }
 .fs-card .pic { width: 100%; height: 128px; object-fit: cover; display: grid; place-items: center; background: var(--panel); }
@@ -128,7 +128,8 @@
   .fs-row > .fs-small { width: auto; height: 32px; justify-self: end; }
   .fs-row:has(> .fs-small) { grid-template-columns: 36px minmax(0, 1fr) auto; }
   .fs-more { opacity: 1; }
-  .fs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 12px 10px; }
+  .fs-grid { padding: 4px 12px 0; }
+  .fs-cards { column-gap: 10px; padding-bottom: 10px; }
   .fs-card .pic { height: 116px; }
   .fs-foot, .fs-line { padding: 0 84px 0 16px; }
   .fs-line { gap: 6px; }
