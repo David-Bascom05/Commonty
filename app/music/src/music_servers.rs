@@ -72,8 +72,14 @@ pub(crate) fn prepare(srv_id: &str, srv: &Server, song: &Song, show: &str, open:
     Ok((TrackRef::new(music_podcast::SPACE, &id), remote))
 }
 
-/// Song `id` of album `album_id`, found by asking the server for the album.
+/// Song `id` of album `album_id`, found by asking the server for the album; with no
+/// `album_id` (a search found the song), by asking for the song.
 pub(crate) fn song_of(ask: &dyn Ask, srv: &Server, album_id: &str, id: &str) -> Result<(Album, Song), String> {
+    if album_id.is_empty() {
+        let s = client::one_song(&ask.get(&srv.url("getSong", &salt()?, &[("id", id)]))?)?;
+        if s.id != id { return Err("no such song".into()); }
+        return Ok((Album { id: String::new(), name: s.album.clone(), artist: s.artist.clone(), year: None, cover: s.cover.clone() }, s));
+    }
     let (a, songs) = client::album_songs(&ask.get(&srv.url("getAlbum", &salt()?, &[("id", album_id)]))?)?;
     let s = songs.into_iter().find(|s| s.id == id).ok_or("no such song")?;
     Ok((a, s))
@@ -90,6 +96,7 @@ mod tests {
         fn get(&self, url: &str) -> Result<String, String> {
             self.asked.lock().unwrap().push(url.to_string());
             let m = url.split("/rest/").nth(1).and_then(|r| r.split('?').next()).unwrap_or("");
+            if m == "getAlbum" && !url.contains("&id=a1") { return Ok(r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"not found"}}}"#.into()); }
             self.answers.get(m).cloned().ok_or_else(|| "404".into())
         }
     }
@@ -98,6 +105,8 @@ mod tests {
         Table { asked: Default::default(), answers: [
             ("getAlbumList2", r#"{"subsonic-response":{"status":"ok","albumList2":{"album":[{"id":"a1","name":"Night Ferry","artist":"Low Tide","year":2019}]}}}"#.to_string()),
             ("search3", r#"{"subsonic-response":{"status":"ok","searchResult3":{"album":[],"song":[{"id":"s1","title":"Rope","artist":"Low Tide","album":"Night Ferry"}]}}}"#.to_string()),
+            // as a server does: no album without its id, and the song asked for by its own
+            ("getSong", r#"{"subsonic-response":{"status":"ok","song":{"id":"s1","title":"Rope","artist":"Low Tide","album":"Night Ferry","track":1,"duration":250,"suffix":"flac"}}}"#.to_string()),
             ("getAlbum", r#"{"subsonic-response":{"status":"ok","album":{"id":"a1","name":"Night Ferry","artist":"Low Tide","song":[{"id":"s1","title":"Rope","track":1,"duration":250,"suffix":"flac"}]}}}"#.to_string()),
         ].into() }
     }
@@ -114,6 +123,10 @@ mod tests {
         let (a, s) = song_of(&t, &srv(), "a1", "s1").unwrap();
         assert_eq!((a.id.as_str(), s.suffix.as_str()), ("a1", "flac"));
         assert!(song_of(&t, &srv(), "a1", "zzz").is_err());
+        // one a search found, whose album nobody opened: the server is asked for the song itself
+        let (a, s) = song_of(&t, &srv(), "", "s1").unwrap();
+        assert_eq!((a.name.as_str(), s.title.as_str(), s.suffix.as_str()), ("Night Ferry", "Rope", "flac"));
+        assert!(song_of(&t, &srv(), "", "zzz").is_err(), "another song than the one asked for is not played");
         let asked = t.asked.lock().unwrap();
         assert!(asked.iter().all(|u| u.starts_with("http://192.168.1.5:4533/rest/") && !u.contains("sesame")), "{asked:?}");
         assert!(asked.iter().any(|u| u.contains("query=rope")), "the query is trimmed");
