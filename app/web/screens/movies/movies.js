@@ -209,7 +209,8 @@ export const movies = {
     load(page, here);
     return page;
   },
-  leave() { closeRibbon(); closeImport(); },
+  // the player is over the page, not in it: it ends here, unless Movies is only drawn again
+  leave(to) { if (to !== "movies") stopPlaying(false); closeRibbon(); closeImport(); },
   // another device changed the library or the person's places (the change
   // feed): read again and drawn in place, the player left playing
   changed(services) {

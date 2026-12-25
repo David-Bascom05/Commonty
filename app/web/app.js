@@ -139,7 +139,8 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
-  current?.screen.leave?.();
+  // told where to: a screen drawn again in its place (a space added) is not left
+  current?.screen.leave?.(name);
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
   const header = $("header");

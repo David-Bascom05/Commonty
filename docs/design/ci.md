@@ -1288,8 +1288,9 @@ the complete run catches it, and the fix is a contract test.
 ### The walk in sections
 
 The walk (`app/tauri/src/walk.rs`, `--walk`) is a short shell (signing up,
-Home, the offline banner, locking) and one section a service. Each starts from
-Home, so it holds alone; `NEEDS` names the one that relies on another
+Home, the offline banner, locking) and one section a service; `between` goes
+from app to app and back, and finds what one leaves behind (`walk_between.js`).
+Each starts from Home, so it holds alone; `NEEDS` names the one that relies on another
 (`org` on `settings`). `WALK_SECTIONS=photos,git` walks the shell and those.
 `units.py` says which sections a unit or a page has (`WALKED`, `SCREENS`) and
 splits them over up to three machines of about equal time (`shards`); each
