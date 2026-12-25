@@ -510,7 +510,9 @@ Built:
   room for worlds), then gives its box the form's settings once it is
   placed; the box makes the passwords, which the owner alone sees on
   Settings. Start, Stop, Restart, Delete (to Trash), Restore and Delete
-  forever for the owner, the game started and stopped for managers;
+  forever for the owner, the game started and stopped for managers (a
+  stopped game stays stopped when its VM or box boots again, until it is
+  started or the owner stops or restarts the server);
   settings with auto-stop on or off and its delay, the backup interval and
   update on start, a running server restarted to take them; the console;
   kick, ban and say where the game has them; mods searched on Modrinth or

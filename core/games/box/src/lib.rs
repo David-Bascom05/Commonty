@@ -498,6 +498,54 @@ fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
+/// What a person's ask of the runner says of the game staying stopped over a
+/// boot: a stop holds it, a start or a roll back lets it go
+fn holds(verb: Option<&str>) -> Option<bool> {
+    match verb {
+        Some("stop") => Some(true),
+        Some("start" | "rollback") => Some(false),
+        _ => None,
+    }
+}
+
+/// A person's ask of the runner, with the hold it sets or lets go: a stop
+/// holds only once taken. A start or a roll back lets go before it is asked,
+/// so that an answer lost on the way never has the game stopped again, and
+/// holds as before where the runner says it still would not run it
+fn asked(host: &Mutex<Host>, id: &str, req: &Value, mut ask: impl FnMut(&Value) -> Result<Value, String>) -> Result<Value, String> {
+    let holds = holds(req["do"].as_str());
+    let was = host::lock(host).state.computers.get(id).is_some_and(|r| r.held);
+    if holds == Some(false) {
+        host::lock(host).hold(id, false)?;
+    }
+    match ask(req) {
+        Ok(v) => {
+            if holds == Some(true) {
+                host::lock(host).hold(id, true)?;
+            }
+            Ok(v)
+        }
+        Err(e) => {
+            if holds == Some(false) && was && ask(&json!({"do": "status"})).is_ok_and(|s| s["want_running"] == false) {
+                host::lock(host).hold(id, true)?;
+            }
+            Err(e)
+        }
+    }
+}
+
+/// The game held stopped, stopped again in a runner that would run it
+fn keep_stopped(host: &Mutex<Host>, c: &Config, r: &Record) {
+    let id = &r.settings.id;
+    if !host::lock(host).state.computers.get(id).is_some_and(|r| r.held) {
+        return;
+    }
+    let stop = json!({"do": "stop"});
+    if let Err(e) = ask(c, r, &stop, deadline(&stop), STATUS_CAP) {
+        eprintln!("game server {id}: not stopped again: {e}");
+    }
+}
+
 /// Copied out, then off, marked asleep
 fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) {
     let id = r.settings.id.clone();
@@ -544,9 +592,12 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
         g.looked(&id, st.is_ok(), Instant::now());
         let Ok(st) = st else { return };
         if st["spec"] == false {
-            if let Err(e) = give_spec(&c, &r, &g.catalogue) {
-                eprintln!("game server {id}: its spec: {e}");
+            match give_spec(&c, &r, &g.catalogue) {
+                Ok(()) => keep_stopped(&host, &c, &r),
+                Err(e) => eprintln!("game server {id}: its spec: {e}"),
             }
+        } else if st["want_running"] == true && r.held {
+            keep_stopped(&host, &c, &r);
         } else if st["asleep"] == true {
             put_to_sleep(&host, &c, &r);
         }
@@ -694,7 +745,7 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
             (None, Some(req)) if up => {
-                let v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
+                let v = asked(host, &id, &req, |q| ask(&c, &r, q, deadline(q), LINE_MAX))?;
                 if req["do"] == "status" {
                     let k = kept(&c, &id)?;
                     let waiting = v["spec"] == false && k.is_none();
@@ -723,6 +774,72 @@ mod tests {
     use super::*;
     use commonty_compute_box::games::{forget, FILES};
     use commonty_compute_box::computer::{Computer, Nic, Where, GIB};
+
+    #[test]
+    fn a_stop_holds_the_game_and_a_start_or_roll_back_lets_it_go() {
+        assert_eq!(holds(Some("stop")), Some(true));
+        assert_eq!(holds(Some("start")), Some(false));
+        assert_eq!(holds(Some("rollback")), Some(false));
+        for other in ["status", "save", "restore", "say", "console"] {
+            assert_eq!(holds(Some(other)), None, "{other}");
+        }
+    }
+
+    // the hold as a watcher would find it while a person's ask is under way,
+    // after it, and while the watcher is kept off the server
+    #[test]
+    fn a_start_lets_the_hold_go_before_it_is_asked() {
+        let dir = std::env::temp_dir().join(format!("compute-games-hold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": dir.join("state"), "run": dir.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc",
+            "cpu_millis": 3000, "memory": 5u64 << 30,
+        }))
+        .unwrap();
+        let mut h = Host::open(cfg).unwrap();
+        let id = "1111111111111111";
+        h.state.computers.insert(id.into(), record(id, Os::Games, "craft.dana"));
+        let host = Mutex::new(h);
+        let held = || host::lock(&host).state.computers[id].held;
+        let run = |verb: &str, answer: Result<(), &str>, wanted: bool| {
+            let mut seen = vec![];
+            let _ = asked(&host, id, &json!({"do": verb}), |q| {
+                if q["do"] == "status" {
+                    return Ok(json!({ "want_running": wanted }));
+                }
+                seen.push(held());
+                answer.map(|()| json!({})).map_err(String::from)
+            });
+            seen
+        };
+        // a stop holds once taken, not before and not where refused
+        assert_eq!(run("stop", Err("refused"), true), [false]);
+        assert!(!held());
+        assert_eq!(run("stop", Ok(()), false), [false]);
+        assert!(held());
+        // a start or roll back the runner did not take holds as before
+        assert_eq!(run("start", Err("the server has no spec yet"), false), [false], "let go while asked");
+        assert!(held());
+        assert_eq!(run("rollback", Err("no complete save"), false), [false]);
+        assert!(held());
+        // one taken whose answer was lost leaves it let go
+        run("start", Err("timed out"), true);
+        assert!(!held());
+        // and one that was never held is not held by a refusal
+        run("start", Err("refused"), false);
+        assert!(!held());
+        // the watcher passes over a server whose ask is under way
+        let games = Games::default();
+        let asking = games.places(id, Duration::ZERO).unwrap();
+        let (looked, seen) = std::sync::mpsc::channel();
+        each_alone(&games, vec![record(id, Os::Games, "craft.dana")], move |_, _| looked.send(()).unwrap());
+        assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(asking);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     // a form kept by a device and given again late never goes over a newer one
     #[test]
@@ -762,6 +879,7 @@ mod tests {
             trashed: None,
             events: vec![],
             asleep: true,
+            held: false,
             closing_start: None,
         }
     }
