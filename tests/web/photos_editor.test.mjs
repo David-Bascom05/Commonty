@@ -81,32 +81,32 @@ async function opened() {
   return { press, answer, dial, key, edits: () => said.filter((a) => a.do === "edit") };
 }
 
-test("Close asks before unsaved work goes: Save, Discard or Keep editing", async () => {
+test("Cancel asks before unsaved work goes: Save, Discard or Keep editing", async () => {
   let e = await opened();
-  await e.press("Close");
+  await e.press("Cancel");
   assert.deepEqual([question, went], [null, ["photo"]], "nothing done, nothing asked");
   photoEdit.leave();
 
   e = await opened();
   await e.press("Turn right");
-  await e.press("Close");
+  await e.press("Cancel");
   assert.deepEqual([question?.title, went], ["Save this photo's edits?", []], "closed without a word");
   await e.answer("Keep editing");
   assert.deepEqual([question, went, e.edits()], [null, [], []]);
   // a save that fails keeps the editor and what was done
   refuse = true;
-  await e.press("Close");
+  await e.press("Cancel");
   await e.answer("Save");
   assert.deepEqual([went, e.edits().length], [[], 1]);
   refuse = false;
-  await e.press("Close");
+  await e.press("Cancel");
   await e.answer("Save");
   assert.deepEqual([went, e.edits()[1].recipe.turns], [["photo"], 1]);
   photoEdit.leave();
 
   e = await opened();
   await e.press("Turn left");
-  await e.press("Close");
+  await e.press("Cancel");
   await e.answer("Discard");
   assert.deepEqual([went, e.edits()], [["photo"], []]);
   photoEdit.leave();
@@ -129,7 +129,7 @@ test("Ctrl+Z right after a key on the dial takes that turn back, and it can be d
   mock.timers.reset();
 });
 
-test("Escape and a phone's back arrow leave as Close does: at once, or with its question", async () => {
+test("Escape and a phone's back arrow leave as Cancel does: at once, or with its question", async () => {
   assert.equal(photoEdit.sub, true, "the arrow is in a phone's header");
   for (const out of [(e) => e.key("Escape"), () => assert.equal(photoEdit.back(), true)]) {
     let e = await opened();

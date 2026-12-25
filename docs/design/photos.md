@@ -412,7 +412,7 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 ## Editing
 
 - Edits never touch the original. An edit is a small recipe applied when the
-  photo is shown; "Revert" always works and an edit costs almost no storage.
+  photo is shown; Reset always works and an edit costs almost no storage.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe. How solid
@@ -446,10 +446,15 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   marks stay on what they mark. One that then stands outside the photo keeps
   its place until Save, so turning back brings it back as it was. It zooms as
   the viewer does.
-- Every step can be undone and done again until Save. "Revert to original"
+- The editor's tabs are symbols with their words (Rotate, Adjust, Markup) over
+  the photo, their tools one strip of symbols with tooltips under it, so the
+  photo keeps the room. Cancel, Undo, Redo, Reset and Save are in the same
+  places whatever the tab. Adjust shows one slider, that of the symbol picked;
+  a dot marks each one that is not at 0.
+- Every step can be undone and done again until Save. Reset
   is a step too: it undoes every edit where it stands, and saving then takes
   the recipe off the photo, on every device.
-- Leaving the editor with something not saved asks first, on Close,
+- Leaving the editor with something not saved asks first, on Cancel,
   Escape, a phone's back arrow or Android's own back, on another screen, and before a lock, a close or a quit the person asked for:
   Save, Discard or Keep editing (app/web/leaving.js).
 - The eyedropper takes the colour of the original's own pixel under the
