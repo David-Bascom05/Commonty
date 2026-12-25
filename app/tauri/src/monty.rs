@@ -81,29 +81,33 @@ enum Req {
     Untuck,
 }
 
+// all it holds of a sitting ends with the panel's own (`forget` at a lock)
+struct Service;
+impl commonty_app_device::hooks::Service for Service {
+    fn forget(&self, _: &crate::device::Device, _: u64) {}
+}
+pub fn register() {
+    commonty_app_device::hooks::register("monty", &Service);
+}
+
 /// The member's own sealed files, through the device: nothing else is written.
 pub struct DeviceStore<'a>(pub &'a crate::device::Device);
 
 impl Store for DeviceStore<'_> {
     /// Ok(None) only when there is no such file; a read that fails is an error
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        if !self.0.file_exists(name)? {
-            return Ok(None);
-        }
-        self.0.get_file(name).map(Some)
+        Ok(self.0.saves("monty").read(name)?.map(|t| t.bytes))
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.save_file(name, bytes)
+        let s = self.0.saves("monty");
+        s.save(name, bytes, s.stamp(name)?).map(|_| ()).map_err(|e| e.to_string())
     }
     /// What sync kept beside the file when two devices wrote it at once
     /// ("name (conflict from device).json"); one that cannot be read is an error
     fn conflict_copies(&self, name: &str) -> Result<Vec<Vec<u8>>, String> {
-        let listed = self.0.read_copy()?.list();
-        let mut out = vec![];
-        for l in listed.iter().filter(|l| l.conflict && l.path == name) {
-            out.push(self.0.get_file(&l.name)?);
-        }
-        Ok(out)
+        let s = self.0.saves("monty");
+        let Some(t) = s.read(name)? else { return Ok(vec![]) };
+        t.others.iter().map(|o| s.read_other(name, o.stamp)).collect()
     }
 }
 
@@ -292,6 +296,28 @@ mod t {
         assert!(!load_memory(&st).unwrap().on);
         super::command(&m, &st, &json!({"do":"memory_delete_all"})).unwrap();
         assert!(load_memory(&st).unwrap().notes().is_empty());
+    }
+
+    // kept at once during a sync, read back, and joined with another device's
+    #[test]
+    fn what_it_is_told_waits_for_no_sync() {
+        use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
+        use commonty_monty::persist::{load_memory, MEMORY_FILE};
+        super::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let on = |yes: bool| super::command(&super::Monty::default(), &super::DeviceStore(&d), &json!({ "do": "memory_switch", "on": yes })).unwrap();
+        // a file an older version wrote
+        on(true);
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        with_a_sync_out(&d, || {
+            on(false);
+            assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
+        });
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
+        assert_eq!(d.with_client(|c| Ok(c.heads_of(MEMORY_FILE).len())).unwrap(), 1);
+        assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
     }
 
     #[test]

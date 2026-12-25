@@ -30,6 +30,7 @@ pub fn register() {
     commonty_app_git::register();
     commonty_app_games::register();
     commonty_app_updater::register();
+    crate::monty::register();
     commonty_app_projects::register();
 }
 

@@ -191,7 +191,6 @@ class Threads(unittest.TestCase):
 # the window still holds. This list may only get shorter
 WRITES = {
     # can be the only copy: to be moved, these first
-    "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
     "app/pages/src/pages_boxes.rs": (3, 0, "yes: the edits no box has yet (its journal and its documents), and what of them does not read, set aside"),
     "app/pages/src/lib.rs": (0, 3, "no: opening, and what a sync or a notice brings in; what it does not send stays in the journal"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),

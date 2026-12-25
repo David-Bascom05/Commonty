@@ -150,7 +150,9 @@ crate::livecheck: pub fn seen_status()
 crate::livecheck: pub fn start()
 crate::monty: impl Default for Monty
 crate::monty: impl Store for DeviceStore<'_>
+crate::monty: impl commonty_app_device::hooks::Service for Service
 crate::monty: pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Result<serde_json::Value, String>
+crate::monty: pub fn register()
 crate::monty: pub struct DeviceStore<'a>(pub &'a crate::device::Device)
 crate::monty: pub struct Inner
 crate::monty: pub struct Monty(Mutex<Inner>)
