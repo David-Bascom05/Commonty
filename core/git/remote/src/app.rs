@@ -473,10 +473,8 @@ fn stamp(c: &dyn Storage, repo: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let key = commonty_git_core::name::repo_key(repo);
     let prefix = format!("git/{key}/");
-    for l in c.list() {
-        if l.path.starts_with(&prefix) {
-            (&l.path, l.size, l.time).hash(&mut h);
-        }
+    for l in c.list_under(&prefix) {
+        (&l.path, l.size, l.time).hash(&mut h);
     }
     PUSHES.lock().unwrap_or_else(|e| e.into_inner()).get(&(c.owner(), key)).hash(&mut h);
     h.finish()

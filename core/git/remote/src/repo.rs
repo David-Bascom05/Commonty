@@ -1693,7 +1693,7 @@ pub fn list(c: &mut dyn Storage) -> Vec<Meta> {
 // (Loaded::load_seen)
 pub fn list_seen(c: &mut dyn Storage, kept: Option<&Path>) -> Vec<Meta> {
     let mut names: std::collections::BTreeSet<String> = c
-        .list()
+        .list_under("git/")
         .into_iter()
         .filter_map(|l| l.path.strip_prefix("git/").and_then(|r| r.split('/').next()).map(str::to_string))
         .filter(|r| r != "pub")
@@ -1797,7 +1797,7 @@ const AFTER: u64 = 1 << 24;
 
 fn marks(c: &dyn Storage, key: &str) -> BTreeSet<String> {
     let under = format!("{DELETED}{key}/");
-    c.list().into_iter().filter_map(|l| l.path.strip_prefix(&under).map(str::to_string)).filter(|n| !n.contains('/')).collect()
+    c.list_under(&under).into_iter().filter_map(|l| l.path.strip_prefix(&under).map(str::to_string)).filter(|n| !n.contains('/')).collect()
 }
 
 fn number(marks: &BTreeSet<String>) -> u64 {
@@ -1824,7 +1824,7 @@ pub(crate) fn not_removed(c: &dyn Storage, repo: &str) -> BTreeSet<u64> {
 /// how many boxes still have not removed it, by repository
 pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize> {
     let keys: BTreeSet<String> = c
-        .list()
+        .list_under(DELETED)
         .into_iter()
         .filter_map(|l| Some(l.path.strip_prefix(DELETED)?.split_once('/')?.0.to_string()))
         .collect();
@@ -1911,7 +1911,7 @@ fn clear_private(c: &mut dyn Storage, key: &str, marks: &BTreeSet<String>, seq: 
     let under = format!("git/{key}/");
     let cleared = marks.contains(&format!("cleared-{seq}"));
     let files: Vec<String> = c
-        .list()
+        .list_under(&under)
         .into_iter()
         .map(|l| l.path)
         .filter(|p| p.strip_prefix(&under).is_some_and(|n| !cleared || !(n.starts_with("packs/") || n.starts_with("lfs/"))))

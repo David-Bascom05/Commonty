@@ -296,8 +296,9 @@ pub fn decode(bytes: &[u8], owner: &str, signers: &Signers) -> Option<Entry> {
 pub fn entries(c: &dyn Storage, owner: &str) -> Vec<Entry> {
     let signers = c.signers();
     let mut by_name: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
-    for l in c.list() {
-        let Some(rest) = l.path.strip_prefix(&format!("{ENTRIES}/")) else {
+    let under = format!("{ENTRIES}/");
+    for l in c.list_under(&under) {
+        let Some(rest) = l.path.strip_prefix(&under) else {
             continue;
         };
         let Some((name, id)) = rest.split_once('/') else {
