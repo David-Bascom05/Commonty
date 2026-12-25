@@ -657,7 +657,10 @@ impl PhotosExt for Device {
                 (i, draft)
             };
             let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
-            d["draft"] = json!(draft);
+            match draft {
+                Ok(draft) => d["draft"] = json!(draft),
+                Err(e) => d["unread"] = json!(e),
+            }
             return Ok(d);
         }
         if what == "draft" {
@@ -727,7 +730,8 @@ impl PhotosExt for Device {
             "edit" => {
                 let i = id(action)?;
                 lib.edit(&b, &i, commonty_app_device::device::now() as i64, recipe(&action["recipe"])?)?;
-                photos_draft::keep(&lib, &i, None)?;
+                // saved: a draft that cannot be taken away now is offered again, no more
+                if let Err(e) = photos_draft::keep(&lib, &i, None) { eprintln!("photos: a saved draft stays: {e}"); }
                 Ok(json!({ "ok": true }))
             }
             "trashDays" => {
@@ -737,7 +741,7 @@ impl PhotosExt for Device {
             }
             "emptyTrash" => {
                 let gone = lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
-                photos_draft::tidy(&lib)?;
+                if let Err(e) = photos_draft::tidy(&lib) { eprintln!("photos: drafts not tidied: {e}"); }
                 Ok(json!({ "gone": gone }))
             }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" => {

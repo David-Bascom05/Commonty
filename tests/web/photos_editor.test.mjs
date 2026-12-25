@@ -207,3 +207,21 @@ test("what is not saved is kept as a draft half a second after it, and comes bac
   photoEdit.leave();
   kept = null;
 });
+
+test("a change is in the draft before its save is asked for, and drafts that do not read are said", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let e = await opened();
+  await e.press("Turn right");
+  refuse = true;
+  await e.press("Save"); // within the half second
+  assert.deepEqual(said.filter((a) => ["draft", "edit"].includes(a.do)).map((a) => [a.do, a.recipe.turns]), [["draft", 1], ["edit", 1]]);
+  photoEdit.leave();
+  kept = { unread: "drafts cannot be read now" };
+  said.length = failed.length = 0;
+  refuse = false;
+  photoEdit.render({ id: "a", view: "timeline", month: "2026-12" });
+  await settled();
+  assert.deepEqual([failed, photoEdit.holds()], [["drafts cannot be read now"], false], "opens all the same");
+  photoEdit.leave();
+  kept = null;
+});
