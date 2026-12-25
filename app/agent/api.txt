@@ -1,6 +1,7 @@
 # commonty-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn mark()
 crate: pub mod client
+crate: pub mod commands
 crate: pub mod frame
 crate: pub mod gate
 crate: pub mod install
@@ -20,6 +21,30 @@ crate::client: impl Client :: pub fn into_halves(self) -> Result<crate::ipc::Hal
 crate::client: impl Client :: pub fn take(&mut self, to: &mut dyn Write, most: u64) -> Result<u64, String>
 crate::client: pub const NOT_RUNNING: &str
 crate::client: pub struct Client
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub about: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub does: Does
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub group: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub note: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub opts: &'static[Opt]
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub prints: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub usage: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Command :: pub verb: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub about: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub name: &'static str
+crate::commands: #[derive(Debug, Clone, Copy)] pub struct Opt :: pub value: &'static str
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Asks
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Changes
+crate::commands: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Does :: Reads
+crate::commands: impl Command
+crate::commands: impl Command :: pub fn line(&self) -> String
+crate::commands: impl Command :: pub fn opt(&self, name: &str) -> Option<&'static Opt>
+crate::commands: pub const COMMANDS: &[Command]
+crate::commands: pub fn find(group: &str, verb: &str) -> Option<&'static Command>
+crate::commands: pub fn help(groups: &[&str]) -> String
+crate::commands: pub fn usage() -> String
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: Data(Vec<u8>)
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame :: End

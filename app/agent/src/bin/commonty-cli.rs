@@ -2,56 +2,11 @@
 // Mail and Photos through the Commonty app, which must be running with Developer
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
+use commonty_agent::commands;
 use commonty_agent::proto::{Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
-
-const USAGE: &str = "commonty git list
-commonty git public <repo>
-commonty git private <repo> [--lose-missing]
-commonty git describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]
-commonty git delete <repo>
-commonty git runs <repo>
-commonty git run-output <repo> <run> [<output>]   (the log, unless named; to standard output)
-commonty git run-delete <repo> <run>
-commonty git releases <repo>
-commonty git release <repo> <tag> [--name <text>] [--notes <text>] [--draft] [--prerelease] [<file>...]
-commonty git release-download <repo> <tag> <file> [<to> | -]
-commonty git release-delete <repo> <tag>
-commonty git packages <repo>
-commonty git package-publish <repo> <npm | pypi | cargo | oci> <file> [--name <image>] [--tag <tag>]
-commonty git package-download <repo> <kind> <name> <version> <file> [<to> | -]
-commonty git package-delete <repo> <kind> <name> <version>
-commonty git caches <repo>
-commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
-commonty git secrets <repo>   (their names, never their values)
-commonty git secret-set <repo> <NAME> [--branches <a,b>] [--workflows <x.yml,y.yml>]   (the value on stdin)
-commonty git secret-delete <repo> <NAME>
-commonty git on-failure <repo> [finish|stop|default]   (what a failed job does to the others)
-commonty git actions <repo>   (the actions its workflows use, pinned)
-commonty git action-updates <repo>
-commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
-commonty git action-add <repo> <owner/repo@ref>
-commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
-commonty files list [<folder>]
-commonty files get <name> [<file> | -]
-commonty files put <file> [<name>]
-commonty files delete <name>
-commonty mail list [--unread] [--sent] [--spam] [--label <label>] [--search <text>] [--limit <n>]
-commonty mail read <id>
-commonty mail send --to <member> --subject <subject> [--confirm <username>]   (the text on standard input)
-commonty photos list [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]
-commonty photos get <id> [<file> | -] [--edited | --screen | --grid] [--force]   (never over a file unless --force)
-commonty photos import <file or folder>... [--album <id>]   (Google Takeout's details beside a file are read)
-commonty photos export <folder> [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--all] [--edited]
-commonty photos albums
-commonty photos album-add <album> <id>...
-commonty photos album-remove <album> <id>...
-commonty photos trash <id>...   (asked in the app first)
-commonty computer list
-commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
-  dates are YYYY-MM-DD";
 
 // what another member wrote, made safe for a terminal: no escape sequences
 // or other control characters, which could rewrite the screen or the
@@ -76,22 +31,34 @@ fn when(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs % 86400 / 3600, secs % 3600 / 60)
 }
 
-fn flags(args: &[String], with_value: &[&str]) -> Result<(Vec<String>, std::collections::BTreeMap<String, String>), String> {
+type Named = std::collections::BTreeMap<String, String>;
+
+// The words and options that follow a command. An option its row in the
+// table does not name is refused, before the command does anything; `--`
+// ends the options, for a name that starts with a dash
+fn flags(args: &[String], of: &commands::Command) -> Result<(Vec<String>, Named), String> {
     let mut plain = Vec::new();
-    let mut named = std::collections::BTreeMap::new();
+    let mut named = Named::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if let Some(f) = a.strip_prefix("--") {
-            if with_value.contains(&f) {
-                named.insert(f.to_string(), it.next().cloned().ok_or(format!("{a} needs a value"))?);
-            } else {
-                named.insert(f.to_string(), String::new());
-            }
-        } else {
-            plain.push(a.clone());
+        if a == "--" {
+            plain.extend(it.cloned());
+            break;
         }
+        if a == "-" || !a.starts_with('-') {
+            plain.push(a.clone());
+            continue;
+        }
+        let o = a.strip_prefix("--").and_then(|f| of.opt(f)).ok_or_else(|| format!("no option {a} here, so nothing was done: {}", of.line()))?;
+        let value = if o.value.is_empty() { String::new() } else { it.next().cloned().ok_or(format!("{a} needs a value"))? };
+        named.insert(o.name.to_string(), value);
     }
     Ok((plain, named))
+}
+
+// the row of `group` that these words name; the help when there is none
+fn row(group: &str, args: &[String]) -> Result<&'static commands::Command, String> {
+    args.first().and_then(|v| commands::find(group, v)).ok_or_else(commands::usage)
 }
 
 fn repo_arg(plain: &[String]) -> Result<String, String> {
@@ -112,8 +79,8 @@ fn show_repo(m: &Value) -> String {
 }
 
 fn git(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows"])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("git", args)?)?;
     let req = match what {
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
@@ -208,7 +175,7 @@ fn git(args: &[String]) -> Result<(), String> {
             [r, run] => Request::GitRunDelete { repo: repo_arg(std::slice::from_ref(r))?, run: run.clone() },
             _ => return Err("git run-delete <repo> <run>".into()),
         },
-        _ => return Err(USAGE.into()),
+        _ => return Err(commands::usage()),
     };
     req.check()?;
     let mut c = Client::connect(Service::Git)?;
@@ -488,8 +455,8 @@ fn runs(repo: &str) -> Result<(), String> {
 }
 
 fn files(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, _) = flags(&args[1..], &[])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("files", args)?)?;
     match what {
         "list" => {
             let req = Request::FilesList { prefix: plain.first().cloned() };
@@ -544,18 +511,25 @@ fn files(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "delete" => {
-            let req = Request::FilesDelete { name: plain.first().ok_or("which file?")?.clone() };
+            let name = plain.first().ok_or("which file?")?.clone();
+            let req = Request::FilesDelete { name: name.clone() };
             req.check()?;
+            if named.contains_key("dry-run") {
+                let v = Client::connect(Service::Files)?.call(&Request::FilesList { prefix: Some(name.clone()) })?;
+                let file = v.as_array().into_iter().flatten().find(|f| f["name"] == name.as_str()).ok_or(format!("{name}: no such file"))?;
+                println!("would delete {} ({} bytes)", safe(&name), file["size"].as_u64().unwrap_or(0));
+                return Ok(());
+            }
             Client::connect(Service::Files)?.call(&req)?;
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
 fn mail(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["label", "search", "limit", "to", "subject", "confirm"])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("mail", args)?)?;
     match what {
         "list" => {
             let req = Request::MailList {
@@ -615,7 +589,7 @@ fn mail(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
@@ -716,8 +690,8 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
 }
 
 fn photos(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["album", "from", "to", "search", "limit"])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("photos", args)?)?;
     let opt_date = |k: &str| named.get(k).map(|d| date(d)).transpose();
     let to_end = |t: Option<i64>| t.map(|t| t + 86_399);
     match what {
@@ -847,11 +821,14 @@ fn photos(args: &[String]) -> Result<(), String> {
             println!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
 fn computer(args: &[String]) -> Result<(), String> {
+    // what follows the name is ssh's own, options too
+    let own = if args.first().is_some_and(|v| v == "ssh") { args.get(1..2).unwrap_or(&[]) } else { args.get(1..).unwrap_or(&[]) };
+    flags(own, row("computer", args)?)?;
     match args.first().map(String::as_str) {
         Some("list") => {
             let v = Client::connect(Service::Computers)?.call(&Request::ComputersList)?;
@@ -865,7 +842,7 @@ fn computer(args: &[String]) -> Result<(), String> {
         // ssh's ProxyCommand: this command's own connection to the app,
         // carried on to the computer's SSH; nothing listens anywhere
         Some("connect") => connect(args.get(1).ok_or("connect <name>")?),
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
@@ -985,28 +962,22 @@ fn owned(r: &str) -> (Option<String>, String) {
     }
 }
 
-const TALK_USAGE: &str = "commonty pr list <repo> [--state open|closed]
-commonty pr view <repo> <number>
-commonty pr create <repo> --title <text> --head <branch> [--base <branch>] [--body <text>] [--draft]
-commonty pr list|issue list also take --search <text>, --label <name>, --author <name>
-commonty pr comment <repo> <number> --body <text> [--path <file> --line <n> [--start <n>] [--old] | --reply <comment id>]
-commonty pr resolve <repo> <number> <comment id>
-commonty pr diff <repo> <number>
-commonty pr review <repo> <number> approve | changes | comment [--body <text>]
-commonty pr edit <repo> <number> [--title <text>] [--body <text>] [--add-label <name>] [--remove-label <name>] [--state open|done|notPlanned]
-commonty pr merge <repo> <number> [--method merge|squash|rebase]   (asked in the app)
-commonty pr queue | unqueue <repo> <number>
-commonty issue list | view | create | comment | edit <repo> ...
-commonty queue <repo> [run | on --checks a,b [--depth <n>] | off]";
+fn talk_usage() -> String {
+    commands::help(&["pr", "issue", "queue"])
+}
+
+fn talk_row(what: &str, args: &[String]) -> Result<&'static commands::Command, String> {
+    args.first().and_then(|v| commands::find(what, v)).ok_or_else(talk_usage)
+}
 
 // The actions a `pr`, `issue` or `queue` command asks the app for, in order
 fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
-    let (plain, named) = flags(args, &["state", "title", "head", "base", "body", "add-label", "remove-label", "method", "checks", "depth", "path", "line", "start", "reply", "label", "author", "search"])?;
+    let (plain, named) = flags(args, talk_row(what, args)?)?;
     let named_or = |k: &str, or: &str| named.get(k).cloned().unwrap_or_else(|| or.to_string());
     let need = |k: &str| named.get(k).cloned().ok_or(format!("--{k} is needed"));
     let number = |s: &String| s.trim_start_matches('#').parse::<u64>().map_err(|_| format!("{s}: not a number"));
     if what == "queue" {
-        let repo = plain.first().ok_or(TALK_USAGE)?;
+        let repo = plain.first().ok_or_else(talk_usage)?;
         return Ok(vec![match plain.get(1).map(String::as_str) {
             None | Some("run") => json!({ "do": "queuePass", "repo": repo }),
             Some("on") => {
@@ -1015,12 +986,12 @@ fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
                 json!({ "do": "queueSetting", "repo": repo, "depth": depth, "checks": checks })
             }
             Some("off") => json!({ "do": "queueSetting", "repo": repo }),
-            _ => return Err(TALK_USAGE.into()),
+            _ => return Err(talk_usage()),
         }]);
     }
     let pull = what == "pr";
-    let verb = plain.first().map(String::as_str).ok_or(TALK_USAGE)?;
-    let (owner, repo) = owned(plain.get(1).ok_or(TALK_USAGE)?);
+    let verb = plain.first().map(String::as_str).ok_or_else(talk_usage)?;
+    let (owner, repo) = owned(plain.get(1).ok_or_else(talk_usage)?);
     let at = |mut v: Value| {
         if let Some(o) = &owner {
             v["owner"] = json!(o);
@@ -1077,7 +1048,7 @@ fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
         }
         "merge" if pull => vec![at(json!({ "do": "merge", "repo": repo, "number": n()?, "method": named_or("method", "merge") }))],
         "queue" | "unqueue" if pull => vec![at(json!({ "do": "queue", "repo": repo, "number": n()?, "on": verb == "queue" }))],
-        _ => return Err(TALK_USAGE.into()),
+        _ => return Err(talk_usage()),
     })
 }
 
@@ -1099,8 +1070,7 @@ fn code(message: &str) -> &'static str {
 
 // A list narrowed on this side: its items with `--search` in their title,
 // with `--label`, by `--author`
-fn narrow(mut list: Value, args: &[String]) -> Value {
-    let Ok((_, named)) = flags(args, &["search", "label", "author", "state"]) else { return list };
+fn narrow(mut list: Value, named: &Named) -> Value {
     let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) else { return list };
     items.retain(|i| {
         named.get("search").is_none_or(|s| i["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&s.to_lowercase())))
@@ -1114,11 +1084,13 @@ fn narrow(mut list: Value, args: &[String]) -> Value {
 // `{"error":{"code","message"}}`
 fn talk(what: &str, args: &[String]) -> ExitCode {
     let run = || -> Result<(), String> {
-        for action in talk_actions(what, args)? {
+        let actions = talk_actions(what, args)?;
+        let (_, named) = flags(args, talk_row(what, args)?)?;
+        for action in actions {
             let req = Request::GitTalk { action };
             req.check()?;
             let v = Client::connect(Service::Git)?.call(&req)?;
-            println!("{}", safe(&narrow(v, args).to_string()));
+            println!("{}", safe(&narrow(v, &named).to_string()));
         }
         Ok(())
     };
@@ -1134,14 +1106,17 @@ fn talk(what: &str, args: &[String]) -> ExitCode {
 fn main() -> ExitCode {
     commonty_agent::mark();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // nothing runs that is not in the table, so not in the help
+    let known = |g: &str| args.get(1).is_some_and(|v| commands::find(g, v).is_some());
     let r = match args.first().map(String::as_str) {
+        Some(g @ ("git" | "files" | "mail" | "photos" | "computer")) if !known(g) => Err(commands::usage()),
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
         Some("computer") => computer(&args[1..]),
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -1202,6 +1177,10 @@ mod tests {
             assert!(Request::GitTalk { action }.check().is_err(), "{line}");
         }
         assert!(talk_actions("issue", &words("merge tool 4")).is_err());
+        // an option of another command is none of this one's
+        for (what, line) in [("pr", "merge tool 4 --draft"), ("pr", "queue tool 4 --dry-run"), ("issue", "edit tool 4 --title T --method squash"), ("queue", "tool off --force")] {
+            assert!(talk_actions(what, &words(line)).unwrap_err().contains("nothing was done"), "{line}");
+        }
         assert!(Request::GitTalk { action: json!({ "do": "delete", "repo": "tool" }) }.check().is_err());
         assert!(Request::GitTalk { action: json!({ "do": "comment", "repo": "../x" }) }.check().is_err());
     }
@@ -1210,7 +1189,7 @@ mod tests {
     fn a_list_is_narrowed_by_title_label_and_author() {
         let list = || json!({ "items": [{ "title": "Plant Beans", "labels": ["pest"], "author": "ann" }, { "title": "Water", "labels": [], "author": "bo" }] });
         for (args, left) in [("list t", 2), ("list t --search beans", 1), ("list t --label pest", 1), ("list t --author bo", 1), ("list t --author bo --label pest", 0)] {
-            assert_eq!(narrow(list(), &words(args))["items"].as_array().unwrap().len(), left, "{args}");
+            assert_eq!(narrow(list(), &flags(&words(args), commands::find("pr", "list").unwrap()).unwrap().1)["items"].as_array().unwrap().len(), left, "{args}");
         }
     }
 
