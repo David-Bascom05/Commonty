@@ -1210,7 +1210,7 @@ impl Local {
             self.cards(|_| ())?;
             if seen > 0 {
                 let dir = self.first_dir(repo);
-                let kept = std::fs::read(dir.join("card.json")).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
+                let kept = commonty_storage::kept::read(&dir.join("card.json")).ok().flatten().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
                 // with commits missing, who changed a file last is not known
                 let kept = kept.filter(|k| k.card.commits > 0 || !matches!(a, Action::Last { .. }));
                 if let Some(v) = kept.and_then(|k| self.read_from(a, repo, &dir, &k.card, &k.conflicts).ok()) {

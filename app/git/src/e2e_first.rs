@@ -1,5 +1,8 @@
 //! The first time a repository is opened on a device: its page is there
 //! before its copy is whole (commonty_git's early)
+use crate::git::GitExt;
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::{write_bound, Bound};
 use commonty_app_device::testing::{second, with_slow_box, Slow, PLACE};
 use commonty_git::app::Local;
 use commonty_storage::{boxes::PieceStore, client::Client};
@@ -62,6 +65,13 @@ fn noise(seed: u64, n: usize) -> Vec<u8> {
 /// her second device, new, at the end of a line
 fn new_device(tmp: &Path, pushes: usize, files: usize, size: usize, rate: Option<u64>, trip: u64) -> Client {
     let (d, slow) = with_slow_box(&tmp.join("one"));
+    pushed(&d, tmp, pushes, files, size);
+    let mut c = second(&d, &tmp.join("two"), &slow);
+    c.attach(PLACE, "r", "h", "box", Arc::new(Line { at: slow, trip: Duration::from_millis(trip), rate, free: Mutex::new(Instant::now()) }));
+    c
+}
+
+fn pushed(d: &Device, tmp: &Path, pushes: usize, files: usize, size: usize) {
     let work = tmp.join("work");
     std::fs::create_dir_all(work.join("assets")).unwrap();
     std::fs::create_dir_all(work.join("src")).unwrap();
@@ -87,10 +97,7 @@ fn new_device(tmp: &Path, pushes: usize, files: usize, size: usize, rate: Option
         }).unwrap();
         listed.insert("refs/heads/main".to_string(), tip);
     }
-    commonty_app_device::testing::until_whole(&d);
-    let mut c = second(&d, &tmp.join("two"), &slow);
-    c.attach(PLACE, "r", "h", "box", Arc::new(Line { at: slow, trip: Duration::from_millis(trip), rate, free: Mutex::new(Instant::now()) }));
-    c
+    commonty_app_device::testing::until_whole(d);
 }
 
 fn page() -> [Value; 4] {
@@ -147,6 +154,36 @@ fn the_front_page_is_there_before_the_copy_is_whole() {
     assert_eq!(names(&now(1)), names(of("tree")));
     assert_eq!(of("repo")["commits"], 2);
     assert_eq!(now(0)["language"], "rust");
+}
+
+/// The app itself: every read of the page asked at once, on a device whose
+/// copy was taken away, and the copy whole behind them
+#[test]
+fn the_app_fetches_a_first_copy_once_behind_the_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("one");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_bound(&dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
+    let (d, _) = with_slow_box(&dir);
+    pushed(&d, tmp.path(), 2, 3, 2 << 20);
+    let local = crate::git::local(&d, &dir.join("git"), "maria");
+    assert!(local.cold("garden"));
+    let list = d.git_in(None, act(&json!({ "do": "repos" }))).unwrap();
+    assert_eq!(list[0]["name"], "garden");
+    assert!(local.cold("garden"), "the list made the copy");
+    let ask = |a: &Value| d.git_in(None, act(a)).unwrap();
+    let got: Vec<Value> = std::thread::scope(|s| page().map(|a| s.spawn(move || ask(&a))).into_iter().map(|t| t.join().unwrap()).collect());
+    assert_eq!(got[3]["text"], "# Garden\n\nPush 1\n");
+    assert_eq!(got[2]["commits"].as_array().unwrap().len(), 2);
+    // a file only the whole copy has, waited for
+    let blob = ask(&json!({ "do": "blob", "repo": "garden", "path": "assets/0-0.bin" }));
+    assert_eq!(blob["size"], 2 << 20);
+    assert!(d.git_in(None, act(&json!({ "do": "repo", "repo": "nothing" }))).is_err());
+    let began = Instant::now();
+    while local.cold("garden") || dir.join("git/kept/garden/first.git").exists() {
+        assert!(began.elapsed() < Duration::from_secs(30), "never whole");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Measured by hand: cargo test -p commonty-app-git first_opening -- --ignored --nocapture

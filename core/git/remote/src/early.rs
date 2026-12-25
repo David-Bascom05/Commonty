@@ -174,3 +174,58 @@ impl<'a> Start<'a> {
         Some(out)
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::gitcli::Git;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=ann", "-c", "user.email=ann@example.org", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    }
+
+    // every cut of a pack full of changes opens with git, and with what a
+    // phone has in its place; none goes past what was asked
+    #[test]
+    fn a_pack_cut_after_any_object_is_a_pack() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        for n in 0..12 {
+            for f in 0..6u32 {
+                // its own lines, one of them changed each time
+                let line = |i: u32| if i < n * 7 && i % 7 == 0 { format!("changed {i}\n") } else { format!("{}\n", blake3::hash(&(f * 1000 + i).to_le_bytes()).to_hex()) };
+                std::fs::write(work.join(format!("f{f}.txt")), (0..200).map(line).collect::<String>()).unwrap();
+            }
+            git(&work, &["add", "-A"]);
+            git(&work, &["commit", "-qm", &format!("Change {n}")]);
+        }
+        let tip = git(&work, &["rev-parse", "main"]);
+        let (pack, objects) = Git::at(&work.join(".git")).pack(&[tip.clone()], &[]).unwrap();
+        let mut s = Start::new(Box::new(&pack[..])).unwrap();
+        assert_eq!(s.total, objects);
+        assert!(s.cut().is_none());
+        let mut cuts = 0;
+        for to in (0..pack.len() + 64).step_by(pack.len() / 60) {
+            let before = s.objects;
+            s.read_to(to).unwrap();
+            assert!(s.got.len() <= to.max(12), "read {} of {to}", s.got.len());
+            let Some(cut) = s.cut().filter(|_| s.objects > before) else { continue };
+            cuts += 1;
+            for phone in [false, true] {
+                let bare = tmp.path().join(format!("{to}-{phone}.git"));
+                crate::gixops::init_bare(&bare).unwrap();
+                if phone { crate::gixops::index_pack(&bare, &cut).unwrap() } else { Git::at(&bare).index_pack(&cut).unwrap() }
+                assert!(crate::gixops::has(&bare, &tip), "no tip in {} objects cut at {to} (phone: {phone}): {}", s.objects, git(&bare, &["cat-file", "--batch-check", "--batch-all-objects"]));
+            }
+        }
+        assert!(cuts >= 5 && s.whole(), "{cuts} cuts, {} of {objects}", s.objects);
+        assert_eq!(s.cut().unwrap(), pack);
+        // one that ends early says so, and is no pack past its last object
+        let mut short = Start::new(Box::new(&pack[..pack.len() / 2])).unwrap();
+        assert!(short.read_to(pack.len()).is_err());
+    }
+}

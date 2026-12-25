@@ -122,6 +122,7 @@ KEEPS = {
     "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, while the player's queue is alive (`Alive`)"),
     "core/git/remote/src/changes.rs": (["CHANGES"], "no: a count of changes, no name or content"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
+    "core/git/remote/src/early.rs": (["GOING"], "no: the folders of repositories whose first copy is being made, each gone when that ends, which a lock does"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
