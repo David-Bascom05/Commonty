@@ -171,3 +171,14 @@ system's dialog, several or a folder into the folder chosen.
 | half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
 | a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
 | a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |
+
+## Stars
+
+A star is a small file of its own, `.commonty/files/stars/<hash of the name>`,
+that holds the name it is on. It goes along when that is renamed or moved, and
+waits while it is in Trash.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| two devices star at once and one star is lost | each star is its own file | by its form |
+| a rename or a move loses it | the change that moves the file moves its star after | `a_star_stays_with_what_it_is_on` |

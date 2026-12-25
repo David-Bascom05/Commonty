@@ -14,7 +14,7 @@ pub fn text(name: &str) -> Option<&'static str> {
 
 type File = (String, u64, u64);
 /// The person's files, the folders with none in them, and Trash
-struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File> }
+struct Kept { files: Vec<File>, folders: Vec<String>, trash: Vec<File>, stars: Vec<String> }
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 fn first() -> Kept {
@@ -25,7 +25,7 @@ fn first() -> Kept {
         ("Budget 2027.csv", 64_000, 1), ("Lake house plan.md", 900, 0), ("Lease.pdf", 880_000, 22), ("backup.py", 700, 9), ("bread.jpg", 2_900_000, 4),
         ("dock at dawn.jpg", 4_600_000, 2), ("lake.jpg", 3_800_000, 2), ("lullaby.m4a", 5_100_000, 80), ("model.blend", 148_000_000, 120), ("swim race.mp4", 412_000_000, 5),
     ].iter().map(|(n, s, d)| (n.to_string(), *s, t - d * day - 600)).collect();
-    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)] }
+    Kept { files, folders: vec!["Letters/".into()], trash: vec![("old list.txt".into(), 1_200, t - 2 * day)], stars: vec!["Recipes/".into()] }
 }
 
 fn has(folder: &str, name: &str) -> bool { if folder.ends_with('/') { name.starts_with(folder) } else { name == folder } }
@@ -47,7 +47,7 @@ pub fn files(action: &Value) -> Result<Value, String> {
                 [("photos/state", 900_000u64), ("movies/state", 84_000), ("git/tips", 12_000)].iter()
                     .map(|(n, s)| json!({ "app": n.split('/').next(), "name": n, "size": s, "time": now() - 86400 })).collect()
             };
-            Ok(json!({ "things": said(&k.files), "folders": k.folders, "token": "walk", "apps": apps }))
+            Ok(json!({ "things": said(&k.files), "folders": k.folders, "stars": k.stars, "token": "walk", "apps": apps }))
         }
         "trash" => Ok(json!(k.trash.iter().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t, "version": n })).collect::<Vec<_>>())),
         "newFolder" => { k.folders.push(text("name") + "/"); Ok(json!({ "name": text("name") + "/" })) }
@@ -70,6 +70,12 @@ pub fn files(action: &Value) -> Result<Value, String> {
                 back.push(json!([to, from]));
             }
             Ok(json!({ "names": [], "undo": { "do": "moveBack", "names": back } }))
+        }
+        "star" => {
+            let names = texts("names");
+            k.stars.retain(|s| !names.contains(s));
+            if action["on"] == true { k.stars.extend(names); }
+            Ok(json!({ "names": [] }))
         }
         // beside its own, as the device names it
         "copy" => {

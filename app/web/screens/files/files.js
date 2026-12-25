@@ -100,6 +100,14 @@ export const files = {
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
       if (!l) return [];
       if (view === "recent") return [...l.things].sort((a, b) => b.time - a.time).slice(0, 200);
+      if (view === "starred") {
+        const at = new Map(l.things.map((t) => [t.name, t]));
+        return sorted([...l.stars].map((s) => {
+          if (!s.endsWith("/")) return at.get(s);
+          const name = s.slice(0, -1);
+          return inside(l.things, l.folders, parent(name)).find((t) => t.folder && t.name === name);
+        }).filter(Boolean));
+      }
       if (view === "search") {
         const q = (p.query ?? "").toLowerCase();
         return sorted([...l.things, ...l.apps].filter((t) => base(t.name).toLowerCase().includes(q)));
@@ -188,6 +196,7 @@ export const files = {
         l.length === 1 ? { label: "Rename", icon: "label", onpick: () => rename(l[0]) } : null,
         { label: "Move", icon: "folder", onpick: move },
         { label: "Download", icon: "download", onpick: () => store.download(l) },
+        { label: l.every(store.starred) ? "Unstar" : "Star", icon: "star", onpick: () => { store.star(l, !l.every(store.starred)); } },
         { label: "Make a copy", icon: "copy", onpick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onpick: remove }] : []),
@@ -260,26 +269,27 @@ export const files = {
     const more = (t) => el("button", { type: "button", className: "fs-more", ariaLabel: `More for ${base(t.name)}`, ariaHasPopup: "menu", // one a row
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom }, t); } }, icon("more", 18));
     const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
+    const starOf = (t) => (mine && view !== "trash" && !t.app && store.starred(t) ? (() => { const i = icon("starred", 14); i.classList.add("star"); return i; })() : null);
     const row = (t) => {
-      const where = ["recent", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
+      const where = ["recent", "starred", "search", "trash"].includes(view) && parent(t.name) ? el("span", { className: "where", text: parent(t.name) }) : null;
       const end = view === "trash" ? small("Put back", () => { picked.clear(); store.putBack([t]); }) : (t.app && !t.folder) || t.fresh ? el("span") : more(t);
       return el("div", attrs(t, "fs-row"),
         el("span", { className: "face" }, face(t, false)),
-        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null),
+        nameOf(t) ?? el("span", { className: "nm" }, el("span", { className: "t", text: base(t.name), title: base(t.name) }), starOf(t), where, t.app && !folder ? el("span", { className: "of", text: appName(t.app) }) : null),
         t.up ? said(t.up) : el("span", { className: "when", text: t.time ? when(t.time, false) : "" }),
         el("span", { className: "sz", text: t.folder ? "" : size(t.size) }), end);
     };
     const card = (t) => el("div", attrs(t, `fs-card${t.folder ? " dir" : ""}`),
       t.folder ? null : face(t, true),
       el("span", { className: "cap" }, t.folder ? face(t, false) : null,
-        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
+        nameOf(t) ?? el("span", { className: "t", text: base(t.name), title: base(t.name) }), starOf(t), view === "trash" || t.fresh || (t.app && !t.folder) ? null : more(t)),
       t.up ? said(t.up) : null);
 
     // a row is made once and kept while what it says is the same: a list read
     // again, or an upload's next step, makes only what is new
     const made = new Map(); // by id: { says, e }
     let now = new Map(); // by id: what is there
-    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], isDrawn(t.name) && store.tileOf(t), naming?.id === idOf(t)]);
+    const saysOf = (t) => JSON.stringify([look.grid, t.name, t.size, t.time, t.folder, t.fresh, t.up && [t.up.id, t.up.state, t.up.why], mine && store.starred(t), isDrawn(t.name) && store.tileOf(t), naming?.id === idOf(t)]);
     const kept = (make) => (old) => {
       const t = now.get(idOf(old)) ?? old, says = saysOf(t);
       let m = made.get(idOf(t));
@@ -296,7 +306,7 @@ export const files = {
     const drawTop = () => {
       const l = pickedThings();
       const home = view === "apps" ? "Apps' folders" : key ? currentSpace().title : "My files";
-      const title = { recent: "Recent", trash: "Trash", search: `“${p.query ?? ""}”` }[view];
+      const title = { recent: "Recent", starred: "Starred", trash: "Trash", search: `“${p.query ?? ""}”` }[view];
       const parts = folder ? folder.split("/") : [];
       const to = (f) => go("files", { ...(view === "apps" ? { view } : {}), folder: f });
       const up = (text, f) => el("button", { type: "button", className: "up", title: text, dataset: mine ? { into: f } : {}, onclick: () => to(f) }, el("span", { className: "t", text })); // a part of the heading, and a place to drop on
@@ -344,7 +354,7 @@ export const files = {
         return;
       }
       if (!shown.length) {
-        const none = { trash: "Trash is empty", search: "Nothing found" }[view] ?? (folder ? "Empty folder" : "No files yet");
+        const none = { trash: "Trash is empty", search: "Nothing found", starred: "Nothing starred" }[view] ?? (folder ? "Empty folder" : "No files yet");
         body.replaceChildren(el("c-empty", { className: "fs-none", icon: view === "trash" ? "trash" : "folder", title: none, dataset: { monty: "files.table" } }));
         return;
       }
@@ -429,7 +439,7 @@ export const files = {
         { label: "Upload files", icon: "upload", onpick: pickFiles(false) }, ...(status?.canScan ? [] : [{ label: "Upload a folder", icon: "upload", onpick: pickFiles(true) }])])).catch(fail) });
       const spaces = spaceList().filter((s) => s.id);
       Object.assign(bar, { top: mine && (view === "mine") ? newB : null, active: view === "mine" ? (key ? `space:${key}` : "mine") : view,
-        items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" },
+        items: [{ key: "mine", label: "My files", icon: "home" }, { key: "recent", label: "Recent", icon: "clock" }, ...(key ? [] : [{ key: "starred", label: "Starred", icon: "star" }]),
           ...spaces.map((s) => ({ key: `space:${s.id}`, label: s.title, dot: s.colour, group: "Shared" })),
           { key: "buckets", label: "Buckets", icon: "box", gap: true },
           ...(appsOn() && !key ? [{ key: "apps", label: "Apps' folders", icon: "all" }] : []),

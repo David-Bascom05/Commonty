@@ -181,6 +181,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("files", json!({ "action": { "do": "delete", "names": [format!("{MARKER}.txt")] } })),
         ("files", json!({ "action": { "do": "putBack", "items": [{ "name": "x", "version": "1.1" }], "folders": [] } })),
         ("files", json!({ "action": { "do": "copy", "names": ["notes.txt"], "to": "" } })),
+        ("files", json!({ "action": { "do": "star", "names": ["notes.txt"], "on": true } })),
         ("files", json!({ "action": { "do": "versions", "name": "notes.txt" } })),
         ("files", json!({ "action": { "do": "restore", "name": "notes.txt", "version": "1.1" } })),
         ("files", json!({ "action": { "do": "download", "names": ["notes.txt"] } })),
