@@ -1287,3 +1287,22 @@ fn folders_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
     assert_eq!((names(&a), a.folders()), (names(&b), b.folders()));
     assert_eq!(names(&a), ["Loud", "Very quiet"], "and the next read agrees");
 }
+
+// The same of records saved: one saved elsewhere shows, one taken away here meanwhile stays away
+#[test]
+fn records_changed_in_the_middle_of_a_refresh_keep_both_devices_words() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    a.save_record(&mine, record("r1", "Relay", 100, false)).unwrap();
+    t.look(&mut b, 150);
+    b.save_record(&mine, record("r2", "Fence Line", 200, false)).unwrap();
+    let read = Music::fetch(a.snapshot(), &t.lib, &mine).unwrap();
+    a.save_record(&mine, record("r1", "Relay", 300, true)).unwrap();
+    a.apply(read, &none, 400).unwrap();
+    let ids = |m: &Music| m.saved().active().iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&a), ["r2"]);
+    t.look(&mut a, 500);
+    t.look(&mut b, 500);
+    assert_eq!((ids(&a), ids(&b)), (vec!["r2".to_string()], vec!["r2".to_string()]), "and the next read agrees");
+}
