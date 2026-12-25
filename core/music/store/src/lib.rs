@@ -550,14 +550,16 @@ impl Music {
         let mut own = Vec::new();
         // copies two devices left of a record are joined into it first (as storage folds them);
         // one that cannot be joined stays where it is, is not read, and is tried again next time
-        let listed = mine.0.list(names::PERSONAL_PREFIX)?;
+        // only names of the exact shapes: any other file under music/p/ is the person's
+        let ours = |l: Vec<(String, String)>| -> Vec<(String, String)> { l.into_iter().filter(|(n, _)| names::Personal::parse_copy(n).is_some()).collect() };
+        let listed = ours(mine.0.list(names::PERSONAL_PREFIX)?);
         let bases: std::collections::BTreeSet<&str> = listed.iter().filter_map(|(n, _)| n.split_once(COPY).map(|p| p.0)).collect();
         let listed = if bases.is_empty() { listed } else {
             for base in bases {
                 let Some(join) = join_for(base) else { continue };
                 if let Err(e) = mine.0.update(base, join, &mut |_| Ok(None)) { eprintln!("music: {base} left as it is: {e}"); }
             }
-            mine.0.list(names::PERSONAL_PREFIX)?
+            ours(mine.0.list(names::PERSONAL_PREFIX)?)
         };
         for (n, stamp) in listed {
             if n.contains(COPY) { continue; }

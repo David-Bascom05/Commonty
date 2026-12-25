@@ -453,12 +453,18 @@ impl agent_kept::Keep for AppKeep<'_> {
     }
 }
 
-// what Files may name: never the inbox's or the repositories' own files
+// what a program may name in Files: never the inbox's, the repositories' or
+// Music's own files (a person's own in a folder of that name, yes)
 fn listable(name: &str) -> bool {
-    !(name.starts_with("mail/") || name.starts_with("git/") || name.starts_with(commonty_app_core::apps::FOLDER))
+    !(name.starts_with("git/") || commonty_app_core::apps::hidden_from_files(name))
 }
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
+    if let Request::FilesGet { name } | Request::FilesPut { name, .. } | Request::FilesDelete { name } = &req {
+        if !listable(name) {
+            return Err(format!("{name:?}: {}", commonty_agent::proto::IN_THE_APP));
+        }
+    }
     match req {
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
@@ -800,6 +806,18 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a program reaches a person's own music/ folder, and never the app's files there
+    #[test]
+    fn programs_reach_a_persons_own_music_folder_and_no_apps_files() {
+        let id = "0123456789abcdef0123456789abcdef";
+        for n in ["music/song.mp3", "music/t/notes.txt", "music/gone/list", "music/o/x", "photos/1"] {
+            assert!(listable(n), "{n}");
+        }
+        for n in [format!("music/o/{id}"), format!("music/gone/{id}"), "music/p/queue".into(), "mail/index.json".into(), "git/a/b".into(), ".commonty/apps".into()] {
+            assert!(!listable(&n), "{n}");
+        }
+    }
 
     // Developer settings drawn at once (2026-12-20: Programs on Loading
     // while a sync held the client): a look never waits for a read, one

@@ -56,6 +56,9 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["mail"]
     } else if name.starts_with("git/") {
         vec!["git"]
+    } else if commonty_app_core::apps::own_file(name) {
+        // a person's own file under music/ is Files'
+        vec!["music"]
     } else if name.starts_with(".commonty/pages") {
         vec!["pages"]
     } else if name.starts_with(".commonty/passwords/") {
@@ -69,6 +72,8 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
 
 // the app registered under the first folder of `name`
 fn own(name: &str) -> Option<&'static str> {
+    // Music is told of its own names (`services_of`), not of a person's files in a folder of its name
+    if name.starts_with("music/") { return None; }
     name.split_once('/').and_then(|(folder, _)| crate::hooks::registered(folder))
 }
 

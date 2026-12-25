@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-music-store = { path = "../../core/music/store" }
@@ -25,4 +26,7 @@ zeroize = { version = "1", features = ["serde"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 
 [dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-keystore = { path = "../keystore" }
+commonty-app-authn = { path = "../authn" }
 tempfile = "3"
