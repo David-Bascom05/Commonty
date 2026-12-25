@@ -5,6 +5,7 @@
 import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData, redrawn } from "./git.js";
 import { trail } from "./trail.js";
+import { mayLeave } from "./rules.js";
 import { currentSpace } from "../../space.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
@@ -15,7 +16,7 @@ function redraw() {
   if (!shown?.isConnected) return;
   const typing = document.activeElement;
   if (typing && shown.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus")) return;
+  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus, .rule-edit")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
   const next = redrawn(() => render(at, host));
@@ -65,6 +66,7 @@ export const git = {
   },
   onSearch(q) { go("git", { to: to.search(q), query: q }); },
   back() {
+    if (shown && mayLeave(shown, () => git.back())) return true;
     const parent = walked.back() ?? up(at);
     if (!parent) return false;
     go("git", { to: parent });

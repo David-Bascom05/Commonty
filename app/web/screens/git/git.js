@@ -21,7 +21,7 @@ import "../../kit/field.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
-import { rulesPage } from "./rules.js";
+import { mayLeave, rulesPage } from "./rules.js";
 
 // ---- addresses
 
@@ -263,9 +263,12 @@ function problem(e, root) {
 
 // ---- the screens
 
-export function render(href, host) {
+export function render(href, outer) {
   const p = parse(href);
   const root = el("div", { className: "git" });
+  // no link and no Back leaves a half-changed rule without asking
+  const asked = (leave) => { if (!mayLeave(root, leave)) leave(); };
+  const host = Object.create(outer, { go: { value: (to) => asked(() => outer.go(to)) }, back: { value: () => asked(() => outer.back()) } });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
   const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   const view = views[p.view];
