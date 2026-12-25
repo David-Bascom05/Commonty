@@ -297,7 +297,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
   .pj-cell-col, .pj-colhead { scroll-snap-align: start; }
   .pj-issue { padding: var(--s3); }
   /* one row: the rest of the head is in its menu */
-  .pj-issue-head { gap: var(--s2); } .pj-issue-head > :is(.pj-branch, .pj-follow), .pj-walk .n { display: none; }
+  .pj-issue-head { gap: var(--s2); } .pj-issue-head > c-button.pj-act:is(.pj-branch, .pj-follow), .pj-walk .n { display: none; }
   .pj-issue-head > .pj-issue-more { margin-left: auto; }
   /* the title and what it says, its properties, then the rest */
   .pj-issue-cols { display: flex; flex-direction: column; align-items: stretch; gap: var(--s3); }
