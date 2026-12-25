@@ -593,6 +593,7 @@ crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str,
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
 crate::client: impl Client :: pub fn left_out(&self) -> Option<String>
 crate::client: impl Client :: pub fn list(&self) -> Vec<Listed>
+crate::client: impl Client :: pub fn list_under(&self, prefix: &str) -> Vec<Listed>
 crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, String)>
 crate::client: impl Client :: pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error>
 crate::client: impl Client :: pub fn mine_kept(&self) -> String
@@ -1349,6 +1350,7 @@ crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files :: p
 crate::pieces: impl Files
 crate::pieces: impl Files :: pub fn forget(&mut self, ids: &[VersionId])
 crate::pieces: impl Files :: pub fn listing(&self, without: &BTreeSet<VersionId>) -> Vec<(&Version, bool)>
+crate::pieces: impl Files :: pub fn listing_under(&self, prefix: &[u8], live: impl Fn(&Version) -> bool) -> Vec<(&Version, bool)>
 crate::pieces: impl Files :: pub fn merge(&mut self, other: &Files)
 crate::pieces: impl FromIterator<Version> for Versions
 crate::pieces: impl Key for Hash

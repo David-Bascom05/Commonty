@@ -245,6 +245,24 @@ fn a_rename_over_a_file_continues_its_history() {
 }
 
 #[test]
+fn an_empty_folder_is_no_file_in_any_listing() {
+    let dir = TempDir::new().unwrap();
+    let mut c = client(&dir, "laptop");
+    c.put("photos/a.jpg", b"a").unwrap();
+    c.make_folder("photos/empty").unwrap();
+    c.make_folder("photos").unwrap();
+    let names = |l: Vec<commonty_storage::client::Listed>| l.into_iter().map(|l| l.name).collect::<Vec<_>>();
+    assert_eq!(names(c.list()), ["photos/a.jpg"]);
+    for under in ["", "p", "photos", "photos/", "photos/a"] {
+        assert_eq!(names(c.list_under(under)), ["photos/a.jpg"], "{under:?}");
+    }
+    for under in ["photos/empty", "photos/empty/"] {
+        assert_eq!(names(c.list_under(under)), [""; 0], "{under:?}");
+    }
+    assert_eq!(c.folders(), ["photos", "photos/empty"]);
+}
+
+#[test]
 fn an_empty_folder_syncs_and_deletes_on_every_device() {
     let mut w = world();
     w.c.make_folder("Projects/New").unwrap();

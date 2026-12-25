@@ -85,6 +85,7 @@ fn entries(c: &Client) -> Vec<Entry> {
         let shown = names::shown(&f);
         Entry { plain: shown.clone(), shown, stored: f, size: 0, time: 0 }
     }));
+    out.sort_by(|a, b| a.shown.cmp(&b.shown));
     out
 }
 
@@ -116,9 +117,10 @@ fn last(name: &str) -> &str {
     &name[parent(name).len()..]
 }
 
-// what of `all` is the file `name`, or in the folder `name`
+// what of `all`, by their shown names in order, is the file `name`, or in the
+// folder `name`: no other is looked at
 fn of<'a>(all: &'a [Entry], name: &'a str) -> impl Iterator<Item = &'a Entry> {
-    all.iter().filter(move |e| if is_folder(name) { e.shown.starts_with(name) } else { e.shown == name })
+    all[all.partition_point(|e| e.shown.as_str() < name)..].iter().take_while(move |e| if is_folder(name) { e.shown.starts_with(name) } else { e.shown == name })
 }
 
 fn none(name: &str) -> String {
@@ -132,7 +134,7 @@ fn keep_folders(c: &mut Client, all: &[Entry], picked: &[&str], going: &BTreeSet
     let emptied: BTreeSet<&str> = picked.iter().map(|n| parent(n)).filter(|f| !f.is_empty()).collect();
     for f in emptied {
         let goes_too = picked.iter().any(|n| is_folder(n) && f.starts_with(n));
-        if !goes_too && !all.iter().any(|e| e.shown.starts_with(f) && !going.contains(e.stored.as_str())) {
+        if !goes_too && of(all, f).all(|e| going.contains(e.stored.as_str())) {
             make(c, f)?;
         }
     }
@@ -521,6 +523,36 @@ mod tests {
         d.lock(Why::Asked);
         assert!(ask(&d, json!({ "do": "list" })).is_err());
         assert!(ask(&d, json!({ "do": "delete", "names": ["b.txt"] })).is_err());
+    }
+
+    // a box has not answered a sync: what the person changes is done meanwhile
+    #[test]
+    fn a_change_goes_before_the_rest_of_a_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(&tmp.path().join("laptop"));
+        put(&d, &["a.txt", "b.txt"]);
+        slow.hold();
+        let syncing = { let d = d.clone(); std::thread::spawn(move || d.sync_whole()) };
+        crate::testing::until_a_sync_waits(&d, &slow);
+        let (done, is_done) = std::sync::mpsc::channel();
+        {
+            let d = d.clone();
+            std::thread::spawn(move || {
+                let undo = ask(&d, json!({ "do": "delete", "names": ["b.txt"] })).unwrap()["undo"].clone();
+                ask(&d, json!({ "do": "rename", "name": "a.txt", "to": "c.txt" })).unwrap();
+                ask(&d, json!({ "do": "newFolder", "name": "In" })).unwrap();
+                ask(&d, json!({ "do": "move", "names": ["c.txt"], "to": "In" })).unwrap();
+                ask(&d, undo).unwrap();
+                done.send(()).unwrap();
+            });
+        }
+        is_done.recv_timeout(std::time::Duration::from_secs(1)).expect("made while the box is asked");
+        assert!(slow.waiting() > 0, "the box answered");
+        assert_eq!(all(&d), ["In/", "In/c.txt", "b.txt"]);
+        slow.release();
+        syncing.join().unwrap().unwrap();
+        crate::testing::until_whole(&d);
+        assert_eq!(all(&d), ["In/", "In/c.txt", "b.txt"]);
     }
 
     // One device changes folder d, not knowing yet that another has just made

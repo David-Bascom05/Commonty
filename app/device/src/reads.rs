@@ -58,6 +58,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         Some("git") => vec!["git"],
         Some("music") => vec!["music"],
         Some("projects") => vec!["projects"],
+        Some("monty") => vec!["monty"],
         Some(_) if name.starts_with(".commonty/pages") => vec!["pages"],
         Some(_) if name.starts_with(".commonty/passwords/") => vec!["passwords"],
         Some(_) => vec!["home", "settings"],
@@ -208,6 +209,7 @@ mod tests {
             ("projects/house/plan.pdf", &["files", "home"]),
             ("projects/you", &["projects"]),
             ("music/settings", &["music"]),
+            ("monty/memory.json", &["monty"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");
         }

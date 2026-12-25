@@ -1567,7 +1567,7 @@ impl Source for Live {
 
     fn store_list(&self, prefix: &str) -> Vec<String> {
         let Ok(d) = self.on() else { return vec![] };
-        d.with_client(|c| Ok(c.list().into_iter().map(|l| l.name).filter(|n| n.starts_with(prefix)).collect())).unwrap_or_default()
+        d.with_client(|c| Ok(c.list_under(prefix).into_iter().map(|l| l.name).collect())).unwrap_or_default()
     }
 
     fn scratch(&self) -> Result<PathBuf, String> {
