@@ -929,6 +929,11 @@ team's changes, and `PersonalFile`, a person's own file.
   the running timer and views not shared. Two devices' texts of it are
   merged. It is at most 1 MiB, past which the oldest subscriptions made by
   themselves are left out; they are made again while their reason stands.
+- Only names of exactly these shapes are Projects' (`own_file` in
+  app/core/src/apps.rs; a team's id is 32 hex digits, a peer 16), and the
+  copies two devices leave of them. Files leaves those out, programs can
+  neither list, read, write nor delete them, and a change to one is
+  Projects'. Everything else under `projects/` is the person's own folder.
 - Nothing is said to be saved before core has it: a change that could not
   be kept answers "not saved" with why. A file that cannot be read stops
   Projects and is never written over.

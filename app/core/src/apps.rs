@@ -26,6 +26,31 @@ pub struct Choice {
 
 pub type Choices = BTreeMap<String, Choice>;
 
+/// Whether a stored name is one Projects gave a file of its own
+/// (app/projects/src/log.rs, you.rs), or the copy two devices left of one.
+/// Those show in Projects alone. Everything else under `projects/` is the
+/// person's, who may have had such a folder before the app came
+pub fn own_file(name: &str) -> bool {
+    let path = match name.split_once(" (conflict from ") {
+        Some((path, device)) if device.ends_with(')') => path,
+        Some(_) => return false,
+        None => name,
+    };
+    let hex = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    match path.split('/').collect::<Vec<_>>()[..] {
+        ["projects", "you"] => true,
+        // ids and numbers as the app writes them, and no other way
+        ["projects", "teams" | "money", team, peer, n] => hex(team, 32) && hex(peer, 16) && n.parse::<u64>().is_ok_and(|v| v.to_string() == n),
+        _ => false,
+    }
+}
+
+/// Whether Files leaves a path out: the inbox's files, the app's own
+/// settings, and what Projects keeps for itself
+pub fn hidden_from_files(path: &str) -> bool {
+    path.starts_with("mail/") || path.starts_with(FOLDER) || own_file(path)
+}
+
 pub fn known(app: &str) -> bool {
     APPS.contains(&app)
 }
@@ -129,6 +154,29 @@ mod tests {
 
     fn c(on: bool, at: u64) -> Choice {
         Choice { on, at }
+    }
+
+    #[test]
+    fn a_persons_own_folder_named_projects_stays_theirs() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let file = format!("projects/teams/{id}/0123456789abcdef/0");
+        for own in [
+            "projects/you".into(), "projects/you (conflict from desk)".into(), "projects/you (conflict from Ann's a/b (old))".into(),
+            file.clone(), format!("{file} (conflict from desk)"), format!("projects/money/{id}/0123456789abcdef/12"),
+        ] {
+            assert!(own_file(&own) && hidden_from_files(&own), "{own}");
+        }
+        for theirs in [
+            "projects", "projects/house/plan.pdf", "projects/teams", "projects/teams/notes", "projects/teams/house/plan/3",
+            "projects/teams/house/0123456789abcdef/3", "projects/you.txt", "projects/you/a.txt", "projects/you (conflict from desk", "projects/house (conflict from desk).pdf",
+            "Projects/you", "photos/1",
+        ].map(String::from).into_iter().chain([
+            format!("{file}.pdf"), format!("{file}/a"), format!("projects/teams/{id}/0123456789abcdef/03"), format!("projects/teams/{id}/0123456789abcdef/+3"),
+            format!("projects/teams/{id}/0123456789ABCDEF/3"), format!("projects/teams/{id}/3/3"), format!("projects/plans/{id}/0123456789abcdef/3"),
+        ]) {
+            assert!(!own_file(&theirs) && !hidden_from_files(&theirs), "{theirs}");
+        }
+        assert!(hidden_from_files("mail/index.json") && hidden_from_files(FILE));
     }
 
     #[test]

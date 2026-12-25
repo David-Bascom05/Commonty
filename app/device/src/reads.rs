@@ -32,7 +32,9 @@ pub const KEPT: &[&str] = &[
     "movies/state",
     "movies/trash",
     "movies/prefs",
-    "projects/",
+    "projects/teams/",
+    "projects/money/",
+    "projects/you",
 ];
 
 /// The files a save may leave in the inbox while a sync has the client:
@@ -57,7 +59,7 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["mail"]
     } else if name.starts_with("git/") {
         vec!["git"]
-    } else if name.starts_with("projects/") {
+    } else if commonty_app_core::apps::own_file(name) {
         vec!["projects"]
     } else if name.starts_with(".commonty/pages") {
         vec!["pages"]
@@ -70,9 +72,14 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
     }
 }
 
-// the app registered under the first folder of `name`
+// the app registered under the first folder of `name`. Projects' folder may
+// be the person's own: only its own files are its
 fn own(name: &str) -> Option<&'static str> {
-    name.split_once('/').and_then(|(folder, _)| crate::hooks::registered(folder))
+    let (folder, _) = name.split_once('/')?;
+    if folder == "projects" && !commonty_app_core::apps::own_file(name) {
+        return None;
+    }
+    crate::hooks::registered(folder)
 }
 
 /// What the window is told of a change to `name`: those above, and the app
@@ -208,6 +215,8 @@ mod tests {
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),
+            ("projects/you", &["projects"]),
+            ("projects/house/plan.pdf", &["files", "home"]),
             ("notes.txt", &["files", "home"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");

@@ -1665,8 +1665,8 @@ impl Device {
             Ok(c.list()
                 .into_iter()
                 // the inbox's and Projects' own files show there, the app's own
-                // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with("projects/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                // settings nowhere. By path: a copy two devices left is its file's
+                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.path))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,

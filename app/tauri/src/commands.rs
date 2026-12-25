@@ -962,11 +962,11 @@ mod sitting_tests {
 /// cycles, projects and the roadmap, from the device's copy, kept by core's
 /// saves (app/projects)
 #[tauri::command(async)]
-pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     match action["do"].as_str() {
         Some("save") => crate::projects::save(&app, &device, &action["action"]),
         Some("importApi") => commonty_app_projects::import_api(&device, &action),
         _ => commonty_app_projects::handle(&device, &action),
     }
-}
+})}

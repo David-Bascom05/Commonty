@@ -455,16 +455,22 @@ impl agent_kept::Keep for AppKeep<'_> {
 
 // what Files may name: never the inbox's, Projects' or the repositories' own files
 fn listable(name: &str) -> bool {
-    !(name.starts_with("mail/") || name.starts_with("projects/") || name.starts_with("git/") || name.starts_with(commonty_app_core::apps::FOLDER))
+    !(name.starts_with("git/") || commonty_app_core::apps::hidden_from_files(name))
 }
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
+    // the protocol took the name only in its clean form (proto.rs, `file_name`)
+    if let Request::FilesGet { name } | Request::FilesPut { name, .. } | Request::FilesDelete { name } = &req {
+        if !listable(name) {
+            return Err(format!("{name:?}: {}", commonty_agent::proto::IN_THE_APP));
+        }
+    }
     match req {
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
                 Ok(c.list()
                     .into_iter()
-                    .filter(|l| listable(&l.name) && prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
+                    .filter(|l| listable(&l.path) && prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
                     .map(|l| json!({ "name": l.name, "size": l.size, "time": l.time }))
                     .collect::<Vec<_>>())
             })?;
@@ -800,6 +806,35 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a program reaches a person's own projects/ folder, and never Projects' files
+    #[test]
+    fn programs_reach_a_persons_own_folder_and_no_apps_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let bytes = tmp.path().join("bytes");
+        std::fs::write(&bytes, b"a plan").unwrap();
+        let get = |n: &str| Request::FilesGet { name: n.into() };
+        let put = |n: &str| Request::FilesPut { name: n.into(), size: 6 };
+        let delete = |n: &str| Request::FilesDelete { name: n.into() };
+        let team = "projects/teams/0123456789abcdef0123456789abcdef/0123456789abcdef/0";
+        for n in ["projects/you", team, "projects/you (conflict from desk)", "mail/index.json", "git/a/b", ".commonty/apps"] {
+            // there, as the app left it
+            d.with_client_mut(|c| c.put(n, b"the app's").map_err(|e| e.to_string())).unwrap();
+            for r in [get(n), put(n), delete(n)] {
+                let e = files(&d, r, Some(&bytes)).err().unwrap_or_else(|| panic!("{n} was given to a program"));
+                assert!(e.ends_with(commonty_agent::proto::IN_THE_APP), "{e}");
+            }
+            assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), b"the app's");
+        }
+        let plan = "projects/house/plan.pdf";
+        files(&d, put(plan), Some(&bytes)).unwrap();
+        files(&d, get(plan), None).unwrap();
+        let Ok(Reply::Json(list)) = files(&d, Request::FilesList { prefix: None }, None) else { panic!("no list") };
+        assert_eq!(list.as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap()).collect::<Vec<_>>(), [plan]);
+        files(&d, delete(plan), None).unwrap();
+    }
 
     // Developer settings drawn at once (2026-12-20: Programs on Loading
     // while a sync held the client): a look never waits for a read, one

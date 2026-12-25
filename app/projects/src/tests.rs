@@ -8,8 +8,11 @@ use serde_json::json;
 use you::YOU;
 
 const WHO: &str = "ann";
+const T: &str = "0123456789abcdef0123456789abcdef";
 
 fn unlocked(dir: &std::path::Path) -> Device {
+    // as at the app's start: whatever test runs first or alone
+    register();
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     d
@@ -54,7 +57,7 @@ fn titles(d: &Device, team: &str) -> BTreeSet<String> {
 
 fn log_on(d: &Device) -> SavedLog {
     let me = files(d).unwrap().0;
-    let mut log = log_of(d, &me, "t", "", false);
+    let mut log = log_of(d, &me, T, "", false);
     for name in files(d).unwrap().1.keys() {
         let (parts, on) = parts(d, name).unwrap();
         for p in parts {
@@ -68,7 +71,7 @@ fn log_on(d: &Device) -> SavedLog {
 fn the_saved_log_holds_what_every_log_promises() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let me = peer_of(&files(&d).unwrap().0, "t");
+    let me = peer_of(&files(&d).unwrap().0, T);
     let open = || Box::new(log_on(&d)) as Box<dyn Log>;
     testing::a_change_is_kept_once_and_found_by_its_stamp(open(), me);
     testing::changes_come_back_in_the_order_they_were_taken(open(), me);
@@ -81,7 +84,7 @@ fn the_saved_log_holds_what_every_log_promises() {
 fn a_long_log_is_many_files_and_comes_back_whole() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let me = peer_of(&files(&d).unwrap().0, "t");
+    let me = peer_of(&files(&d).unwrap().0, T);
     let long = "x".repeat(20 << 10);
     let mut log = log_on(&d);
     // one by one, then many at once, as an import
@@ -97,6 +100,38 @@ fn a_long_log_is_many_files_and_comes_back_whole() {
     assert_eq!(got, (1..=100).collect());
     let n = files(&d).unwrap().1.len();
     assert!((5..=8).contains(&n), "{n} files");
+}
+
+// a folder the person had under the same name stays theirs, before Projects is
+// first used and after: listed, readable, unchanged, and no trouble to it
+#[test]
+fn a_persons_own_projects_folder_is_left_to_them() {
+    use commonty_app_core::apps::own_file;
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let theirs = ["projects/house/plan.pdf", "projects/teams/house/0123456789abcdef/3", "projects/teams/notes"];
+    let seen = || d.personal_things().unwrap().into_iter().map(|t| t.name).collect::<BTreeSet<_>>();
+    let all = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    for n in &theirs[..2] {
+        put(&d, n, n.as_bytes());
+    }
+    assert_eq!(seen(), all(&theirs[..2]), "before first use");
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "s1" })).unwrap());
+    ask(&d, json!({ "do": "create", "team": team, "title": "Paint the door" })).unwrap();
+    let project = id(ask(&d, json!({ "do": "newProject", "team": team, "name": "Move" })).unwrap());
+    ask(&d, json!({ "do": "addCost", "team": team, "project": project, "amount": 40, "what": "Paint" })).unwrap();
+    ask(&d, json!({ "do": "setReach", "kind": "assigned", "reach": "off" })).unwrap();
+    put(&d, theirs[2], theirs[2].as_bytes());
+    again(&d);
+    assert_eq!(titles(&d, &team), ["Paint the door".to_string()].into());
+    assert_eq!(seen(), all(&theirs), "after first use");
+    for n in theirs {
+        assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), n.as_bytes());
+    }
+    // every name Projects gave a file is known as its own
+    let written: Vec<Name> = files(&d).unwrap().1.into_keys().collect();
+    assert!(written.iter().any(|n| n.money) && written.iter().any(|n| !n.money));
+    assert!(written.iter().all(|n| own_file(&n.to_string())) && own_file(YOU));
 }
 
 #[test]
