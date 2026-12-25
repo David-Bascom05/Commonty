@@ -1,5 +1,5 @@
 /* Photos: the timeline, viewer, editor, albums and settings */
-.ph-page { display: flex; min-height: calc(100vh - var(--header)); }
+.ph-page { display: flex; flex: none; min-height: calc(100vh - var(--header)); }
 .ph-nav { flex: 0 0 240px; padding: 20px 12px; background: var(--paper); border-right: 1px solid var(--line); }
 .ph-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; }
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
