@@ -128,6 +128,7 @@ crate::library: impl Photos :: pub fn weekly(&mut self, b: &dyn Blobs, now: i64)
 crate::library: impl Ready
 crate::library: impl Ready :: pub fn may_match(&self, m: &Made) -> bool
 crate::library: impl Ready :: pub fn name(&self) -> &str
+crate::library: impl Since
 crate::library: impl<R: std::io::Read> std::io::Read for Checked<R>
 crate::library: impl<R: std::io::Read> std::io::Read for Watched<R>
 crate::library: impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T

@@ -760,12 +760,126 @@ fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
     two.gc(&b, T + GRACE).unwrap();
 }
 
+#[test]
+fn a_change_is_kept_here_without_writing_every_photo_again() {
+    let b = Mem::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut one = device(dir.path());
+    let a = ids(&one.add(&b, (0..70).map(|i| up(&format!("{i}.txt"), format!("note {i}").into_bytes(), T)).collect(), T).unwrap());
+    let at = |name: &str| dir.path().join(name.replace('/', "_"));
+    let disk = |name: &str| std::fs::read(at(name)).unwrap();
+    let whole = disk(STATE);
+    one.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
+    let trip = one.album_named(&b, "Trip", T + 1).unwrap();
+    one.album(&b, &trip, |l| l.album_add(&trip, &a[..2])).unwrap();
+    assert!(disk(STATE) == whole && disk(SINCE).len() < whole.len() / 4);
+    let since = disk(SINCE);
+    let shown = |p: &Photos| (p.library().items.values().filter(|i| i.favourite).count(), p.library().albums.get(&trip).map(|a| a.items.len()));
+    assert_eq!(shown(&device(dir.path())), (1, Some(2)), "opened again");
+    // past so many the whole is written, and the changes before are in it
+    for id in &a[1..] { one.change(&b, id, T + 2, |l| l.favourite(id, true)).unwrap(); }
+    assert!(disk(STATE) != whole);
+    assert_eq!(shown(&device(dir.path())), (70, Some(2)));
+    // changes of another write of it are not put over this one, nor over
+    // one a version without them wrote
+    one.album(&b, &trip, |l| { l.albums.remove(&trip); Ok(()) }).unwrap();
+    one.refresh(&b).unwrap();
+    let put = |name: &str, bytes: &[u8]| std::fs::write(at(name), bytes).unwrap();
+    put(SINCE, &since);
+    assert_eq!(shown(&device(dir.path())), (70, None));
+    let d = Disk::new(dir.path(), [3; 32]).unwrap();
+    let mut older: serde_json::Value = serde_json::from_slice(&d.get(STATE).unwrap()).unwrap();
+    older.as_object_mut().unwrap().remove("write");
+    d.put(STATE, &serde_json::to_vec(&older).unwrap()).unwrap();
+    assert_eq!(shown(&device(dir.path())), (70, None));
+    let mut one = device(dir.path());
+    one.change(&b, &a[0], T + 3, |l| l.favourite(&a[0], false)).unwrap();
+    assert_eq!(shown(&device(dir.path())), (69, None));
+}
+
+// every way the library changes here or elsewhere, in any order: what a
+// restart opens is what was there before it, though a change of one photo
+// writes that photo alone
+#[test]
+fn a_restart_opens_the_library_as_it_was_after_any_change() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut p, mut other) = (device(d1.path()), device(d2.path()));
+    let same = |p: &Photos, dir: &Path, step: &str| {
+        let again = device(dir);
+        assert_eq!(again.lib, p.lib, "{step}");
+        assert_eq!(again.stamps, p.stamps, "{step}");
+        assert!(again.packs == p.packs && again.seen_marks == p.seen_marks && again.last_weekly == p.last_weekly, "{step}");
+    };
+    // enough of them for a change not to write them all
+    p.add(&b, (0..80).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap();
+    let all = ids(&p.add(&b, (0..6).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i) * 90 * core::DAY)).collect(), T).unwrap());
+    other.refresh(&b).unwrap();
+    let (mut x, mut whole, mut n) = (5u64, 0, 6);
+    for i in 0..400i64 {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let (what, id, now) = ((x >> 33) % 10, all[(x >> 40) as usize % all.len()], T + i);
+        let record = p.disk.get(STATE).unwrap();
+        let who = if (x >> 50).is_multiple_of(3) { &mut other } else { &mut p };
+        let there = who.lib.get(&id).is_some();
+        match what {
+            // the original of an entry gone on the other device may be on its way out
+            0..=2 if there => drop(who.change(&b, &id, now, |l| { let on = !l.get(&id).unwrap().favourite; l.favourite(&id, on) })),
+            3 if there => drop(who.change(&b, &id, now, |l| l.caption(&id, Some(format!("step {i}"))))),
+            4 => drop(who.album(&b, &format!("a{}", i % 3), |l| if l.albums.contains_key(&format!("a{}", i % 3)) { l.albums.remove(&format!("a{}", i % 3)); Ok(()) } else { l.album_new(&format!("a{}", i % 3), "an album", now) })),
+            5 => who.set_trash_days(&b, 7 + (i as u32) % 20).unwrap(),
+            6 if there && i % 4 == 0 => drop(who.change(&b, &id, now, |l| l.trash(&id, now))),
+            7 if i % 5 == 0 => drop(who.purge(&b, now, true, true)),
+            8 if i % 5 == 0 => { n += 1; drop(who.add(&b, vec![up("new.jpg", jpeg(n), T)], now).unwrap()) }
+            9 if i % 9 == 0 => drop(who.weekly(&b, now + i * core::DAY).unwrap()),
+            _ => p.refresh(&b).unwrap(),
+        }
+        whole += u32::from(p.disk.get(STATE).unwrap() != record);
+        same(&p, d1.path(), &format!("step {i}, {what}"));
+        same(&other, d2.path(), &format!("step {i}, {what}, the other"));
+        // from here as an older version would: it knows of no file beside
+        if i % 40 == 0 {
+            let d = tempfile::tempdir().unwrap();
+            let old = device(d.path());
+            old.disk.put(STATE, &p.disk.get(STATE).unwrap()).unwrap();
+            let mut old = device(d.path());
+            old.refresh(&b).unwrap();
+            p.refresh(&b).unwrap();
+            assert!(old.lib == p.lib && old.stamps == p.stamps && old.packs == p.packs, "step {i}: read again from an older record");
+        }
+    }
+    assert!(whole < 150, "the whole record written {whole} times of 400");
+}
+
+// a sync that brings nothing writes nothing, and one that brings one photo's
+// change writes that photo
+#[test]
+fn reading_again_writes_what_came_and_not_the_library() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut p, mut other) = (device(d1.path()), device(d2.path()));
+    let a = ids(&p.add(&b, (0..70).map(|i| up(&format!("{i}.bin"), format!("no picture {i}").into_bytes(), T)).collect(), T).unwrap());
+    p.refresh(&b).unwrap();
+    other.refresh(&b).unwrap();
+    let files = || (p_file(d1.path(), STATE), p_file(d1.path(), SINCE));
+    let was = files();
+    p.refresh(&b).unwrap();
+    assert!(files() == was, "nothing came, and it was written");
+    other.change(&b, &a[0], T + 1, |l| l.favourite(&a[0], true)).unwrap();
+    p.refresh(&b).unwrap();
+    let now = files();
+    assert!(now.0 == was.0 && now.1.is_some_and(|s| s.len() < 2_000), "one photo came, and the library was written");
+    assert!(device(d1.path()).get(&a[0], false).unwrap().favourite);
+}
+fn p_file(dir: &Path, name: &str) -> Option<Vec<u8>> { std::fs::read(dir.join(name.replace('/', "_"))).ok() }
+
 // Reading the library again takes steps by the photos, not by their square
 // (50,000 photos: 8 seconds of comparing names at every sync). Counted, not timed
 #[test]
 #[allow(clippy::mutable_key_type)] // the counter in a name has no part in its order
 fn reading_again_grows_with_the_photos_not_their_square() {
     use std::cell::Cell;
+    #[derive(Clone)]
     struct Name<'a>(u32, &'a Cell<u64>);
     impl Ord for Name<'_> {
         fn cmp(&self, o: &Self) -> std::cmp::Ordering { self.1.set(self.1.get() + 1); self.0.cmp(&o.0) }
