@@ -156,3 +156,26 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     let list = ask(&w, json!({ "do": "repos" }));
     assert_eq!(list.as_array().unwrap().len(), 2, "both still listed: {list}");
 }
+
+// A file's bytes for a viewer, as they were pushed: of a branch, and of a
+// commit since replaced; nothing where there is no such file
+#[test]
+fn a_file_s_bytes_are_given_to_a_viewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "parts", "description": "", "public": false }));
+    w.push_example("parts").unwrap();
+    let log = ask(&w, json!({ "do": "commits", "repo": "parts" }));
+    let mut sizes = Vec::new();
+    for at in [Value::Null, log["commits"][0]["id"].clone(), log["commits"][1]["id"].clone()] {
+        let what = |d: &str| ask(&w, json!({ "do": d, "repo": "parts", "ref": at, "path": "src/main.rs" }));
+        let (bytes, blob) = (what("bytes"), what("blob"));
+        assert_eq!(bytes["size"], blob["text"].as_str().unwrap().len());
+        // "// the planner", in base64
+        assert!(bytes["data"].as_str().unwrap().starts_with("Ly8gdGhlIHBsYW5uZXIK"), "{bytes}");
+        sizes.push(bytes["size"].as_u64().unwrap());
+    }
+    assert!(sizes[0] == sizes[1] && sizes[1] > sizes[2], "{sizes:?}");
+    let none = crate::git::action(json!({ "do": "bytes", "repo": "parts", "path": "src/none.stl" })).unwrap();
+    assert!(w.run(none).is_err());
+}

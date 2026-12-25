@@ -93,7 +93,7 @@ impl SharedGitExt for Device {
         }
         let name = match &action {
             Action::Repo { repo } | Action::Branches { repo } | Action::Tags { repo } | Action::Tree { repo, .. }
-            | Action::Blob { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. }
+            | Action::Blob { repo, .. } | Action::Bytes { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. }
             | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
             | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
             | Action::DeleteBranch { repo, .. } => repo,

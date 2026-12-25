@@ -810,15 +810,18 @@ function file(p, host, root) {
     main.append(side, col);
     host.data.commits(p.owner, p.repo, ref, path, 1).then((l) => bar.replaceChildren(lastBar(p, l.commits?.[0]))).catch(() => bar.remove());
     host.data.blob(p.owner, p.repo, ref, path).then((b) => {
-      if (b.text === null || b.text === undefined || b.binary) {
-        body.replaceWith(el("div", { className: "card opaque" }, icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
-          host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null));
-        return;
-      }
-      const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-      const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
-      body.replaceWith(view);
-      if (b.truncated) view.after(el("c-notice", { text: "Only the start of this file is shown." }));
+      const text = b.text !== null && b.text !== undefined && !b.binary;
+      const plain = () => {
+        if (!text) {
+          return el("div", { className: "card opaque" }, icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
+            host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null);
+        }
+        const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+        const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
+        return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
+      };
+      // a file with a viewer of its own (app/web/shared/preview)
+      body.replaceWith(host.preview?.({ id: b.id, name: path, size: b.size, text, plain, bytes: () => host.data.bytes(p.owner, p.repo, b.commit ?? ref, path) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -892,7 +895,11 @@ function commit(p, host, root) {
             linkBtn(to.tree(p.owner, p.repo, c.id, ""), "Browse files", "code"))),
         el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
           el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
-        ...d.files.map((f) => el("c-diff", { file: f })),
+        ...d.files.map((f) => {
+          const plain = () => el("c-diff", { file: f }), at = (id, path) => () => host.data.bytes(p.owner, p.repo, id, path);
+          return host.changed?.({ id: c.id, name: f.path, from: f.oldPath, text: !f.binary, plain,
+            old: f.status === "added" || !c.parents?.[0] ? null : at(c.parents[0], f.oldPath ?? f.path), now: f.status === "deleted" ? null : at(c.id, f.path) }) ?? plain();
+        }),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
     }).catch((e) => problem(e, root));
   });
@@ -1758,6 +1765,7 @@ function publicData(get) {
     branches: (o, r) => get(`${R(o, r)}/branches`),
     tree: (o, r, ref, path) => get(`${R(o, r)}/tree`, { ref, path }),
     blob: (o, r, ref, path) => get(`${R(o, r)}/blob`, { ref, path }),
+    bytes: (o, r, ref, path) => get(`${R(o, r)}/raw`, { ref, path }).then((b) => b.data),
     readme: (o, r, ref) => get(`${R(o, r)}/readme`, { ref }).catch((e) => (/not found/i.test(String(e)) ? null : Promise.reject(e))),
     commits: (o, r, ref, path, limit, after) => get(`${R(o, r)}/commits`, { ref, path, limit, after }),
     commit: (o, r, id) => get(`${R(o, r)}/commit/${enc(id)}`),
@@ -1882,6 +1890,8 @@ export function appData(call, me, onChange) {
     branches: (o, r, fresh) => (fresh ? k.readFresh : k.read)(at(o, r, "branches"), () => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r))),
     tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
     blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
+    // for a viewer, once: kept by none
+    bytes: (o, r, ref, path) => pick(o, () => call({ do: "bytes", repo: r, ref: ref || null, path }).then((b) => b.data), () => pub.bytes(o, r, ref, path)),
     readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
     commits: (o, r, ref, path, limit, after) => k.read(at(o, r, "commits", ref, path, limit, after), () => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
       () => pub.commits(o, r, ref, path, limit, after))),
