@@ -36,11 +36,11 @@ GB = 10**9
 # with room to spare, and tidy warns when a cache outgrows its line
 # (docs/design/ci.md, Caches from main)
 BUDGET = {
-    "cargo-Linux-X64-linux-test": 2.6 * GB,
-    "cargo-Linux-X64-android": 0.8 * GB,
-    "cargo-Windows-X64-platforms": 1.7 * GB,
-    "cargo-macOS-ARM64-platforms": 1.6 * GB,
-    "cargo-macOS-X64-platforms": 1.6 * GB,
+    "cargo-Linux-X64-linux-test": 3.6 * GB,
+    "cargo-Linux-X64-android": 0.5 * GB,
+    "cargo-Windows-X64-platforms": 1.4 * GB,
+    "cargo-macOS-ARM64-platforms": 1.4 * GB,
+    "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
 }
 ROOM = 9 * GB
@@ -230,7 +230,7 @@ def stale(caches):
         elif k.startswith(STORAGE):
             if c is not storage:
                 out.append(c)
-        elif k.startswith("v0-rust-") or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
+        elif k.startswith(("v0-rust-", "elan-")) or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
             out.append(c)
     return out
 
