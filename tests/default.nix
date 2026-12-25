@@ -9,48 +9,6 @@ let
   # happens to them)
   # values the Nix side computed reach the script as one name, `nix`; tests
   # that install a box start with the shared helpers
-  # The VM tests whose machines are built as a box's are (the shipped
-  # profile and features); every other one uses the test build
-  # (core/test-build: faster to compile, slower to run, the same code). One
-  # is here for what a slower or differently featured build could change
-  # (docs/design/repository-ci.md, VM tests' builds), named by its file,
-  # <area>/<name>; .github/tests checks that every test asserting a time is
-  shipped = {
-    # a box is installed as it ships, and the releases tests upgrade it; their
-    # fixture is this same installed box
-    "install/install" = "install";
-    "install/enrolled" = "the releases tests' installed box";
-    "updates/releases-switch" = "releases, as boxes take them";
-    "updates/releases-restart" = "releases, as boxes take them";
-    "updates/releases-now" = "releases, as boxes take them";
-    # one storage test (memory peaks measured too) and one CI test
-    "storage/storage" = "the storage test on the shipped build";
-    "ci/ci-vm" = "the CI test on the shipped build";
-    # the one test of the full image: it boots what a box builds, our guest
-    # side and engine included
-    "ci/ci-vm-ubuntu-full" = "the full image as a box builds it";
-    # speed and time budgets
-    "storage/speed-net" = "speed targets";
-    "transport/nat" = "a signal across homes within 2 s";
-    "disks/data-disks-2" = "shutdown within 60 s";
-    "disks/data-disks-3" = "shutdown within 60 s";
-    "disks/dead-disk" = "shutdown within 60 s";
-    "disks/disk-back" = "shutdown within 60 s";
-    "storage/disks" = "shutdown within 60 s";
-    # security tests whose proof is who is refused, or what stays sealed or
-    # isolated: run against the code exactly as it ships
-    "access/access" = "who may log in";
-    "access/secrets" = "who may read a secret";
-    "disks/unlock" = "who may unlock a box's disks";
-    "install/sha1" = "what a TPM's older measurements unlock";
-    "ci/private-ci-vm" = "a private job stays sealed to its box";
-    "ci/public-ci-vm" = "a public job holds no secret";
-    "mail/mail-vm" = "a box holds only sealed mail";
-    "network/privnet" = "a stranger and a removed member are refused";
-    "compute/compute-egress" = "a hosted VM reaches nothing of the home";
-    "movies/convert-vm" = "a conversion reaches no other";
-  };
-  testPkgs = pkgs.extend (import ../core/test-build);
   # home-loss protection is off in what ships (core/storage/store/src/
   # protection.rs): the tests of the protection itself run machines built with
   # it, and prove nothing of a release until it is turned on
@@ -60,8 +18,6 @@ let
     "storage/expiry"
   ];
   withProtection = p: p.extend (_: _: { commontyHomeLossProtection = true; });
-  # whether a test script holds something to a time
-  timed = text: builtins.length (builtins.split "assert (took|worst) <" text) > 1;
   # the flake's packages a test's machines take, as flake.nix makes them, from
   # the package set given (the vm-builds check holds them to flake.nix's)
   packagesFrom = p: {
@@ -73,16 +29,8 @@ let
     control-agent = p.callPackage ../core/control/package.nix { };
   };
   system = pkgs.stdenv.hostPlatform.system;
-  # the flake as a test-build machine sees it: the same packages, built that way
-  testSelf = self // {
-    packages = self.packages // {
-      ${system} = packagesFrom testPkgs;
-    };
-  };
-  vm = vmIn null;
-  # `build`: "shipped" or "test" whatever the name says (a fixture)
-  vmIn =
-    build: area: name:
+  vm =
+    area: name:
     {
       helpers ? [ ],
       # seconds: no test is worth waiting longer for
@@ -93,14 +41,9 @@ let
       script ? name,
     }:
     let
-      asShipped = build == "shipped" || (build == null && shipped ? "${area}/${name}");
-      text = builtins.concatStringsSep "" (map builtins.readFile (helpers ++ [ ./${area}/${script}.py ]));
       protects = builtins.elem "${area}/${name}" protected;
-      from = if asShipped then pkgs else testPkgs;
-      machines = if protects then withProtection from else from;
+      machines = if protects then withProtection pkgs else pkgs;
     in
-    # a time budget is measured against what ships
-    assert asShipped || build == "test" || !(timed text) || throw "${area}/${name} asserts a time: list it in `shipped`";
     machines.testers.runNixOSTest (
       { config, ... }:
       {
@@ -113,10 +56,8 @@ let
             self =
               if protects then
                 self // { packages = self.packages // { ${system} = packagesFrom machines; }; }
-              else if asShipped then
-                self
               else
-                testSelf;
+                self;
           })
         ];
         # a test's VMs have no hardware for firmware or microcode, and no one
@@ -198,7 +139,6 @@ let
     timeout = 900;
   };
   enrolled = vm "install" "enrolled" enrolledArgs;
-  enrolledTestBuild = vmIn "test" "install" "enrolled" enrolledArgs;
   fromEnrolled =
     area: name: more:
     fromEnrolledFor 1200 area name more;
@@ -212,8 +152,7 @@ let
         ./lib/restore.py
       ]
       ++ more;
-      # installed by the same build the test's own machines use
-      env.fixture = "${if shipped ? "${area}/${name}" then enrolled else enrolledTestBuild}";
+      env.fixture = "${enrolled}";
     };
   # What the public repository may not hold in a box's files or fleet.json
   # (docs/design/accounts.md, Privacy): each names a person or a place. Public
@@ -284,18 +223,15 @@ in
     else
       pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
 
-  # the VM tests' two builds (docs/design/repository-ci.md, VM tests'
-  # builds): the test-build machines get the flake's own packages but for the
-  # build; every test listed as shipped is there; a time budget is noticed;
-  # no feature that tests or weakens anything is spread between binaries
+  # what the VM tests build (docs/design/repository-ci.md, VM tests' builds):
+  # the protection tests' machines get the flake's own packages but for the
+  # feature, and the full image's stored disk never reaches a box
   vm-builds =
     let
       same = packagesFrom pkgs;
       moved = builtins.filter (n: same.${n}.drvPath != self.packages.${system}.${n}.drvPath) (
         builtins.attrNames same
       );
-      gone = builtins.filter (n: !(builtins.pathExists (./. + "/${n}.nix"))) (builtins.attrNames shipped);
-      inherit (testPkgs.commontyTestBuild) unshared;
       full =
         let
           with' = storedPin: pkgs.callPackage ../core/ci/images/ubuntu-full { inherit storedPin; };
@@ -318,22 +254,6 @@ in
         };
     in
     assert moved == [ ] || throw "tests/default.nix's packagesFrom differs from flake.nix: ${toString moved}";
-    assert gone == [ ] || throw "no such VM test, listed as shipped: ${toString gone}";
-    assert timed "x\n    assert took < 60, 'slow'\n" && timed "assert worst < 2000";
-    assert !(timed "assert size < 60");
-    assert builtins.all unshared [
-      "hazmat"
-      "test-util"
-      "testing"
-      "insecure-fixed-nonce"
-      "dangerous_configuration"
-      "legacy_compatibility"
-    ];
-    assert !(builtins.any unshared [
-      "std"
-      "derive"
-      "zeroize"
-    ]);
     # the full image's stored disk (core/ci/images/ubuntu-full): a box's image
     # never reads it, and the test takes it only for the very recipe it was
     # made from
@@ -341,7 +261,7 @@ in
     assert full.none.testImage.drvPath == full.none.image.drvPath;
     assert full.stale.testImage.drvPath == full.none.image.drvPath;
     assert full.fake.testImage.drvPath != full.none.image.drvPath;
-    pkgs.writeText "vm-builds" (builtins.concatStringsSep "\n" (builtins.attrNames shipped));
+    pkgs.writeText "vm-builds" (builtins.concatStringsSep "\n" (builtins.attrNames same));
 
   # every admin key is a release key: readers of the users log check a
   # declared account (fleet/accounts.json) against adminKeys, and only a
@@ -407,8 +327,8 @@ in
         ];
       }
       ''
-        # queue.py beside the rule it shares with the release gates (release/gate.py)
-        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} ${../.github}/proven.py > log
+        # queue.py beside gate.py, whose no-machine rule it uses
+        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} > log
         cat log
         mv log $out
       '';
@@ -459,12 +379,44 @@ in
         mv log $out
       '';
 
+  # the kit's icons in the app's own engine at whole and fractional scales: no
+  # line beside one (tests/kit/icon-lines.sh)
+  icon-lines =
+    pkgs.runCommand "icon-lines"
+      {
+        nativeBuildInputs = [
+          pkgs.gobject-introspection
+          pkgs.sway-unwrapped
+          pkgs.grim
+          (pkgs.python3.withPackages (p: [
+            p.pygobject3
+            p.pillow
+          ]))
+        ];
+        buildInputs = [
+          pkgs.gtk3
+          pkgs.webkitgtk_4_1
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+        # Mesa's EGL in software: there is no /run/opengl-driver in the build
+        __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+        LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+        # GTK's text scale is in these: without them every length is 0
+        XDG_DATA_DIRS = pkgs.lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk3
+        ];
+      }
+      ''
+        bash ${./kit/icon-lines.sh} ${./kit} ${../app/web} | tee $out
+      '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
-    shellcheck --shell=bash ${./git/site-test.sh}
+    shellcheck --shell=bash ${./git/site-test.sh} ${./kit/icon-lines.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
@@ -783,7 +735,7 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/git/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
@@ -801,7 +753,7 @@ in
         cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
         cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
         cp ${../app/device/src/online.rs} repo/app/device/src/online.rs
-        cp ${../app/device/src/control.rs} repo/app/device/src/control.rs
+        cp ${../app/git/src/ci.rs} repo/app/git/src/ci.rs
         cp ${../app/device/src/net.rs} repo/app/device/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
@@ -872,6 +824,9 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Music's rules: the tag reader, albums and artists, rights in a shared
+  # library, history and playlist matching (docs/design/music.md)
+  music = pkgs.callPackage ../core/music/package.nix { runTests = true; };
   # Pages' rules without the merge engine: levels and permission boundaries,
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)
@@ -879,6 +834,10 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # Projects' core: the merge rule, role judging, guests' issues into
+  # triage, numbers from blocks, timer rules, the filter language
+  # (docs/design/projects.md, Threats and tests)
+  projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (
@@ -978,8 +937,22 @@ in
       ''
         cp ${../app/web/monty/model.js} model.js
         cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs
+        cp ${../app/web/monty/place.js} place.js
+        cp ${../app/web/monty/place.test.mjs} place.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
         touch $out
+      '';
+  # his corner in a real Chromium: tucked, not one pixel of him, and brought
+  # back by mouse, keyboard and touch (tests/window/corner.mjs)
+  monty-corner =
+    pkgs.runCommand "monty-corner"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window/corner.mjs} ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
       '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
@@ -1006,9 +979,18 @@ in
         cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
         cp ${../app/web/screens/pages/cell.js} screens/cell.js
         cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
+        cp ${../app/web/screens/pages/kinds.js} screens/kinds.js
+        cp ${../app/web/screens/pages/kinds.test.mjs} screens/kinds.test.mjs
+        cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
+        cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
+        cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/within.test.mjs
+        cp ${../app/web/screens/photos/steps.js} screens/steps.js
+        cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
+        cp ${../app/web/shared/photo/look.js} screens/look.js
+        cp ${../app/web/shared/photo/look.test.mjs} screens/look.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation

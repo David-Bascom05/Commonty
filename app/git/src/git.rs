@@ -6,6 +6,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
 use commonty_git::app::{Action, Local};
 use serde_json::Value;
 
@@ -144,17 +145,60 @@ pub fn before_client(local: &Local, a: &Action) -> Option<Result<Value, String>>
     local.quick(a)
 }
 
-/// A fresh look takes in what other devices pushed first, as far as the
-/// boxes answer; every other read answers from the copy as it is, at once
-/// (the window asks for the fresh look behind them)
+/// A fresh look asks for a sync behind it and answers from the device; what
+/// the sync brings is told to the window, which asks again
 pub fn wants_sync(a: &Action) -> bool {
     matches!(a, Action::Refresh { .. })
+}
+
+/// What writes: every change, and the ones a phone may make too
+pub fn writes(a: &Action) -> bool {
+    changes(a)
+        || matches!(
+            a,
+            Action::NewIssue { .. }
+                | Action::Comment { .. }
+                | Action::LineComment { .. }
+                | Action::SetIssue { .. }
+                | Action::Review { .. }
+                | Action::LibrarySave { .. }
+                | Action::LibraryChange { .. }
+                | Action::SecretSet { .. }
+                | Action::SecretDelete { .. }
+                | Action::OnFailure { choice: Some(_), .. }
+        )
+}
+
+/// A sync made for what is done only on a whole view (`Local::wants_whole`),
+/// and whether it was whole; none, and no such view, where nothing asks for it
+pub fn whole_for(d: &Device, local: &Local) -> Result<bool, String> {
+    let owner = d.read_copy()?.owner();
+    if local.wants_whole(&owner) { d.sync_whole() } else { Ok(false) }
+}
+
+/// The repository a write is of, and whether it writes a record of it
+fn asks_first(a: &Action) -> Option<(&str, bool)> {
+    Some(match a {
+        Action::Create { repo, .. } | Action::Describe { repo, .. } | Action::Visibility { repo, .. } => (repo, true),
+        Action::Rename { to, .. } => (to, true),
+        Action::NewBranch { repo, .. }
+        | Action::DeleteBranch { repo, .. }
+        | Action::Delete { repo }
+        | Action::NewIssue { repo, .. }
+        | Action::Merge { repo, .. }
+        | Action::ReleaseNew { repo, .. }
+        | Action::ReleaseSave { repo, .. }
+        | Action::RunDelete { repo, .. }
+        | Action::SetIssue { repo, .. } => (repo, false),
+        _ => return None,
+    })
 }
 
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
     fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>;
+    fn git_tidy(&self, me: &str, repo: Option<String>);
     fn order_git(&self);
     fn order_ready(&self);
 }
@@ -182,7 +226,6 @@ impl GitExt for Device {
         if let Some(answer) = before_client(&local, &action) {
             return answer;
         }
-        let sync = wants_sync(&action);
         if changes(&action) {
             self.order_ready();
         }
@@ -193,14 +236,7 @@ impl GitExt for Device {
         let names_key = commonty_app_device::signin::Config::from_fleet().names_key;
         // whose another member's repository is, from the names log checked whole
         let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
-        // the client lent out while it works, so the device's state is not
-        // held meanwhile: what reads only the device answers at once
-        self.by("git").with_client_lent(|c| {
-            if sync {
-                if let Err(e) = c.sync() {
-                    eprintln!("git: not synced first: {e}");
-                }
-            }
+        let run = |c: &mut dyn commonty_git::storage::Storage| {
             let local = match (&users, account) {
                 (Some(u), Some(a)) => {
                     let counter = Counter { users: u.clone(), account: a, device: c.device_key() };
@@ -218,9 +254,62 @@ impl GitExt for Device {
                 Some(n) => local.with_names(n.clone()),
                 None => local,
             };
-            local.run(c, action)
-        })
+            local.run(c, action.clone())
+        };
+        let answer = if writes(&action) {
+            // what it asks the users service first, nobody kept from the client
+            commonty_app_device::net::promptly(|| {
+                if let Some((repo, records)) = asks_first(&action) {
+                    self.git_ahead(repo, records);
+                }
+                self.git_change(run)
+            })
+        } else {
+            // beside whatever has the client: never waited for
+            self.git_beside(run)
+        };
+        if let Action::Refresh { repo } = &action {
+            self.sync_behind();
+            self.git_tidy(&me, repo.clone());
+        }
+        answer
     }
+
+    /// What a fresh look finishes at the boxes, behind its answer: one at a
+    /// time, and a repository at most every half minute
+    fn git_tidy(&self, me: &str, repo: Option<String>) {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let Some(sitting) = self.this_sitting() else { return };
+        let due = sitting.memory(|Tidied(done)| {
+            done.retain(|_, at| at.elapsed() < std::time::Duration::from_secs(30));
+            let due = !done.contains_key(&repo);
+            if due {
+                done.insert(repo.clone(), std::time::Instant::now());
+            }
+            due
+        });
+        if due != Some(true) {
+            return;
+        }
+        let me = me.to_string();
+        self.behind("git", move |sitting| {
+            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            let d = sitting.device();
+            let local = local(d, &d.dir.join("git"), &me);
+            let whole = whole_for(d, &local);
+            let done = whole.and_then(|whole| {
+                d.git_away(whole, |c| match &repo {
+                    Some(r) => local.tidy(c, r),
+                    None => local.order_all(c),
+                })
+                .unwrap_or(Ok(()))
+            });
+            if let Err(e) = done {
+                eprintln!("git: not finished at the boxes: {e}");
+            }
+        });
+    }
+
     /// The way there before a change, should the unlock not have come to it
     /// yet: without one nothing is written in the clear (commonty_git::order)
     fn order_ready(&self) {
@@ -237,6 +326,13 @@ impl GitExt for Device {
         let Ok((device, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) else { return };
         commonty_git::order::set_for(&owner, std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() }), || sitting.stands());
     }
+}
+
+// The repositories finished at the boxes lately, and when (`git_tidy`)
+#[derive(Default)]
+struct Tidied(std::collections::BTreeMap<Option<String>, std::time::Instant>);
+impl OfSitting for Tidied {
+    const APP: &'static str = "git";
 }
 
 /// The order of repository records (docs/design/git.md, Public and private):

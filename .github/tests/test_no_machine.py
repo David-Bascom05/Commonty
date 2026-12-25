@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# The no-machine rule in .github/release/gate.py, which the merge queue and both release gates share,
-# on the cases the Rust gate is tested on too. Run: python3 -B .github/tests/test_no_machine.py
+# The merge queue's no-machine rule (.github/release/gate.py, classify). Run: python3 -B .github/tests/test_no_machine.py
 import json
 import os
 import sys

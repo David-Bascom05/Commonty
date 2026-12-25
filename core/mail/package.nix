@@ -6,28 +6,9 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crate =
-    dir: extra:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions (
-        [
-          (dir + "/Cargo.toml")
-          (dir + "/src")
-        ]
-        ++ extra
-      );
-    };
   members =
     lib.getAttrs [ "commonty-mail-core" "commonty-mail" "commonty-mail-box" ]
-      (rust.workspace {
-        commonty-mail-core = crate ./core [ ./core/tests ];
-        commonty-mail = crate ./seal [
-          ./seal/tests
-          ./seal/examples
-        ];
-        commonty-mail-box = crate ./box [ ./box/tests ];
-      }).workspaceMembers;
+      (rust.workspace { }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-mail-tests" (

@@ -1,6 +1,7 @@
 //! CI on boxes, sent and collected by this device (docs/design/ci.md,
 //! Carrying a private job, Carrying a public job): the jobs it queued, each
 //! sealed to a box, and their results stored as runs of the repository.
+use crate::beside::GitStorage;
 use commonty_app_device::control::{Added, Control, PENDING_LOCK};
 use commonty_app_device::device::{now, Device};
 use commonty_ci_workflow::images::{Capacity, Load, Size};
@@ -112,7 +113,7 @@ impl Ci<'_> {
         let local = crate::local::local(self, &self.dir.join("git"), &me);
         // the copy is read below: not taken away meanwhile (mirrors.rs)
         let _use = commonty_git::mirrors::using();
-        let (_, refs) = self.by("git").with_client_mut(|c| local.mirror(c, repo))?;
+        let (_, refs) = self.git_beside(|c| local.mirror(c, repo))?;
         let revision = refs.get(&format!("refs/heads/{branch}")).or_else(|| refs.get(branch)).cloned().ok_or("no such branch")?;
         let bare = local.bare(repo);
         let workflow_bytes = git_in(&bare, &["show", &format!("{revision}:{workflow}")])?;
@@ -265,7 +266,7 @@ impl Ci<'_> {
         let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
         let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)?;
         let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
-        let given = self.by("git").with_client_mut(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
+        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
         Ok(given.into_iter().map(|g| (g.name, g.value, g.reference)).collect())
     }
 
@@ -323,7 +324,7 @@ impl Ci<'_> {
                         commonty_git::pulls::fork_copy(local, &spec.repo, n)
                     }
                     None => {
-                        self.by("git").with_client_mut(|c| local.mirror(c, &spec.repo))?;
+                        self.git_beside(|c| local.mirror(c, &spec.repo))?;
                         local.bare(&spec.repo)
                     }
                 };
@@ -495,7 +496,8 @@ impl Ci<'_> {
         if check.assignment.runner != box_key {
             return Ok(());
         }
-        self.by("git").with_client_mut(|c| {
+        self.git_ahead(repo, false);
+        self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
             commonty_git::checks::store(c, repo, &check, &fresh)
         })
@@ -570,9 +572,10 @@ impl Ci<'_> {
             finished: now(),
         };
         let files = [commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log.clone() }];
-        let stored = self.by("git").with_client_mut(|c| {
+        self.git_ahead(&spec.repo, false);
+        let stored = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, &spec.repo, run, &files, &[], &fresh)
+            commonty_git::ci::store(c, &spec.repo, run.clone(), &files, &[], &fresh)
         });
         let _ = std::fs::remove_file(log);
         stored.map(|_| ())
@@ -615,9 +618,10 @@ impl Ci<'_> {
             std::fs::write(&summary_path, page).map_err(|e| e.to_string())?;
             files.push(commonty_git::ci::File { name: "summary.md".into(), kind: commonty_git::record::OutputKind::Artifact, path: summary_path.clone() });
         }
-        let r = self.by("git").with_client_mut(|c| {
+        self.git_ahead(repo, false);
+        let r = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, repo, run, &files, &[], &fresh)
+            commonty_git::ci::store(c, repo, run.clone(), &files, &[], &fresh)
         });
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
@@ -850,9 +854,9 @@ impl Ci<'_> {
         // the merge queues, on what a sync brought: the records and the
         // copies only, nothing asked of the controller (git.md, Merge queue)
         if scan {
-            let repos: Vec<String> = self.by("git").with_client_mut(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+            let repos: Vec<String> = self.git_beside(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
             for repo in repos {
-                if let Err(e) = self.by("git").with_client_mut(|c| commonty_git::queue::run(c, &local, &repo)) {
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::queue::run(c, &local, &repo)) {
                     eprintln!("merge queue of {repo}: {e}");
                 }
             }
@@ -881,9 +885,9 @@ impl Ci<'_> {
                         && st.member_named(&String::from_utf8_lossy(a.name.bytes())) == Some(a.key)
                 }).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
             };
-            let repos: Vec<String> = self.by("git").with_client_mut(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+            let repos: Vec<String> = self.git_beside(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
             for repo in repos {
-                if let Err(e) = self.by("git").with_client_mut(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
+                if let Some(Err(e)) = self.git_behind(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
                     eprintln!("pull requests of {repo}: {e}");
                 }
             }
@@ -909,8 +913,16 @@ impl Ci<'_> {
                 spec.image = Some(image.name.clone());
             }
             let Some(input) = public_input(&spec) else { continue };
-            // gone private, or its commit no longer on a tip: not sent
-            if !self.by("git").with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &spec.repo, &spec.commit, spec.pull.filter(|_| spec.fork)))? {
+            // gone private, or its commit no longer on a tip: not sent;
+            // not known now: it stays queued for the next look
+            let may = match self.may_send(&local, &spec.repo, &spec.commit, spec.pull.filter(|_| spec.fork)) {
+                Ok(may) => may,
+                Err(e) => {
+                    eprintln!("public job {}: not sent now: {e}", spec.job_name);
+                    continue;
+                }
+            };
+            if !may {
                 eprintln!("public job {}: the repository is not public now, or the commit is gone; not sent", spec.job_name);
                 queue.take(&spec.job)?;
                 self.report_run(&spec, false, BTreeMap::new())?;
@@ -974,7 +986,7 @@ impl Ci<'_> {
         // checked again before anything more goes out: gone private since,
         // the job is cancelled and dropped
         let local = crate::local::local(self, &self.dir.join("git"), me);
-        if !self.by("git").with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &p.spec.repo, &p.spec.commit, p.spec.pull.filter(|_| p.spec.fork)))? {
+        if !self.may_send(&local, &p.spec.repo, &p.spec.commit, p.spec.pull.filter(|_| p.spec.fork))? {
             let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
             eprintln!("public job {}: the repository is not public now; cancelled", p.spec.job_name);
             self.report_run(&p.spec, false, BTreeMap::new())?;
