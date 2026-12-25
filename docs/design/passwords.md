@@ -668,6 +668,45 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
   passwords; the next opening is a first one again. The confirm windows for
   a Bitwarden app's sign-in and code still appear wherever the person is.
 
+### An unfinished entry
+
+What is typed in the Passwords screen and not saved, a new entry or one being
+changed, is kept for the person, so that a lock that comes by itself (time,
+screen lock, sleep) does not take it. After the unlock the form opens again
+where it was, marked "Not saved yet".
+
+Mail's and Pages' drafts go through `saves` (layers.md): sealed to the
+account's inbox key and sent to the account's storage. That does not fit
+here: it opens with the account's unlock alone, without Passwords' PIN, and it
+would reach the account's other devices and the boxes, with the password in
+it. A draft here is sealed the way the entries are.
+
+The screen sends the entry as it stands at most once a second while it is
+typed (`draftKeep`, with the draft's name: the entry's id, or one of its own
+for each new entry). The draft is sealed as a whole: its JSON (the entry as
+typed, with its id, type, folder, dates and any field the code does not know,
+the draft's name and its time) is one value encrypted under a key made for
+drafts from the entries' own user key, padded to a multiple of 1 KiB, in a file
+whose name is a keyed hash of the draft's name (never the entry's id), mode
+0600, made whole on disk before it is put in place. On disk nothing shows but
+that a draft exists and its size to the next KiB. Sealing needs the key, so it
+happens on every change while Passwords is open, never at the lock. It is not
+a record in the member's storage: it never syncs, and the Bitwarden apps and
+`SyncVault` do not see it. Nothing readable is on disk, in a log or in the
+page's storage (a test reads the app's whole folder and every file name for a
+made-up entry, an unknown field included). A file cut short or left half
+written is removed when read; one sealed under another key is left alone.
+
+A draft is lost only by Save or Discard of that draft: a form drops only the
+draft it wrote or opened, so a blank New item and Cancel leave an older draft
+alone, and after Passwords closes by itself the form opens again by itself.
+
+It goes when the entry is saved, discarded or trashed, when Passwords is turned
+off on this device, when its key no longer opens it, and after thirty days. A
+draft of an entry another device deleted is not lost: it comes back as a new
+entry, and says so. A shared-folder entry is not kept. Nothing typed goes to a
+log or an error text. A version without this ignores the folder.
+
 ## Local HTTPS and the per-device secret
 
 Bitwarden's apps refuse `http://` for a self-hosted server outside
