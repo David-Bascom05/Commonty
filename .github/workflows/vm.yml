@@ -22,7 +22,7 @@ permissions:
 env:
   # what the jobs built, kept for the next run (.github/nix-store.py); empty
   # turns it off, and every job builds all it needs
-  STORE: ghcr.io
+  STORE: ""
 
 # a queue branch built again replaces its older run; no other run waits for one
 concurrency:
