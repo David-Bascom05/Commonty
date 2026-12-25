@@ -26,7 +26,7 @@ import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./lin
 import { pageMenu } from "./menu.js";
 import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
-import { lines, place, step as cellStep, tableEl } from "./table.js";
+import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
 import { history } from "./history.js";
 import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
@@ -1585,6 +1585,16 @@ function cellKey(e, cell, text, mirror, focusAt) {
     focusAt(next.id, 0);
   } else focusAt(to.id, e.key === "ArrowRight" || e.key === "ArrowDown" ? 0 : "end");
 }
+// cells from a spreadsheet: over a table's from this one on, or a table of
+// their own, on this line when it is empty and else under it
+function putCells(b, mirror, words) {
+  const where = b.type === "cell" ? place(mirror.blocks, b) : null, { r, c } = where ?? { r: 0, c: 0 };
+  if (tooMuch(words, r, c)) { fail("That is more than one table holds: 100 columns, 5000 cells"); return; }
+  const last = (t) => t.rows[r + words.length - 1]?.cells[c + words.at(-1).length - 1];
+  if (where) { shaped({ do: "fill", block: where.b.id, of: b.id, words }, last); return; }
+  const on = b.type === "text" && !b.text ? b : addLine(mirror, mirror.blocks.indexOf(b) + 1);
+  shaped({ do: "add_table", block: on.id, words }, last);
+}
 // an empty line at a place, drawn and sent
 function addLine(mirror, i) {
   const nb = { id: `new-${crypto.randomUUID()}`, type: "text", text: "" };
@@ -1807,6 +1817,8 @@ function pageView(page, data) {
     const text = e.target.closest?.(".txt"), at = text && selection(text), to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
     const into = at && lines(mirror.blocks).find((b) => b.id === text.closest("[data-id]")?.dataset.id);
     if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { e.preventDefault(); linkTo(into, mirror, to, at.start, at.end); return; }
+    const cells = into && into.type !== "code" && sheet(e.clipboardData.getData("text/plain"), e.clipboardData.getData("text/html"), into.type === "cell");
+    if (cells) { e.preventDefault(); putCells(into, mirror, cells); return; }
     const given = [...(e.clipboardData?.files ?? [])];
     if (!given.length || e.clipboardData.getData("text/plain")) return;
     e.preventDefault();
