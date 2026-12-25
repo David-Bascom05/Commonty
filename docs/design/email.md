@@ -151,6 +151,31 @@ Threats, each with a test (`app/mail/src/drafts/tests.rs`,
 - the window names something outside the drafts: refused;
 - someone reads this device's disk: what is kept is sealed.
 
+A draft may be the only copy of what a person wrote, so what is kept of it
+(the save, the note of a send, which draft was open) is never taken for "not
+there" because it could not be read. No file is nothing. One that cannot be
+read now is said, nothing is written over it, and no attached file is removed
+while it might name one. One that does not open is set aside beside itself,
+never deleted, and said.
+
+## Sending
+
+A draft's message has one id, made from the draft's own random id (which
+only the sender's devices know) and everything the message says. Sent again
+unchanged, from this device or another, it is the same message: the hold
+answers that it has it, or takes it and the recipient, who has that id, drops
+it. Changed words make another message. The keys are new each time.
+
+| The app stops | What is left | Sending again |
+|---|---|---|
+| before the service has it | the draft, said to be perhaps sent | sends it |
+| after, the answer unheard | the same | one message arrives |
+| after the Sent copy is kept | the draft | adds nothing |
+| after the answer, before the draft is let go | marked sent | the next look lets it go |
+
+The Sent copy is kept before the draft is let go. A send with no draft (a
+program on this computer) has a random id: asked again, it sends again.
+
 ## The list and the filter on several devices
 
 The inbox list (`mail/index.json`) and the spam filter (`mail/filter.json`)
