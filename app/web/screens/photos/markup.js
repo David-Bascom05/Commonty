@@ -31,18 +31,14 @@ export function markup(ed) {
   // --- the strip
   const button = (name, label, key, f) => iconButton(label, name, f, { key });
   const picks = TOOLS.map(([name, label, key]) => Object.assign(button(name, label, key, () => use(name)), { value: name }));
-  const chip = el("button", { type: "button", className: "ph-chip", ariaLabel: "Colour", title: "Colour", ariaExpanded: "false", onclick: () => (menu ? shut() : open()) });
+  const chip = el("button", { type: "button", className: "ph-chip", ariaLabel: "Colour", title: "Colour", ariaExpanded: "false", onclick: () => (menu ? shut() : open()) }); // filled with the colour itself
   const dropIt = button("dropper", "Pick a colour from the photo", "I", () => sample());
-  const range = (label, min, max, step, f) => {
-    const out = el("output");
-    const input = el("input", { type: "range", min, max, step, ariaLabel: label, oninput: () => { f(Number(input.value)); show(); ed.paint(); }, onchange: () => changed() });
-    return { row: el("label", { className: "ph-slider" }, el("span", { text: label }), out, input), input, out };
-  };
-  const thick = range("Width", 1, 60, 1, (v) => look(isText() ? { size: v / 400 } : { width: v / 1000 }));
-  const clear = range("Opacity", 5, 100, 1, (v) => look({ opacity: v / 100 }));
+  const range = (label, min, max, format, f) => el("c-slider", { label, min, max, format, oninput: (e) => { f(e.detail); show(); ed.paint(); }, onchange: () => changed() });
+  const thick = range("Width", 1, 60, String, (v) => look(isText() ? { size: v / 400 } : { width: v / 1000 }));
+  const clear = range("Opacity", 5, 100, (v) => `${v} %`, (v) => look({ opacity: v / 100 }));
   const bin = button("trash", "Delete", "Del", () => remove());
   const tools = el("div", { className: "ph-mk" }, el("div", { className: "ph-mk-tools", role: "toolbar", ariaLabel: "Tools" }, ...picks), el("i", { className: "ph-ed-line" }),
-    chip, dropIt, thick.row, clear.row, bin);
+    chip, dropIt, thick, clear, bin);
 
   const isText = () => (now() ? now().kind === "text" : tool === "text");
   const lights = () => (now() ? Boolean(now().highlighter) : tool === "highlighter");
@@ -66,12 +62,11 @@ export function markup(ed) {
     for (const b of picks) b.ariaPressed = String(b.value === tool);
     dropIt.ariaPressed = String(Boolean(drop));
     chip.style.background = `linear-gradient(${l.color}${two(l.opacity * 255)}, ${l.color}${two(l.opacity * 255)}), var(--checks)`;
-    thick.row.firstChild.textContent = isText() ? "Size" : "Width";
-    thick.input.max = isText() ? "100" : "60";
-    thick.input.value = String(isText() ? l.size * 400 : l.width * 1000);
-    thick.out.textContent = String(Math.round(isText() ? l.size * 400 : l.width * 1000));
-    clear.input.value = String(l.opacity * 100);
-    clear.out.textContent = `${Math.round(l.opacity * 100)} %`;
+    // a text's size, else a line's width
+    const name = isText() ? "Size" : "Width";
+    if (thick.label !== name) { thick.label = name; thick.max = isText() ? 100 : 60; }
+    thick.value = Math.round(isText() ? l.size * 400 : l.width * 1000);
+    clear.value = Math.round(l.opacity * 100);
     bin.disabled = !now();
     ed.stage.dataset.tool = tool;
   }
@@ -108,17 +103,26 @@ export function markup(ed) {
       oninput: (c) => { touched = true; look({ color: c.color, opacity: Math.max(0.05, c.alpha) }); show(); ed.paint(); },
       onchange: () => changed(), onsave: (s) => store({ do: "colourSave", ...s }), onforget: (color) => store({ do: "colourForget", color }) });
     ed.stage.append(el("div", { className: "ph-menu" }, menu.el));
-    const at = chip.getBoundingClientRect(), r = ed.stage.getBoundingClientRect(), w = menu.el.offsetWidth;
-    menu.el.parentNode.style.left = `${Math.max(8, Math.min(r.width - w - 8, at.left + at.width / 2 - r.left - w / 2))}px`;
-    menu.el.parentNode.style.bottom = `${Math.max(8, Math.min(r.bottom - at.top + 16, r.height - menu.el.offsetHeight - 8))}px`;
-    menu.el.style.maxHeight = `${r.height - 16}px`;
+    place();
+    room = new ResizeObserver(place);
+    for (const e of [ed.stage, ...menu.el.children]) room.observe(e);
     chip.ariaExpanded = "true";
     document.addEventListener("pointerdown", away, true);
   }
+  // over its button, inside the stage: again when the window's size changes, or its own (a colour saved)
+  function place() {
+    if (!menu) return;
+    const at = chip.getBoundingClientRect(), r = ed.stage.getBoundingClientRect(), box = menu.el.parentNode.style;
+    menu.el.style.maxHeight = `${r.height - 16}px`;
+    box.left = `${Math.max(8, Math.min(r.width - menu.el.offsetWidth - 8, at.left + at.width / 2 - r.left - menu.el.offsetWidth / 2))}px`;
+    box.bottom = `${Math.max(8, Math.min(r.bottom - at.top + 16, r.height - menu.el.offsetHeight - 8))}px`;
+  }
+  let room = null;
   const away = (e) => { if (!menu?.el.contains(e.target) && !chip.contains(e.target)) shut(); };
   function shut() {
     if (!menu) return;
     document.removeEventListener("pointerdown", away, true);
+    room.disconnect();
     menu.el.parentNode.remove();
     menu = null;
     chip.ariaExpanded = "false";
@@ -145,7 +149,7 @@ export function markup(ed) {
   function type(i, at) {
     const mark = i >= 0 ? marks()[i] : { kind: "text", at, text: "", color: next.color, opacity: next.opacity, size: next.size };
     picked = i;
-    const input = el("input", { type: "text", className: "ph-words", maxLength: 250, value: mark.text, ariaLabel: "Text", spellcheck: false, oninput: () => { style(); ed.typing(); },
+    const input = el("input", { type: "text", className: "ph-words", maxLength: 250, value: mark.text, ariaLabel: "Text", spellcheck: false, oninput: () => { style(); ed.typing(); }, // the words where they will stand, in their own look
       onkeydown: (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); write(); } } });
     words = { input, mark, i };
     ed.stage.append(input);
