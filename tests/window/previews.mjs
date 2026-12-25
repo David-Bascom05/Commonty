@@ -40,7 +40,7 @@ const made = {
   "board.png": board(110), "board2.png": board(170, true),
   "flower.svg": flower("#b3401f"), "flower2.svg": flower("#1d4470", '<rect x="150" y="80" width="40" height="30" fill="#1d5c42"/>'),
   // would write to the page, fetch and run, were it ever put into one
-  "script.svg": svgOf(`<script>window.ran = 1; parent.ran = 1</script><image href="/fetched.png" width="9" height="9"/><rect width="200" height="100" fill="#d2281e" onload="parent.ran = 1"/>`),
+  "script.svg": svgOf(`<style>@import "/fetched.css"; @font-face { font-family: f; src: url(/fetched.woff2); } text { font-family: f; }</style><text y="9">a</text><script>window.ran = 1; parent.ran = 1</script><image href="/fetched.png" width="9" height="9"/><rect width="200" height="100" fill="#d2281e" onload="parent.ran = 1"/>`),
   "page.svg": svgOf('<foreignObject width="50" height="50"><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="parent.ran = 1"/></foreignObject>'),
   "rich.svg": rich, "long.svg": svgOf(`<g transform="translate(1 1)">${many.slice(1).map((i) => `<rect x="${(i % 100) * 2}" y="${Math.floor(i / 100) * 2}" width="1.5" height="1.5" fill="hsl(${i % 360}, 60%, 45%)"/>`).join("").repeat(3)}</g>`),
   "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
@@ -303,6 +303,29 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const p = await open({ width: 1000, height: 700 }, "CanvasRenderingContext2D.prototype.getImageData = ((real) => function (...a) { const t = performance.now(); while (performance.now() - t < 1500); return real.apply(this, a); })(CanvasRenderingContext2D.prototype.getImageData);");
   await p.show("long.svg");
   hold(await p.run("p.innerText") === "This drawing takes too long to be shown here.\nthe text of long.svg", `a drawing that takes too long gives way: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.close();
+}
+{
+  // a worker that lives on after the picture has a time to answer in as well
+  const p = await open({ width: 1000, height: 700 }, `window.mute = false; window.due = new Set();
+    { const real = window.setTimeout, end = window.clearTimeout; window.setTimeout = (f, ms, ...a) => { const n = real(() => { due.delete(n); f(...a); }, mute && ms === 20000 ? 300 : ms); if (ms === 20000) due.add(n); return n; }; window.clearTimeout = (n) => { due.delete(n); end(n); }; }
+    window.readers = new Set();
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } postMessage(...a) { if (!mute) super.postMessage(...a); } terminate() { readers.delete(this); super.terminate(); } }; }`);
+  await p.show("stock.csv");
+  await p.until("p.querySelectorAll('.r:not(.top) .c').length", "the first cells");
+  await p.until("due.size === 0", "each answer ends its wait");
+  hold(await p.run("p.dataset.state === 'done' && readers.size === 1"), "a table that answers stays, and so does its reader");
+  await p.run("mute = true, p.querySelector('.pv-table').scrollTop = 90000");
+  await p.until("p.dataset.state === 'plain'", "a table that answers no more gives way");
+  hold(await p.run("p.innerText") === "This table takes too long to be shown.\nthe text of stock.csv" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.run("mute = false, 0");
+  await p.show("lamp.kicad_pcb");
+  await p.until("p.view.still", "the board is drawn");
+  await p.until("due.size === 0", "each picture ends its wait");
+  hold(await p.run("p.dataset.state === 'done' && readers.size === 1"), "a drawing that answers stays, and so does its reader");
+  await p.run("mute = true, p.view.closer(9, 200, 200)");
+  await p.until("p.dataset.state === 'plain'", "a drawing that answers no more gives way");
+  hold(await p.run("p.innerText") === "This file takes too long to draw.\nthe text of lamp.kicad_pcb" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.close();
 }
 {

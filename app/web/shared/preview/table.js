@@ -7,6 +7,7 @@ import { adopt } from "../../kit/style.js";
 
 const HIGH = 32, ROWS = 100, COLUMNS = 40; // of a row, and of what is asked for at once
 const KEPT = 80; // of those kept
+const LONGEST = 20_000; // ms its worker may take for the next cells
 const CELL = 1200; // cells on the page at most
 
 adopt("preview-table", `
@@ -27,20 +28,26 @@ adopt("preview-table", `
 
 const count = (n, one, many) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
-export function make({ of, root, body, size, offer, ask }) {
-  let all = null, way = "all", lefts = [], first = 0, drawnAs = "", soon = 0, looks = null;
+export function make({ of, root, body, size, offer, ask, plainly }) {
+  let all = null, way = "all", lefts = [], first = 0, drawnAs = "", soon = 0, looks = null, asked = 0, late = 0;
   const kept = new Map();
   const top = el("div", { className: "r top", role: "row" }), rows = el("div", { role: "rowgroup" }), inner = el("div", { className: "all" }, top, rows);
   const box = el("div", { className: "pv-table", role: "table", tabIndex: 0, ariaLabel: of.name, onscroll: () => later() }, inner);
   const later = () => { soon ||= requestAnimationFrame(() => { soon = 0; draw(); }); };
   const total = () => (way === "changes" ? all.changes : all.shown);
 
+  // its worker answers one after the other: each has its time from the last
+  function due(by) {
+    asked += by;
+    clearTimeout(late);
+    late = asked ? setTimeout(() => plainly("This table takes too long to be shown."), LONGEST) : 0;
+  }
   // the cells there, asked for once where they are not
   function block(from, left) {
     const key = `${way} ${from} ${left}`, had = kept.get(key);
     kept.delete(key);
     kept.set(key, had ?? null);
-    if (had === undefined) ask({ way, from, to: Math.min(total(), from + ROWS), left, right: Math.min(all.columns.length, left + COLUMNS) });
+    if (had === undefined) { due(1); ask({ way, from, to: Math.min(total(), from + ROWS), left, right: Math.min(all.columns.length, left + COLUMNS) }); }
     if (kept.size > KEPT) kept.delete(kept.keys().next().value);
     return had?.rows;
   }
@@ -99,6 +106,7 @@ export function make({ of, root, body, size, offer, ask }) {
     asks: true, // its worker is wanted for as long as it is shown
     heard(data) {
       if (data.is === "rows") {
+        due(-1);
         const key = `${data.way} ${data.from} ${data.left}`;
         if (kept.has(key)) { kept.set(key, data); if (data.way === way) { drawnAs = ""; later(); } }
         return false;
@@ -128,6 +136,6 @@ export function make({ of, root, body, size, offer, ask }) {
       if (next !== way) { way = next; box.scrollTop = 0; }
       lay();
     },
-    leave() { cancelAnimationFrame(soon); looks?.disconnect(); kept.clear(); all = null; inner.replaceChildren(); },
+    leave() { cancelAnimationFrame(soon); clearTimeout(late); looks?.disconnect(); kept.clear(); all = null; inner.replaceChildren(); },
   };
 }
