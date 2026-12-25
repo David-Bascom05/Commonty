@@ -43,7 +43,7 @@ const TESTS = {
     await press("Make public");
     must(p.asked("setPublic").length === 0, "made public without asking");
     const popup = document.querySelector(".c-popup");
-    must(popup?.textContent.includes("ann/garden") && popup.textContent.includes("whole history"), `the question does not say what becomes public: ${popup?.textContent}`);
+    for (const what of ["ann/garden", "whole history", "releases", "packages", "large files", "build caches", "check results", "CI runs stay private"]) must(popup?.textContent.includes(what), `the question does not say ${what}: ${popup?.textContent}`);
     await press("Cancel", popup);
     must(p.asked("setPublic").length === 0, "made public after Cancel");
     await press("Make public");
