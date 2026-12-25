@@ -1164,6 +1164,7 @@ mod tests {
 
     // A connection noted by an app that ends at every step, also while a sync
     // has the storage
+    #[cfg(unix)]
     #[test]
     fn a_connection_is_there_whichever_step_the_app_ends_at() {
         use commonty_app_device::testing::{ended_at_every_step, hold_client};
@@ -1183,6 +1184,7 @@ mod tests {
 
     // from an older version's file on; noted at once with a sync under way,
     // the ten newest of each, and that file left as it is
+    #[cfg(unix)]
     #[test]
     fn connections_go_through_cores_saves() {
         use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
