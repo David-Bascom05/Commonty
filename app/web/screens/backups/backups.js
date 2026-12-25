@@ -380,7 +380,12 @@ function schedTab(d) {
       : [el("span", { className: "lab", text: "Every day at" })]), sel("Hour", hours, s.hour, (v) => save({ hour: v }))) : null);
 
   const kinds = phone ? ["phone"] : d.system === "macos" ? ["folders"] : ["computer", "folders"];
-  if (!kinds.includes(S.keepKind)) S.keepKind = kinds.includes("folders") ? "folders" : kinds[0];
+  // opens on the kind this device actually backs up (its newest backup's), each time another device is picked
+  if (S.keepDev !== d.id || !kinds.includes(S.keepKind)) {
+    const newest = [...(d.backups ?? [])].sort((a, b) => b.time - a.time).find((b) => kinds.includes(b.kind));
+    S.keepKind = newest?.kind ?? (kinds.includes("folders") ? "folders" : kinds[0]);
+    S.keepDev = d.id;
+  }
   const k = d.keep?.[S.keepKind] ?? { all: false, newest: 4, weekly: 0, monthly: 12, onDemand: true };
   const saveKeep = (patch) => setting(d, { keep: [S.keepKind, { ...k, ...patch }] });
   const list = (d.backups ?? []).filter((b) => b.kind === S.keepKind);
