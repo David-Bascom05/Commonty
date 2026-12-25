@@ -197,7 +197,7 @@ function contributors(p, h, root) {
         el("div", { className: "what" }, el("b", { text: x.name }), el("span", { className: "by", text: `Last commit ${ago(x.last)}` })),
         el("span", { text: plural(x.commits, "commit") }))) : [nothing("No commits yet")]));
       if (c.total > c.contributors.length) list.after(el("p", { className: "muted", text: `And ${(c.total - c.contributors.length).toLocaleString("en-US")} more.` }));
-    }).catch((e) => problem(e, root));
+    }).catch((e) => problem(e, main));
   });
 }
 
