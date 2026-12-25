@@ -48,6 +48,10 @@ pub enum Action {
     Pause { on: bool },
     /// one, or none for all not in yet
     Stop { id: Option<u64> },
+    /// saved to this computer, where the person says in the system's dialog
+    Download { names: Vec<String> },
+    DownloadRetry {},
+    DownloadStop {},
 }
 
 /// A file in Trash: its name, and the version it was
@@ -320,8 +324,10 @@ impl Device {
             Action::Retry { id } => return self.upload_retry(*id),
             Action::Pause { on } => return self.upload_pause(*on),
             Action::Stop { id } => return self.upload_stop(*id),
+            Action::DownloadRetry {} => return self.downloads_retry(),
+            Action::DownloadStop {} => return self.downloads_stop(),
             // the dialog is the window's to show (commands.rs)
-            Action::Pick { .. } => return Err("picked in the system's dialog".into()),
+            Action::Pick { .. } | Action::Download { .. } => return Err("picked in the system's dialog".into()),
             _ => {}
         }
         let settings = self.settings();

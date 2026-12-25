@@ -14,6 +14,7 @@ crate: pub mod control
 crate: pub mod crash
 crate: pub mod device
 crate: pub mod devkey
+crate: pub mod downloads
 crate: pub mod feed
 crate: pub mod files
 crate: pub mod files_open
@@ -355,6 +356,16 @@ crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
 crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String>
 crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
 crate::devkey: pub struct HeldKey(FileDeviceKey)
+crate::downloads: impl Device
+crate::downloads: impl Device :: pub fn download_as(&self, name: &str, to: PathBuf) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn download_into(&self, names: &[String], into: &Path) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn downloads(&self) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn downloads_retry(&self) -> Result<Value, String>
+crate::downloads: impl Device :: pub fn downloads_stop(&self) -> Result<Value, String>
+crate::downloads: impl Drop for Part
+crate::downloads: impl OfSitting for Out
+crate::downloads: impl Part
+crate::downloads: pub fn file_name(name: &str) -> String
 crate::feed: #[cfg(target_os = "android")] pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>>
 crate::feed: #[derive(Default)] pub struct Feed
 crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending
@@ -389,6 +400,9 @@ crate::files: #[derive(Deserialize)] pub enum Action
 crate::files: #[derive(Deserialize)] pub enum Action :: Answer { id: Option<u64>, how: crate::uploads::How }
 crate::files: #[derive(Deserialize)] pub enum Action :: Copy { names: Vec<String>, to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Delete { names: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Download { names: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: DownloadRetry {}
+crate::files: #[derive(Deserialize)] pub enum Action :: DownloadStop {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }

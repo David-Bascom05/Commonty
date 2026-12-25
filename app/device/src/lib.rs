@@ -17,6 +17,7 @@ pub mod crash;
 pub mod device;
 pub mod devkey;
 pub mod feed;
+pub mod downloads;
 pub mod files;
 pub mod files_open;
 pub mod guest_words;

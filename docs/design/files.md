@@ -137,3 +137,23 @@ and the file's time and size, so a changed file has a new one.
 | a copy is written over a file | storage refuses a name that is taken | `a_copy_shares_its_chunks_and_goes_its_own_way` |
 | some of the files are copied and not the rest | one commit or none | the same |
 | another file's version, or an app's, is put back over this one | only the file's own history is taken | `an_earlier_version_comes_back_and_none_is_lost` |
+
+## Downloads
+
+`app/device/src/downloads.rs`: files and folders saved to this computer, one
+after another behind the window. One file goes to the very place chosen in the
+system's dialog, several or a folder into the folder chosen.
+
+- Each is written beside its place and put there whole, with its date.
+- Nothing there is written over but the one file the dialog asked about.
+- One that is not saved is told with why, and can be tried again; the rest go on.
+- A lock or Stop ends it; what is saved stays.
+- On a phone: one file at a time, 500 MB at most.
+
+| What could go wrong | What holds it | Test (`downloads.rs`) |
+|---|---|---|
+| a file's name leads out of the folder chosen | each part is made a plain name | `names_stay_inside_the_folder_chosen` |
+| a file of the computer is written over | the name is held before it is taken | `files_and_folders_are_saved_whole_and_over_nothing` |
+| half a file looks whole | it has its name only once it is all there | `stopped_or_locked_no_half_file_is_left` |
+| a missing file goes unnoticed | it is counted and named | `one_that_cannot_be_saved_is_told_and_the_rest_are_saved` |
+| a page writes where it likes | no action takes a path | `Action` in `files.rs` has none |

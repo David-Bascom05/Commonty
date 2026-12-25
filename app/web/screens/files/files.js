@@ -184,6 +184,7 @@ export const files = {
       ...(mine && !l.some((t) => t.app) ? ["-",
         l.length === 1 ? { label: "Rename", icon: "label", onclick: () => rename(l[0]) } : null,
         { label: "Move", icon: "folder", onclick: move },
+        { label: "Download", icon: "download", onclick: () => store.download(l) },
         { label: "Make a copy", icon: "copy", onclick: () => copyTo(l, view === "mine" ? folder : null) },
         "-",
         { label: "Delete", icon: "trash", danger: true, onclick: remove }] : []),
@@ -290,7 +291,7 @@ export const files = {
         ...parts.flatMap((x, i) => [el("span", { className: "sep", text: "/" }), i === parts.length - 1 ? el("h1", { text: x }) : up(x, parts.slice(0, i + 1).join("/"))])];
       const acts = l.length ? [
         el("span", { className: "many", text: `${l.length} selected` }),
-        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Move", "folder", move), act("Delete", "trash", remove)] : []),
+        ...(view === "trash" ? [act("Put back", "recovery", putBack)] : mine && !l.some((t) => t.app) ? [act("Download", "download", () => store.download(l)), act("Move", "folder", move), act("Delete", "trash", remove)] : []),
         act("Clear", "x", () => { picked.clear(); mark(); }),
       ] : [];
       top.replaceChildren(el("nav", { className: "path", ariaLabel: "Folder" }, ...path), el("span", { className: "grow" }), ...acts,
@@ -332,16 +333,22 @@ export const files = {
       foot.hidden = !u;
       foot.replaceChildren(...(u ? [icon("trash", 16), el("span", { className: "t", text: u.count === 1 ? `${u.name} deleted` : `${u.count} deleted` }), small("Undo", store.undo)] : []));
     };
-    // all that is on its way, wherever it goes
+    // all that is on its way, in and out, wherever it goes
     const drawComing = () => {
-      const u = key ? null : store.uploads();
-      coming.hidden = !u || !(u.active || u.asks > 1);
-      if (coming.hidden) return;
+      const u = key ? null : store.uploads(), d = u?.down;
+      const line = (...parts) => el("div", { className: "fs-line" }, ...parts);
+      const going = (ic, label, v, ...acts) => line(icon(ic, 16), el("b", { text: `${v.done} of ${v.count}` }), progress(label, v.total ? (v.sent / v.total) * 100 : 0),
+        el("span", { className: "q", text: `${size(v.sent)} of ${size(v.total)}${v.left ? `, ${left(v.left)}` : ""}` }), ...acts);
       const all = (how) => () => store.upload({ do: "answer", id: null, how });
-      coming.replaceChildren(...(u.active ? [icon("upload", 16), el("b", { text: `${u.done} of ${u.count}` }), progress("Uploading", u.total ? (u.sent / u.total) * 100 : 0),
-        el("span", { className: "q", text: `${size(u.sent)} of ${size(u.total)}${u.left ? `, ${left(u.left)}` : ""}` }),
-        act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null }))]
-        : [el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))]));
+      const lines = [
+        u?.active ? going("upload", "Uploading", u, act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null })))
+          : u?.asks > 1 ? line(el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))) : null,
+        d?.active ? going("download", "Downloading", d, act("Stop download", "x", () => store.upload({ do: "downloadStop" })))
+          : d?.missing ? line(icon("download", 16), el("b", { text: `${d.missing} not saved` }), el("span", { className: "bad grow", text: d.failed.map((f) => `${base(f.name)}: ${f.why}`).join(", "), title: d.failed.map((f) => `${f.name}: ${f.why}`).join("\n") }),
+            small("Retry", () => store.upload({ do: "downloadRetry" })), act("Close", "x", () => store.upload({ do: "downloadStop" }))) : null,
+      ].filter(Boolean);
+      coming.hidden = !lines.length;
+      coming.replaceChildren(...lines);
     };
     const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
     const drawBar = () => {
