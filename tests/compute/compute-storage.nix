@@ -139,7 +139,7 @@ in
       commonty.compute = {
         enable = true;
         inherit pins;
-        images = "${pkgs.callPackage ../../core/compute/images { }}";
+        images = "${pkgs.callPackage ../../core/compute/images { inherit inputs; }}";
         # two 1 GiB computers and their QEMUs
         capacity = { cpuMillis = 2000; memory = 2818572288; };
       };

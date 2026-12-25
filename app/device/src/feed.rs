@@ -34,7 +34,7 @@ pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::conten
     Some(n)
 }
 
-// the namespace's service: "files", "photos", "movies" or "git"
+// the namespace's service: "files", "photos", "movies", "music" or "git"
 fn shared_service(prefix: &str) -> Option<&str> {
     prefix.strip_prefix("s/")?.split('/').nth(1)
 }
@@ -65,19 +65,21 @@ impl Pending {
         let t = |x: Topic| all || self.topics.contains(&(x as u8));
         // the person's own storage: their files, photos and settings, and
         // Movies' places, ratings and list (movies/p/, another device's
-        // position shows as Continue watching here)
+        // position shows as Continue watching here), and Music's playlists,
+        // marks, history and queue (music/p/)
         if t(Topic::Files) {
-            out.extend(["files", "photos", "home", "movies"]);
+            out.extend(["files", "photos", "home", "movies", "music"]);
         }
         // a shared space's own service; a sealed signal names none: all
         if self.topics.contains(&(Topic::Shared as u8)) && self.shared.is_empty() {
-            out.extend(["files", "photos", "home", "git", "movies"]);
+            out.extend(["files", "photos", "home", "git", "movies", "music"]);
         }
         for p in &self.shared {
             match shared_service(p) {
                 Some("files") => out.extend(["files", "home"]),
                 Some("photos") => out.extend(["photos", "home"]),
                 Some("movies") => out.extend(["movies", "home"]),
+                Some("music") => out.extend(["music", "home"]),
                 Some("git") => out.push("git"),
                 _ => {}
             }
@@ -424,6 +426,35 @@ impl Feed {
     }
 }
 
+/// The phone's FCM handle, asked of the storage Worker when its FCM token or
+/// its notify key is new (docs/design/feed.md, Push handles, Notify-only
+/// key): kept beside the device's files with the token and key it is for, so
+/// an unchanged pair costs nothing
+#[cfg(target_os = "android")]
+pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
+    let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
+    let config = fleet.get("fcm")?.to_string();
+    let token = crate::android::fcm_token(&config)?;
+    let notify = notify.unwrap_or_default();
+    let file = dir.join("feed-push.json");
+    let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if kept["token"].as_str() == Some(token.as_str()) && kept["notify"].as_str().unwrap_or_default() == notify {
+        return hex::decode(kept["handle"].as_str()?).ok();
+    }
+    let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);
+    let ask = if notify.is_empty() { serde_json::json!({ "token": token }) } else { serde_json::json!({ "token": token, "notify": notify }) };
+    let answer = match worker.post("feed/handle", "push-handle", ask) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("push: no handle: {e}");
+            return None;
+        }
+    };
+    let handle = answer["handle"].as_str()?.to_string();
+    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "notify": notify, "handle": handle }).to_string());
+    hex::decode(handle).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,7 +466,7 @@ mod tests {
         f.signal(Pending { topics: [Topic::Files as u8].into(), ..Default::default() });
         let p = f.wait(Duration::from_millis(10));
         assert!(p.has(Topic::Mail) && p.has(Topic::Files) && !p.has(Topic::Git));
-        assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "movies", "photos"]);
+        assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "movies", "music", "photos"]);
         assert!(!f.wait(Duration::from_millis(10)).any(), "taken once");
         let gap = Pending { topics: BTreeSet::new(), gap: true, ..Default::default() };
         assert!(gap.services().contains(&"git"));
@@ -470,33 +501,4 @@ mod tests {
         f.stop();
         assert_eq!(f.spaces().len(), 1, "the reader keys go with the lock");
     }
-}
-
-/// The phone's FCM handle, asked of the storage Worker when its FCM token or
-/// its notify key is new (docs/design/feed.md, Push handles, Notify-only
-/// key): kept beside the device's files with the token and key it is for, so
-/// an unchanged pair costs nothing
-#[cfg(target_os = "android")]
-pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
-    let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
-    let config = fleet.get("fcm")?.to_string();
-    let token = crate::android::fcm_token(&config)?;
-    let notify = notify.unwrap_or_default();
-    let file = dir.join("feed-push.json");
-    let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if kept["token"].as_str() == Some(token.as_str()) && kept["notify"].as_str().unwrap_or_default() == notify {
-        return hex::decode(kept["handle"].as_str()?).ok();
-    }
-    let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);
-    let ask = if notify.is_empty() { serde_json::json!({ "token": token }) } else { serde_json::json!({ "token": token, "notify": notify }) };
-    let answer = match worker.post("feed/handle", "push-handle", ask) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("push: no handle: {e}");
-            return None;
-        }
-    };
-    let handle = answer["handle"].as_str()?.to_string();
-    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "notify": notify, "handle": handle }).to_string());
-    hex::decode(handle).ok()
 }

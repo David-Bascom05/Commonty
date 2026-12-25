@@ -32,6 +32,9 @@ pub const KEPT: &[&str] = &[
     "movies/state",
     "movies/trash",
     "movies/prefs",
+    "projects/teams/",
+    "projects/money/",
+    "projects/you",
 ];
 
 /// The files a save may leave in the inbox while a sync has the client:
@@ -56,6 +59,13 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["mail"]
     } else if name.starts_with("git/") {
         vec!["git"]
+    } else if name.starts_with(".commonty/pages") {
+        vec!["pages"]
+    } else if name.starts_with(".commonty/passwords/") {
+        vec!["passwords"]
+    } else if commonty_app_core::apps::own_file(name) {
+        // a person's own file under projects/ or music/ is Files'
+        vec![if name.starts_with("music/") { "music" } else { "projects" }]
     } else if name.starts_with(commonty_app_core::apps::FOLDER) {
         vec!["home", "settings"]
     } else {
@@ -63,11 +73,22 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
     }
 }
 
-/// The apps told of a change to `name` (hooks.rs, `synced`): those above, and
-/// the one registered under its first folder
+// the app registered under the first folder of `name`
+fn own(name: &str) -> Option<&'static str> {
+    name.split_once('/').and_then(|(folder, _)| crate::hooks::registered(folder))
+}
+
+/// What the window is told of a change to `name`: those above, and the app
+/// whose folder it is in
+pub fn screens_of(name: &str) -> impl Iterator<Item = &'static str> + use<> {
+    services_of(name).into_iter().chain(own(name))
+}
+
+/// The apps told of a change to `name` (hooks.rs, `synced`): the same, and the
+/// one whose folder it is under `.commonty/`, which Files does not show
 pub fn apps_of(name: &str) -> impl Iterator<Item = &'static str> + use<> {
-    let own = name.split_once('/').and_then(|(folder, _)| crate::hooks::registered(folder));
-    services_of(name).into_iter().filter(|s| *s != "home").chain(own)
+    let hidden = name.strip_prefix(commonty_app_core::apps::FOLDER).and_then(own);
+    screens_of(name).filter(|s| *s != "home").chain(hidden)
 }
 
 /// The largest file `Device::save_file` takes for a service's store while a
@@ -76,8 +97,6 @@ pub const SAVE_FILE_MAX: usize = 1 << 20;
 
 /// The most a read the window asked for waits on the boxes
 pub const READ_DEADLINE: Duration = Duration::from_secs(15);
-/// The most a change waits for the client while a sync has it
-pub const WRITE_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Views {
@@ -173,5 +192,26 @@ pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<
         Ok(r) => r,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!("the boxes did not answer within {} seconds", deadline.as_secs())),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("the read stopped".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::services_of;
+
+    // each app's own records redraw its own screen, not Settings or Home
+    #[test]
+    fn a_changed_file_names_the_screens_that_show_it() {
+        for (name, screens) in [
+            (".commonty/pages/d/u/k/1", &["pages"][..]),
+            (".commonty/pages-prefs", &["pages"]),
+            (".commonty/passwords/items/a.json", &["passwords"]),
+            (commonty_app_core::apps::FILE, &["home", "settings"]),
+            (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
+            ("mail/in/1", &["mail"]),
+            ("notes.txt", &["files", "home"]),
+        ] {
+            assert_eq!(services_of(name), screens, "{name}");
+        }
     }
 }

@@ -97,4 +97,24 @@ mod tests {
         l.sent(true);
         assert!(!l.asks(), "handing over is no answer to the question");
     }
+
+    // something held, then the idle lock: the window's word still reaches
+    // the flag (`leave` is in WHILE_LOCKED, which lib.rs's gate lets through
+    // a lock), so the close goes through and asks nothing
+    #[test]
+    fn held_then_locked_by_itself_then_let_go_closes_without_asking() {
+        assert!(commonty_app_core::commands::WHILE_LOCKED.contains(&"leave"), "a locked app refuses the window's word on what it holds");
+        let l = Leaving::new();
+        l.said(true);
+        // locked here, by itself: only WHILE_LOCKED reaches the app
+        l.said(false);
+        #[cfg(desktop)]
+        assert!(!l.holds(), "the close would keep the window up for a question");
+        assert!(!l.asks(), "the closed app asks nothing");
+        #[cfg(desktop)]
+        {
+            l.yes();
+            assert!(l.sure.load(std::sync::atomic::Ordering::SeqCst), "the person's yes to closing is taken while locked");
+        }
+    }
 }

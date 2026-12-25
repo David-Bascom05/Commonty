@@ -8,12 +8,10 @@ The three biggest holes:
 1. No test ran the real commands behind the window: the walk answers from
    a made-up account (`walk.rs`). Built first: the door test, which runs
    them on a locked app.
-2. The app is never started on Windows, the Macs or Android by any check.
-   `--smoke` says it is for every system; only Linux runs it. Android is
+2. The app is not started on Android by any check. Android is
    linted, and its emulator walk (`android-vm`) runs in no workflow.
-3. Nothing feeds the edges random input or random order: the agent's socket,
-   and lock against unlock. Both have Lean models or unit tests of chosen
-   cases, not of the Rust under arbitrary ones.
+3. Little feeds the edges random input or order. Built: the agent's socket,
+   and the text others wrote that the page draws (`kit/markdown.js`).
 
 ## 1. Promises
 
@@ -23,7 +21,7 @@ Data, access and keys first.
 |---|---|---|
 | 1 | answers anything private, or acts for the account, while locked | accounts.md, Signing in; agent.md, Must hold |
 | 2 | runs code or loads pages not its own; the window talks only to the app and the boxes' relay | app.md, Must hold |
-| 3 | lets the window call anything but the 31 commands of `core::commands::COMMANDS` | app.md, Must hold |
+| 3 | lets the window call anything but the commands of `core::commands::COMMANDS` | app.md, Must hold |
 | 4 | stays unlocked after it closes, the computer or phone locks, or 30 minutes idle (a phone off screen: 30 minutes at most) | accounts.md; app.md |
 | 5 | lets a program in a terminal reach an account action, or anything while locked | agent.md, Must hold |
 | 6 | loses a save made while locked | app/NOTES.md, Saving while locked |
@@ -39,11 +37,11 @@ Data, access and keys first.
 | 2 | `core::audit` (15 tests), `smoke::tests::the_configuration_and_pages_built_in_pass_the_audit`, `--frame-test`, `--smoke` | a page trying to break out, beyond mail's frame |
 | 3 | `the_window_is_granted_exactly_the_commands_app_core_names`, `the_frame_allows_every_command_and_no_other`; **door test** | arguments: that what a page sends is what a command takes (the door test covers names and shapes of its rows, not the pages' own values) |
 | 4 | `core::lock` tests, `contract.rs` | the wiring: `lib.rs`'s window events and Android's once-a-second loop have no test; `oslock.rs` has one |
-| 5 | Lean `Agent/Edge.lean`, `Authorization.lean`; `app/agent` tests; `--agent-test` | the Rust against bytes nobody chose |
+| 5 | Lean `Agent/Edge.lean`, `Authorization.lean`; `app/agent` tests, `fuzz.rs` among them; `--agent-test` | |
 | 6 | device's `e2e` tests | a crash between taking an item and removing it (NOTES says it saves twice) |
 | 7 | `e2e_unlock.rs` | every other service that can be silent |
-| 8 | `services_are_called_once_each_in_the_order_registered` | that each of the trait's 10 calls has a sender and reaches every service; all 10 default to nothing |
-| 9 | walk's paint limits; `--smoke`'s 60 s | start-up itself |
+| 8 | `services_are_called_once_each_in_the_order_registered`, `tests/hooks.rs` | |
+| 9 | walk's paint limits; `--smoke`'s 60 s, which also says the time to the page's first call | a number to hold it to |
 
 The walk (`walk.rs`, 2,400 lines and a file a service; 25 to 40 minutes) is
 the only test of the screens. It is a test of the page against a second
@@ -110,13 +108,13 @@ Ranked by faults caught for the work and the seconds.
 | Rank | What | Catches | Cost; runs | State |
 |---|---|---|---|---|
 | 1 | **Door test**: every call, locked, real everything | promise 1 and 3; this week's `754e413` | done; 10 s, before the walk | built |
-| 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | next |
-| 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | next |
-| 4 | **Lock against unlock in every order**, seeded: a lock always wins, idle and clock rules hold | promise 4 | an hour; under 1 s | next |
-| 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux; files left out of a package | an hour, needs a queue run to prove; a minute a system | David or the coordinator |
-| 6 | **The page's own logic under node**: move `settle`, `settingsWrite`/`readStatus` and the changed-screen rules out of the DOM code and test them as functions | the settings and status races the walk finds in minutes | a day; under 1 s; no library | later |
-| 7 | **A start-up number**: count work before first paint (files read, commands called), not milliseconds | promise 9 | half a day, after David gives the number | question |
-| 8 | **Commands generic over the runtime**, so they run on Tauri's mock runtime in `cargo test` on every system, without a display | the door test on Windows and Mac | two days across four crates | later, when those crates are quiet |
+| 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | built |
+| 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | built |
+| 4 | **Lock against what is under way**: a lock wins over an unlock, no service keeps anything after it, no command answers during or across it | promise 4 | under 1 s | built |
+| 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux | a minute a system | built, not yet run there |
+| 6 | **The page's own logic under node**: `settle`, `settingsWrite`/`readStatus` and the markdown drawing, on stand-ins (`tests/web`) | the settings and status races the walk finds in minutes; content left up on a lock | under 2 s; no library | built, the changed-screen rule too |
+| 7 | **A start-up number**: `--smoke` says the milliseconds from the start to the page's first call; to hold it to a number, count work (files read, commands called), not time | promise 9 | said now; the limit after David gives the number | question |
+| 8 | **The door test on Windows and the Macs** in `platforms`: the real app in a hosted runner's desktop, its data in a temporary folder | a gate that differs by system | a minute a system | built, not yet run there |
 
 What should leave the walk, as these land: nothing is deleted yet. The walk's
 lock, unlock and Developer-settings refusals are covered by the door and agent
@@ -142,16 +140,24 @@ project of its own.
 
 `commonty-app --door-test` (`app/tauri/src/doortest.rs`), under Xvfb: the
 real page, isolation frame, permissions, commands and device, on an account
-made for the run with one marked file and no network. 797 calls, before any
-unlock of the page and again after a lock. A locked app must refuse each with
-`locked`, never carry the mark, and answer each. What may answer, and what
-may refuse for another reason, is listed in the file with why. Unit tests
-hold the list complete: every command, every typed action, every action a
-page names.
+made for the run with one marked file and no network. Every call, before any
+unlock of the page and again after a lock. A locked app must refuse with
+`locked` every command not in `WHILE_LOCKED` (`app/core`), never carry the
+mark, and answer each. The app checks that list once, in front of all
+commands (`gated`, `lib.rs`), so a new command is refused while locked until
+it is added: unlock, sign in or recover, and what the lock screen shows.
+Unit tests hold the test's table complete: every command, every typed
+action, every action a page names.
 
-Shown to fail (2026-12-23): with a lock check taken out of `commands.rs`,
-or `754e413`'s missing permission put back, it fails and names the calls.
+Shown to fail: with the check in `gated` taken out it names the calls that
+answer, and with `754e413`'s missing permission put back, every `guests` call.
 
-What it cannot see: a command whose real answer needs data the run does not
-make (a box, a game server, a second member), and `admin` and admin box
-actions, which ask the public users service before they reach the lock.
+What it cannot see: a command of `WHILE_LOCKED` that answers more with data
+the run does not make.
+
+A lock while a call runs: every other command answers through
+`Device::in_one_sitting`, which says `locked` if the sitting it was asked in
+is over (tested in `sitting.rs`), and a test holds every command to it.
+The door test also holds a lock under way (a service of its own that does
+not finish forgetting) and makes one call of each command in it: each is
+refused, and none waits for the lock.
