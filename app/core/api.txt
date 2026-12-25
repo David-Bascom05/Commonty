@@ -9,6 +9,7 @@ crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
 crate: pub mod org
+crate: pub mod phrases
 crate: pub mod recovery_schedule
 crate: pub mod release
 crate: pub mod settings
@@ -582,6 +583,16 @@ crate::org: pub fn role_ok(s: &str) -> bool
 crate::org: pub fn rung_ok(s: &str) -> bool
 crate::org: pub fn service_ok(s: &str) -> bool
 crate::org: pub fn team_name_ok(s: &str) -> bool
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained :: pub at: String
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained :: pub causes: Vec<String>
+crate::phrases: #[derive(Debug, PartialEq, serde::Serialize)] pub struct Explained :: pub plain: String
+crate::phrases: impl Phrase
+crate::phrases: impl Phrases
+crate::phrases: impl Phrases :: pub fn explain(&self, message: &str) -> Option<Explained>
+crate::phrases: impl Phrases :: pub fn read(table: &str) -> Self
+crate::phrases: pub fn collect(root: &Path) -> String
+crate::phrases: pub struct Phrases(Vec<Phrase>)
 crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle :: pub fn due(&self, now:u64) -> bool

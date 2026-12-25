@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
@@ -169,7 +170,7 @@ function admin() {
   const drawInvites = async () => {
     let list;
     try { list = await invoke("admin", { action: { do: "invites" } }); }
-    catch (e) { open.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { open.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     open.replaceChildren(...list.map((i) => {
       const row = el("c-row", {
         icon: "invite", title: i.email ?? "Invite",
@@ -195,7 +196,7 @@ function admin() {
       toast(`Invite sent to ${email.value.trim()}`);
       email.value = "";
       await drawInvites();
-    } catch (err) { problem.text = String(err); problem.hidden = false; }
+    } catch (err) { problem.failure = err; problem.hidden = false; }
     finally { send.disabled = false; }
   });
   const act = async (what, key, done) => {
@@ -208,7 +209,7 @@ function admin() {
   const draw = async () => {
     let list;
     try { list = await invoke("admin", { action: { do: "members" } }); }
-    catch (e) { members.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { members.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     list.sort((a, b) => Number(b.owner) - Number(a.owner) || Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name));
     members.replaceChildren(...list.map((m) => {
       const row = el("c-row", {
@@ -272,7 +273,7 @@ function fleetBoxes() {
     try { v = await invoke("control", { action: { do: "adminBoxes" } }); }
     catch (e) {
       if (shown) return;
-      list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null };
+      list.replaceChildren(says(el("div", { className: "empty" }), e)); v = { published: false, boxes: null };
     }
     render(v);
   };
@@ -325,7 +326,7 @@ function hardware() {
   const draw = async () => {
     let list;
     try { list = await invoke("my_boxes"); }
-    catch (e) { boxes.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { boxes.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     if (!list.length) { boxes.replaceChildren(el("div", { className: "empty", text: "No boxes yet" })); return; }
     boxes.replaceChildren(...list.map((b) => {
       if (b.leaving) return el("c-row", { icon: "box", title: b.name, meta: "Removed. Keep it on until its files have moved to a box with room." });
@@ -353,7 +354,7 @@ function hardware() {
   const drawJoined = async () => {
     let list;
     try { list = await invoke("control", { action: { do: "joined" } }); }
-    catch (e) { joined.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { joined.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "No boxes added by code yet" })); return; }
     joined.replaceChildren(...list.map((b) => {
       const row = el("c-row", {
@@ -563,7 +564,7 @@ function developer() {
     }, 3000);
     let st;
     try { st = await invoke("agent", { action: { do: "state" } }); }
-    catch (e) { list.replaceChildren(el("div", { className: "empty", text: `The programs could not be read: ${e}` })); return; }
+    catch (e) { list.replaceChildren(says(el("div", { className: "empty" }), `The programs could not be read: ${e}`)); return; }
     finally { clearTimeout(slow); }
     devState = st;
     show(st);
@@ -708,7 +709,7 @@ function form(fn, ...children) {
     const buttons = [...f.querySelectorAll("c-button")];
     for (const b of buttons) b.disabled = true;
     try { await fn(); }
-    catch (err) { problem.tone = "warn"; problem.text = String(err); problem.hidden = false; }
+    catch (err) { problem.tone = "warn"; problem.failure = err; problem.hidden = false; }
     finally { for (const b of buttons) b.disabled = false; }
   });
   return f;
@@ -728,7 +729,7 @@ export const addDevice = {
     const shown = el("div", { className: "adding" }, el("div", { className: "empty", text: "Making a code…" }));
     const problem = el("c-notice", { tone: "warn", hidden: true });
     const manage = (action) => invoke("manage", { action });
-    const say = (e) => { problem.text = String(e); problem.hidden = false; };
+    const say = (e) => { problem.failure = e; problem.hidden = false; };
     let at = "";
     let busy = false;
     const newCode = () => act({ do: "offer" });

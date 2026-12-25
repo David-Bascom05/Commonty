@@ -36,10 +36,10 @@ function form(fn, ...children) {
     const buttons = [...f.querySelectorAll("c-button")];
     for (const b of buttons) b.disabled = true;
     try { await trying(f.querySelector("c-button[type=submit]"), fn); }
-    catch (err) { problem.text = String(err); problem.hidden = false; }
+    catch (err) { problem.failure = err; problem.hidden = false; }
     finally { for (const b of buttons) b.disabled = false; }
   });
-  f.problem = (text) => { problem.text = text; problem.hidden = false; };
+  f.problem = (what) => { problem[typeof what === "string" ? "text" : "failure"] = what; problem.hidden = false; };
   return f;
 }
 
@@ -95,7 +95,7 @@ async function scanIn(button, problem, pin, again) {
     await trying(button, () => addThis(code, pin, again));
   } catch (e) {
     if (String(e).includes("nothing was scanned")) return;
-    problem.text = String(e);
+    problem.failure = e;
     problem.hidden = false;
   }
 }
@@ -110,7 +110,7 @@ export const screenLock = {
     const open = el("c-button", { label: "Set a screen lock", full: true, onclick: async () => {
       problem.hidden = true;
       try { await invoke("sign_in", { way: { way: "screenLock" } }); }
-      catch (e) { problem.text = String(e); problem.hidden = false; }
+      catch (e) { problem.failure = e; problem.hidden = false; }
     } });
     clearInterval(watching);
     watching = setInterval(async () => {
@@ -182,12 +182,12 @@ export const login = {
       if (!n) return;
       try {
         await trying(e.currentTarget, async () => signedIn(await invoke("sign_in", { way: { way: "nativePasskey", name: n, pin: status.needsPin ? take("signin-pin") : null } })));
-      } catch (e) { f.problem(String(e)); }
+      } catch (e) { f.problem(e); }
     };
     // on another device: no username
     const fromAnother = async (e) => {
       try { await trying(e.currentTarget, () => addThis(null, needsPin() ? take("signin-pin") : null, p.again)); }
-      catch (e) { f.problem(String(e)); }
+      catch (e) { f.problem(e); }
     };
     f = form(async () => {
       const n = typed();
@@ -291,7 +291,7 @@ export const approve = {
         if (s.done) { clearInterval(polling); await signedIn(s); return; }
         if (s.joining) { status.joining = s.joining; show(); }
       } catch (e) {
-        problem.text = String(e);
+        problem.failure = e;
         problem.hidden = false;
         // refused or run out: nothing more to wait for
         if (!(await invoke("status")).joining) {
@@ -311,7 +311,7 @@ export const approve = {
     polling = setInterval(() => { if (status?.joining) poll(); }, 2000);
     const stop = el("button", { type: "button", className: "link", text: "Cancel", onclick: async () => {
       clearInterval(polling);
-      try { await invoke("sign_in", { way: { way: "stop" } }); await refresh(); } catch (e) { toast(String(e), "error"); }
+      try { await invoke("sign_in", { way: { way: "stop" } }); await refresh(); } catch (e) { toast(e, "error"); }
       go(p.again ? "locked" : startScreen());
     } });
     const c = card(title, lead, number, mine, waiting, problem, again, older, olderBox);
@@ -503,7 +503,7 @@ export function lockCard({ id, state, unlock, below = [] }) {
     try {
       await call;
     } catch (err) {
-      problem.text = String(err);
+      problem.failure = err;
       problem.hidden = false;
     }
   });

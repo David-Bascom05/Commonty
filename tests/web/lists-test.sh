@@ -11,7 +11,7 @@ chmod -R u+w served
 cp "$here/lists-test.js" served/
 sed -i 's#<script type="module" src="app.js">#<script src="lists-test.js"></script>&#' served/index.html
 grep -q lists-test.js served/index.html
-server= browser=
+server='' browser=''
 trap 'kill $browser $server 2>/dev/null || true' EXIT
 # a computer's window, and a phone's
 for size in 1280,800 500,900; do

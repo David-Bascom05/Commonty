@@ -39,6 +39,7 @@ const allowed = new Set([
   "crash",
   "buckets",
   "passwords",
+  "explain",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

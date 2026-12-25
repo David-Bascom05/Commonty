@@ -97,23 +97,23 @@ async function list(name, { row, scroller, count, open, last, change }) {
 async function run() {
   const { go, phone } = await import("/app.js");
   await until("the app", () => document.body.className === "frame-app");
-  await list("Files", { row: ".frow", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
+  await list("Files", { row: "c-table .pick", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
     change: () => { files = [{ namespace: null, name: `Work/A new one ${files.length}.txt`, size: 5, time: now }, ...files]; changed("files"); } });
   // searched, changed meanwhile: still searched
-  const find = document.querySelector(".find input");
+  const find = document.querySelector("c-search input");
   find.value = "0999";
   find.dispatchEvent(new Event("input"));
-  const hits = all(".frow").length;
+  const hits = all("c-table .pick").length;
   check(`Files: ${hits} rows for a search`, hits === 11);
   changed("files");
   await frame(); await frame();
-  check("Files: the search was lost by a change", find.isConnected && find.value === "0999" && all(".frow").length === hits);
+  check("Files: the search was lost by a change", find.isConnected && find.value === "0999" && all("c-table .pick").length === hits);
   files = [];
   changed("files");
-  await until("Files: said to be empty", () => document.querySelector(".no-files"));
+  await until("Files: said to be empty", () => document.querySelector("c-empty"));
   files = [{ namespace: null, name: "Work/0999.txt", size: 1, time: now }];
   changed("files");
-  await until("Files: a first file", () => all(".frow").length === 1);
+  await until("Files: a first file", () => all("c-table .pick").length === 1);
 
   await list("Mail", { row: ".msg", scroller: ".items", count: MAILS, last: `Letter ${pad(MAILS - 1)}`, open: () => go("mail"),
     change: () => { mails = [{ ...mails[1], id: `new${mails.length}`, subject: "New" }, ...mails]; changed("mail"); } });

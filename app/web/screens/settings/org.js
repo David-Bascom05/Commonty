@@ -8,6 +8,7 @@
 import "../../kit/choice.js";
 import "../../kit/chips.js";
 import { el, icon } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
 
@@ -318,7 +319,7 @@ function orgTab(id, p) {
     if (!box.isConnected || same(v, shown)) return;
     shown = v;
     draw(v);
-  }).catch((e) => { if (!shown) box.replaceChildren(back("Organisations", () => go("settings", { tab: "orgs" })), empty(String(e))); });
+  }).catch((e) => { if (!shown) box.replaceChildren(back("Organisations", () => go("settings", { tab: "orgs" })), says(empty(""), e)); });
   return box;
 }
 
@@ -366,7 +367,7 @@ function form(fn, ...children) {
     problem.hidden = true;
     const buttons = [...f.querySelectorAll("c-button")];
     for (const b of buttons) b.disabled = true;
-    try { await fn(); } catch (err) { problem.text = String(err); problem.hidden = false; } finally { for (const b of buttons) b.disabled = false; }
+    try { await fn(); } catch (err) { problem.failure = err; problem.hidden = false; } finally { for (const b of buttons) b.disabled = false; }
   });
   return f;
 }
@@ -434,7 +435,7 @@ function withView(id, render) {
   const v = views.get(id);
   if (v) return render(v);
   const box = el("div", { className: "flow" }, empty("Loading…"));
-  readOrg(id).then((nv) => { if (box.isConnected) box.replaceWith(render(nv)); }).catch((e) => box.replaceChildren(empty(String(e))));
+  readOrg(id).then((nv) => { if (box.isConnected) box.replaceWith(render(nv)); }).catch((e) => box.replaceChildren(says(empty(""), e)));
   return box;
 }
 

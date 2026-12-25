@@ -1,24 +1,31 @@
 // A popup over the page: the screen below the header dimmed and blurred,
 // the header sharp and still working. Closed with its X, Esc or a click on
-// the dimmed page, and gone with the screen it was opened on.
+// the dimmed page, and gone with the screen it was opened on. Tab stays in
+// it, and what had the focus has it again afterwards.
 //   const p = popup({ title: "New computer", body, foot, onclose });
 //   p.close();
 "use strict";
 
-import { el, icon } from "./dom.js";
+import { el, icon, wrapTab } from "./dom.js";
 
 export function popup({ title, body, foot = null, className = "", onclose = null }) {
   let open = true;
+  const back = document.activeElement;
   const close = () => {
     if (!open) return;
     open = false;
     document.removeEventListener("keydown", keys, true);
+    const had = veil.contains(document.activeElement);
     veil.remove();
+    if (had && back?.isConnected) back.focus({ preventScroll: true });
     onclose?.();
   };
   const keys = (e) => {
     if (!veil.isConnected) { close(); return; }
+    // the topmost popup alone answers
+    if ([...document.querySelectorAll(".c-veil")].pop() !== veil) return;
     if (e.key === "Escape") { e.preventDefault(); close(); }
+    if (e.key === "Tab" && (veil.contains(document.activeElement) || document.activeElement === document.body)) wrapTab(e, box);
   };
   const box = el("section", { className: `c-popup ${className}`.trim(), role: "dialog", ariaModal: "true", ariaLabel: title },
     el("header", { className: "c-popup-head" },

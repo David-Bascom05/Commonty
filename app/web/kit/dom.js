@@ -25,6 +25,12 @@ export function icon(name, size) {
 
 // a custom element that builds its insides once, when first put on the page
 export class Kit extends HTMLElement {
+  // made before its part was loaded (a screen asks for its own as it opens):
+  // what was set on it meanwhile is set again
+  constructor() {
+    super();
+    for (const [k, v] of Object.entries(this)) { delete this[k]; this[k] = v; }
+  }
   connectedCallback() {
     if (this.built) return;
     this.built = true;
@@ -70,4 +76,18 @@ export function link(href, props = {}, ...children) {
     e.preventDefault();
     e.currentTarget.dispatchEvent(new CustomEvent("go", { bubbles: true, detail: href }));
   } }, ...children);
+}
+
+// what the keyboard can reach
+export const FOCUSABLE = "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
+// Tab goes round inside `box`
+export function wrapTab(e, box) {
+  const all = [...box.querySelectorAll(FOCUSABLE)].filter((x) => x.tabIndex >= 0 && x.getClientRects().length);
+  if (!all.length) { e.preventDefault(); return; }
+  const at = document.activeElement, first = all[0], last = all[all.length - 1];
+  if (e.shiftKey ? at === first || !box.contains(at) || at === box : at === last || !box.contains(at)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
 }
