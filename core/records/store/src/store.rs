@@ -67,6 +67,10 @@ pub enum Standing {
     Now,
     /// listed once, removed since
     Before,
+    /// listed now to read and not to write (an organisation's guest): what it
+    /// wrote before stops counting as if removed, and its device asks no box
+    /// to take anything
+    Reads,
     Never,
 }
 
@@ -261,9 +265,17 @@ impl Store {
         self.replica.keep_own(aside);
     }
 
+    /// Whether this device may write now
+    fn listed(&self) -> bool {
+        (self.accepts)(&self.keys.device.public()) == Standing::Now
+    }
+
     /// Writes one batch: on this device when it returns, on the boxes at the
     /// next sync
     pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error> {
+        if !self.listed() {
+            return Err(Error::Refused(Refused::NotAWriter));
+        }
         if !self.syncing {
             self.replica.compact();
         }
@@ -465,7 +477,7 @@ impl Syncing<'_> {
                 Some(Change::SetAside { .. }) => true,
                 None => false,
             };
-            if (self.accepts)(&signer) != Standing::Before || !harmless || !self.chain.clone().take(&plain) {
+            if !matches!((self.accepts)(&signer), Standing::Before | Standing::Reads) || !harmless || !self.chain.clone().take(&plain) {
                 break;
             }
             self.take_link(plain)?;
@@ -500,7 +512,7 @@ impl Syncing<'_> {
             .chain
             .access
             .open()
-            .filter(|l| **l != self.replica.log && self.chain.signers.get(*l).is_some_and(|s| (self.accepts)(s) == Standing::Before))
+            .filter(|l| **l != self.replica.log && self.chain.signers.get(*l).is_some_and(|s| matches!((self.accepts)(s), Standing::Before | Standing::Reads)))
             .copied()
             .collect();
         for log in gone {
@@ -514,6 +526,9 @@ impl Syncing<'_> {
     /// Removes `log`: what this device has seen of it stays. Syncs first.
     pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error> {
         self.sync(boxes)?;
+        if !self.listed() {
+            return Err(Error::Refused(Refused::NotAWriter));
+        }
         let first = self.away(|| boxes.iter().find(|b| b.takes_records().unwrap_or(false))).ok_or(Error::NoBox)?;
         for _ in 0..64 {
             self.read_chain(*first)?;
@@ -539,7 +554,7 @@ impl Syncing<'_> {
         }
         let mut kept = Vec::new();
         for (i, b) in able.drain(..) {
-            match self.read_chain(b).and_then(|()| self.heal_links(b)) {
+            match self.read_chain(b).and_then(|()| if self.listed() { self.heal_links(b) } else { Ok(()) }) {
                 Ok(()) => kept.push((i, b)),
                 Err(Error::Io(e)) => failed = failed.or(Some(Error::Io(e))),
                 Err(e) => return Err(e),
@@ -553,10 +568,13 @@ impl Syncing<'_> {
         if able.is_empty() {
             return Err(failed.unwrap_or(Error::NoBox));
         }
+        if !self.listed() {
+            return self.read_only(&able, failed);
+        }
         if let Some(from) = self.forked(&able)? {
             self.note_fork(from)?;
         }
-        let listed = (self.accepts)(&self.keys.device.public()) == Standing::Now;
+        let listed = self.listed();
         let links;
         let mut moved = false;
         loop {
@@ -634,6 +652,19 @@ impl Syncing<'_> {
     }
 
     /// A box that lost links gets them back
+    /// The rest of a sync for a device that may only read: everything is
+    /// taken in and nothing put
+    fn read_only(&mut self, able: &[&dyn PieceStore], mut failed: Option<Error>) -> Result<(), Error> {
+        for b in able {
+            if let Err(e) = self.pull(*b) {
+                failed = failed.or(Some(e));
+            }
+        }
+        self.tell_uncounted()?;
+        self.replica.compact();
+        failed.map_or(Ok(()), Err)
+    }
+
     fn heal_links(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         for (number, plain) in self.links.clone().iter().enumerate() {
             let name = self.keys.link_name(number as u64);
@@ -747,7 +778,7 @@ impl Syncing<'_> {
         let name = self.candidate_name();
         let applied: u64 = self.replica.applied().values().map(|h| h.count).sum();
         let seen = self.examined.as_ref().is_some_and(|(n, at)| *n == name && (*at == applied || *at == u64::MAX));
-        if !seen && !self.replica.owes_ack() && self.admitted() {
+        if !seen && !self.replica.owes_ack() && self.admitted() && self.listed() {
             if let Some((manifest, _)) = self.away(|| get(b, &name))?.and_then(|bytes| self.keys.open_as(&name, &bytes)) {
                 let agreed = self.replica.verify_manifest(&manifest);
                 self.examined = Some((name, if agreed { u64::MAX } else { applied }));
@@ -980,7 +1011,7 @@ impl Syncing<'_> {
     /// false if one is there already or this device may not offer one
     fn offer(&mut self, able: &[&dyn PieceStore]) -> Result<bool, Error> {
         let name = self.candidate_name();
-        if !self.admitted() || self.replica.owes_ack() {
+        if !self.listed() || !self.admitted() || self.replica.owes_ack() {
             return Ok(false);
         }
         for b in able {

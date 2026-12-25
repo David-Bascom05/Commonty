@@ -138,6 +138,11 @@ them. A removal names the log, the last batch that counts and its hash.
   another, and that other by one since departed, could never agree again. Who
   limits whom comes from the space's membership, not from whichever device
   writes a link first.
+- A member who may only read (an organisation's guest) is `Standing::Reads`:
+  their device takes everything in and asks no box to take anything, neither a
+  batch nor a link of the chain, so a box that lets them read alone is enough
+  and they are in nobody's way. A writer made a reader is cut like one who
+  left; what of theirs had not counted is put to them.
 - Removing a member rotates the store's key (storage.md, Keys).
 - Two admins removing each other apart: the chain is linear, so the second to
   reach it is refused, and by then its author may be removed. Access changes
@@ -316,8 +321,8 @@ A sync cuts the log of a member or device no longer listed, at what the
 syncing device has of it; rotating the key (storage.md, Keys) keeps what comes
 after from them. A link a removed writer left unread is followed only if it
 can hurt no one; one that removes a writer still listed, read by nobody else
-before its author was removed, still blocks the chain (open). Limits on what
-a member may write are not built.
+before its author was removed, still blocks the chain (open). Reading alone is the one limit built; a
+limit on how much a member may write is not.
 
 **The device's files.** The proofs cover merging and what may be forgotten.
 They say nothing about files: what keeps a confirmed write on disk is tested,
