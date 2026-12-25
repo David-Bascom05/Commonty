@@ -16,16 +16,21 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 
 // what goes into the PDF, not the app's own colours
 const COLORS = [{ key: "#ffe66d", label: "Yellow" }, { key: "#a8e6b0", label: "Green" }, { key: "#ffb3a7", label: "Red" }, { key: "#a9d2ff", label: "Blue" }];
+const INKS = [{ key: "#1a1a1a", label: "Black" }, { key: "#1d4ed8", label: "Blue" }, { key: "#c81e1e", label: "Red" }, { key: "#15803d", label: "Green" }];
+const PEN = 2;             // how wide a line drawn is, in points
 const MOVED = 4;           // the window's pixels a pointer goes before it draws
 
 const SIGN = 20;           // a note's sign on the page, in points
 
 const click = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
-const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "note", label: "Note" }];
+const TOOLS = [{ key: "highlight", label: "Highlight" }, { key: "note", label: "Note" }, { key: "draw", label: "Draw" }];
+const NAMES = { highlight: "Highlight", note: "Note", draw: "Drawing" };
 const HOW = {
   highlight: `Drag over words. ${click} a highlight to change it.`,
+  draw: matchMedia("(pointer: coarse)").matches ? "Draw with a finger. Scroll with two." : "Draw on the page. Click a line to change it.",
   note: `${click} where the note goes, or a note to change it.`,
 };
+const path = (lines) => lines.map((l) => `M${l[0]}L${(l.length > 1 ? l.slice(1) : l).join(" ")}`).join("");
 const NONE = { gone: [], fresh: [] };
 
 export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
@@ -34,7 +39,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   let now = NONE;
   let before = [];
   let picked = null;
-  let color = COLORS[0].key;
+  const chosen = { highlight: COLORS[0].key, note: COLORS[0].key, draw: INKS[0].key };
   let tool = TOOLS[0].key;
   let marking = false;
   let saving = false;
@@ -47,7 +52,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   const deletes = button("Delete", remove);
   const writes = button("Comment", () => { if (!saving && picked) write(picked); });
   const tools = el("c-tabs", { tabs: TOOLS, active: tool, ariaLabel: "What to put on the page" });
-  const colors = el("c-tabs", { tabs: COLORS, active: color, ariaLabel: "Colour" });
+  const colors = el("c-tabs", { tabs: COLORS, active: chosen[tool], ariaLabel: "Colour" });
   // in the place of the tools while a mark is picked
   const picks = el("span", { className: "pdfv-acts", hidden: true }, writes, deletes);
   const said = el("span", { className: "pdfv-said", role: "status" });
@@ -63,6 +68,18 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
 
   const place = ([l, t, r, b], { w, h }) => `left:${l / w * 100}%;top:${t / h * 100}%;width:${(r - l) / w * 100}%;height:${(b - t) / h * 100}%`;
 
+  // a drawing's lines, over the page as large as it is
+  function lines(m, { w, h }) {
+    const make = (name, attrs, ...inside) => {
+      const e = document.createElementNS("http://www.w3.org/2000/svg", name);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      e.append(...inside);
+      return e;
+    };
+    return make("svg", { viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" },
+      make("path", { d: path(m.lines), fill: "none", stroke: m.color, "stroke-width": m.width, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  }
+
   function draw(page) {
     const p = near.get(page);
     if (!p) return;
@@ -71,11 +88,12 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       const says = Boolean(m.text || m.answers?.length);
       const mark = el("div", { className: `pdfv-mark${says ? " pdfv-says" : ""}` }, m.kind === "note"
         ? el("i", { className: "pdfv-sign", style: `${place(area(m)[0], p.size)};background:${m.color}` }, icon("comment"))
+        : m.kind === "draw" ? [lines(m, p.size), el("i", { style: place(area(m)[0], p.size) })]
         : m.boxes.map((b) => el("i", { style: `${place(b, p.size)};background:${m.color}` })));
       if (says && !marking) mark.addEventListener("click", () => write(m));
       if (says || marking) {
         Object.assign(mark, { role: "button", tabIndex: 0, ariaPressed: marking ? String(m === picked) : null,
-          ariaLabel: `${m.kind === "note" ? "Note" : "Highlight"} on page ${page + 1}${m.text ? `: ${m.text}` : ""}` });
+          ariaLabel: `${NAMES[m.kind]} on page ${page + 1}${m.text ? `: ${m.text}` : ""}` });
         mark.addEventListener("keydown", (e) => {
           if (e.target !== mark || (e.key !== "Enter" && e.key !== " ")) return;
           e.preventDefault();
@@ -84,10 +102,11 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
         });
       }
       return mark;
-    }), ...(p.over ?? []).map((b) => el("i", { className: "pdfv-over", style: `${place(b, p.size)};background:${color}` })));
+    }), ...(p.over ?? []).map((b) => el("i", { className: "pdfv-over", style: `${place(b, p.size)};background:${chosen[tool]}` })));
     if (focused) (p.layer.querySelector('[aria-pressed="true"]') ?? p.layer).focus({ preventScroll: true });
     p.layer.tabIndex = marking ? 0 : -1;
-    p.layer.ariaLabel = marking ? `Page ${page + 1}. Arrow keys go from word to word, with Shift over several. Enter ${tool === "note" ? "puts a note there" : "highlights"}.` : null;
+    p.layer.ariaLabel = !marking ? null : tool === "draw" ? `Page ${page + 1}. Drawing takes a mouse, a pen or a finger.`
+      : `Page ${page + 1}. Arrow keys go from word to word, with Shift over several. Enter ${tool === "note" ? "puts a note there" : "highlights"}.`;
   }
 
   function show() {
@@ -99,9 +118,12 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     if (leaves.label !== label) leaves.label = label;
     tools.hidden = Boolean(picked);
     picks.hidden = !picked;
-    if (colors.active !== color) colors.active = color;
-    said.textContent = saving ? "Saving…" : picked ? picked.text || "Highlight picked" : HOW[tool];
+    const kind = picked?.kind ?? tool, inks = kind === "draw" ? INKS : COLORS;
+    if (colors.tabs !== inks) colors.tabs = inks;
+    if (colors.active !== chosen[kind]) colors.active = chosen[kind];
+    said.textContent = saving ? "Saving…" : picked ? picked.text || `${NAMES[picked.kind]} picked` : HOW[tool];
     pages.classList.toggle("pdfv-draws", marking);
+    pages.classList.toggle("pdfv-inks", marking && tool === "draw");
     pages.inert = saving;
   }
 
@@ -115,14 +137,14 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
 
   function pick(m) {
     picked = m;
-    if (m && COLORS.some((c) => c.key === m.color)) color = m.color;
+    if (m && [...COLORS, ...INKS].some((c) => c.key === m.color)) chosen[m.kind] = m.color;
     show();
   }
 
   const without = (m) => m.at === undefined ? { ...now, fresh: now.fresh.filter((f) => f !== m) } : { ...now, gone: [...now.gone, m] };
 
   function put(page, boxes) {
-    if (boxes.length) change({ ...now, fresh: [...now.fresh, { page, kind: "highlight", color, boxes, text: "" }] });
+    if (boxes.length) change({ ...now, fresh: [...now.fresh, { page, kind: "highlight", color: chosen.highlight, boxes, text: "" }] });
   }
 
   // `m` with some of it other. A mark of the file stays itself, with what else it holds
@@ -134,7 +156,24 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   }
 
   // where on the page a mark is
-  const area = (m) => m.kind === "note" ? [[m.spot[0], m.spot[1], m.spot[0] + SIGN, m.spot[1] + SIGN]] : m.boxes;
+  function area(m) {
+    if (m.kind === "note") return [[m.spot[0], m.spot[1], m.spot[0] + SIGN, m.spot[1] + SIGN]];
+    if (m.kind !== "draw") return m.boxes;
+    const b = [Infinity, Infinity, -Infinity, -Infinity], by = m.width / 2;
+    for (const [x, y] of m.lines.flat()) { b[0] = Math.min(b[0], x - by); b[1] = Math.min(b[1], y - by); b[2] = Math.max(b[2], x + by); b[3] = Math.max(b[3], y + by); }
+    return [b];
+  }
+
+  // whether a place is on a mark: near a line of a drawing, or in its boxes
+  function hits(m, [x, y], near) {
+    if (m.kind !== "draw") return area(m).some(([l, t, r, b]) => x >= l && x <= r && y >= t && y <= b);
+    return m.lines.some((line) => line.some(([ax, ay], i) => {
+      const [bx, by] = line[i + 1] ?? [ax, ay];
+      const long = (bx - ax) ** 2 + (by - ay) ** 2;
+      const on = long ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / long)) : 0;
+      return Math.hypot(x - ax - on * (bx - ax), y - ay - on * (by - ay)) <= m.width / 2 + near;
+    }));
+  }
 
   // a mark's words, to read, and while the person marks to write. `fresh`: it is not on the page yet
   function write(m, fresh = false) {
@@ -158,7 +197,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   function note(page, x, y) {
     const { w, h } = near.get(page).size;
     const on = (v, most) => Math.max(0, Math.min(v - SIGN / 2, most - SIGN));
-    write({ page, kind: "note", color, spot: [on(x, w), on(y, h)], text: "" }, true);
+    write({ page, kind: "note", color: chosen.note, spot: [on(x, w), on(y, h)], text: "" }, true);
   }
 
   function remove() {
@@ -173,7 +212,7 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   }
 
   colors.addEventListener("change", (e) => {
-    color = e.detail;
+    const color = chosen[picked?.kind ?? tool] = e.detail;
     if (!picked || picked.color === color) { show(); return; }
     alter(picked, { color });
   });
@@ -225,7 +264,16 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     };
     let down = null;
     let tapped = null;
-    const end = () => { down = null; p.over = null; };
+    const end = () => { down?.ink?.remove(); down = null; p.over = null; };
+    const point = (spot) => spot.map((v, i) => Math.round(Math.max(0, Math.min(v, i ? size.h : size.w)) * 10) / 10);
+    const scribble = (line) => ({ page, kind: "draw", color: chosen.draw, width: PEN, lines: [line], text: "" });
+    const add = (line) => change({ ...now, fresh: [...now.fresh, scribble(line)] });
+    // a second finger: the two scroll, and what the first drew was not meant
+    layer.addEventListener("pointerdown", (e) => {
+      if (e.isPrimary || !down || tool !== "draw") return;
+      down.ink?.remove();
+      down = { scrolls: true, x: down.lastX ?? down.x, y: down.lastY ?? down.y };
+    });
     layer.addEventListener("pointerdown", (e) => {
       if (!marking || saving || !e.isPrimary || e.button !== 0) return;
       down = { x: e.clientX, y: e.clientY, from: at(e), draws: false };
@@ -234,13 +282,33 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     });
     layer.addEventListener("pointermove", (e) => {
       if (!down || !e.isPrimary) return;
+      if (down.scrolls) {
+        pages.scrollBy({ left: down.x - e.clientX, top: down.y - e.clientY, behavior: "instant" });
+        [down.x, down.y] = [e.clientX, e.clientY];
+        return;
+      }
+      if (tool === "draw") {
+        [down.lastX, down.lastY] = [e.clientX, e.clientY];
+        down.line ??= [point(down.from)];
+        for (const c of e.getCoalescedEvents?.() ?? [e]) {
+          const [x, y] = point(at(c)), [lx, ly] = down.line.at(-1);
+          if (Math.hypot(x - lx, y - ly) >= 0.7) down.line.push([x, y]);
+        }
+        if (down.line.length < 2) return;
+        // the line alone is drawn as it grows
+        if (!down.ink) layer.append(down.ink = lines(scribble(down.line), size));
+        down.ink.firstChild.setAttribute("d", path([down.line]));
+        return;
+      }
       down.draws ||= tool === "highlight" && Math.hypot(e.clientX - down.x, e.clientY - down.y) > MOVED;
       if (down.draws) { p.over = between(down.from, at(e)); draw(page); }
     });
     layer.addEventListener("pointerup", (e) => {
       if (!down || !e.isPrimary) return;
-      const { from, draws } = down;
+      const { from, draws, line, scrolls } = down;
       end();
+      if (scrolls) return;
+      if (line?.length > 1) { add(line); return; }
       tapped = draws ? null : from;
       if (draws) { put(page, between(from, at(e))); draw(page); }
     });
@@ -249,17 +317,19 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
       const from = tapped;
       tapped = null;
       if (!from || !marking || saving) return;
-      const hit = on(page).findLast((m) => area(m).some(([l, t, r, b]) => from[0] >= l && from[0] <= r && from[1] >= t && from[1] <= b));
+      const hit = on(page).findLast((m) => tool === "draw" ? m.kind === "draw" && hits(m, from, 1) : hits(m, from, 4));
       if (hit?.kind === "note") { picked = null; show(); write(hit); return; }
       if (tool === "note") { note(page, ...from); return; }
       if (hit) { pick(hit === picked ? null : hit); return; }
+      // a dot, as on an i
+      if (tool === "draw") { add([point(from)]); return; }
       const word = p.read?.length ? nearest(p.read, ...from) : null;
       if (word && word.away < 3) put(page, boxed(p.read, word.at, word.at)); else pick(null);
     });
     // the page scrolled under a finger instead
     layer.addEventListener("pointercancel", () => { end(); draw(page); });
     layer.addEventListener("keydown", (e) => {
-      if (!marking || e.target !== layer) return;
+      if (!marking || e.target !== layer || tool === "draw") return;
       if (e.key === "Enter" && tool === "note") {
         const [x, y] = p.over?.[0] ?? [SIGN, SIGN];
         e.preventDefault();

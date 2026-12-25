@@ -270,3 +270,33 @@ fn a_signed_file_is_only_added_to() {
     let new = put(&open(table(&o)), &[(0, 0)], &[]).unwrap();
     assert!(on(&new, 0).is_empty());
 }
+
+#[test]
+fn a_drawing_is_where_it_was_drawn_however_the_page_is_turned() {
+    let blue = |lines: Vec<Vec<[f64; 2]>>, width| Mark { color: [29, 78, 216], shape: Shape::Draw { lines, width }, text: String::new() };
+    let one = blue(vec![vec![[10.0, 20.0], [30.0, 25.0], [31.0, 60.0]], vec![[50.0, 50.0]]], 2.0);
+    for turn in 0..4 {
+        let mut d = open(table(&objects(2)));
+        if turn > 0 {
+            let mut a = Arrangement::of(2);
+            a.rotate(0, turn);
+            d = save(&d, &a, &Cancel::new()).unwrap();
+        }
+        let new = put(&d, &[], &[(0, one.clone())]).unwrap();
+        assert_eq!(on(&new, 0), [(0, one.clone())], "turn {turn}");
+        assert!(put(&new, &[(0, 0)], &[]).is_ok_and(|n| on(&n, 0).is_empty()));
+    }
+    let d = open(table(&objects(1)));
+    for (lines, width, why) in [
+        (vec![], 2.0, Refused::OffPage),
+        (vec![vec![]], 2.0, Refused::OffPage),
+        (vec![vec![[f64::NAN, 0.0]]], 2.0, Refused::TooMuch),
+        (vec![vec![[0.0, 0.0]]], f64::NAN, Refused::TooMuch),
+        (vec![vec![[0.0, 0.0]; 50_001]], 2.0, Refused::TooMuch),
+    ] {
+        assert_eq!(put(&d, &[], &[(0, blue(lines, width))]).err(), Some(why));
+    }
+    // another program's: the width where older ones say it, a line of no use left out
+    let d = with("[<< /Subtype /Ink /Rect [0 0 9 9] /C [0 0 1] /Border [0 0 3] /InkList [[1 390 2 391 7] (x) [] [/A 4]] >> << /Subtype /Ink /Rect [0 0 9 9] /InkList [[]] >>]", &[]);
+    assert_eq!(on(&d, 0), [(0, Mark { color: [0, 0, 255], ..blue(vec![vec![[1.0, 10.0], [2.0, 9.0]]], 3.0) })]);
+}

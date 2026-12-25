@@ -2,7 +2,7 @@
 
 `core/pdf/edit` (crate `commonty-pdf-edit`) is the editor's half of our PDF library ([pdf.md](pdf.md)). It
 reads with `commonty-pdf` and has no parser of its own. Built: pages turned, taken out and put in another
-order, in the viewer's Pages view; text highlighted and notes put on, in the page being read.
+order, in the viewer's Pages view; text highlighted, notes and drawings put on, in the page being read.
 
 ## A save
 
@@ -46,7 +46,7 @@ into the page itself; everything else on it stays as it was. A mark coloured ane
 with who made it, its comment and the answers to it.
 
 - The library does not draw annotations. The window draws the marks over the page's picture
-  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights and notes, for reading too. Other kinds
+  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, notes and drawings, for reading too. Other kinds
   are not shown yet.
 - `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
   the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
@@ -56,6 +56,9 @@ with who made it, its comment and the answers to it.
   sign is upright however the page is turned. A highlight can hold words too, its comment. While reading, a
   click on either shows them, with who wrote them and what others answered. Answers go with what they answer.
   Who made a note is not written into the file.
+- A drawing is the PDF's own `Ink` annotation, one for each line, so Undo and Delete take one line. 2 points
+  wide, round ends; a click is a dot. One finger draws and two scroll. There is no drawing from the keyboard;
+  a line drawn can be picked, coloured and deleted from it. At most 50,000 points a drawing.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
 
@@ -82,7 +85,7 @@ with who made it, its comment and the answers to it.
 
 - What a deleted page shared stays: a picture another page shows, the letters in a shared font, a tag over two
   pages with its words, attached files, the title. This is no redaction, which will make a new file.
-- A highlight taken off is no longer on the page, but its place stays in the file's earlier bytes.
+- A highlight or a drawing taken off is no longer on the page, but its place stays in the file's earlier bytes.
 - Links to a deleted page stay and lead nowhere. Page labels are not counted anew.
 - After pages are turned or moved a signature still covers the bytes it covered. A reader may say that the file
   was changed after signing.

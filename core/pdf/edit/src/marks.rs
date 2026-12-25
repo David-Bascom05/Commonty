@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub const MOST: usize = 10_000;
 /// The most letters in one note
 pub const MOST_TEXT: usize = 20_000;
+/// The most points in one drawing
+pub const MOST_POINTS: usize = 50_000;
 /// How wide and high a note's sign is on the page
 pub const SIGN: f64 = 20.0;
 // what a reader neither shows nor prints: hidden, and not to be viewed (12.5.3)
@@ -56,6 +58,8 @@ pub enum Shape {
     Highlight(Vec<Bounds>),
     /// a sign on the page that holds words: its left and top
     Note([f64; 2]),
+    /// lines drawn by hand, each through its points, and how wide
+    Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 },
 }
 
 /// A word of a page, to be marked. Words of one line that follow one another have the same `run`
@@ -193,6 +197,19 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         let (x, y) = (r.first()?.min(*r.get(2)?), r.get(1)?.max(*r.get(3)?));
         let [l, t, ..] = to_view(page, [x, y, x, y]);
         return made(Shape::Note([l, t]));
+    }
+    if kind.as_name()? == "Ink" {
+        let list = doc.dict_get(d, "InkList")?;
+        let mut left = MOST_POINTS;
+        let lines: Vec<Vec<[f64; 2]>> = list.as_array()?.iter().take(MOST).map(|line| {
+            let line = doc.resolve(line);
+            let at: Vec<f64> = line.as_array().unwrap_or_default().iter().take(left * 2).map_while(|x| doc.resolve(x).as_f64().filter(|x| x.is_finite())).collect();
+            left -= at.len() / 2;
+            at.chunks_exact(2).map(|p| page.to_view(p[0], p[1]).into()).collect()
+        }).filter(|l: &Vec<_>| !l.is_empty()).collect();
+        let style = doc.dict_get(d, "BS").and_then(|s| doc.dict_get(s.as_dict()?, "W")?.as_f64());
+        let width = style.or(numbers(doc, d, "Border").get(2).copied()).filter(|w| w.is_finite()).unwrap_or(1.0).clamp(0.0, 100.0);
+        return if lines.is_empty() { None } else { made(Shape::Draw { lines, width }) };
     }
     if kind.as_name()? != "Highlight" {
         return None;
@@ -362,6 +379,7 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
     match &m.shape {
         Shape::Highlight(boxes) => highlight(m.color, boxes, page),
         Shape::Note(at) => note(m.color, *at, page),
+        Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
     }
 }
 
@@ -405,6 +423,31 @@ fn note(color: [u8; 3], [x, y]: [f64; 2], page: &Page) -> Result<(Dict, Stream),
     // printed, and neither turned nor made larger with the page
     d.insert(key("F"), Object::Int(4 + 8 + 16));
     Ok((d, form(look, &[0.0, 0.0, SIGN, SIGN], Dict::new())))
+}
+
+fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if lines.iter().map(Vec::len).sum::<usize>() > MOST_POINTS || !(0.0..=100.0).contains(&width) || lines.iter().flatten().flatten().any(|x| !x.is_finite()) {
+        return Err(Refused::TooMuch);
+    }
+    // what is off the page is drawn along its edge
+    let lines: Vec<Vec<(f64, f64)>> = lines.iter().filter(|l| !l.is_empty()).map(|l| l.iter().map(|[x, y]| from_view(page, x.clamp(0.0, w), y.clamp(0.0, h))).collect()).collect();
+    let around = lines.iter().flatten().map(|(x, y)| [x - width, y - width, x + width, y + width]);
+    let rect = around.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).ok_or(Refused::OffPage)?;
+    let rgb = rgb(color);
+    let mut look = format!("{:.3} {:.3} {:.3} RG {width:.2} w 1 J 1 j\n", rgb[0], rgb[1], rgb[2]);
+    for l in &lines {
+        look += &format!("{:.2} {:.2} m\n", l[0].0, l[0].1);
+        // one point is a dot: a line to itself, with round ends
+        for (x, y) in if l.len() > 1 { &l[1..] } else { l } {
+            look += &format!("{x:.2} {y:.2} l\n");
+        }
+        look += "S\n";
+    }
+    let mut d = annotation("Ink", &rect, rgb, page);
+    d.insert(key("InkList"), Object::Array(lines.iter().map(|l| reals(&l.iter().flat_map(|(x, y)| [*x, *y]).collect::<Vec<_>>())).collect()));
+    d.insert(key("BS"), Object::Dict(Dict::from([(key("W"), Object::Real(width))])));
+    Ok((d, form(look, &rect, Dict::new())))
 }
 
 fn highlight(color: [u8; 3], boxes: &[Bounds], page: &Page) -> Result<(Dict, Stream), Refused> {
