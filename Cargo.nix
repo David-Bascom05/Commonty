@@ -6118,6 +6118,11 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
             name = "commonty-loopback";
             packageId = "commonty-loopback";
           }
@@ -10942,6 +10947,10 @@ rec {
           {
             name = "commonty-pdf";
             packageId = "commonty-pdf";
+          }
+          {
+            name = "commonty-pdf-edit";
+            packageId = "commonty-pdf-edit";
           }
           {
             name = "serde_json";

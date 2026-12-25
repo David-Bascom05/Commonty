@@ -309,9 +309,7 @@ pub fn run() {
         // (pdf.rs: a thread of the sitting, stoppable, bounded in time)
         .register_asynchronous_uri_scheme_protocol("pdf", |ctx, request, responder| {
             if walk::on() {
-                let path = request.uri().path().to_string();
-                std::thread::spawn(move || responder.respond(walk_pdf::scheme(&path)));
-                return;
+                return responder.respond(walk_pdf::scheme(request.uri().path()));
             }
             pdf::scheme(ctx.app_handle().state::<Device>().inner().clone(), request.uri().path().to_string(), responder);
         })
