@@ -97,7 +97,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
                     "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
                     "login": { "username": "ben", "password": "oat milk latte", "totp": null, "uris": [] } }));
             }
-            Ok(json!({ "items": items, "folders": [], "shared": [], "revision": 1 }))
+            Ok(json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }], "shared": [], "revision": 1 }))
         }
         // a login saved (the walk keeps nothing: the list is the same Bank after it) and no Sends yet
         "save" if OPEN.load(Ordering::SeqCst) && FAIL_SAVE.load(Ordering::SeqCst) => Err("the save could not be made".into()),

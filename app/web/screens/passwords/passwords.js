@@ -489,7 +489,7 @@ function editor(page, r) {
       el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use)));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
-  if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; });
+  if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; typed(); }); // the select's change stays with it
   const card = el("div", { className: "card pw-form" },
     text("Username", login.username, (v) => { login.username = v; }),
     el("div", { className: "pw-pwrow" }, pw, generator), panel, meter,
