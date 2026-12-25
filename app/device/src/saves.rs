@@ -623,8 +623,8 @@ impl Folder {
         let mut opened = true;
         let damaged = match Kept::decode(&bytes) {
             Err(_) => true,
-            Ok(k) if k.kind == Kind::Done || k.app != app => false,
-            Ok(k) => match ring {
+            Ok(k) if k.kind == Kind::Done => false,
+            Ok(k) => match ring.filter(|_| k.app == app) {
                 Some(r) => r.gen(k.gen).is_ok() && k.open(r).is_err(),
                 None => {
                     opened = false;
@@ -2366,6 +2366,26 @@ mod tests {
         assert_eq!(f.give(&mut a, true), 1);
         assert_eq!(a.get(N).unwrap(), b"good");
         assert!(bad.exists(), "the one that cannot be read is left, never deleted");
+    }
+
+    // One app's look opens no other's text, and does not vouch for it: the
+    // app whose text is damaged still finds it, and one written since whole
+    #[test]
+    fn a_look_for_one_app_does_not_vouch_for_another_s_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        save(&a, "typed", None).unwrap();
+        let file = a.dir().join(file_of(N));
+        let mut raw = std::fs::read(&file).unwrap();
+        *raw.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, &raw).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "photos", None), (0, None), "not Photos' to open");
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (1, None));
+        assert!(!file.exists());
+        save(&a, "typed again", None).unwrap();
+        assert_eq!(f.set_aside_damaged(Some(a.ring()), "mail", None), (0, None));
+        assert_eq!(read(&a).unwrap().0, "typed again");
     }
 
     #[cfg(unix)]
