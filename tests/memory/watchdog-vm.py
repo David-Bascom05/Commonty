@@ -13,29 +13,10 @@ with subtest("the machine's own watchdog is fed, and the last boot ended cleanly
     report()
     assert "restart:" not in mail(), mail()
 
-with subtest("a hung kernel: the watchdog restarts it and it unlocks by itself"):
-    before = boot_id()
-    # no restart by the kernel after its panic: only the watchdog is left
-    box.succeed("sysctl -w kernel.panic=0")
-    box.execute("nohup sh -c 'sleep 2; echo c > /proc/sysrq-trigger' >/dev/null 2>&1 &")
-    box.connected = False
-    box.connect()
-    box.wait_for_unit("multi-user.target")
-    assert boot_id() != before
-    box.succeed("journalctl -b -o cat | grep -F 'unlock: unlocked ('")
-    box.succeed("test $(( $(cat /sys/class/watchdog/watchdog0/bootstatus) & 32 )) = 32")
-    box.succeed("grep -q '^watchdog ' /var/lib/commonty/watchdog/last")
-    assert box.succeed("cat /sys/class/watchdog/watchdog0/state").strip() == "active"
-    box.fail("grep -q '^iTCO_wdt ' /proc/modules")
-
-with subtest("its report says the watchdog restarted it"):
-    box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
-    report()
-    assert "wrong: restart: restarted by the watchdog at " in mail(), mail()
-
 # a record cut short, or a kind of dump with none of the lines we quote: the
 # unit must not fail on it, or "running" is never written again and every later
-# boot reads the same record and fails the same way
+# boot reads the same record and fails the same way. Before the hang: in a boot
+# the watchdog caused, its word stands over a crash
 with subtest("a crash record with nothing to quote does not fail the unit"):
     box.succeed("systemctl stop commonty-watchdog.service")
     box.succeed(
@@ -52,3 +33,28 @@ with subtest("a crash record with nothing to quote does not fail the unit"):
             "systemctl stop commonty-watchdog.service && cd /var/lib/commonty/watchdog"
             " && rm last && echo an-earlier-boot >running && touch -d '1 hour ago' running"
         )
+    # as this boot had it: the last one ended cleanly
+    box.succeed("rm /var/lib/systemd/pstore/1/dmesg.txt && echo clean >/var/lib/commonty/watchdog/running")
+    box.succeed("systemctl start commonty-watchdog.service && grep -q '^clean ' /var/lib/commonty/watchdog/last")
+
+with subtest("a hung kernel: the watchdog restarts it and it unlocks by itself"):
+    before = boot_id()
+    # no restart by the kernel after its panic: only the watchdog is left
+    box.succeed("sysctl -w kernel.panic=0")
+    box.execute("nohup sh -c 'sleep 2; echo c > /proc/sysrq-trigger' >/dev/null 2>&1 &")
+    box.connected = False
+    box.connect()
+    box.wait_for_unit("multi-user.target")
+    assert boot_id() != before
+    box.succeed("journalctl -b -o cat | grep -F 'unlock: unlocked ('")
+    box.succeed("test $(( $(cat /sys/class/watchdog/watchdog0/bootstatus) & 32 )) = 32")
+    box.succeed("grep -q '^watchdog ' /var/lib/commonty/watchdog/last")
+    # with the crash before it, out of the log the kernel left in the firmware
+    box.succeed("grep -F 'Kernel panic - not syncing: sysrq triggered crash' /var/lib/commonty/watchdog/crash")
+    assert box.succeed("cat /sys/class/watchdog/watchdog0/state").strip() == "active"
+    box.fail("grep -q '^iTCO_wdt ' /proc/modules")
+
+with subtest("its report says the watchdog restarted it"):
+    box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
+    report()
+    assert "wrong: restart: restarted by the watchdog at " in mail(), mail()

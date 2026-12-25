@@ -60,6 +60,7 @@ let
                 self;
           })
         ];
+        defaults.imports = [ ../os/base/system/kernel.nix ];
         # a test's VMs have no hardware for firmware or microcode, and no one
         # reads their manuals
         defaults.hardware.enableRedistributableFirmware = pkgs.lib.mkForce false;
@@ -302,6 +303,8 @@ in
     assert builtins.elem "amdgpu" box.boot.initrd.kernelModules;
     assert box.hardware.enableRedistributableFirmware;
     assert box.hardware.cpu.amd.updateMicrocode;
+    # evaluated whole: a box's own assertions too, such as its kernel's (kernel.nix)
+    assert box.system.build.toplevel.drvPath != "";
     pkgs.runCommand "early-boot" { } "touch $out";
 
   # every relative link in the docs and READMEs resolves
