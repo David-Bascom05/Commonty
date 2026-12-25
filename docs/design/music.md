@@ -1044,9 +1044,11 @@ T24 A change to playlists on one device undoes another's: a song taken that
     is not the one seen, a folder's removal that takes its playlists along.
     Met: a song is taken by its place and its id together; folders are apart
     from playlists, and each folder's and each place's later word stands.
-    Test: two devices change different things unseen and both stand; a wrong
-    song at a place is refused; a folder removed leaves its playlists; a
-    folders record that cannot be read is never written over.
+    Test: two devices change different things unseen and both stand; where
+    the list changed meanwhile the same song goes, never the one now at its
+    place, and one already gone is no error; a folder removed leaves its
+    playlists, and one made in it meanwhile is made outside it; a folders
+    record that cannot be read is never written over.
 ```
 
 ## Libraries

@@ -324,20 +324,25 @@ pub(crate) fn change_playlists(m: &mut Music, mine: &Mine, action: &Value, now: 
     let folder = |m: &Music| m.folders().active().find(|(i, _)| Some(i.as_str()) == id).map(|(i, f)| (i.clone(), f.name.clone())).ok_or("that folder is not there any more".to_string());
     match action["op"].as_str() {
         Some("new") => {
-            if word("folder").is_some_and(|f| !m.folders().active().any(|(id, _)| id == f)) { return Err("that folder is not there any more".into()); }
+            // a folder removed on another device meanwhile: the playlist is made all the same, outside it
+            let folder = word("folder").filter(|f| m.folders().active().any(|(id, _)| id == f));
             let mut p = Music::new_playlist(named()?, now)?;
             p.tracks = songs(m);
             let id = p.id.clone();
             m.save_playlist(mine, p)?;
-            if let Some(f) = word("folder") { m.place_playlist(mine, &id, Some(f), now)?; }
+            if let Some(f) = folder { m.place_playlist(mine, &id, Some(f), now)?; }
             Ok(json!({ "id": id }))
         }
         Some("add") => { let more = songs(m); change(m, mine, &|p| p.tracks.extend(more.iter().cloned())) }
-        // the song at a place, if it is still the one there
+        // the song at a place; where another device changed the list meanwhile, the same song
+        // nearest to it, and one already taken out there is out
         Some("take") => {
             let (at, song) = (action["at"].as_u64().ok_or("no place")? as usize, word("song").ok_or("no song")?);
-            if m.playlist(id.unwrap_or_default()).and_then(|p| p.tracks.get(at)).is_none_or(|t| t.id != song) { return Err("the playlist changed meanwhile: look again".into()); }
-            change(m, mine, &|p| { p.tracks.remove(at); })
+            let tracks = m.playlist(id.unwrap_or_default()).filter(|p| !p.deleted).map(|p| &p.tracks).ok_or("that playlist is not there any more")?;
+            match (0..tracks.len()).filter(|i| tracks[*i].id == song).min_by_key(|i| i.abs_diff(at)) {
+                Some(at) => change(m, mine, &|p| { p.tracks.remove(at); }),
+                None => Ok(json!({ "id": id })),
+            }
         }
         Some("rename") => { let name = named()?; change(m, mine, &|p| p.name = name.into()) }
         Some("remove") => change(m, mine, &|p| p.deleted = true),
@@ -1334,13 +1339,16 @@ mod tests {
         let quiet = does(json!({ "op": "newFolder", "name": "Quiet" })).unwrap()["id"].clone();
         does(json!({ "op": "new", "name": "Empty", "folder": quiet })).unwrap();
         does(json!({ "op": "place", "id": id, "folder": quiet })).unwrap();
-        // a song is taken by its place and only when it is the one seen there
-        assert!(does(json!({ "op": "take", "id": id, "at": 1, "song": a })).is_err());
+        // a song is taken by its place; the list changed on another device meanwhile, it is
+        // the same song that goes, not the one now there, and one already gone is no error
+        does(json!({ "op": "take", "id": id, "at": 2, "song": b })).unwrap();
         does(json!({ "op": "take", "id": id, "at": 1, "song": b })).unwrap();
-        for bad in [json!({ "op": "new", "name": " " }), json!({ "op": "add", "id": "none", "tracks": [] }), json!({ "op": "removeFolder", "id": id }), json!({ "op": "new", "name": "x", "folder": "none" }), json!({ "op": "take", "id": id, "at": 9, "song": a }), json!({})] { assert!(does(bad.clone()).is_err(), "{bad}"); }
+        // and a folder removed there meanwhile: the playlist is made outside it
+        does(json!({ "op": "new", "name": "Outside", "folder": "none" })).unwrap();
+        for bad in [json!({ "op": "new", "name": " " }), json!({ "op": "add", "id": "none", "tracks": [] }), json!({ "op": "removeFolder", "id": id }), json!({ "op": "take", "id": "none", "at": 0, "song": a }), json!({ "op": "take", "id": id, "song": a }), json!({})] { assert!(does(bad.clone()).is_err(), "{bad}"); }
         let look = |lib: &Music| { let v = library_json(lib, "t"); (v["playlists"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["tracks"].as_array().unwrap().len(), p["folder"].clone())).collect::<Vec<_>>(), v["folders"].as_array().unwrap().len()) };
         let (lists, folders) = look(&lib);
-        assert!(lists.contains(&("Monday".into(), 2, quiet.clone())) && lists.contains(&("Empty".into(), 0, quiet.clone())), "{lists:?}");
+        assert!(lists.contains(&("Monday".into(), 2, quiet.clone())) && lists.contains(&("Empty".into(), 0, quiet.clone())) && lists.contains(&("Outside".into(), 0, Value::Null)), "{lists:?}");
         assert_eq!(folders, 1);
         // a folder removed leaves its playlists; a playlist removed takes no more songs
         change_playlists(&mut lib, &mine, &json!({ "op": "removeFolder", "id": quiet }), 200).unwrap();
