@@ -32,6 +32,7 @@ const cycleAns = new Map();
 // where the person is, and what is picked
 let place = { kind: "mine" };
 let root = null;
+let broken = null; // { k, e }: what went wrong at the place `k`, asked last
 let selected = new Set();
 let cursor = 0;
 let anchor = null;
@@ -45,7 +46,7 @@ const shapes = new Map();
 // how the person lays it out, and stays)
 export function forgetSession() {
   home = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
-  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
+  place = { kind: "mine" }; root = null; broken = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
   boardMemo = null; cards = new Map(); drafts.clear();
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
@@ -124,8 +125,22 @@ async function refresh() {
     if (["list", "mine", "project"].includes(p.kind)) await loadList(p);
     await Promise.all([inbox.load(p), links.load(p), p.kind === "settings" && p.team ? settings.load() : null]);
     if (ex.EXTRA_KINDS.includes(p.kind)) await ex.load(p);
-  } catch (e) { fail(e); }
+    if (broken?.k === k) broken = null;
+  } catch (e) {
+    broken = { k, e };
+    // said on the page while it has nothing else to show, and else over it
+    if (placeKey(place) !== k || !root?.querySelector(".pj-loading, .pj-empty, .pj-broken")) fail(e);
+  }
   if (placeKey(place) === k && root?.isConnected) drawIdle(root, draw);
+}
+
+// what a page still waits for, once its answer was refused
+function sayBroken(main) {
+  if (broken?.k !== placeKey()) return;
+  const waits = main.querySelector(".pj-loading, .pj-empty");
+  if (!waits) return;
+  import("../../kit/empty.js");
+  waits.replaceWith(el("c-empty", { className: "pj-broken", failure: broken.e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => refresh() }) }));
 }
 
 // ---- the screen ----
@@ -184,6 +199,7 @@ function draw() {
     issueForm: (m, was, save, remove) => { metas.set(m.id, m); createIssue({ ...was, team: m.id }, { name: was?.name, save, remove: was && remove }); } }));
   else if (ex.EXTRA_KINDS.includes(place.kind)) main.append(ex.draw(place));
   else main.append(drawList());
+  sayBroken(main);
   root.replaceChildren(nav, main);
   if (selected.size) root.append(pickedBar());
   liftToast();
@@ -514,7 +530,7 @@ function rowEl(r, depth, triage) {
   el("span", { className: "pj-cell key", text: r.key }),
   el("span", { className: `pj-dot k-${st?.kind ?? "backlog"}`, title: st?.name ?? "" }),
   el("span", { className: "pj-cell title", style: depth ? `padding-left:${depth * 20}px` : undefined },
-    depth ? el("span", { className: "pj-sub", text: "↳ " }) : null, r.title,
+    depth ? el("span", { className: "pj-sub", text: "↳ " }) : null, el("span", { className: "t", text: r.title }),
     r.subs ? el("span", { className: "pj-subcount", text: `${r.subsDone}/${r.subs}` }) : null,
     r.carried ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Carried over" }) : null,
     r.clash ? el("c-badge", { className: "pj-tag", tone: "amber", text: "Gets a new number" }) : null),
@@ -1445,8 +1461,9 @@ function projectRow(p, from) {
 
 function drawProjects() {
   const m = meta(place.team);
-  const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${m?.name ?? ""} · Projects` }),
+  const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${teamHome(place.team)?.name ?? ""} · Projects` }),
     el("c-button", { label: "New project", size: "small", onclick: () => newProject() })));
+  if (!m) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   const rows = (roadmapAns?.projects ?? []).filter((p) => p.team === place.team);
   const known = m?.projects ?? [];
   const list = el("div", { className: "pj-projects" });
@@ -1600,7 +1617,7 @@ function drawRoadmap() {
 function drawCycles() {
   const m = meta(place.team);
   const v = cycleAns.get(place.team);
-  const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${m?.name ?? ""} · Cycles` })));
+  const box = el("div", { className: "pj-listwrap" }, el("div", { className: "pj-bar" }, el("h1", { className: "pj-title", text: `${teamHome(place.team)?.name ?? ""} · Cycles` })));
   if (m && !m.cycleWeeks) {
     const weeks = el("select", { ariaLabel: "Length" }, el("option", { value: 1, text: "1 week" }), el("option", { value: 2, text: "2 weeks", selected: true }));
     const start = field("First cycle starts", { type: "date" });
