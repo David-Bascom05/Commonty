@@ -282,6 +282,13 @@ pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String {
     (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|n| !taken.contains(n)).unwrap_or(base)
 }
 
+/// The controller's refusal of a new server as a person reads it: without
+/// the code before it, and with the game's name where it says "this server"
+fn refused(e: String, game: &str) -> String {
+    let words = e.split_once("no-box: ").or_else(|| e.split_once("not-made: ")).map_or(e.as_str(), |(_, w)| w);
+    words.strip_prefix("this server").map_or_else(|| words.to_string(), |rest| format!("{game}{rest}"))
+}
+
 /// The settings the box keeps (commonty_games_core::spec::Settings), from
 /// the page's form: its values, auto-stop and the backup interval
 pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String> {
@@ -1090,7 +1097,7 @@ impl Games {
                     tries += 1;
                     taken.insert(name);
                 }
-                r => break r?,
+                r => break r.map_err(|e| refused(e, &g.name))?,
             }
         };
         let form = Form { since: src.now(), number: next_number(src.now(), &Value::Null), settings };
@@ -1822,6 +1829,13 @@ mod tests {
 
     // the person picked a file that is there: it stays whole until the new
     // one is, and nothing half written is left beside it
+    #[test]
+    fn a_refused_server_names_the_game() {
+        assert_eq!(refused("refused no-box: this server needs 12 GB".into(), "Satisfactory"), "Satisfactory needs 12 GB");
+        assert_eq!(refused("refused not-made: a server by that name".into(), "Terraria"), "a server by that name");
+        assert_eq!(refused("could not reach the controller".into(), "Terraria"), "could not reach the controller");
+    }
+
     #[test]
     fn a_download_that_stops_leaves_the_file_it_was_to_replace() {
         let (g, f, src) = fake(1);
