@@ -21,6 +21,9 @@ mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 #[path = "based.rs"]
 mod based;
+#[cfg(test)]
+#[path = "listed.rs"]
+mod listed;
 #[path = "last_word.rs"]
 mod last_word;
 pub use based::safe_name;
@@ -72,6 +75,7 @@ use commonty_storage_core::ratio::{
 };
 use rayon::prelude::*;
 use std::cmp::Reverse;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -4469,13 +4473,37 @@ impl Client {
         self.list_without(&self.coming.unread)
     }
 
+    /// The files whose names start with `prefix`, as `list` has them: a
+    /// folder of a large library costs what the folder holds
+    pub fn list_under(&self, prefix: &str) -> Vec<Listed> {
+        // a conflict copy's name leaves its path at the space before
+        // "(conflict from", and a path that is not text at its first such
+        // byte: all rows that can start with `prefix`, or that share a name
+        // with one, have paths that start with this
+        let name = prefix.rfind('/').map_or(0, |i| i + 1);
+        let cut = prefix[name..].find([' ', char::REPLACEMENT_CHARACTER]).map_or(prefix.len(), |i| name + i);
+        // none that another replaced, as `head_of` has it: what replaced one
+        // may be of another path
+        let live = |v: &Version| !self.coming.unread.contains(&v.id) && (!self.cat.index.versions.is_replaced(&v.id) || self.coming.still_newest.contains(&v.id));
+        let mut out = self.named(self.cat.index.listing_under(&prefix.as_bytes()[..cut], live));
+        out.retain(|l| l.name.starts_with(prefix));
+        out
+    }
+
     // every row under a name of its own: a second conflict copy from the same
     // device (or from another of the same name) has its version's number too,
     // else only the first could be opened or deleted
     fn list_without(&self, unread: &BTreeSet<VersionId>) -> Vec<Listed> {
-        let mut rows = self.cat.index.listing(unread);
+        self.named(self.cat.index.listing(unread))
+    }
+
+    fn named(&self, mut rows: Vec<(&Version, bool)>) -> Vec<Listed> {
+        // a folder's own entry, its path with a slash after it, is no file
         rows.retain(|(v, _)| !is_folder_entry(&v.path));
-        let mut taken: HashSet<String> = rows.iter().filter(|(_, conflict)| !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path).into_owned()).collect();
+        // only a conflict copy looks for a name that is free: without one, no
+        // set of every name is built, which was most of a listing's time
+        let copies = rows.iter().any(|(_, conflict)| *conflict);
+        let mut taken: HashSet<Cow<str>> = rows.iter().filter(|(_, conflict)| copies && !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path)).collect();
         rows.into_iter()
             .map(|(v, conflict)| {
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -4491,7 +4519,7 @@ impl Client {
                     [device, numbered.clone(), format!("{numbered} {:x}", v.id.device)]
                         .into_iter()
                         .map(named)
-                        .find(|n| taken.insert(n.clone()))
+                        .find(|n| taken.insert(n.clone().into()))
                         .unwrap_or_else(|| named(numbered))
                 } else {
                     path.clone()
@@ -4529,10 +4557,14 @@ impl Client {
                 return Ok(v);
             }
         }
-        for l in self.list() {
-            if l.name == path {
-                if let Some(v) = self.cat.index.versions.iter().find(|v| v.id == l.version) {
-                    return Ok(v);
+        // no file at that path: only a conflict copy has a name that is not
+        // its path, or a path that is not text
+        if path.contains(" (conflict from ") || path.contains(char::REPLACEMENT_CHARACTER) {
+            for l in self.list_under(&path) {
+                if l.name == path {
+                    if let Some(v) = self.cat.index.versions.iter().find(|v| v.id == l.version) {
+                        return Ok(v);
+                    }
                 }
             }
         }
