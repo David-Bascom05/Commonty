@@ -9,8 +9,9 @@ use crate::git::Counter;
 
 /// The git site (fleet.json `gitUrl`)
 pub fn site() -> String {
-    let fleet: Value = serde_json::from_str(commonty_app_device::signin::FLEET).unwrap_or_default();
-    fleet["gitUrl"].as_str().unwrap_or("https://git.commonty.org").trim_end_matches('/').to_string()
+    let fleet: Value = commonty_app_device::signin::fleet();
+    // a test is given none: a name nothing answers at
+    fleet["gitUrl"].as_str().unwrap_or(if commonty_app_device::signin::refused() { "https://git.invalid" } else { "https://git.commonty.org" }).trim_end_matches('/').to_string()
 }
 
 /// The library for one member's repositories in `dir`, for the sitting the
