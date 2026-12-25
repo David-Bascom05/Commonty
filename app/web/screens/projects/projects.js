@@ -177,7 +177,8 @@ function draw() {
   else if (place.kind === "cycles") main.append(drawCycles());
   else if (place.kind === "inbox") main.append(inbox.drawInbox());
   else if (place.kind === "notify") main.append(inbox.drawSettings());
-  else if (place.kind === "settings") main.append(settings.page(place, { title: [backTo(), el("h1", { className: "pj-title", text: "Settings" })], names: home.teams, mine: inbox.settingsBody, moveTo }));
+  else if (place.kind === "settings") main.append(settings.page(place, { title: [backTo(), el("h1", { className: "pj-title", text: "Settings" })], names: home.teams, mine: inbox.settingsBody, moveTo,
+    issueForm: (m, was, save, remove) => { metas.set(m.id, m); createIssue({ ...was, team: m.id }, { name: was?.name, save, remove: was && remove }); } }));
   else if (ex.EXTRA_KINDS.includes(place.kind)) main.append(ex.draw(place));
   else main.append(drawList());
   root.replaceChildren(nav, main);
@@ -1037,9 +1038,10 @@ function cycleNamed(m, word) {
   return (to === undefined ? m.cycles.find((c) => String(c.number) === word) : at < 0 ? null : m.cycles[to])?.id;
 }
 
-// `given`: what it starts with beside the place's own
-function createIssue(given = {}) {
-  const here = fromHere();
+// `given`: what it starts with beside the place's own. `tpl`: a template of
+// the team's is made or changed in the same form, `tpl.save` given what it holds
+function createIssue(given = {}, tpl = null) {
+  const here = tpl ? {} : fromHere();
   const defaults = !given.team || given.team === here.team ? { ...here, ...given } : given;
   if (!meta(defaults.team)) { newTeam(); return; }
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: true, maxLength: 500, value: defaults.title ?? "" });
@@ -1055,7 +1057,7 @@ function createIssue(given = {}) {
     };
     return { sel, box, fill };
   };
-  const [team, status, prio, who, project, milestone, cycle, estimate, parent] = ["Team", "Status", "Priority", "Assignee", "Project", "Milestone", "Cycle", "Estimate", "Parent"].map(drop);
+  const [template, team, status, prio, who, project, milestone, cycle, estimate, parent] = ["Template", "Team", "Status", "Priority", "Assignee", "Project", "Milestone", "Cycle", "Estimate", "Parent"].map(drop);
   const due = el("input", { type: "date", ariaLabel: "Due date", value: defaults.due ?? "" });
   const labelBox = el("div", { className: "pj-create-labels", role: "group", ariaLabel: "Labels" });
   const labelField = el("div", { className: "pj-create-field" }, el("span", { text: "Labels" }), labelBox);
@@ -1070,11 +1072,24 @@ function createIssue(given = {}) {
   };
   const offerMiles = (now) => milestone.fill([["", "No milestone"], ...(meta(team.sel.value)?.milestones ?? []).filter((x) => x.project === project.sel.value).map((x) => [x.id, x.name])], now);
   project.sel.addEventListener("change", () => offerMiles());
+  // what a template holds goes in; what it leaves open stays as it was
+  template.sel.addEventListener("change", () => {
+    const t = meta(team.sel.value).issueTemplates.find((x) => x.id === template.sel.value);
+    if (!t) return;
+    if (t.title) titleIn.value = t.title;
+    if (t.description) desc.value = t.description;
+    if (t.priority) prio.sel.value = t.priority;
+    labels = new Set([...labels, ...t.labels]);
+    offer(team.sel.value, { template: t.id, status: t.status ?? status.sel.value, assignee: t.assignee ?? who.sel.value, project: t.project ?? project.sel.value,
+      milestone: t.project ? t.milestone : milestone.sel.value, cycle: cycle.sel.value, estimate: t.estimate ?? estimate.sel.value, parent: parent.sel.value });
+    titleIn.focus();
+  });
   // everything a team decides, offered anew for the one picked: a value the
   // new team has too (a status or label of that name, a person) is kept
   const offer = (id, now, before) => {
     const m = meta(id);
     const same = (list, was) => list.find((x) => x.id === was) ?? list.find((x) => x.name === before?.[list === m.statuses ? "statuses" : "labels"].find((y) => y.id === was)?.name);
+    template.fill([["", "No template"], ...(tpl ? [] : m.issueTemplates ?? []).map((x) => [x.id, x.name])], now.template);
     status.fill(m.statuses.map((x) => [x.id, x.name]), (same(m.statuses, now.status) ?? m.statuses.find((x) => x.kind === "unstarted"))?.id);
     who.fill([["", "No assignee"], ...m.people.filter((p) => p.kind !== "guest").map((p) => [p.account, p.name])], now.assignee);
     project.fill([["", "No project"], ...m.projects.map((p) => [p.id, p.name])], now.project ?? m.milestones.find((x) => x.id === now.milestone)?.project);
@@ -1095,8 +1110,17 @@ function createIssue(given = {}) {
     shown = team.sel.value;
     offer(shown, { status: status.sel.value, assignee: who.sel.value, estimate: estimate.sel.value }, before);
   });
+  const nameIn = field("Template name", { value: tpl?.name ?? "", autofocus: true });
   const make = async (again) => {
     const t = titleIn.value.trim();
+    if (tpl) {
+      const name = nameIn.value.trim();
+      if (!name) { nameIn.focus(); return; }
+      p.close();
+      tpl.save(name, { title: t, description: desc.value, status: status.sel.value || null, priority: Number(prio.sel.value), assignee: who.sel.value || null, project: project.sel.value || null,
+        milestone: milestone.sel.value || null, estimate: estimate.sel.value ? Number(estimate.sel.value) : null, labels: [...labels] });
+      return;
+    }
     if (!t) { titleIn.focus(); return; }
     const a = { do: "create", team: team.sel.value, title: t, description: desc.value, status: status.sel.value, priority: Number(prio.sel.value), assignee: who.sel.value || undefined,
       project: project.sel.value || undefined, milestone: milestone.sel.value || undefined, cycle: cycle.sel.value || undefined, parent: parent.sel.value || undefined, due: due.value || undefined,
@@ -1112,11 +1136,11 @@ function createIssue(given = {}) {
     }
     refresh();
   };
-  const p = popup({ title: given.parent ? "New sub-issue" : "New issue", className: "pj-create",
+  const p = popup({ title: tpl ? (tpl.remove ? "Template" : "New template") : given.parent ? "New sub-issue" : "New issue", className: "pj-create",
     body: el("div", { className: "pj-create-body", onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); make(false); } } },
-      titleIn, desc, el("div", { className: "pj-create-fields" }, team.box, status.box, prio.box, who.box, project.box, milestone.box, cycle.box, estimate.box,
-        el("label", { className: "pj-create-field" }, el("span", { text: "Due date" }), due), parent.box), labelField),
-    foot: [el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })] });
+      tpl ? nameIn : null, titleIn, desc, el("div", { className: "pj-create-fields" }, template.box, tpl ? null : team.box, status.box, prio.box, who.box, project.box, milestone.box, tpl ? null : cycle.box, estimate.box,
+        ...(tpl ? [] : [el("label", { className: "pj-create-field" }, el("span", { text: "Due date" }), due), parent.box])), labelField),
+    foot: tpl ? [tpl.remove ? el("c-button", { label: "Delete", variant: "danger", onclick: () => { p.close(); tpl.remove(); } }) : null, el("c-button", { label: "Save", onclick: () => make(false) })].filter(Boolean) : [el("c-button", { label: "Create and another", variant: "secondary", onclick: () => make(true) }), el("c-button", { label: "Create", onclick: () => make(false) })] });
   titleIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); make(false); } });
 }
 

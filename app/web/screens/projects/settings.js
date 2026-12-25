@@ -6,7 +6,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
-import { actRow, drawIdle, field, seg } from "./parts.js";
+import { actRow, addLine, drawIdle, field, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -15,8 +15,9 @@ let picked = null;
 const follows = new Map(); // team id -> which Git steps its issues follow
 let root = null;
 let go = null; // to another page of the app
+let form = null; // the New issue form, for a template
 // a lock: what was read goes
-export function forget() { teams = null; metas.clear(); picked = null; follows.clear(); root = null; go = null; }
+export function forget() { teams = null; metas.clear(); picked = null; follows.clear(); root = null; go = null; form = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
@@ -87,10 +88,24 @@ function body() {
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
     section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
       () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel),
+    section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
+      addLine("New template", () => template(m))),
     section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))),
     ...extraSections(m, manage, section, row, draw, load),
     section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }))));
   return out;
+}
+
+// a template made, changed or deleted, shown at once
+function template(m, was) {
+  const send = (list, action) => {
+    const kept = m.issueTemplates;
+    m.issueTemplates = list;
+    draw();
+    ask({ do: "issueTemplate", team: m.id, id: was?.id, ...action }).catch((e) => { m.issueTemplates = kept; fail(e); }).then(load);
+  };
+  const others = (m.issueTemplates ?? []).filter((x) => x !== was);
+  form(m, was, (name, issue) => send([...others, { ...was, name, ...issue }], { name, issue }), () => send(others, { deleted: true }));
 }
 
 const LIMIT = { deleteIssues: "delete issues", editOthers: "edit others' issues", complete: "close issues", editCycles: "edit cycles",
@@ -119,8 +134,9 @@ export async function load() {
 // The page at `place`: a team's settings, or with no team the person's own
 // (`mine`, the notification settings). The team's column stays the same
 // element while the page around it is drawn again
-export function page(place, { title, names, mine, moveTo }) {
+export function page(place, { title, names, mine, moveTo, issueForm }) {
   go = moveTo;
+  form = issueForm;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
   const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
   if (!place.team) { box.append(mine()); return box; }

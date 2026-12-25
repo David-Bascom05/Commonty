@@ -355,6 +355,10 @@ links         Git links, page links, attachments (Integrations)
 - A project's milestones are made, renamed, dated and deleted on its page,
   and its issues grouped by them. An issue has a milestone of its own project
   only: moved to another project or the milestone deleted, it has none.
+- A team's templates are what a new issue can start from: named and saved in
+  Settings, chosen in New issue, where all they hold can still be changed.
+  What a template leaves open stays as it was. A recurring issue is another
+  thing: it makes issues by itself.
 - Issues are picked with X or the box beside each. A bar then holds what can
   be done to all of them; a right click offers the same, for the picked ones
   or for the one pressed.

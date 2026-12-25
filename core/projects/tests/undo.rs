@@ -133,6 +133,7 @@ fn every_action_is_undone_and_done_again() {
         json!({ "do": "label", "ids": both, "label": "feature", "on": true }),
         json!({ "do": "move", "id": b, "before": a, "status": "doing" }),
         json!({ "do": "delete", "ids": both }),
+        json!({ "do": "issueTemplate", "team": team, "name": "Bug", "issue": { "title": "Broken: " } }),
         json!({ "do": "comment", "id": b, "text": "Done tomorrow" }),
         json!({ "do": "editComment", "issue": a, "id": comment, "text": "Which blue?" }),
         json!({ "do": "relate", "from": a, "to": b, "kind": "relates" }),

@@ -479,6 +479,18 @@ crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub id: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub project: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Update :: pub text: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub assignee: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub description: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub estimate: Option<u32>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub id: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub labels: Vec<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub milestone: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub name: String
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub priority: u8
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub project: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub status: Option<String>
+crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct IssueTemplate :: pub title: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub filter: String
 crate::model: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)] pub struct View :: pub group: String
@@ -825,6 +837,7 @@ crate::store: impl Team :: pub fn git_changed(&mut self)
 crate::store: impl Team :: pub fn ids(&self, entity: Entity) -> Vec<String>
 crate::store: impl Team :: pub fn issue(&self, id: &str) -> Option<Issue>
 crate::store: impl Team :: pub fn issue_count(&self) -> usize
+crate::store: impl Team :: pub fn issue_templates(&self) -> Vec<IssueTemplate>
 crate::store: impl Team :: pub fn issues(&self) -> Vec<Issue>
 crate::store: impl Team :: pub fn keep(&mut self) -> Result<(), String>
 crate::store: impl Team :: pub fn keeps_block(&self, first: u64, last: u64, peer: u64) -> bool
