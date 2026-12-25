@@ -70,6 +70,12 @@ fn types_until_killed() {
 
 // The app started on this device's folder, typed in, and killed
 fn crash(w: &World, name: &str, words: &str, end: &str) {
+    // This process had the folder first, and keeps it for as long as a device
+    // it let go of has a thread at work: the app starts once it is free. Let go
+    // of by itself, not by closing: a program started now has a copy of it
+    let folder = std::fs::File::open(w.tmp.join(name).join(commonty_app_device::device::STORAGE).join("lock")).unwrap();
+    folder.lock().unwrap();
+    folder.unlock().unwrap();
     let at = json!({ "dir": w.tmp.join(name), "url": w.url, "mail": w.mail, "owner": w.owner, "admins": w.admins, "hold": w.hold, "words": words, "end": end });
     let mut app = Command::new(std::env::current_exe().unwrap())
         .args(["e2e_mail::drafts::types_until_killed", "--exact", "--nocapture"])
