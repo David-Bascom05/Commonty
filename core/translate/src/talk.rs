@@ -13,8 +13,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
-/// Sound heard at once
-const STEP: usize = RATE * 240 / 1000;
+/// Sound heard at once. The listener writes every 480 ms, and what completes
+/// a piece for it waits here this long at most
+const STEP: usize = RATE * 80 / 1000;
 /// Sound that may wait
 const ROOM: usize = RATE * 30;
 /// Late enough to say so, and near enough to say it is over
@@ -85,8 +86,8 @@ impl Sound {
         h.pcm.copy_within(n.., 0);
         h.pcm[left..].zeroize();
         h.pcm.truncate(left);
-        // sound comes as fast as it is spoken
-        h.since = (left > 0).then(|| fed + Duration::from_millis((n * 1000 / RATE) as u64));
+        // sound comes as fast as it is spoken, and what is here has come
+        h.since = (left > 0).then(|| (fed + Duration::from_millis((n * 1000 / RATE) as u64)).min(Instant::now()));
         (fed, std::mem::take(&mut h.lost), h.over && left == 0)
     }
 }
