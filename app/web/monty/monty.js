@@ -149,12 +149,15 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     return null;
   }
   const barOf = (e) => gutter(e.offsetWidth - e.clientWidth - parseFloat(getComputedStyle(e).borderLeftWidth) - parseFloat(getComputedStyle(e).borderRightWidth), !touch());
+  // written only where it changed: a page that rests is not styled again
+  function write(e, name, px) { if (e.style.getPropertyValue(name) !== `${px}px`) e.style.setProperty(name, `${px}px`); }
   // the page whose scroll bar ends above him while he is out (kit.css)
   let ended = null;
-  function endBar(page, up) {
-    if (ended !== page) ended?.style.removeProperty("--c-bar-end");
+  function endBar(page, end) {
+    if (ended !== page) { ended?.style.removeProperty("--c-bar-end"); ended?.classList.remove("c-bar-ends"); }
     ended = page;
-    page?.style.setProperty("--c-bar-end", `${tucked ? 0 : barEnd(innerHeight, page.getBoundingClientRect().bottom, up)}px`);
+    if (page?.classList.contains("c-bar-ends") === false) page.classList.add("c-bar-ends");
+    if (page) write(page, "--c-bar-end", end);
   }
   function place() {
     if (!root.isConnected) return;
@@ -173,9 +176,11 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
       }
       return [...found].filter((c) => hides(c.getBoundingClientRect(), his) && stays(c)).map((c) => c.getBoundingClientRect().top);
     });
-    root.style.setProperty("--m-gutter", `${bar}px`);
-    root.style.setProperty("--m-lift", `${up}px`);
-    endBar(page, up);
+    // all is read before anything is written
+    const end = page && !tucked ? barEnd(innerHeight, page.getBoundingClientRect().bottom, up) : 0;
+    write(root, "--m-gutter", bar);
+    write(root, "--m-lift", up);
+    endBar(page, end);
   }
   // looked at again once the page has settled, never while it moves
   let settle = 0;

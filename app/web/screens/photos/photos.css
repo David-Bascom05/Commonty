@@ -8,7 +8,7 @@
 .grow { flex: 1; }
 .ph-btn { height: 38px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--paper); font: 600 14px var(--sans); color: var(--navy); cursor: pointer; }
 .ph-btn.primary { border: 0; background: var(--green); color: #fff; }
-.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: auto; overscroll-behavior: contain; contain: strict; }
+.ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: scroll; overscroll-behavior: contain; contain: strict; }
 .ph-sizer { position: relative; width: 100%; }
 /* the timeline fills the window: its scroll bar is the window's right edge,
    the photos keep their margin inside it */

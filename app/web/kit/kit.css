@@ -85,10 +85,13 @@ body { font: 15px/1.45 var(--sans); color: var(--ink); background: var(--ground)
    page's own end, clear of Monty (monty.js), and moves there. Only a bar drawn
    here can end early, so all are, whether he is there or not: no page is ever
    a bar's width wider or narrower for him. A finger's bars, and
-   those of the website, stay the system's. Inherited, or the bar would not see it; what scrolls inside the page does not */
+   those of the website, stay the system's. The app's engine moves the bar only
+   for an inherited value: it goes no further than what is straight in the
+   page, or everything in it would be styled again in each frame. The shadow
+   shows nothing; it has the bar's old place drawn over */
 @property --c-bar-end { syntax: "<length>"; inherits: true; initial-value: 0px; }
-[style*="--c-bar-end"] { transition: --c-bar-end .25s ease; }
-[style*="--c-bar-end"] > * { --c-bar-end: 0px; }
+.c-bar-ends { transition: --c-bar-end .25s ease; box-shadow: inset 0 calc(var(--c-bar-end) * -1) 0 -2000px transparent; }
+.c-bar-ends > * { --c-bar-end: 0px; }
 @media (hover: hover) and (pointer: fine) {
   html:not(.web) ::-webkit-scrollbar { width: 12px; height: 12px; }
   html:not(.web) ::-webkit-scrollbar-track:vertical { margin-bottom: var(--c-bar-end); }
@@ -96,7 +99,7 @@ body { font: 15px/1.45 var(--sans); color: var(--ink); background: var(--ground)
   html:not(.web) ::-webkit-scrollbar-thumb:is(:hover, :active) { background-color: var(--ink-4); }
   html:not(.web) ::-webkit-scrollbar-corner { background: transparent; }
 }
-@media (prefers-reduced-motion: reduce) { [style*="--c-bar-end"] { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .c-bar-ends { transition: none; } }
 ::selection { background: var(--picked); color: var(--navy); }
 a { color: var(--green); }
 a:hover { color: var(--green-dark); }
