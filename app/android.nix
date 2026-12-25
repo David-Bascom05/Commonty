@@ -118,6 +118,8 @@ let
     ../core/photos/render/fonts
     # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
     ../core/passwords/pages
+    # the translator's list of model files, compiled in (core/translate pack.rs)
+    ../core/translate/pack
   ];
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 
@@ -186,6 +188,8 @@ let
       # built only once this is: the emulator's system image unpacks into the
       # same build space, and the two at once outgrow it
       after ? null,
+      # the translator's scripted words, for the emulator test's build alone
+      standIn ? false,
     }:
     let
       target = targets.${abi};
@@ -220,7 +224,7 @@ let
           if lint then
             "cargo clippy --offline --frozen --no-deps --target ${target} -p commonty-app -p commonty-app-keystore -p commonty-app-authn -p commonty-app-core --lib -- -D warnings"
           else
-            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib"
+            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib${lib.optionalString standIn " --features stand-in"}"
         }
         runHook postBuild
       '';
@@ -242,6 +246,11 @@ let
             cp target/${target}/app/libcommonty_app.so $out/${abi}/
           '';
     };
+
+  # the live translator's own libraries (core/translate): the GPU's half and
+  # the listener's
+  translate = import ../core/translate/native/package.nix { inherit pkgs lib ndk; };
+  listen = import ../core/translate/native/listen.nix { inherit pkgs lib ndk; };
 
   gradle = apkgs.gradle;
   settings = pkgs.writeText "tauri.settings.gradle" (
@@ -305,8 +314,15 @@ let
         cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
         cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
         ${lib.concatMapStrings (abi: ''
-          cp -r ${rustLib abi { inherit after; }}/${abi} app/src/main/jniLibs/
+          cp -r ${rustLib abi { inherit after; standIn = abi == "x86_64"; }}/${abi} app/src/main/jniLibs/
         '') abis}
+        ${
+          # the translator runs on a phone's GPU; an emulator has none, and says so
+          lib.optionalString (lib.elem "arm64-v8a" abis) ''
+            chmod -R u+w app/src/main/jniLibs
+            cp ${translate}/arm64-v8a/*.so ${listen}/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+          ''
+        }
         chmod -R u+w app
       '';
       installPhase = ''
@@ -324,7 +340,7 @@ let
 in
 {
   inherit rust sdk emulatorSdk;
-  inherit rustLib;
+  inherit rustLib translate listen;
   # what phones install: arm64, unsigned
   release = apk { abis = [ "arm64-v8a" ]; };
   # what the emulator runs

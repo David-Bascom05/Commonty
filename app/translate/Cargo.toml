@@ -1,0 +1,33 @@
+[package]
+name = "commonty-app-translate"
+description = "The app's live translator (docs/design/translator.md, The screen): the engine run for the screen, the voice, and the model files"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-storage = { path = "../../core/storage/store" }
+commonty-app-device = { path = "../device" }
+commonty-app-core = { path = "../core" }
+# the engine
+commonty-translate = { path = "../../core/translate" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# the model files, from the one address they come from (models.rs)
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zeroize = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# the microphone service's sound and the voice's answers (mic.rs)
+jni = "0.21"
+
+[features]
+# the engine's scripted words, for the emulator's build (mic.rs); never in a
+# phone's release
+stand-in = ["commonty-translate/stand-in"]
+
+[dev-dependencies]
+commonty-translate = { path = "../../core/translate", features = ["stand-in"] }
+sha2 = "0.10"
+tempfile = "3"

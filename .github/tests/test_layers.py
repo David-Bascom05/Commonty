@@ -74,6 +74,10 @@ THREADS = {
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
     "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
+    # it only gives the models' memory back, which takes a while
+    "app/translate/src/lib.rs": (1, "no: it drops the engine the lock took"),
+    "core/translate/src/talk.rs": (2, "no: abandoned at a lock, they finish the step in hand and say nothing"),
+    "core/translate/src/engine.rs": (1, "it may finish: it only waits for an abandoned talk's two threads"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
@@ -106,6 +110,7 @@ KEEPS = {
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["W"], "no: the world map built into the app"),
+    "core/translate/src/pack.rs": (["PACK"], "no: the list of model files, built into the app"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
@@ -126,6 +131,7 @@ KEEPS = {
     "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
+    "app/translate/src/lib.rs": (["LIVE"], "the translator: a lock stops it and wipes its words (`Service::forget`)"),
     "app/computers/src/computers.rs": (["LIST"], "a Held"),
     "app/computers/src/images.rs": (["BUILDS"], "a Held"),
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),
@@ -138,7 +144,8 @@ KEEPS = {
 }
 # the walk and the checks the app runs on itself, in folders of their own; an
 # end-to-end test; and programs of their own
-NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs")
+NOT_THE_APP = ("/e2e", "/walk", "test.rs", "/livecheck.rs", "/smoke.rs", "/src/bin/", "core/movies/convert/src/daemon.rs",
+               "core/translate/src/contract.rs")  # a test module, by its `mod` line
 
 
 class Threads(unittest.TestCase):
