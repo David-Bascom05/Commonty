@@ -173,12 +173,18 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // what each app's page read goes where no one is let in: Photos' picture
+  // addresses show nothing now, and the next one in sees none of it
+  const forget = () => [photosScreens, moviesScreens, musicScreens, projectsScreens, passwordsScreens, games].forEach((p) => p.forgetSession());
   // no key can be made or opened without one
   if (s.needsLock) {
+    forget();
     if (current?.name !== "screenLock") go("screenLock");
     return;
   }
   if (!s.setUp) {
+    // no account here now (removed from another device): someone else may sign in
+    forget();
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
@@ -187,15 +193,8 @@ function settle() {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
     if (s.joining && current?.name === "approve") return;
-    // a lock ends Photos' session: its picture addresses show nothing now;
-    // no other app's page keeps what it read either
-    photosScreens.forgetSession();
-    moviesScreens.forgetSession();
+    forget();
     window.dispatchEvent(new CustomEvent("commonty-locked"));
-    musicScreens.forgetSession();
-    projectsScreens.forgetSession();
-    passwordsScreens.forgetSession();
-    games.forgetSession();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else

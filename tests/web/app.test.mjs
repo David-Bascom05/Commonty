@@ -42,8 +42,14 @@ test("no state leaves what the app holds on a locked screen", () => {
         const session = (app) => ({ forgetSession: () => forgot.push(app) });
         settle(status, name ? current : undefined, go, ...APPS.map(session), page);
         const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
-        if (has.needsLock) assert.equal(now.name, "screenLock", what);
-        else if (!has.setUp) assert.equal(now.screen.frame, "gate", what);
+        if (has.needsLock) {
+          assert.equal(now.name, "screenLock", what);
+          assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+        } else if (!has.setUp) {
+          // no account here: the next one to sign in sees nothing of the last
+          assert.equal(now.screen.frame, "gate", what);
+          assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+        }
         else if (!has.unlocked) {
           assert.notEqual(now.screen.frame, "app", what);
           // signing in once more, and approving a join, are left where they are
