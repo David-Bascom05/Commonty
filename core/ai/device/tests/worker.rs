@@ -104,7 +104,10 @@ fn a_crash_of_the_engine_writes_no_file() {
     let core: Vec<&str> = limits.lines().find(|l| l.starts_with("Max core file size")).unwrap().split_whitespace().skip(4).take(2).collect();
     assert_eq!(core, ["0", "0"]);
     assert!(std::process::Command::new("sh").args(["-c", &format!("kill -ABRT {}", p.id())]).status().unwrap().success());
+    // `wait` closes its input, at which it ends by itself: held open, so only the crash ends it
+    let open = p.stdin.take();
     let ended = p.wait().unwrap();
+    drop(open);
     assert_eq!((ended.signal(), ended.core_dumped()), (Some(6), false));
 }
 
