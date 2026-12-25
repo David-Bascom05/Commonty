@@ -112,6 +112,8 @@ async function loadList(p = place) {
   if (held && JSON.stringify(held) === JSON.stringify(ans)) ans = held;
   lists.set(k, ans);
   lists.set(placeKey(p), ans);
+  // what the list no longer has is no longer picked: the bar acts on what is seen
+  if (p === place && ans.rows) selected = new Set([...selected].filter((id) => ans.rows[id]));
   return ans;
 }
 
