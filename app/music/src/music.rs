@@ -364,7 +364,7 @@ fn is_audio(p: &Path) -> bool {
 
 /// The audio files under what the person picked (folders walked, at most
 /// `MOST_DEPTH` deep and `MOST_FILES` found, links not followed).
-#[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
+#[cfg(test)]
 pub(crate) fn audio_files(picked: &[PathBuf]) -> Vec<PathBuf> { walk_audio(picked).0 }
 
 /// The same, and what could not be read on the way (a folder, an entry of one,
@@ -419,7 +419,7 @@ pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf]
     for (i, path) in files.iter().enumerate() {
         progress(i);
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut one = || -> Result<String, String> {
+        let one = || -> Result<String, String> {
             let src = FileSource::new(path).map_err(|e| e.to_string())?;
             let read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
             let want = Track::from_read("import", "0000000000000000", src.1, &read, now);

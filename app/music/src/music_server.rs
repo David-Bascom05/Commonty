@@ -44,6 +44,7 @@ fn read_kept_checked(dir: &Path) -> Result<Option<Kept>, String> {
     }
 }
 
+#[cfg(test)]
 fn read_kept(dir: &Path) -> Option<Kept> { read_kept_checked(dir).ok().flatten() }
 
 fn write_kept(dir: &Path, k: &Kept) -> Result<(), String> {
