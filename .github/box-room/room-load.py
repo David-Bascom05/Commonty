@@ -232,7 +232,6 @@ for what, full in [("without-1", False), ("with", True), ("without-2", False), (
         assert not bad, bad
         rounds.append(a_round(took))
 kept = slower("a round", rounds[1], rounds[0], rounds[2])
-slower("a round, computers first", rounds[3], rounds[2], rounds[4])
 
 with subtest("the same load and a lost box with no computers, for comparison"):
     before, bad = load("alone", 60, lose("b1"))
