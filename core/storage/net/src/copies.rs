@@ -466,6 +466,9 @@ pub struct MemberSites {
     pub domain: String,
     pub local: String,
     pub doors: PathBuf,
+    // where the sites' tunnel comes in (front.rs, `listen_sites`)
+    #[serde(default)]
+    pub front: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]

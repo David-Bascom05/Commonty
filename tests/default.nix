@@ -678,6 +678,10 @@ in
     assert front.front == "127.0.0.1:7495";
     # a suspended site is gone within the minute (core/sites/box/tests/homes.rs)
     assert settings.every == 5;
+    # the sites' tunnel reaches the front door for sites alone, and a member's
+    # own domain is served by the controller's word
+    assert front.member_sites.front == "127.0.0.1:7498";
+    assert settings.control_key == box.commonty.fleet.controlKey;
     assert settings.names_key == service.usersNamesKey && settings.users_owner == service.usersOwner;
     assert builtins.elem box.commonty.storage.dataDir unit.InaccessiblePaths && unit.User == "commonty-sites";
     assert box.systemd.services.commonty-retention.environment.COMMONTY_RETENTION_READERS == unit.User;

@@ -7,6 +7,7 @@ use commonty_accounts::transport::{safe_url, Http};
 use commonty_accounts::Users;
 use commonty_buckets::public::{Chunk, Chunks};
 use commonty_compute_core::sites::parse;
+use commonty_site_names::{Signed as Named, Word};
 use commonty_sites::bundle::starts;
 use commonty_sites::record::{site_ok, Live, Signed};
 use commonty_sites::serve::{router, Sites, Taken};
@@ -77,6 +78,8 @@ impl Drop for Turn<'_> {
         self.0.given_back.notify_one();
     }
 }
+/// Words on domains read of one site.
+const MOST_NAMES: usize = 16;
 
 struct Held {
     owner: Key,
@@ -99,6 +102,10 @@ pub struct Shown {
     admins: Vec<String>,
     /// The version of the list of what is suspended, once one look read it.
     suspended: Mutex<Option<u64>>,
+    /// Whose word a domain is served by. None: no domains.
+    controller: Option<Key>,
+    /// The words of the last look, with the member each lay with.
+    words: Mutex<Vec<(Key, Word)>>,
 }
 
 /// What is left of a member's share of a look.
@@ -163,8 +170,8 @@ fn names(space: &Scoped, member: &str) -> std::io::Result<(Vec<String>, bool)> {
 }
 
 impl Shown {
-    pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>) -> Shown {
-        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), admins, suspended: Mutex::default(), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
+    pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>, controller: Option<Key>) -> Shown {
+        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), admins, suspended: Mutex::default(), controller, words: Mutex::default(), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
     }
 
     /// Takes what admins suspended, as this box's store has it now. One that
@@ -196,11 +203,14 @@ impl Shown {
         self.looks.fetch_add(1, Ordering::Relaxed);
         let mut doors = BTreeMap::new();
         let mut keep = HashSet::new();
+        let mut words = Vec::new();
+        let mut before = self.words.lock().unwrap_or_else(PoisonError::into_inner);
         for (name, owner) in members {
             let space = space(&self.data, owner);
             let held = |keep: &mut HashSet<String>| keep.extend(last.iter().filter(|(_, (o, _))| o == owner).map(|(l, _)| l.clone()));
             let Ok((mut all, whole)) = names(&space, name) else {
                 held(&mut keep);
+                words.extend(before.iter().filter(|(o, _)| o == owner).cloned());
                 continue;
             };
             if !whole {
@@ -227,6 +237,9 @@ impl Shown {
                     (p.sig_ok() && signers.accepts(&p.signer) && p.owner == *owner && p.service == service(label)).then_some(p)
                 })
             }).collect();
+            for label in &labels {
+                words.extend(self.words(&space, owner, label, &all, &mut share, &before));
+            }
             self.bad.lock().unwrap_or_else(PoisonError::into_inner).retain(|(o, n), _| o != owner || all.binary_search(n).is_ok());
             for (label, placed) in labels.into_iter().zip(placed) {
                 keep.insert(label.to_string());
@@ -238,11 +251,28 @@ impl Shown {
                         boxes: p.boxes.iter().map(hex::encode).collect(),
                         mine_only: p.mine_only,
                         here: last.get(label).is_some_and(|(o, _)| o == owner),
+                        names: vec![],
                     };
                     doors.insert(label.to_string(), door);
                 }
             }
         }
+        // of all there are on one name the last word holds, whoever's space
+        // it lies in: a domain that changed hands is the later member's
+        let mut names: BTreeMap<String, &Word> = BTreeMap::new();
+        for (_, w) in &words {
+            if names.get(&w.name).is_none_or(|n| n.number < w.number) {
+                names.insert(w.name.clone(), w);
+            }
+        }
+        for (name, w) in &names {
+            if let Some(d) = doors.get_mut(&w.site) {
+                d.names.push(name.clone());
+            }
+        }
+        self.sites.name(names.into_iter().map(|(n, w)| (n, (w.site.clone(), w.to.clone()))).collect());
+        *before = words;
+        drop(before);
         self.sites.keep_only(&keep);
         last.retain(|l, _| keep.contains(l));
         self.held.write().unwrap_or_else(PoisonError::into_inner).retain(|(l, _), _| keep.contains(l));
@@ -265,6 +295,22 @@ impl Shown {
     /// Goes on counting from the numbers kept before a restart.
     pub fn count_on(&self, kept: &Path) {
         self.sites.count_on(site_visits::kept(kept).unwrap_or_default().into_values().flatten().collect());
+    }
+
+    // the controller's words on domains for this site of this member; one that
+    // cannot be read now leaves those of the last look standing
+    fn words(&self, space: &Scoped, owner: &Key, label: &str, all: &[String], share: &mut Share, before: &[(Key, Word)]) -> Vec<(Key, Word)> {
+        let Some(controller) = &self.controller else { return vec![] };
+        let mut words = Vec::new();
+        for name in newest(all, label, "names").into_iter().take(MOST_NAMES) {
+            let Some(file) = share.get(space, name, PLACED) else {
+                words.extend(before.iter().filter(|(o, w)| o == owner && w.site == label).cloned());
+                break;
+            };
+            let word = serde_json::from_slice::<Named>(&file).ok().and_then(|w| w.open(controller));
+            words.extend(word.filter(|w| w.site == label && w.owner == hex::encode(owner)).map(|w| (*owner, w)));
+        }
+        words
     }
 
     // the newest record that is whole here; one still arriving waits
@@ -363,6 +409,9 @@ pub struct Config {
     pub users_owner: String,
     pub names_key: String,
     pub admins: Vec<String>,
+    /// The controller's key, which signs whose a domain is.
+    #[serde(default)]
+    pub control_key: Option<String>,
     /// Where the front door reads which boxes hold which site.
     pub doors: PathBuf,
     /// Seconds between looks at the store.
@@ -401,7 +450,7 @@ pub async fn run(c: Config) -> Result<(), String> {
     let users = Users::new(Box::new(Http::new(&c.users_url)), key(&c.users_owner)?, c.admins.clone());
     users.set_names_key(Some(key(&c.names_key)?));
     let data = Arc::new(DirStore::reading(&c.data).map_err(|e| e.to_string())?);
-    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone()));
+    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone(), c.control_key.as_deref().map(key).transpose()?));
     let listener = tokio::net::TcpListener::bind(c.listen).await.map_err(|e| e.to_string())?;
     let every = Duration::from_secs(c.every.max(1));
     // apart from the looks, which may take long: an order holds within seconds

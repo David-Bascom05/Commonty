@@ -7,6 +7,7 @@ pub mod checks;
 pub mod given;
 pub mod shown;
 
+use commonty_site_names::Word;
 use sha2::{Digest, Sha256};
 
 /// A site's id as one of the member's always-on services (copies.rs).
@@ -22,10 +23,16 @@ pub(crate) const PART: u64 = 4 << 20;
 //   live/<number>-<id>    what is live, signed
 //   d/<id>                a deployment, signed
 //   b/<id>/<n>            its bundle's parts
+//   names/<number>        a domain of the member's own, as the controller
+//                         signed it
 pub(crate) const SITES: &str = "sites/";
 
 pub(crate) fn placed(label: &str, number: u64) -> String {
     format!("{SITES}{label}/placed/{number:020}")
+}
+
+pub(crate) fn named(label: &str, w: &Word) -> String {
+    format!("{SITES}{label}/names/{:020}", w.number)
 }
 
 pub(crate) fn live(label: &str, number: u64, id: &str) -> String {

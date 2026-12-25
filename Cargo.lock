@@ -2301,6 +2301,7 @@ dependencies = [
  "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
+ "commonty-site-names",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -3039,6 +3040,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-site-names"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-sites"
 version = "0.1.0"
 dependencies = [
@@ -3064,6 +3076,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-buckets",
  "commonty-compute-core",
+ "commonty-site-names",
  "commonty-sites",
  "commonty-storage",
  "commonty-storage-net",

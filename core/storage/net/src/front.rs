@@ -15,6 +15,7 @@
 //! many sites down one connection; a box that does not answer is passed over.
 //! Each answer says which box gave it and which door passed it on
 //! ([`answerer`]), for the member's devices to find one that changes a site.
+//! The sites' tunnel comes in by a listener of its own ([`listen_sites`]).
 use crate::copies::{Copies, FleetService, MemberSites};
 use crate::replica::{addr_of, path_ok};
 use commonty_transport::{Conn, Kind, Transport};
@@ -44,6 +45,9 @@ pub struct Door {
     pub mine_only: bool,
     // whether this box's program has it whole
     pub here: bool,
+    // the domains of its member's own that show it, by the controller's word
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 impl Door {
@@ -54,7 +58,20 @@ impl Door {
     }
 }
 
-type All = Arc<BTreeMap<String, Door>>;
+#[derive(Default)]
+struct Sites {
+    doors: BTreeMap<String, Door>,
+    // each domain of a member's own, and the site it shows
+    names: HashMap<String, String>,
+}
+
+impl Sites {
+    fn site<'a>(&'a self, host: &'a str, domain: &str) -> Option<&'a str> {
+        site_of(host, domain).or_else(|| self.names.get(host).map(String::as_str))
+    }
+}
+
+type All = Arc<Sites>;
 
 #[derive(Default)]
 pub struct Doors {
@@ -68,8 +85,9 @@ impl Doors {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = std::fs::metadata(at).and_then(|m| m.modified()).ok();
         if let Some(t) = changed.filter(|t| read.as_ref().is_none_or(|(was, _)| was != t)) {
-            if let Some(all) = commonty_storage::kept::read(at).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok()) {
-                *read = Some((t, Arc::new(all)));
+            if let Some(all) = commonty_storage::kept::read(at).ok().flatten().and_then(|b| serde_json::from_slice::<BTreeMap<String, Door>>(&b).ok()) {
+                let names = all.iter().flat_map(|(label, d)| d.names.iter().map(move |n| (n.clone(), label.clone()))).collect();
+                *read = Some((t, Arc::new(Sites { doors: all, names })));
             }
         }
         read.as_ref().map(|(_, all)| all.clone()).unwrap_or_default()
@@ -182,7 +200,7 @@ async fn ask(first: &[u8], named: &[u8], client: TcpStream, mut r: impl AsyncRea
 
 async fn member_site(copies: &Copies, sites: &MemberSites, label: &str, transport: Option<Arc<dyn Transport>>, head: &[u8], mut client: TcpStream) {
     let head = last_request(head);
-    let door = copies.doors.all(&sites.doors).get(label).cloned();
+    let door = copies.doors.all(&sites.doors).doors.get(label).cloned();
     let copy = door.as_ref().and_then(|d| key(&d.copy));
     let held = door.as_ref().is_some_and(|d| d.names(&copies.me)) && copy.is_some_and(|c| copies.placement(&c).is_some());
     // one nobody holds: the program says so
@@ -291,6 +309,12 @@ where
     tokio::join!(a, b);
 }
 
+async fn nothing(mut s: TcpStream) {
+    let _ = s
+        .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\ncontent-length: 22\r\nconnection: close\r\n\r\nThere is no site here\n")
+        .await;
+}
+
 async fn unavailable(mut s: TcpStream) {
     let _ = s
         .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\ncontent-length: 34\r\nconnection: close\r\n\r\nno copy of this site answers now\r\n")
@@ -362,6 +386,27 @@ pub async fn handle(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, 
     unavailable(client).await;
 }
 
+// One connection from the sites' tunnel: a site by its address or by a domain
+// of its member's own, and nothing else. Any name may be made to lead here, and
+// none of them may show what Commonty itself serves
+async fn handle_site(copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>, mut client: TcpStream) {
+    let Ok(head) = read_head(&mut client).await else { return };
+    let found = copies.cfg.member_sites.as_ref().zip(host_of(&head)).and_then(|(sites, host)| {
+        Some((sites, copies.doors.all(&sites.doors).site(&host, &sites.domain)?.to_string()))
+    });
+    match found {
+        Some((sites, label)) => member_site(&copies, sites, &label, transport, &head, client).await,
+        None => nothing(client).await,
+    }
+}
+
+pub async fn listen_sites(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>) {
+    loop {
+        let Ok((s, _)) = listener.accept().await else { continue };
+        tokio::spawn(handle_site(copies.clone(), transport.clone(), s));
+    }
+}
+
 pub async fn listen(listener: TcpListener, copies: Arc<Copies>, transport: Option<Arc<dyn Transport>>) {
     loop {
         let Ok((s, _)) = listener.accept().await else { continue };
@@ -404,7 +449,7 @@ pub async fn answer(copies: Arc<Copies>, conn: Conn) {
                 let Ok(Ok(head)) = tokio::time::timeout(BEGIN, read_head(&mut s.recv)).await else { return };
                 let doors = copies.doors.all(&sites.doors);
                 let named = host_of(&head).filter(|_| one_reading(&head));
-                let door = named.as_deref().and_then(|h| doors.get(site_of(h, &sites.domain)?));
+                let door = named.as_deref().and_then(|h| doors.doors.get(doors.site(h, &sites.domain)?));
                 first = last_request(&head);
                 door.is_some_and(|d| d.copy == name && !d.mine_only && d.names(&copies.me)).then_some(&sites.local)
             } else {
