@@ -1,0 +1,23 @@
+// Links to pages in a text: finding what is asked for behind "@" or "[[", and
+// what a pasted link leads to
+"use strict";
+
+const PAGE = /^\s*commonty:\/\/page\/([0-9a-f]{32})\s*$/;
+export const linkOf = (page) => `commonty://page/${page}`;
+export const pageIn = (text) => PAGE.exec(text)?.[1] ?? null;
+
+// what is being asked for right before the cursor: where it starts, and the words
+export function asked(text, at) {
+  const m = /(?:^|[\s(])@([^\s@][^\n@]{0,40})?$|\[\[([^\]\n]{0,40})$/.exec(text.slice(0, at));
+  if (!m) return null;
+  const query = m[1] ?? m[2] ?? "";
+  return { from: at - query.length - (m[2] === undefined ? 1 : 2), query };
+}
+
+// the pages for it: titles that begin with the words, then those that hold them
+export function pagesFor(tree, query, most = 8) {
+  const q = query.trim().toLowerCase();
+  const title = (n) => (n.title || "Untitled").toLowerCase();
+  const by = [tree.filter((n) => title(n).startsWith(q)), tree.filter((n) => title(n).includes(q))];
+  return [...new Set(by.flat())].slice(0, most);
+}

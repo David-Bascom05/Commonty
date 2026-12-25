@@ -4,7 +4,7 @@
 //   node --test tests/web/app.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const text = readFileSync(new URL("../../app/web/app.js", import.meta.url), "utf8");
 function cut(from, to) {
@@ -28,6 +28,24 @@ const SAID = ["toasts", "errors"];
 // counts the events it is told (Pages forgets on "commonty-locked")
 const told = [];
 const page = { dispatchEvent: (e) => told.push(e.type) };
+
+// a new thing Projects' pages hold is cleared at a lock, or named here: how a
+// list is laid out, and what is the page's own
+test("a lock empties all that Projects' pages keep", () => {
+  const STAYS = ["shapes", "keysOn", "cardTemplate", "rev", "made", "ctx", "x", "waiting"];
+  const dir = new URL("../../app/web/screens/", import.meta.url);
+  let seen = 0;
+  for (const f of readdirSync(new URL("projects/", dir)).filter((n) => n.endsWith(".js")).map((n) => `projects/${n}`)) {
+    const code = readFileSync(new URL(f, dir), "utf8");
+    const forget = [...code.matchAll(/^export function forget\w*\(\) \{(?:.*\}\n|[^]*?\n\}\n)/gm)].map((m) => m[0]).join("");
+    for (const [, name] of code.matchAll(/^(?:export )?(?:let|const(?= \w+ = new (?:Weak)?(?:Map|Set)\())\s+(\w+)/gm)) {
+      if (STAYS.includes(name)) continue;
+      seen++;
+      assert.match(forget, new RegExp(`\\b${name}(\\.clear\\(\\)| = )`), `${f}: a lock leaves ${name}`);
+    }
+  }
+  assert.ok(seen > 25, `${seen} found`);
+});
 
 test("no state leaves what the app holds on a locked screen", () => {
   const flags = ["needsLock", "setUp", "unlocked", "joining", "holding", "canScan", "closed"];
