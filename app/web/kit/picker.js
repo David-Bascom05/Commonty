@@ -50,7 +50,6 @@ const OVER = 6; // rows made past the view's edges
 const REST = 150; // ms without a key before `items` is asked again
 const plain = (s) => String(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 let shown = null; // the one that is open
-let count = 0;
 
 export function picker(anchor, { label, items, value = null, some = [], many = false, none = "Nothing found", find = null, side, align, onpick, onnew = null, onclose = null }) {
   // pressed again: closed, as a menu is
@@ -59,20 +58,21 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
   if (again) return null;
 
   const touch = matchMedia("(pointer: coarse)").matches, high = touch ? 46 : 36;
-  const id = `c-picker-${++count}`;
   const chosen = new Set(many ? value : some.length ? [] : [value]), partly = new Set(some);
   const asks = typeof items === "function";
   let all = [], lines = [], options = [], at = 0, made = new Map(), turn = 0, timer = 0, wrong = null, waits = true;
 
   const input = el("input", { type: "text", role: "combobox", ariaLabel: label, ariaExpanded: "true", ariaAutoComplete: "list", placeholder: "Search", autocomplete: "off", spellcheck: false });
-  input.setAttribute("aria-controls", id);
-  const list = el("div", { id, className: "pick-list", role: "listbox", tabIndex: -1, ariaLabel: label, ariaMultiSelectable: String(many) });
+  const list = el("div", { className: "pick-list", role: "listbox", tabIndex: -1, ariaLabel: label, ariaMultiSelectable: String(many) });
+  input.ariaControlsElements = [list];
   const panel = el("div", { className: "c-picker", role: "dialog", ariaLabel: label },
     el("div", { className: "pick-head" }, el("span", { text: label }), el("c-iconbutton", { icon: "x", label: "Close", onclick: () => close() })),
     el("div", { className: "pick-find" }, icon("search", 16), input), list);
 
+  // the row the keyboard is at, for a screen reader
+  const told = (e) => { for (const x of [input, list]) x.ariaActiveDescendantElement = e; };
   const lineOf = (l, i) => {
-    const e = el("div", { className: "pick-line", id: `${id}-${i}`, style: `top:${i * high}px;height:${high}px` });
+    const e = el("div", { className: "pick-line", style: `top:${i * high}px;height:${high}px` });
     e.dataset.i = i;
     if (l.group) { e.className += " pick-group"; e.role = "presentation"; e.append(el("span", { className: "pick-words", text: l.group })); return e; }
     const o = l.item, words = l.make ? `New: ${l.make}` : o.label;
@@ -86,7 +86,7 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
     if (o?.mark) e.append(o.mark()); else if (o?.icon) e.append(icon(o.icon));
     e.append(el("span", { className: "pick-words", text: words, title: words }));
     if (o?.hint) e.append(el("span", { className: "pick-hint", text: o.hint }));
-    if (l.at === at) e.classList.add("at");
+    if (l.at === at) { e.classList.add("at"); told(e); }
     return e;
   };
   // the rows near the view, those already there left as they are
@@ -109,7 +109,7 @@ export function picker(anchor, { label, items, value = null, some = [], many = f
       draw();
     }
     made.get(i)?.classList.add("at");
-    for (const e of [input, list]) if (i === undefined) e.removeAttribute("aria-activedescendant"); else e.setAttribute("aria-activedescendant", `${id}-${i}`);
+    told(made.get(i) ?? null);
   };
   const said = () => {
     if (wrong) return el("c-notice", { failure: wrong });
