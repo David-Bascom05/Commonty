@@ -6421,7 +6421,10 @@ impl Client {
                 }
                 enough
             };
-            if names.contains(&name) && !aged && (as_before || others_say_it()) {
+            // nor while pieces are being moved: the old ones go only once each
+            // device's own catalog names the new
+            let moving = || self.cat.bundles.values().any(|b| b.old.is_some());
+            if names.contains(&name) && !aged && !moving() && (as_before || others_say_it()) {
                 have += 1;
                 self.refused.remove(place);
                 continue;
