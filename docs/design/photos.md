@@ -455,11 +455,20 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   marks stay on what they mark. One that then stands outside the photo keeps
   its place until Save, so turning back brings it back as it was. It zooms as
   the viewer does.
-- The editor's tabs are symbols with their words (Crop, Adjust, Markup) over
+- The editor's tabs are symbols with their words (Crop, Adjust, Filters, Markup) over
   the photo, their tools one strip of symbols with tooltips under it, so the
   photo keeps the room. Cancel, Undo, Redo, Reset and Save are in the same
   places whatever the tab. Adjust shows one slider, that of the symbol picked;
   a dot marks each one that is not at 0.
+- A filter is a name and a strength in the recipe, over the adjustments: a few
+  of the same CSS filter functions, which the render works out alike
+  (`FILTERS` in photos-core's recipe.rs and the page's filters.js, held to
+  each other by a test). The tab shows each on a small picture of this photo
+  as it is turned, cropped and adjusted. A version that knows no filter shows
+  the photo without it, and leaves it out of an entry it writes for any
+  reason, even a favourite; the whole edit beside the entry still has it, so
+  it is not lost (marks.rs, `held`). A filter of a later version shows
+  nothing rather than making the entry unreadable.
 - Every step can be undone and done again until Save. Reset
   is a step too: it undoes every edit where it stands, and saving then takes
   the recipe off the photo, on every device.
@@ -506,7 +515,7 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   sealed record of the account's, `photos/colours`, so they are on every
   device; two devices' changes are joined (photos-store, colours.rs).
 - Exporting gives the edited photo, or the original if asked.
-- Later: filters, retouching, editing a motion photo's movement.
+- Later: retouching, editing a motion photo's movement.
 
 ## Sharing
 

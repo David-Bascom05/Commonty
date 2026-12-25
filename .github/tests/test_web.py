@@ -71,6 +71,9 @@ class Web(unittest.TestCase):
     def test_the_photos_editor(self):
         self.run_node("tests/web/photos_editor.test.mjs")
 
+    def test_the_photos_filters(self):
+        self.run_node("tests/web/photos_filters.test.mjs")
+
     def test_marking_up_a_photo(self):
         self.run_node("tests/web/photos_markup.test.mjs")
 

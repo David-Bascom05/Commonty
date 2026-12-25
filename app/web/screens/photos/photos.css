@@ -76,6 +76,10 @@
 .cutting { cursor: grab; } .cutting.framing { cursor: grabbing; }
 .cutting[data-grab="n"], .cutting[data-grab="s"] { cursor: ns-resize; } .cutting[data-grab="e"], .cutting[data-grab="w"] { cursor: ew-resize; }
 .cutting[data-grab="nw"], .cutting[data-grab="se"] { cursor: nwse-resize; } .cutting[data-grab="ne"], .cutting[data-grab="sw"] { cursor: nesw-resize; }
+.ph-looks { display: flex; gap: 2px; min-width: 0; overflow-x: auto; }
+.ph-looks .ph-look { width: 68px; height: auto; flex: none; padding: 5px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; font: 600 var(--t-xs) var(--sans); }
+.ph-look canvas { width: 56px; height: 56px; border-radius: var(--r-sm); }
+.ph-looks + .ph-ed-line + c-slider { width: 180px; }
 .ph-shapes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
 .ph-shapes .ph-act:has(span) { width: auto; min-width: 44px; padding: 0 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: 600 var(--t-xs) var(--sans); }
 .ph-shape { display: block; margin: auto 0; border: 2px solid currentColor; border-radius: 3px; } .ph-shape.free { border-style: dashed; }

@@ -15,6 +15,7 @@ import { look, deep, fitted } from "../../shared/photo/look.js";
 import { left, toSource, css, carried, inside, placeIn } from "./frame.js";
 import { whole, turnedCrop, mirrored, kept } from "./crop.js";
 import { cropper } from "./cropper.js";
+import { filters, lookOf } from "./filters.js";
 import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
 
@@ -23,7 +24,7 @@ const EDGE = 16;
 const ROUND = 36; // and round the crop's frame: its handles, and what is left out
 const PER_DEGREE = 20; // the angle dial's pixels to a degree
 // the tabs, and what Adjust adjusts: each a symbol
-const PARTS = [["Crop", "crop"], ["Adjust", "adjust"], ["Markup", "pen"]];
+const PARTS = [["Crop", "crop"], ["Adjust", "adjust"], ["Filters", "filters"], ["Markup", "pen"]];
 const ADJUSTS = [["Brightness", "brightness"], ["Contrast", "contrast"], ["Warmth", "warmth"], ["Saturation", "saturation"]];
 
 let open = null; // the editor on the page: what is unsaved, and the question about it
@@ -70,6 +71,8 @@ export const photoEdit = {
       // a place on the page, in fractions of the edited picture
       at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
       paint: () => paint(),
+      // its colours changed: the photo stays where it is looked at
+      set(to) { recipe = { ...recipe, ...to }; draw(); },
       marking: () => part === "Markup" && !space && Boolean(src),
       // a step done: it can be undone from here
       done() { history.push(recipe); buttons(); },
@@ -125,7 +128,7 @@ export const photoEdit = {
       mine: (e) => e.button === 1 || space || part !== "Markup" || marks.idle(e),
       drawn: () => draw(),
     });
-    stage.addEventListener("dblclick", (e) => { if (part === "Adjust") eye.toggle(eye.point(e)); });
+    stage.addEventListener("dblclick", (e) => { if (part === "Adjust" || part === "Filters") eye.toggle(eye.point(e)); });
 
     const fit = () => {
       if (!src) return;
@@ -148,7 +151,7 @@ export const photoEdit = {
       const c = recipe.crop ?? whole;
       all.style.cssText = `left:${(-c.x / c.w) * b.w}px;top:${(-c.y / c.h) * b.h}px;width:${b.w / c.w}px;height:${b.h / c.h}px`;
       picture.style.transform = css(src, { ...recipe, crop: null }, k);
-      const filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
+      const filter = lookOf(recipe);
       picture.style.filter = filter;
       marks.blurs(blurred, picture.firstChild, src, k, eye.view.s, filter);
       picture.classList.toggle("pixels", k * devicePixelRatio >= 2);
@@ -255,6 +258,7 @@ export const photoEdit = {
           act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), el("i", { className: "ph-ed-line" }), cut.tools);
         cut.show();
       } else if (part === "Adjust") strip.replaceChildren(...adjusts());
+      else if (part === "Filters") { if (src) strip.replaceChildren(...filters(ed, picture.firstChild)); }
       else strip.replaceChildren(marks.tools);
       fit();
     }

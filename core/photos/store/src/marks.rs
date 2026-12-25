@@ -2,6 +2,8 @@
 //! Editing). One small record a photo, `photos/marks/<id>`, beside its entry:
 //! versions that know no opacity rewrite entries, and never open this. A mark
 //! is found by its own content, so marks they leave alone stay as they were.
+//! Versions that know no filter leave it out of an entry they write for any
+//! reason (a favourite, a caption): the whole edit here still has it.
 use crate::Blobs;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::recipe::{Mark, Recipe};
@@ -42,10 +44,17 @@ struct Record {
     other: Map<String, Value>,
 }
 
+/// Whether an entry with `edits` holds the whole edit `made`: as it was
+/// written, or by a version since that knows no filter.
+fn held(made: &Recipe, edits: &Recipe) -> bool {
+    let solid = made.clone().solid();
+    *edits == solid || (edits.filter.is_none() && solid.filter.is_some() && *edits == Recipe { filter: None, ..solid })
+}
+
 impl Record {
     /// What it says of this entry, and what it says of the other edit.
     fn of(self, i: &Item) -> (State, State) {
-        let is = |s: &State| s.made.clone().map(Recipe::solid) == i.edits;
+        let is = |s: &State| match (&s.made, &i.edits) { (Some(m), Some(e)) => held(m, e), (m, e) => m.is_none() && e.is_none() };
         match self.stored {
             None => (self.now, State::default()),
             Some(stored) => {
@@ -102,7 +111,7 @@ pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
     let apart = |shown: [&Option<Recipe>; 2]| kept.iter().filter(|r| !shown.contains(&&Some((*r).clone()))).cloned().collect();
     let (r, spare) = r.of(i);
     if let Some(made) = &r.made {
-        if i.edits.as_ref() == Some(&made.clone().solid()) { let apart = apart([&r.made, &None]); return Ok(Edits { edits: r.made, made: None, apart }); }
+        if i.edits.as_ref().is_some_and(|e| held(made, e)) { let apart = apart([&r.made, &None]); return Ok(Edits { edits: r.made, made: None, apart }); }
     }
     let mut edits = i.edits.clone();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();

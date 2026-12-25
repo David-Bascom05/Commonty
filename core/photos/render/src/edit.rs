@@ -2,10 +2,11 @@
 //! editor shows it, for an export. The editor's own order: flipped, then
 //! turned and straightened (CSS `rotate(turns·90 + straighten) scaleX(flip)`),
 //! then cropped; the four adjustments as CSS filters in their order
-//! (brightness, contrast, saturate, sepia for warmth); then what is blurred;
+//! (brightness, contrast, saturate, sepia for warmth), then a filter's
+//! steps, CSS filters too; then what is blurred;
 //! then the rest of the markup drawn
 //! in fractions of what that leaves, its line width a fraction of its width.
-use commonty_photos_core::recipe::{Mark, Point, Recipe};
+use commonty_photos_core::recipe::{Look, Mark, Point, Recipe};
 use image::{imageops, Rgb, RgbImage};
 
 // a stroke's piece: from, to, in pixels
@@ -96,37 +97,40 @@ fn bilinear(img: &RgbImage, x: f32, y: f32) -> Rgb<u8> {
     Rgb(out)
 }
 
-// CSS filters' own formulas (Filter Effects 1), on 0..1 values
+// CSS filters' own formulas (Filter Effects 1), on 0..1 values: the
+// adjustments, then the filter's steps
 pub(crate) fn adjust(img: &mut RgbImage, r: &Recipe) {
-    if r.brightness == 0.0 && r.contrast == 0.0 && r.saturation == 0.0 && r.warmth <= 0.0 {
-        return;
-    }
-    let (b, c, s) = (1.0 + r.brightness, 1.0 + r.contrast, 1.0 + r.saturation);
-    let sepia = (r.warmth.max(0.0) * 0.3).min(1.0);
-    let k = 1.0 - sepia;
-    let sat = [
-        [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
-        [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
-        [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
-    ];
-    let sep = [
-        [0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k],
-        [0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k],
-        [0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k],
-    ];
-    let mul = |m: &[[f32; 3]; 3], v: [f32; 3]| {
-        let mut o = [0.0; 3];
-        for (i, row) in m.iter().enumerate() {
-            o[i] = (row[0] * v[0] + row[1] * v[1] + row[2] * v[2]).clamp(0.0, 1.0);
+    let mut looks = vec![(Look::Brightness, 1.0 + r.brightness), (Look::Contrast, 1.0 + r.contrast), (Look::Saturate, 1.0 + r.saturation), (Look::Sepia, (r.warmth.max(0.0) * 0.3).min(1.0))];
+    looks.extend(r.filter.iter().flat_map(|f| f.looks()));
+    // one that changes nothing is not worked out
+    looks.retain(|&(l, v)| v != if matches!(l, Look::Sepia | Look::Grayscale) { 0.0 } else { 1.0 });
+    if looks.is_empty() { return; }
+    // each as a matrix and what is added
+    let steps: Vec<([[f32; 3]; 3], f32)> = looks.into_iter().map(|(l, v)| {
+        let k = 1.0 - v;
+        match l {
+            Look::Brightness => ([[v, 0.0, 0.0], [0.0, v, 0.0], [0.0, 0.0, v]], 0.0),
+            Look::Contrast => ([[v, 0.0, 0.0], [0.0, v, 0.0], [0.0, 0.0, v]], 0.5 * k),
+            Look::Saturate => ([
+                [0.213 + 0.787 * v, 0.715 - 0.715 * v, 0.072 - 0.072 * v],
+                [0.213 - 0.213 * v, 0.715 + 0.285 * v, 0.072 - 0.072 * v],
+                [0.213 - 0.213 * v, 0.715 - 0.715 * v, 0.072 + 0.928 * v],
+            ], 0.0),
+            Look::Sepia => ([
+                [0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k],
+                [0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k],
+                [0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k],
+            ], 0.0),
+            Look::Grayscale => ([
+                [0.2126 + 0.7874 * k, 0.7152 - 0.7152 * k, 0.0722 - 0.0722 * k],
+                [0.2126 - 0.2126 * k, 0.7152 + 0.2848 * k, 0.0722 - 0.0722 * k],
+                [0.2126 - 0.2126 * k, 0.7152 - 0.7152 * k, 0.0722 + 0.9278 * k],
+            ], 0.0),
         }
-        o
-    };
+    }).collect();
     for p in img.pixels_mut() {
-        let mut v = p.0.map(|x| x as f32 / 255.0);
-        v = v.map(|x| (x * b).clamp(0.0, 1.0));
-        v = v.map(|x| ((x - 0.5) * c + 0.5).clamp(0.0, 1.0));
-        v = mul(&sat, v);
-        v = mul(&sep, v);
+        let mut v = p.0.map(|x| f32::from(x) / 255.0);
+        for (m, more) in &steps { v = m.map(|row| (row[0] * v[0] + row[1] * v[1] + row[2] * v[2] + more).clamp(0.0, 1.0)); }
         p.0 = v.map(|x| (x * 255.0).round() as u8);
     }
 }
@@ -272,7 +276,7 @@ fn distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_photos_core::recipe::Rect;
+    use commonty_photos_core::recipe::{Filter, Rect};
 
     fn picture(w: u32, h: u32) -> Vec<u8> {
         let img = RgbImage::from_fn(w, h, |x, _| Rgb([(x * 255 / w) as u8, 100, 50]));
@@ -296,6 +300,21 @@ mod tests {
         assert!(flipped.get_pixel(5, 100).0[0] > 200 && flipped.get_pixel(395, 100).0[0] < 40);
         let straight = open(&edited(&src, &Recipe { straighten: 10.0, ..Default::default() }).unwrap());
         assert_eq!((straight.width(), straight.height()), (400, 200), "no corner shows, the size kept");
+    }
+
+    #[test]
+    fn a_filter_is_over_the_adjustments() {
+        let src = picture(200, 200);
+        let with = |name: &str, strength, saturation| { let r = Recipe { filter: Some(Filter { name: name.into(), strength }), saturation, ..Default::default() }; open(&edited(&src, &r).unwrap()).get_pixel(150, 60).0.map(i32::from) };
+        let plain = open(&edited(&src, &Recipe::default()).unwrap()).get_pixel(150, 60).0.map(i32::from);
+        let apart = |a: [i32; 3], b: [i32; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).max().unwrap();
+        let grey = with("Mono", 1.0, 0.5);
+        assert!(apart(grey, [grey[0]; 3]) < 6, "no colour left, whatever the saturation: {grey:?}");
+        assert!(apart(with("Mono", 0.0, 0.0), plain) < 4);
+        for (name, _) in commonty_photos_core::recipe::FILTERS {
+            let (half, full) = (apart(with(name, 0.5, 0.0), plain), apart(with(name, 1.0, 0.0), plain));
+            assert!(full >= 5 && half <= full + 3, "{name}: {half}, {full}");
+        }
     }
 
     #[test]

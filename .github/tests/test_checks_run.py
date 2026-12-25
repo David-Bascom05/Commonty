@@ -100,6 +100,7 @@ FILES = {
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
     "tests/web/photos_editor.test.mjs": (".github/tests/test_web.py", "tests/web/photos_editor.test.mjs"),
+    "tests/web/photos_filters.test.mjs": (".github/tests/test_web.py", "tests/web/photos_filters.test.mjs"),
     "tests/web/photos_markup.test.mjs": (".github/tests/test_web.py", "tests/web/photos_markup.test.mjs"),
     "tests/web/photos_map.test.mjs": (".github/tests/test_web.py", "tests/web/photos_map.test.mjs"),
     "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
