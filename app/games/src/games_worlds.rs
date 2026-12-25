@@ -932,12 +932,13 @@ mod tests {
         assert!(laid(1 << 20).is_ok());
     }
 
-    // a box that stops answering while the world goes over: it is told why,
-    // and the server is never asked to roll to half a world
+    // a box that stops answering while the world goes over, or during the
+    // roll back: it is told why, and a roll back is asked only of a whole one
     #[test]
-    fn a_box_gone_in_the_middle_is_never_rolled_to() {
+    fn a_box_gone_in_the_middle_is_never_rolled_to_half_a_world() {
         let id = "00000000000000a1";
-        let store = Store { gone: true.into(), ..Store::default() };
+        for (lost, asked) in [("backup-put", vec!["status", "backup-put"]), ("rollback", vec!["status", "backup-put", "rollback"])] {
+        let store = Store { gone: Some(lost), ..Store::default() };
         let version = store.put(&world_path(id), b"a world");
         let k = Known {
             id: id.into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
@@ -945,7 +946,20 @@ mod tests {
         };
         let e = Games::default().rolled(&store, &k, Ok((id.into(), version))).unwrap_err();
         assert_eq!(e, "no answer from the box");
-        assert_eq!(*store.asked.lock().unwrap(), ["status", "backup-put"]);
+        assert_eq!(*store.asked.lock().unwrap(), asked, "{lost}");
+        }
+    }
+
+    // more files than a server takes: refused before any is read
+    #[test]
+    fn a_zip_of_too_many_files_is_refused() {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..=UPLOAD_FILES {
+            z.start_file(format!("{i}"), zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        let many = z.finish().unwrap().into_inner();
+        let out = repack(Uploads::Java, "", std::io::Cursor::new(many), std::io::Cursor::new(Vec::new()));
+        assert_eq!(out.unwrap_err(), "that zip holds too many files");
     }
 
     // storage with every version of every file, and one box with a backup
@@ -953,8 +967,8 @@ mod tests {
     struct Store {
         files: std::sync::Mutex<BTreeMap<String, Vec<Vec<u8>>>>,
         dir: PathBuf,
-        /// the box stops answering once a world is on its way to it
-        gone: std::sync::atomic::AtomicBool,
+        /// the box is up, and stops answering at this ask
+        gone: Option<&'static str>,
         asked: std::sync::Mutex<Vec<String>>,
     }
 
@@ -975,12 +989,13 @@ mod tests {
             Err("no".into())
         }
         fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
-            if self.gone.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Some(lost) = self.gone {
                 let what = ask["box"]["do"].as_str().or(ask["req"]["do"].as_str()).unwrap_or_default();
                 self.asked.lock().unwrap().push(what.to_string());
                 return match what {
                     "status" => Ok(json!({ "vm": true, "spec": true })),
-                    _ => Err("no answer from the box".into()),
+                    what if what == lost => Err("no answer from the box".into()),
+                    _ => Ok(json!({ "save": 12 })),
                 };
             }
             Ok(match ask["box"]["do"].as_str() {
