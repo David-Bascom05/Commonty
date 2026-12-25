@@ -181,7 +181,7 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
         s.memory(|q: &mut Queue| {
             if q.roots.iter().any(|r| r.0 == root) {
                 q.put(Source::Path(at.into()), name.into(), size);
-                q.items.back_mut().into_iter().for_each(|i| i.state = state);
+                if let Some(i) = q.items.back_mut() { i.state = state; }
             }
         });
     };
