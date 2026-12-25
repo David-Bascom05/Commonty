@@ -1,8 +1,9 @@
 # Files as a drive
 
 Status: designed 2026-12-20 from David's decisions below, with his answers
-to the open questions from the same day; nothing built. What is still open
-for David (macOS signing) is listed near the end.
+to the open questions from the same day. Built: the folder to read, on Linux
+(The folder to read). What is still open for David (macOS signing) is listed
+near the end.
 
 This page covers a Commonty folder in the system's own file manager
 (Explorer, Finder, Nautilus and Dolphin, Android's Files), with files that
@@ -58,6 +59,32 @@ serves it.
   managers sort without downloading; same-named photos show as
   "IMG_0001 (3fa2).JPG"; folders dropped into Photos are imported flat; an
   own folder with a space's name shows as "<name> (mine)".
+
+## The folder to read
+
+Linux, `app/files`. "Show in the file manager" in Files' own settings (off until
+it is turned on) mounts `~/Commonty` with a folder Files in it: the person's own
+files, as the Files screen lists them. They open, play and copy out.
+
+- The mount is read-only, so the kernel itself refuses every change (EROFS)
+  before the app hears of it.
+- Nothing is written to the disk: listings come from the sitting's read copy
+  of the storage, and up to 64 MB of opened chunks are held in memory. The
+  next chunk is fetched while a program reads in order.
+- A slow box or a sync never holds up a listing, which asks neither. A read
+  the boxes do not answer in 20 seconds fails, in 3 while none answers.
+- Turned off or quit, the folder goes at once, a hung read or not. After an
+  app that was killed, the next start takes the dead mount away.
+- A file saved anew is another file to the kernel: a program that has the
+  old one open reads it to its end, never half of each.
+- Locked, the folder is there and nothing in it lists or opens
+  ("permission denied"), so no program takes it for empty. At the lock the
+  kernel drops its pages of every file that was read, open and mapped files'
+  too. What a program had copied into its own memory by then stays with it.
+- With files of its own in `~/Commonty`, or without the system's `fuse3`,
+  nothing is mounted and Files' settings say why.
+
+Not in it: changes, spaces, Photos, "Keep on this device", other systems.
 
 ## Rules it keeps
 

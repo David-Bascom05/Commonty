@@ -714,28 +714,48 @@ impl Photos {
     /// Made uploads, stored, become entries: each written alone, their
     /// tiles into their months' packs. The library is held only for this.
     pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {
-        let mut out = Vec::new();
-        let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
+        let mut out: Vec<Option<Added>> = Vec::new();
+        let mut held = Vec::new();
         for r in ready {
             let Ready { name, shared, item, grid } = r;
-            let id = item.id;
-            let month = month_of(&item);
             let item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
-            if let Err(e) = self.lib.add(item.clone()) { out.push(Added::Failed(format!("{name}: {e}"))); continue; }
-            let wrote = Self::original_kept(b, &item.content).and_then(|_| b.put(&entry_name(&id), &serde_json::to_vec(&item).map_err(|e| e.to_string())?));
-            if let Err(e) = wrote { self.lib.drop_entry(&id); out.push(Added::Failed(format!("{name}: {e}"))); continue; }
-            if let Some((g, g2)) = grid {
-                tiles.entry((Size::Grid.name(), month)).or_default().push((id, g));
-                tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, g2));
+            if let Err(e) = self.lib.add(item.clone()).and_then(|()| Self::original_kept(b, &item.content).inspect_err(|_| { self.lib.drop_entry(&item.id); })) {
+                out.push(Some(Added::Failed(format!("{name}: {e}"))));
+                continue;
             }
-            out.push(Added::Entry { id, shared });
+            held.push((out.len(), name, shared, item, grid));
+            out.push(None);
         }
+        // the thumbnails first: one for an entry that is then not written is
+        // never shown, an entry without them would show blank for good
+        let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
+        for (_, _, _, item, grid) in &held {
+            if let Some((g, g2)) = grid {
+                tiles.entry((Size::Grid.name(), month_of(item))).or_default().push((item.id, g.clone()));
+                tiles.entry((Size::Grid2x.name(), month_of(item))).or_default().push((item.id, g2.clone()));
+            }
+        }
+        let mut blank: BTreeMap<u32, String> = BTreeMap::new();
         for ((size, month), new) in tiles {
             let size = if size == Size::Grid.name() { Size::Grid } else { Size::Grid2x };
-            self.add_tiles(b, size, month, new)?;
+            if let Err(e) = self.add_tiles(b, size, month, new) { blank.insert(month, e); }
         }
-        self.save()?;
-        Ok(out)
+        // then each entry, told for itself
+        for (at, name, shared, item, grid) in held {
+            let id = item.id;
+            let wrote = match grid.and_then(|_| blank.get(&month_of(&item))) {
+                Some(e) => Err(e.clone()),
+                None => serde_json::to_vec(&item).map_err(|e| e.to_string()).and_then(|x| b.put(&entry_name(&id), &x)),
+            };
+            out[at] = Some(match wrote {
+                Ok(()) => Added::Entry { id, shared },
+                Err(e) => { self.lib.drop_entry(&id); Added::Failed(format!("{name}: {e}")) }
+            });
+        }
+        // what is stored stays stored: this device's own note of it is read
+        // again from storage if it is not kept
+        if let Err(e) = self.save() { eprintln!("photos: added, this device's note of it not kept: {e}"); }
+        Ok(out.into_iter().flatten().collect())
     }
 
     fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {

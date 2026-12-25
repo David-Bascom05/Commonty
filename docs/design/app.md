@@ -259,6 +259,49 @@ video sink's thread parked in WebKit).
 Photos' tiles are decoded by the page, never in a worker (photos.md,
 Browsing), and the walk keeps the variable set.
 
+## Errors
+
+Every error the app shows (a toast, a notice, a field, a page that did not
+load) has a small Copy details button, and the last 20 are in the person's
+menu under Recent errors until the lock. One way for all: `app/web/kit/failure.js`.
+
+- Copied, as plain text: the message, an id, the time, the app's version and
+  commit, the system, the screen, the command with the names of its fields,
+  where our sources say the message, its causes and the page's stack.
+- The message is copied in the app's own words. The build collects every text
+  of our sources with its file and line (`app/core/src/phrases.rs`); the app
+  matches a message against them (`explain`), and what stood in a hole is "…".
+  A message that matches none is left out, and the copy says so. This also
+  gives the place an error comes from without a change where it is raised.
+- `explain` is refused while locked like every command, so an error on the
+  sign-in or lock screen is copied without its message.
+- The app is asked for its words when an error is copied, not when it is
+  shown, and holds none of them after: reading them all is the slow part.
+- An error nothing on the page caught is under Recent errors too.
+
+Threats, each with its test:
+
+| Threat | Held by |
+|---|---|
+| A file's, photo's or member's name in what is copied | only our own texts are answered: `nothing_of_a_persons_comes_through` puts awkward names in every hole; `app-errors` marks every field, presses every button of every screen and reads what is copied |
+| What was typed (a PIN, a password) in what is copied | a command's field names alone are kept; `app-errors` |
+| Names on the lock screen, from an error still showing or one that comes late | toasts and the kept errors go when the app locks, is signed out, or has no account or screen lock; `app-errors` |
+| A long or hostile message (a server's) keeps the app busy | at most 2,000 characters and 200 looks; the same Rust test |
+
+Not yet: the app's log, with the error's id in its line.
+
+## One look
+
+Every screen is built from `app/web/kit`: its parts, its colours and its font
+sizes (`kit.css`). `test_web.py` refuses a new control made by hand, a new
+colour, a new font size and a new error dropped without a word. A real
+exception says why in a comment on its line. What stood before is counted in
+`.github/tests/web_had.json`, and a count only falls.
+
+Every script read before login makes the start slower. The parts no first
+screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
+drawn; an element drawn before its part is there is built when it comes.
+
 ## Crash reports
 
 Decided 2026-12-19 (David), for the privacy policy too: no usage data or

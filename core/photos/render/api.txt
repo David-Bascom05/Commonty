@@ -18,9 +18,11 @@ crate: pub use text::
 crate::deep: impl Deep
 crate::deep: impl Deep :: pub fn open(original: &[u8]) -> Result<Deep, String>
 crate::deep: impl Deep :: pub fn piece(&self, level: usize, column: u32, row: u32) -> Result<Vec<u8>, String>
+crate::deep: impl Deep :: pub fn pixels(&self, column: u32, row: u32, look: &Recipe) -> Result<(u32, u32, Vec<u8>), String>
 crate::deep: impl Deep :: pub fn size(&self) -> (u32, u32)
 crate::deep: pub const LEVELS: usize
 crate::deep: pub const PIECE: u32
+crate::deep: pub const SQUARE: u32
 crate::deep: pub struct Deep
 crate::edit: pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String>
 crate::edit: pub fn source(original: &[u8]) -> Result<RgbImage, String>
