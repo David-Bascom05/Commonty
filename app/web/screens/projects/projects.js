@@ -17,7 +17,7 @@ import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
-import { description, writing, written } from "./written.js";
+import { description, longText, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
 import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
@@ -1368,7 +1368,7 @@ function createIssue(given = {}, tpl = null) {
   for (const k of ["team", "status", "priority", "assignee", "project", "milestone", "cycle", "estimate", "due", "parent", "template"]) d[k] = start[k] ?? null;
   d.labels = [...(start.labels ?? [])];
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: !tpl, maxLength: 500, value: start.title ?? "" });
-  const desc = writing(el("textarea", { className: "pj-in-desc", value: start.description ?? "", placeholder: "Add a description", ariaLabel: "Description", rows: 5 }));
+  const desc = longText({ className: "pj-in-desc", value: start.description ?? "", placeholder: "Add a description", ariaLabel: "Description", rows: 5 });
   const nameIn = tpl ? field("Template name", { value: tpl.name ?? "", autofocus: true }) : null;
 
   // what this team has too stays as it was, by itself or by its name
@@ -1662,7 +1662,7 @@ function movedBy(g) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = writing(el("textarea", { className: "pj-comment-in", ariaLabel: "Edit comment", rows: 3, value: c.text }));
+  const box = longText({ className: "pj-comment-in", ariaLabel: "Edit comment", rows: 3, value: c.text });
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1703,8 +1703,8 @@ function drawThread(v) {
       c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite })) })),
   ].sort((a, b) => a.at - b.at);
   // half a comment stays while the page is drawn again around it
-  const box = writing(el("textarea", { className: "pj-comment-in", placeholder: "Leave a comment", ariaLabel: "Comment", rows: 3, value: drafts.get(v.issue.id) ?? "",
-    oninput: () => drafts.set(v.issue.id, box.value) }));
+  const box = longText({ className: "pj-comment-in", placeholder: "Leave a comment", ariaLabel: "Comment", rows: 3, value: drafts.get(v.issue.id) ?? "",
+    oninput: () => drafts.set(v.issue.id, box.value) });
   const send = async () => {
     const t = box.value.trim();
     if (!t) return;
@@ -1839,7 +1839,7 @@ function pickForProject(name) {
 function writeUpdate(v) {
   const id = v.project.id, half = halfUpdates.get(id) ?? { health: v.updates[0]?.health ?? "onTrack", text: "" };
   const keep = (x) => { Object.assign(half, x); halfUpdates.set(id, half); };
-  const text = writing(el("textarea", { className: "pj-comment-in", placeholder: "Write an update", ariaLabel: "Update", rows: 2, value: half.text, oninput: () => keep({ text: text.value }) }));
+  const text = longText({ className: "pj-comment-in", placeholder: "Write an update", ariaLabel: "Update", rows: 2, value: half.text, oninput: () => keep({ text: text.value }) });
   const HEALTH = { mark: (m, h) => healthMark(h), word: (m, h) => HEALTH_WORD[h] };
   const health = symbol("Health", v.team, half.health, { p: HEALTH, onclick: () => openList(() => (health.isConnected ? health : root.querySelector(".pj-update-new [data-prop=Health]")), { label: "Health", value: half.health,
     items: Object.entries(HEALTH_WORD).map(([value, label], n) => ({ value, label, key: String(n + 1), mark: () => healthMark(value) })), onpick: (h) => { keep({ health: h }); draw(); } }) });
