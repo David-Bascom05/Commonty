@@ -368,6 +368,8 @@ function drawReader() {
   const m = screen.message;
   park();
   for (const b of [screen.spam, screen.read, screen.label, screen.reply]) b.disabled = !m;
+  // what the person sent is no spam
+  if (m?.entry.sent) screen.spam.disabled = true;
   screen.labelField.hidden = true;
   delete screen.replyTip.dataset.tip;
   if (!m) {
@@ -429,7 +431,7 @@ function drawReader() {
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
   parts.push(el("div", { className: "phone-acts" },
     e.canReply ? el("c-button", { label: "Reply", onclick: reply }) : null,
-    el("c-button", { label: e.spam ? "Not spam" : "Spam", variant: "secondary", onclick: () => mark({ spam: !e.spam }) })));
+    e.sent ? null : el("c-button", { label: e.spam ? "Not spam" : "Spam", variant: "secondary", onclick: () => mark({ spam: !e.spam }) })));
   r.replaceChildren(el("div", { className: "reader-in" }, ...parts));
   if (m.html !== null) {
     r.querySelector(".html-body").append(frame);

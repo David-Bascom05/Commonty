@@ -147,7 +147,8 @@ impl Entry {
             && (!f.members_only || self.member)
             && f.label.as_ref().is_none_or(|l| self.labels.contains(l))
             && f.to.as_ref().is_none_or(|a| &self.to == a)
-            && (self.spam == Some(true)) == f.spam
+            // what the member sent is no spam, whatever was marked of it
+            && (self.spam == Some(true) && !self.sent) == f.spam
             && self.sent == f.sent
             && f.text.as_deref().is_none_or(text)
     }
