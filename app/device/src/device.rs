@@ -2735,6 +2735,7 @@ pub(crate) mod tests {
         crate::hooks::register("closes", &BadService("closes"));
         BAD.lock().unwrap().insert(dir.into(), ("closes", Bad::NeverReturns));
         let d = device(dir);
+        d.lock_wait.set(std::time::Duration::from_secs(2)).unwrap();
         d.unlock(Some("654321")).unwrap();
         d.with_client_mut(|c| {
             c.put("big.bin", &big_file()).map_err(|e| e.to_string())?;

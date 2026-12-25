@@ -10,6 +10,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
+#[path = "support/first_past.rs"]
+mod first_past;
+use first_past::first_past;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {
     // the new box answers no more
@@ -230,16 +234,14 @@ fn widened_at(stop: Stop, at: usize) -> bool {
 static SAME: Mutex<Vec<Stop>> = Mutex::new(Vec::new());
 
 fn at_every_call(stop: Stop) {
-    let mut failed = Vec::new();
-    let mut at = 0;
-    loop {
-        at += 1;
-        match std::panic::catch_unwind(|| widened_at(stop, at)) {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(_) => failed.push(at),
-        }
-    }
+    let failed = Mutex::new(Vec::new());
+    let at = first_past(1, |at| {
+        std::panic::catch_unwind(|| widened_at(stop, at)).unwrap_or_else(|_| {
+            failed.lock().unwrap().push(at);
+            true
+        })
+    });
+    let failed = failed.into_inner().unwrap();
     let same = SAME.lock().unwrap().iter().filter(|s| **s == stop).count();
     println!("{stop:?}: {} calls, the same places in {same}", at - 1);
     assert!(same > 0, "the two never picked the same places");
@@ -611,17 +613,23 @@ fn notes_kept_of_a_file_told_of_delete_nothing() {
         (faults.steps.load(SeqCst), gone && up && !kept.cat.strays.is_empty(), known)
     };
     let all = writes(None).0;
-    let (mut waits, mut stored) = (None, None);
-    for n in 0..all {
-        let (_, kept, known) = writes(Some(n));
-        if kept {
-            *(if known { &mut stored } else { &mut waits }) = Some(n);
+    let (waits, stored) = (Mutex::new(None), Mutex::new(None));
+    first_past(0, |n| {
+        if n as u64 >= all {
+            return false;
         }
-    }
+        let (_, kept, known) = writes(Some(n as u64));
+        if kept {
+            let mut last = (if known { &stored } else { &waits }).lock().unwrap();
+            *last = (*last).max(Some(n as u64));
+        }
+        true
+    });
+    let (waits, stored) = (waits.into_inner().unwrap(), stored.into_inner().unwrap());
     println!("of {all} writes: {waits:?} leaves the file waiting on the disk, {stored:?} stored");
     for n in [waits.unwrap(), stored.unwrap()] {
         for older in [false, true] {
-            let calls = (1..).take_while(|at| notes_kept_at(n, older, *at)).count();
+            let calls = first_past(1, |at| notes_kept_at(n, older, at)) - 1;
             assert!(calls > 10, "{calls}");
         }
     }

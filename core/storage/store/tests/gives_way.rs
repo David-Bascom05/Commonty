@@ -104,82 +104,93 @@ fn holds(c: &Client, want: &BTreeMap<String, Vec<u8>>, when: &str) {
     }
 }
 
+/// Passes on one account, each on what the last ones left; then a new account
+/// takes over at the next call. What was sent stays on the boxes, deleted or
+/// not, and with protection against losing a home a sync asks for a record of
+/// each bundle there: without new accounts a sync's calls grow faster than
+/// `from`
+const PASSES: usize = 6;
+
 #[test]
 fn a_sync_gives_way_at_any_call_and_nothing_is_lost() {
     for lands in [Lands::Never, Lands::Down, Lands::Later] {
-        let tmp = TempDir::new().unwrap();
-        let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
-        let (turn, theirs) = (Arc::new(Turn::default()), Arc::new(Turn::default()));
-        turn.end();
-        theirs.end();
-        let dir = tmp.path().join("laptop");
-        let (mut a, _) = Client::init(&dir, "laptop").unwrap();
-        attach(&mut a, &bs, &turn);
-        a.sync().unwrap();
-        let there = tmp.path().join("phone");
-        let place = BoxRec { place: 1, path: "mem:0".into(), region: "r0".into(), home: "h0".into(), name: "b0".into() };
-        let code = request_join(&there, "phone", bs[0].clone(), &place).unwrap();
-        a.approve(&code).unwrap();
-        let (mut b, _) = finish_join(&there, bs[0].clone()).unwrap();
-        attach(&mut b, &bs, &theirs);
-        b.sync().unwrap();
-        a.sync().unwrap();
-
-        let mut want: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let (mut from, mut whole) = (1, 0);
-        // until a pass needs fewer calls than the turn it was given, twice
-        // over: a pass's calls differ with what the last one left
-        while whole < 2 {
-            assert!(from < 400, "a sync of {from} calls");
-            let (mine, other) = (format!("a{from:03}"), format!("b{from:03}"));
-            let bytes = |s: &str| s.as_bytes().repeat(200);
-            a.put(&mine, &bytes(&mine)).unwrap();
-            b.put(&other, &bytes(&other)).unwrap();
-            // and one gone, and one changed
-            if from > 3 {
-                let (gone, changed) = (format!("a{:03}", from - 3), format!("a{:03}", from - 1));
-                a.delete(&gone).unwrap();
-                want.remove(&gone);
-                a.put(&changed, &bytes(&mine)).unwrap();
-                want.insert(changed, bytes(&mine));
-            }
-            b.sync().unwrap();
-            want.insert(mine.clone(), bytes(&mine));
-            want.insert(other.clone(), bytes(&other));
-
-            turn.begin(from, lands);
-            let when = format!("given way at call {from}, landing {lands:?}");
-            match a.sync() {
-                Ok(_) => {}
-                Err(e) => panic!("{when}: {e}"),
-            }
-            whole = if turn.end() { 0 } else { whole + 1 };
-            // stopped there, and the write left lands while it is down
-            drop(a);
-            if lands == Lands::Down {
-                turn.land();
-            }
-            a = Client::open(&dir).unwrap();
+        let (mut from, mut whole) = (1usize, 0);
+        // until a pass needs fewer calls than the turn it was given, for all
+        // the passes of an account: they differ with what the last one left
+        while whole < PASSES {
+            whole = 0;
+            let tmp = TempDir::new().unwrap();
+            let bs: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+            let (turn, theirs) = (Arc::new(Turn::default()), Arc::new(Turn::default()));
+            turn.end();
+            theirs.end();
+            let dir = tmp.path().join("laptop");
+            let (mut a, _) = Client::init(&dir, "laptop").unwrap();
             attach(&mut a, &bs, &turn);
-            for name in want.keys().filter(|n| **n != other) {
-                assert!(a.get(name).is_ok(), "{when}: {name} not on the device");
-            }
-            // the other device meanwhile sees no harm, then all of it
-            b.sync().unwrap();
-            assert!(b.list().iter().all(|l| !l.conflict), "{when}: a conflict on the other");
             a.sync().unwrap();
+            let there = tmp.path().join("phone");
+            let place = BoxRec { place: 1, path: "mem:0".into(), region: "r0".into(), home: "h0".into(), name: "b0".into() };
+            let code = request_join(&there, "phone", bs[0].clone(), &place).unwrap();
+            a.approve(&code).unwrap();
+            let (mut b, _) = finish_join(&there, bs[0].clone()).unwrap();
+            attach(&mut b, &bs, &theirs);
             b.sync().unwrap();
-            if lands == Lands::Later {
-                turn.land();
+            a.sync().unwrap();
+
+            let mut want: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+            for _ in 0..PASSES {
+                assert!(from < 400, "a sync of {from} calls");
+                let (mine, other) = (format!("a{from:03}"), format!("b{from:03}"));
+                let bytes = |s: &str| s.as_bytes().repeat(200);
+                a.put(&mine, &bytes(&mine)).unwrap();
+                b.put(&other, &bytes(&other)).unwrap();
+                // and one gone, and one changed
+                let (gone, changed) = (format!("a{:03}", from.saturating_sub(3)), format!("a{:03}", from - 1));
+                if want.contains_key(&gone) {
+                    a.delete(&gone).unwrap();
+                    want.remove(&gone);
+                    a.put(&changed, &bytes(&mine)).unwrap();
+                    want.insert(changed, bytes(&mine));
+                }
                 b.sync().unwrap();
+                want.insert(mine.clone(), bytes(&mine));
+                want.insert(other.clone(), bytes(&other));
+
+                turn.begin(from, lands);
+                let when = format!("given way at call {from}, landing {lands:?}");
+                match a.sync() {
+                    Ok(_) => {}
+                    Err(e) => panic!("{when}: {e}"),
+                }
+                whole = if turn.end() { 0 } else { whole + 1 };
+                // stopped there, and the write left lands while it is down
+                drop(a);
+                if lands == Lands::Down {
+                    turn.land();
+                }
+                a = Client::open(&dir).unwrap();
+                attach(&mut a, &bs, &turn);
+                for name in want.keys().filter(|n| **n != other) {
+                    assert!(a.get(name).is_ok(), "{when}: {name} not on the device");
+                }
+                // the other device meanwhile sees no harm, then all of it
+                b.sync().unwrap();
+                assert!(b.list().iter().all(|l| !l.conflict), "{when}: a conflict on the other");
                 a.sync().unwrap();
                 b.sync().unwrap();
+                if lands == Lands::Later {
+                    turn.land();
+                    b.sync().unwrap();
+                    a.sync().unwrap();
+                    b.sync().unwrap();
+                }
+                holds(&a, &want, &when);
+                holds(&b, &want, &when);
+                assert_eq!(a.account().devices().len(), 2, "{when}");
+                from += 1;
             }
-            holds(&a, &want, &when);
-            holds(&b, &want, &when);
-            assert_eq!(a.account().devices().len(), 2, "{when}");
-            from += 1;
         }
+        println!("landing {lands:?}: {} calls given way at", from - 1 - PASSES);
     }
 }
 
