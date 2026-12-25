@@ -59,7 +59,6 @@ SCREENS = {
     "app/web/screens/settings/movies.js": ["settings", "movies"],
     "app/web/screens/settings/pages.js": ["settings", "pages"],
     "app/web/screens/settings/music.js": ["settings", "music"],
-    "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],

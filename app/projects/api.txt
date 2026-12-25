@@ -1,6 +1,7 @@
 # commonty-app-projects: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: impl Access for Mine
 crate: impl OfSitting for Open
+crate: impl Open
 crate: impl Service for Hooks
 crate: pub fn handle(device: &Device, action: &Value) -> Result<Value, String>
 crate: pub fn import_api(device: &Device, a: &Value) -> Result<Value, String>

@@ -1964,8 +1964,8 @@ impl Device {
             Ok(c.list()
                 .into_iter()
                 // the inbox's, Projects' and Music's own files show there, the app's own
-                // settings nowhere
-                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.name))
+                // settings nowhere. By path: a copy two devices left is its file's
+                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.path))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,

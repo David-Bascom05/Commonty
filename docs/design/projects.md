@@ -283,15 +283,32 @@ links         Git links, page links, attachments (Integrations)
   one block ahead; creating an issue takes the next number of its block at
   once, online or not.
 - Each block is signed by the Worker (team id, first, last, the device's
-  key). Every device takes a number only when the issue's creating device
-  holds a block naming it, and shows two issues claiming one number as that,
-  never as one (a Worker that signed one block twice). Numbers are unique
-  but not in creation order across devices: ENG-130 can be older than
+  key). Every device takes a number only when the device that wrote it
+  holds a block naming it. Numbers are unique but not in creation order across devices: ENG-130 can be older than
   ENG-124. Linear's are in order; ours cannot be without asking online, and
   David accepted that (2026-12-20).
 - A device that runs out offline creates issues with no number yet
   (`ENG-?`), numbered from its next block when it comes back online; the
   issue's id, not its number, is what everything links to.
+- Until that counter, a device gives itself the block after every one it
+  knows of, so two that make issues before either hears of the other give one
+  number twice. Both issues stay, and one of them gets a new number:
+  - The one that keeps it is the same on every device: the first its device
+    said had reached the account's storage, else the one numbered first. A
+    device says so once its changes are sent and what others wrote is read
+    (`sent:` and the device in the team's fields, up to which of its
+    changes), so one that comes back after days takes no number from an issue
+    others have seen under it.
+  - The device that made the other gives it its next number when it hears of
+    the first. If it has not within ten minutes, another device of the same
+    person does. The rest of the block is left to the device that kept its.
+  - An issue keeps every number it had: search, a filter and Git's words find
+    it by them, after the one that is called so now. In Git a branch or pull
+    request already linked stays with its issue, and a branch named with an
+    issue's title goes to that one.
+  - Until then the issue says "Gets a new number"; after, its page says what
+    it was, and the activity when. Links in the app hold the issue's id and
+    never notice.
 - Moving an issue to another team gives it a number there; the old number
   keeps pointing to it (a forward record in the old team's `issues`).
 
@@ -331,6 +348,25 @@ links         Git links, page links, attachments (Integrations)
   100 ms of the tap, from the device's copy; a board of 1,000 cards drawn in
   one frame on a laptop and four on a phone; a field change painted in the
   same frame, saved behind.
+- A project's page has its icon (one of the kit's, by name), its lead, its
+  members and a description. Each member is a field of their own, so two
+  people added at once both stay. Being a member gives no access: that is the
+  team's.
+- A project's milestones are made, renamed, dated and deleted on its page,
+  and its issues grouped by them. An issue has a milestone of its own project
+  only: moved to another project or the milestone deleted, it has none.
+- A team's templates are what a new issue can start from: named and saved in
+  Settings, chosen in New issue, where all they hold can still be changed.
+  What a template leaves open stays as it was. A recurring issue is another
+  thing: it makes issues by itself.
+- An initiative is a goal with the projects that lead to it, from any team,
+  one initiative a project. It belongs to the team it was made in, whose
+  people see it; its progress is its projects'.
+- Favourites are each person's own: issues, projects and views with their
+  star on, listed in the sidebar by name. One deleted is left out while it is.
+- Issues are picked with X or the box beside each. A bar then holds what can
+  be done to all of them; a right click offers the same, for the picked ones
+  or for the one pressed.
 
 ## People, roles and guests
 
@@ -680,6 +716,20 @@ audit bans setting SVG attributes, so not SVG built by script).
   numbers.
 - Export: any view or report as CSV.
 
+## Undo
+
+- Ctrl+Z takes back the last change, of any kind, and Ctrl+Shift+Z does it
+  again: up to 100 actions, on the device that made them, until a lock
+  (`core/projects/src/undo.rs`). Making a team, timers and what Git moved are
+  not among them.
+- Undoing writes the values that stood before, as changes like any other:
+  they sync, they are judged, and nothing leaves the log. A field another
+  device changed since is left as it is there. What the action made is marked
+  deleted; an issue's number stays its own.
+- A deleted issue is only marked so. The team's Deleted issues (Settings, or
+  Ctrl+K) lists them, each with Restore: it comes back whole, comments,
+  relations and number with it.
+
 ## Search
 
 - On the device, over every team it holds: numbers, titles, labels,
@@ -691,6 +741,9 @@ audit bans setting SVG attributes, so not SVG built by script).
   little of JQL: `assignee:me status:started label:bug priority:>=high
   due:<2w project:"House move" -label:blocked`. The parser takes only what
   the person types, and is fuzzed anyway.
+- The same by menu: Filter (F) lists what to filter by, then its values, each
+  picked or not. The menu writes the same text, shown as chips: is or is not,
+  the values, and a cross. A name with a space, comma or quote is quoted.
 
 ## Offline
 
@@ -790,7 +843,7 @@ P6  A dependency loop hangs or        refused when added; on merge the highest
     ends
 P7  A number is claimed twice         signed blocks per device
     test: numbers_unique_or_shown: an issue numbered outside its device's
-    block is refused; a Worker's double block shows both issues as a clash
+    block is refused; a Worker's double block gives one of the issues a new number
 P8  A stranger's commit closes an     only linked repositories act
     issue
     test: unlinked_repo_does_nothing: "fixes ENG-1" merged in a repository
@@ -892,8 +945,7 @@ request carries the screens of what it builds.
    (P14), projects, milestones, updates; search and the filter language
    (P17); the app's `projects` command; the screens: lists, boards, the
    issue, triage, cycles and a cycle's page, projects, the roadmap, saved
-   views, keys and the command menu, and the team's settings as a page of
-   Commonty's Settings.
+   views, keys and the command menu, and the app's own settings.
 2. The extras. Scheduling (P5, P6, P21), with the Lean
    model; time tracking; money (rates with valid-from dates, costs,
    budgets; P4 where it does not need the boundary's keys); workload;
@@ -929,6 +981,11 @@ team's changes, and `PersonalFile`, a person's own file.
   the running timer and views not shared. Two devices' texts of it are
   merged. It is at most 1 MiB, past which the oldest subscriptions made by
   themselves are left out; they are made again while their reason stands.
+- Only names of exactly these shapes are Projects' (`own_file` in
+  app/core/src/apps.rs; a team's id is 32 hex digits, a peer 16), and the
+  copies two devices leave of them. Files leaves those out, programs can
+  neither list, read, write nor delete them, and a change to one is
+  Projects'. Everything else under `projects/` is the person's own folder.
 - Nothing is said to be saved before core has it: a change that could not
   be kept answers "not saved" with why. A file that cannot be read stops
   Projects and is never written over.
@@ -937,7 +994,7 @@ team's changes, and `PersonalFile`, a person's own file.
   people, guests and the roles between them need Records.
 - Number blocks are given by the device itself, past every block it knows,
   not signed by a Worker. Two devices that both number issues before either
-  hears of the other can give one number twice, shown as Numbers says.
+  hears of the other can give one number twice, settled as Numbers says.
 
 Not built: teams shared with other people, the app's Git records, Pages,
 Files and Photos as Projects' view of them, previews and wakes by tag, and
@@ -972,8 +1029,9 @@ sections above:
   "Link issue" on a pull request's page in Git and closing at once when a
   pull request is merged in the app (the core's side, `mergedHere`, is
   built).
-- Notification settings are a Projects page (You, Notifications), not a
-  page of Settings; a team's Git steps are in its Settings, Projects page.
+- Projects' settings are a page of the app, not a tab of Commonty's
+  Settings: For me (notifications, also under You), and each team's, its
+  Git steps among them.
   Links on an issue and a project are chips with one Link button that asks
   what to link (David's mockup, 2026-12-20).
 
