@@ -16,6 +16,7 @@ import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { exportPage } from "./export.js";
+import { filterBody, given, inForce } from "./filter.js";
 import { fields } from "./fields.js";
 import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, ownFor, pickEmoji } from "../../shared/emoji/picker.js";
@@ -348,13 +349,14 @@ function cellInput(page, col, row, state) {
 // page, which stays the one looked at, and shows its first rows
 const INSIDE_MOST = 100;
 function databaseBox(page, inside = false) {
-  const state = { sort: null, find: "", mode: "table" };
+  // made: rows made since what is shown was last chosen: they stay in sight
+  const state = { sort: null, find: "", filters: [], made: [], columns: [], mode: "table" };
   const holder = el("div", { className: "dbwrap" });
   const modes = el("span", { className: "dbmodes", role: "group", ariaLabel: "View" });
   const area = el("div");
   const read = async () => {
     await cells.saved;
-    return ask({ do: "db_read", page, inside, sort: state.sort, find: state.find, group: state.mode === "board" ? state.group : undefined });
+    return ask({ do: "db_read", page, inside, sort: state.sort, find: state.find, filter: inForce(state.filters, state.columns), also: state.made, group: state.mode === "board" ? state.group : undefined });
   };
   // every redraw comes through here. A cell someone is in stays as it is (WebKit
   // drops what is typed in a field that is replaced, without a word): drawn once it is left
@@ -379,7 +381,8 @@ function databaseBox(page, inside = false) {
   // a new row, with the cursor in its name
   const addRow = async () => {
     const row = newId();
-    try { await dbEdit(page, [{ do: "add_row", row }]); } catch { return; } // `dbEdit` said why
+    try { await dbEdit(page, [{ do: "add_row", row }, ...given(state.filters, state.columns).map((x) => ({ do: "set_cell", row, ...x }))]); } catch { return; } // `dbEdit` said why
+    state.made.push(row);
     await draw();
     area.querySelector(`tr[data-row="${row}"] input`)?.focus();
   };
@@ -388,6 +391,10 @@ function databaseBox(page, inside = false) {
   const show = (d) => {
     top.hidden = state.mode === "table" && !state.find;
     state.options = d.options ?? {};
+    state.columns = d.columns;
+    const on = inForce(state.filters, d.columns).length;
+    filter.label = on ? `Filter: ${on}` : "Filter";
+    filter.classList.toggle("on", on > 0);
     const more = inside && state.mode === "table" ? d.rows.length - INSIDE_MOST : 0;
     if (more > 0) d.rows = d.rows.slice(0, INSIDE_MOST);
     const sorted = (c) => (state.sort?.prop !== c.id ? null : state.sort.descending ? "down" : "up");
@@ -416,15 +423,23 @@ function databaseBox(page, inside = false) {
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
       // the next row, where it will stand
       ...(state.mode === "table" && !state.find && !(more > 0) ? [el("c-button", { className: "dbnext", variant: "quiet", size: "small", icon: "plus", label: "New row", onclick: addRow })] : []),
-      ...(d.rows.length || (state.mode === "table" && !state.find) ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]),
+      ...(d.rows.length || (state.mode === "table" && !state.find && !on) ? [] : [el("div", { className: "empty", text: state.find || on ? "No row matches" : "No rows yet" })]),
       ...(more > 0 ? [el("c-button", { variant: "quiet", size: "small", label: `${more} more`, onclick: () => stepInto(page, shown) })] : []),
       ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
   };
+  // another choice of rows, shown once the typing pauses
+  const chosen = () => { state.made = []; clearTimeout(state.t); state.t = setTimeout(draw, 200); };
+  const filter = el("c-button", { className: "dbfilterbtn", variant: "quiet", size: "small", icon: "filter", label: "Filter", onclick: async () => {
+    const { popover } = await import("../../kit/popover.js");
+    const p = popover(filter, { label: "Filter", className: "pages-pop", body: filterBody(state.filters, { el, columns: () => state.columns, options: () => state.options, done: chosen }) });
+    p?.el.querySelector("c-field input")?.focus(); // (closed by a second press: none)
+  } });
   // the bar is not drawn again: the search field keeps the focus while it finds
   holder.append(
     el("div", { className: "dbbar" }, modes,
       el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows",
-        oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
+        oninput: (e) => { state.find = e.target.value; chosen(); } }),
+      filter,
       top),
     area);
   return { holder, draw, first: async () => { const d = await read(); show(d); return d; } };
