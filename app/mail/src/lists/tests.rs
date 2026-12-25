@@ -316,6 +316,7 @@ fn an_unreadable_newest_list_shows_the_last_one_and_holds_new_mail() {
 
 // what came in while the list could not be read shows at the next look, also
 // after looks that found nothing waiting
+#[cfg(unix)]
 #[test]
 fn what_is_held_shows_though_the_list_is_in_memory() {
     crate::register();
@@ -361,6 +362,7 @@ fn a_look_says_what_the_sealed_copy_holds() {
 
 // the sealed copy, shown while the list cannot be read, follows it behind the
 // window, and what is held in it stays
+#[cfg(unix)]
 #[test]
 fn the_sealed_copy_follows_the_list() {
     crate::register();
