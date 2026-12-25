@@ -28,7 +28,7 @@ const part = (className, ...children) => el("span", { className, ariaHidden: "tr
 const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
 
 // what a press is meant for (a video's row of controls is one, its time too)
-const CONTROL = ".ph-controls, button, a[href], input, select, textarea, summary, label, [role=button], [role=menuitem], [role=slider], [role=tab]";
+const CONTROL = ".ph-time, button, a[href], input, select, textarea, summary, label, [role=button], [role=menuitem], [role=slider], [role=tab]";
 const scrolls = (e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1;
 
 export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => []) {
@@ -133,6 +133,8 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   // scrolled out from under him, and beside a scroll bar, not on it
   const under = (x, y) => document.elementsFromPoint(x, y).find((e) => !root.contains(e));
   function stays(e) {
+    // a video is watched where it stands, whatever lies further down the page
+    if (e.matches(".ph-time")) return true;
     for (let up = e; up && up !== document.body; up = up.parentElement) {
       if (/fixed|sticky/.test(getComputedStyle(up).position)) return true;
       if (up !== e && scrolls(up) && up.scrollTop + up.clientHeight < up.scrollHeight - 2) return false;

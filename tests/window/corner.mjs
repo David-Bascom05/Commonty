@@ -294,6 +294,9 @@ async function main(web, chromium, pictures) {
     hold((await box(p, "#monty .m-arrow")).right <= bar && bar < 1000, "the strip is beside a scroll bar, not on it");
     await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
     await clear("a button at a list's end");
+    // wide, he covers little of the whole bar and still all of the time
+    await put(`<div class="ph-controls" data-css="position:fixed;left:0;right:0;bottom:0;background:#0f1f33"><button class="ph-act">p</button><input type="range" class="ph-seek"><span class="ph-time" id="it">0:03 / 0:08</span></div>`);
+    await clear("the time in a wide video's bar");
     await p.close();
 
     // a finger
@@ -313,6 +316,10 @@ async function main(web, chromium, pictures) {
         hold(seen > 20 && seen < 1600, `the arrow stays, faint, on a touch screen (${seen} pixels)`);
       }
     }
+    // a video's bar as Photos has it on a phone: the page scrolls on to what
+    // is known of the video, and the time is read where it stands
+    await put(`<div data-css="position:absolute;inset:56px 0 0 0;overflow-y:auto;background:#0f1f33"><div data-css="height:calc(100% - 60px)"></div><div class="ph-controls"><button class="ph-act">p</button><input type="range" class="ph-seek"><span class="ph-time" id="it">0:03 / 0:08</span></div><div data-css="height:340px"></div></div>`);
+    await clear("the time in a video's bar on a phone");
     await p.close();
   } finally {
     await b.close();
