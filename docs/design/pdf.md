@@ -63,7 +63,7 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "text" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word, at most 500), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
+  `{ do: "info" | "text" | "links" | "contents" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word with their boxes, at most 500; `links` with `page` and `contents`: see Links and the contents list), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):
@@ -72,12 +72,14 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
 
 - `session`: the id from `Sessions::open`.
 - `call(action)`: the app's way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`; the viewer adds `session`.
-- `title`: the file's name (the file's own title when none).
+- `title`: the file's name (the file's own title when none), shown in the bar where the viewer has a Close of its own.
 - `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (save a
   copy, put it in a page, download): the app's, not the viewer's.
 - `arrange`: true where the app opened a file the shell can save; the bar then has Pages.
 - `holds()`: whether pages were changed and not saved, so that the app asks before it leaves.
-- `onClose`: called when the person closes the viewer.
+- `onClose`: called when the person closes the viewer; given only where the app's screen has no name and no way back
+  of its own (Mail), as the bar then shows both.
+- Whoever mounts it keeps what it gives back and calls `close()` when its screen is left: a window holds eight.
 - It imports the kit and nothing else; CSS under `.pdfv`.
 
 Whoever builds on it (the editor included) adds actions to `Sessions::handle` and options to `mountPdf`, and keeps
@@ -95,9 +97,26 @@ worker and answers with the bytes; it is not in the JSON door, which carries no 
 
 `mountPdf(host, { session, call, tileUrl, title, actions, onClose })`: `tileUrl(session, page, scale)` is the app's address
 for a page's PNG (the shell's `pdf:` scheme). The viewer asks only for pages within one and a half screens of the view
-and lets go of the rest, at scales in steps of a quarter so a resize does not ask again. Over each picture sits an
-invisible text layer (one span per line, placed in percentages of the page, so it follows the picture) for selecting;
-the search field (Enter for the next hit, Shift+Enter for the one before) marks the hits there and scrolls to them.
+and lets go of the rest, at scales in steps of a quarter so a resize does not ask again, at most 16 million pixels a
+page. Over each picture sits an invisible text layer for selecting: one span per line, placed in percentages of the
+page, its letters as tall as the line and stretched to its length, so a selection lies on the words and a copy has the
+page's lines.
+
+Reading, in one bar: the page number, which can be typed; the size (Fit width, Whole page, 50 to 400 %), also by
+Ctrl with the wheel, `+`, `-` and `0`, and by two fingers, with the place under the pointer kept; the search (Ctrl+F,
+Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves.
+The pages take the focus at opening, so the arrows, Page Down, Home and End scroll them. A window made wider or
+narrower keeps what was at the top.
+
+### Links and the contents list
+
+`core/pdf/src/links.rs` reads two goals and no other: a place in the same file (by page, by the old names and the tree
+of names) and an address that starts with `http:`, `https:` or `mailto:`, in plain ASCII, a mail's without what
+follows its `?`. Scripts, programs, other files and forms sent away are passed over. Names, links, headings and depth
+are bounded, and a list that goes round ends. A link inside the file scrolls there; an address is shown whole and
+asked about, and the shell opens it by the link's place (`openLink` with `page` and `index`): the window never names
+an address. The contents list opens beside the pages (over them on a phone) with the heading being read marked. Back,
+or Alt+Left, returns from either.
 
 ### Encrypted files
 
