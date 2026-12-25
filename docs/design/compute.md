@@ -754,6 +754,11 @@ Built:
   `computer-change` starts, stops or deletes it (a delete ends its
   placement with a tombstone), restores it from Trash (stopped, on the
   network again) or purges it, and `computers` lists them.
+- CI jobs and computers share one room on a box whose release says so
+  (`compute-shared`): neither a computer, a game server nor a job is placed,
+  started or resized onto what the others hold, so that memory is not promised
+  twice. Nothing running is stopped for it. A box whose release does not say
+  it is placed on as before.
 - A box's agent asks `compute-orders` past the last order it handed on:
   on the `compute-v1` hint, hourly, and again after each order. It gets at
   most four, signed afresh for that box and epoch to last two minutes. It
