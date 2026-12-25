@@ -75,6 +75,9 @@ FILES = {
     "tests/web/guide.test.mjs": (".github/tests/test_guide.py", "tests/web/guide.test.mjs"),
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
+    "app/web/kit/strength.test.mjs": ("tests/default.nix", "${../app/web/kit/strength.test.mjs}"),
+    "app/web/kit/sidenav.test.mjs": ("tests/default.nix", "${../app/web/kit/sidenav.test.mjs}"),
+    "app/web/screens/passwords/views.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/views.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
@@ -106,7 +109,7 @@ FILES = {
     "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
-    "tests/prebuilt.sh": (".github/vm-plan.py", '"tests/prebuilt.sh", "take"'),
+    "tests/prebuilt.sh": None,  # used by nothing any more, to be deleted
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),

@@ -76,6 +76,8 @@ Allow everything                nothing asks, risky steps neither
   a shell on the computer). Risky steps (deleting, a force-push, sending
   mail, making public, Trash) ask every time below Allow everything.
 - Photos still asks what a program may reach (photos.md) with its Allow.
+- A browser with Passwords still asks when it goes through many sites or
+  logins, and for a login's PIN (extension.md, Safety).
 - Developer settings lists each program with its level in each service it
   used, and Stop. A level is kept with the program (agent.md, Remembered);
   a changed level ends the program's connections at once, so it holds from

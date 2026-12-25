@@ -3,7 +3,7 @@
 //! Commonty's own extension, which carries one message at a time to the
 //! app and keeps nothing. Only the passwords requests pass
 use crate::client::{self, Client};
-use crate::proto::{self, Service};
+use crate::proto::{self, Risk, Service};
 use crate::server::LOCKED;
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
@@ -24,6 +24,34 @@ pub fn asked(args: &[String]) -> Option<bool> {
     let first = args.first()?;
     let id = first.strip_prefix("chrome-extension://")?;
     Some(id.trim_end_matches('/') == CHROMIUM_ID)
+}
+
+/// One request of the extension's carried out in the app: `serve` answers it,
+/// or says what the person is asked first (`ask`, commonty_passwords::rush);
+/// asked, it hears the answer and the request comes again
+pub fn asking(action: &Value, serve: &mut dyn FnMut(&Value) -> Result<Value, String>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Value, String> {
+    // too many logins, then the PIN of one: no request has more to ask
+    for _ in 0..3 {
+        let v = serve(action)?;
+        let ask = &v["ask"];
+        if ask.is_null() {
+            return Ok(v);
+        }
+        let word = |k: &str| ask[k].as_str().unwrap_or_default().chars().filter(|c| !c.is_control() && !proto::hidden(*c)).take(80).collect::<String>();
+        let most = ask["most"].as_u64().unwrap_or(0);
+        let risk = match ask["what"].as_str() {
+            Some("sites") => Risk::ManySites { most },
+            Some("logins") => Risk::ManyLogins { most },
+            Some("pin") => Risk::PinLogin { login: word("name"), site: word("site") },
+            _ => return Err("not a question".into()),
+        };
+        let yes = confirm(risk)?;
+        serve(&json!({ "do": "answered", "what": ask["what"], "yes": yes, "origin": action["origin"], "id": action["id"] }))?;
+        if !yes {
+            return Err("not done: you said no in the Commonty app".into());
+        }
+    }
+    Err("asked too often".into())
 }
 
 fn message(r: &mut dyn Read) -> Option<Value> {
@@ -134,6 +162,26 @@ mod tests {
         assert_eq!(a(&format!("chrome-extension://{}/", "a".repeat(32))), Some(false));
         assert_eq!(a("files"), None);
         assert_eq!(asked(&[]), None);
+    }
+
+    #[test]
+    fn what_is_held_back_is_asked_and_then_asked_for_again() {
+        let fill = json!({ "do": "fill", "origin": "https://bank.example", "id": "a" });
+        for yes in [true, false] {
+            let (mut heard, mut asked) = (Vec::new(), Vec::new());
+            let r = asking(&fill, &mut |a| {
+                heard.push(a.clone());
+                Ok(if heard.len() == 1 { json!({ "ask": { "what": "pin", "name": "Bank\u{202e}\n", "site": "bank.example" } }) } else { json!({ "password": "p" }) })
+            }, &mut |risk| {
+                asked.push(risk);
+                Ok(yes)
+            });
+            assert_eq!(asked, [Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }]);
+            assert_eq!(heard[1], json!({ "do": "answered", "what": "pin", "yes": yes, "origin": "https://bank.example", "id": "a" }));
+            assert_eq!((r.is_ok(), heard.len()), (yes, if yes { 3 } else { 2 }));
+        }
+        // one that asks for ever is given up, never served
+        assert!(asking(&fill, &mut |_| Ok(json!({ "ask": { "what": "sites", "most": 30 } })), &mut |_| Ok(true)).is_err());
     }
 
     fn answers(messages: &[Value]) -> Vec<Value> {

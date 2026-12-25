@@ -29,13 +29,15 @@ export function draw(at, v, pressed) {
   if (v.ok) {
     if (!v.ok.logins.length) return at.replaceChildren(note("No login saved for this site"));
     return at.replaceChildren(...v.ok.logins.map((l) => {
-      const sub = el("span", { className: "sub", textContent: l.asks ? "Asks for your PIN: open it in Commonty" : l.near ? `Saved for ${l.near}` : l.user });
+      // what is said before a second press: another host of the site, or a site without encryption
+      const twice = [l.near && `Saved for ${l.near}`, l.open && "Not encrypted"].filter(Boolean).join(". ");
+      const sub = el("span", { className: "sub", textContent: twice || (l.asks ? `${l.user ? `${l.user} · ` : ""}Asks for your PIN` : l.user) });
       const row = el("button", { className: "row" }, tile(l.name), el("span", { className: "words" }, el("span", { className: "name", textContent: l.name }), sub));
       row.onclick = (e) => {
-        if (l.asks) return pressed(e, { do: "open" });
-        // another host of the site: said, and pressed again
-        if (l.near && !row.dataset.sure) { row.dataset.sure = "1"; sub.textContent = `Saved for ${l.near}. Press again to fill it here`; return; }
-        pressed(e, { do: "fill", id: l.id, near: Boolean(l.near) });
+        if (twice && !row.dataset.sure) { row.dataset.sure = "1"; sub.textContent = `Press again. ${twice}`; return; }
+        // asked for in Commonty's own window, never here
+        if (l.asks) sub.textContent = "Enter your PIN in Commonty";
+        pressed(e, { do: "fill", id: l.id, near: Boolean(twice) });
       };
       return row;
     }));

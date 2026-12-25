@@ -398,7 +398,7 @@ pub enum Request {
     PasswordsFits { origin: String },
     /// one login's user name and password for that site, after a press.
     /// `near`: the person was shown that it is saved for another host of the
-    /// site, and pressed again
+    /// site, or that the site is not encrypted, and pressed again
     #[serde(rename = "passwords.fill")]
     PasswordsFill {
         origin: String,
@@ -502,9 +502,24 @@ pub enum Risk {
     ExportAllPhotos,
     /// originals of this many photos in one sitting, past the first thousand
     ExportPhotos { count: u64 },
+    /// a browser asks about more different sites in a minute than a person opens
+    ManySites { most: u64 },
+    /// a browser fills more different logins in an hour than a person does
+    ManyLogins { most: u64 },
+    /// a login that asks for the PIN each time, for one site: an Allow is the PIN
+    PinLogin { login: String, site: String },
 }
 
 impl Risk {
+    /// Asked at every level, "Allow everything" too: passwords go to a
+    /// browser, and what runs in it nobody can tell (extension.md, Safety)
+    pub fn always(&self) -> bool {
+        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::PinLogin { .. })
+    }
+    /// Whether the person proves who they are with the Allow
+    pub fn proof(&self) -> bool {
+        matches!(self, Self::PinLogin { .. })
+    }
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
@@ -561,6 +576,9 @@ impl Risk {
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
+            Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
+            Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
+            Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
         }
     }
 }

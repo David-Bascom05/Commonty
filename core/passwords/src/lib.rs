@@ -12,6 +12,7 @@ pub mod emergency;
 pub mod codes;
 pub mod fit;
 pub mod made;
+pub mod rush;
 pub mod hub;
 pub mod icons;
 pub mod import;

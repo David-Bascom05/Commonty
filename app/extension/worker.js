@@ -103,25 +103,30 @@ async function popup(p) {
   p.postMessage(site ? await ask({ do: "passwords.fits", origin: site }) : { ...(await ask({ do: "passwords.fits", origin: "https://commonty.invalid" })), site: null });
 }
 
-// what a person may do in either; `page` sends to the site's own frame
+// what a person may do in either; `page` sends to the site's own frame. The
+// popup is gone when Commonty's own window came up to ask: the login is filled
+// all the same, with nobody to tell
 function serve(p, site, code, page) {
+  let there = true;
+  p.onDisconnect.addListener(() => { there = false; });
+  const say = (v) => { if (there) p.postMessage(v); };
   p.onMessage.addListener(async (m) => {
-    if (m.do === "unlock") p.postMessage(await fits(site(), code, true));
-    else if (m.do === "open") { await ask({ do: "passwords.open" }, true); p.disconnect(); }
+    if (m.do === "unlock") say(await fits(site(), code, true));
+    else if (m.do === "open") { await ask({ do: "passwords.open" }, true); if (there) p.disconnect(); }
     else if (m.do === "fill") {
       // only what the form there takes: a password for a page that asks for
       // a code never leaves the app
       const wants = await page({ do: "wants" }).catch(() => null);
-      if (!wants) return p.postMessage({ filled: false });
+      if (!wants) return say({ filled: false });
       const of = { origin: site(), id: m.id, near: m.near === true };
       const values = {};
       for (const what of [wants.login && "fill", wants.code && "code"].filter(Boolean)) {
         const v = await ask({ do: `passwords.${what}`, ...of }, true);
         // a login without codes still fills its name and password
         if (v.ok) Object.assign(values, v.ok);
-        else if (what === "fill" || !wants.login) return p.postMessage(v);
+        else if (what === "fill" || !wants.login) return say(v);
       }
-      p.postMessage({ filled: await page({ do: "fill", values }) === true });
+      say({ filled: await page({ do: "fill", values }) === true });
     }
   });
 }
@@ -186,7 +191,7 @@ function keep(p, token) {
   s.port = p;
   const page = (m) => chrome.tabs.sendMessage(tab, { token, ...m }, { documentId: s.document }).catch(() => {});
   p.onDisconnect.addListener(() => { if (s.port === p) s.port = null; });
-  const say = (v) => { s.first = v; p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
+  const say = (v) => { s.first = v; if (s.port === p) p.postMessage({ ...v, user: s.user, host: new URL(s.site).hostname.replace(/^www\./, "") }); };
   const end = () => { forget(tab); page({ do: "close" }); };
   const look = async (person) => { const v = await known(s, person); if (v.ok?.state === "same") end(); else say(v); };
   p.onMessage.addListener(async (m) => {
@@ -198,7 +203,7 @@ function keep(p, token) {
       const v = await ask({ do: "passwords.keep", origin: s.site, user: String(m.user ?? ""), password: s.password, name: String(m.name ?? ""), id: m.id ?? null }, true);
       if (v.error) return say(v);
       forget(tab);
-      p.postMessage({ done: true });
+      if (s.port === p) p.postMessage({ done: true });
       setTimeout(() => page({ do: "close" }), 1800);
     }
   });
