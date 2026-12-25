@@ -174,6 +174,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("list_things", json!({})),
         ("list_things", json!({ "space": "" })),
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
+        ("open_pdf", json!({ "name": format!("{MARKER}.pdf") })),
+        ("open_mail_pdf", json!({ "id": key, "index": 0 })),
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
         ("leave", json!({ "holds": false, "go": null })),
@@ -292,6 +294,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
             "add_block", "split", "merge", "delete_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
         ]),
+        ("pdf", &["info", "text", "search", "close"]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
