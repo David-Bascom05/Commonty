@@ -351,6 +351,10 @@ impl Source for Stand {
         Ok(world().store.get(path).map(|l| l.iter().rev().map(|(v, _)| v.clone()).collect()).unwrap_or_default())
     }
 
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+        Ok(self.store_versions(path)?.into_iter().map(|v| (v, 0, 0)).collect())
+    }
+
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
         let w = world();
         let b = w.store.get(path).and_then(|l| l.iter().find(|(v, _)| v == version)).map(|(_, b)| b).ok_or("no such version")?;
