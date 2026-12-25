@@ -66,7 +66,9 @@ class Workflows(unittest.TestCase):
             named = set(re.findall(r"[\w-]+", re.search(r"needs: \[(.*)\]", gate).group(1)))
             self.assertEqual(named, set(js) - {f"{name}-required", "caches", "cache"}, name)
             self.assertIn("grep -qE 'failure|cancelled'", gate, name)
-            self.assertRegex(gate, r"\n    if: always\(\)", name)
+            # runs after a red job, and waits for no machine once the run is cancelled
+            self.assertRegex(gate, r"\n    if: \$\{\{ !cancelled\(\)", name)
+            self.assertNotRegex(text, r"\n    if: .*always\(\)", name)
 
     def test_the_tests_that_need_nix_have_it_in_ci(self):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
