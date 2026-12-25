@@ -3,7 +3,7 @@
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs
-run-name: app by hand the walk's waits
+run-name: app by hand the walk with the Movies mend
 
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
           BASE: ${{ inputs.base }}
         run: |
           echo mode=test >> "$GITHUB_OUTPUT"
-          echo 'walk=[{"shard": 1, "sections": "music", "agent": true, "settle": "", "fault": ""}, {"shard": 2, "sections": "music,projects,git,pages,computers,passwords,games,mail,files", "agent": false, "settle": "1", "fault": ""}, {"shard": 3, "sections": "settings,org,photos,movies", "agent": false, "settle": "1", "fault": ""}, {"shard": 4, "sections": "music", "agent": false, "settle": "", "fault": "late"}]' >> "$GITHUB_OUTPUT"
+          echo 'walk=[{"shard": 1, "sections": "settings,org,photos,movies", "agent": false, "settle": "1", "fault": ""}, {"shard": 2, "sections": "settings,org,photos,movies", "agent": false, "settle": "", "fault": ""}, {"shard": 3, "sections": "settings,org,photos,movies", "agent": false, "settle": "1", "fault": "unmended"}, {"shard": 4, "sections": "photos", "agent": false, "settle": "", "fault": ""}]' >> "$GITHUB_OUTPUT"
 
   app-required:
     if: always()
@@ -280,8 +280,8 @@ jobs:
         timeout-minutes: 45
         shell: bash
         run: |
-          if [ "${{ matrix.fault }}" = late ]; then
-            sed -i 's/onclick: control("toggle") }, icon(playing/onclick: (e) => { control("toggle")(e); if (playing) setTimeout(() => control("toggle")(e), 400); } }, icon(playing/' web/screens/music/music.js
+          if [ "${{ matrix.fault }}" = unmended ]; then
+            sed -i '/String(e) === "locked") return;/d' web/screens/movies/movies.js
             git diff --stat; git diff --quiet && exit 1
           fi
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"

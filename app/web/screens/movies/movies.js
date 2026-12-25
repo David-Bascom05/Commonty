@@ -245,6 +245,8 @@ function refreshed(page, again, tries) {
     }
     if (!tries) ask({ do: "lookup" }).catch(() => {});
   }, (e) => {
+    // the app locked meanwhile: the lock screen is on its way (app.js)
+    if (String(e) === "locked") return;
     console.error(e);
     say(page, "Showing what is on this device. The library could not be refreshed just now.", again);
   });
