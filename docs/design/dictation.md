@@ -1003,9 +1003,25 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     under the goal of a second. Work is 0.04 s for each tenth of a second of sound on this processor (worst 0.07 s): a processor several times
     slower still keeps up. **A graphics chip does not help this recogniser:** our ONNX Runtime has the processor's kernels only, and a chunk of
     480 ms is too small for a chip's start-up to pay. (Qwen3-ASR's second look is the part that may use it, above.)
-  - **Only English and Chinese.** For any other language the person pins in Settings, or a computer without the library or the four files
-    (0.17 GB, an optional download, "words while you speak"), Qwen3-ASR hears the sentence after the end, as before. A person who speaks
-    another language with no language pinned and has the download gets English-sounding words: pin the language.
+  - **Only English and Chinese, and any other language is told apart.** A language set in Settings that is another, or a computer without
+    the library or the four files (0.17 GB, an optional download, "words while you speak"): Qwen3-ASR hears the sentence after the end. With
+    **no language set** ("Detect") Qwen3-ASR also hears 3.5 seconds of the recording once, behind, and names the language. If it is another,
+    the streamed words go away and the sentence is Qwen3-ASR's. What it last heard is remembered in memory only: the next dictation starts
+    as that language, so a short sentence is right too. Before anything was heard since the unlock, a sentence too short to tell is Qwen3-ASR's.
+    A short sentence in another language straight after an English one is still written by the streaming recogniser: the second look puts
+    history right, and the sentence after it is right from the start.
+
+    How much sound tells it (FLEURS, 20 recordings each of German, French, Spanish, Chinese and English, cut from their start, silence and all):
+
+    | sound | another language taken for English or Chinese | English or Chinese taken for another | nothing said yet: asked again on later sound | one pass |
+    |---|---|---|---|---|
+    | 1.5 s | 11 of 60 | 1 of 40 | 28 of 100 | 0.44 s |
+    | 2.5 s | 3 of 60 | 0 of 40 | 14 of 100 | 0.63 s |
+    | **3.5 s** | 0 of 60 | 0 of 40 | 5 of 100 | 0.79 s |
+
+    Through the recorder in real time with no language set, the published 8-bit files and Qwen3-ASR (the same 4 virtual CPUs): 20 German, French and
+    Spanish sentences of 5 to 17 s all came out in their own language, 2.66 s after the end (worst 4.10); 20 English ones 0.14 s after the
+    end (worst 0.61, the first since the unlock, too short to tell): asking for the language costs English nothing.
   - **Where the files come from.** The four are the sherpa-onnx project's published 8-bit conversion, by a fixed revision and our own SHA-256
     (`core/voice/src/models.rs`), the same files as the live translator's pack (docs/design/listen.md): nothing of it is hosted by us.
   - **Where the library comes from.** `libcommonty_listen` (core/listen). It is looked for beside the app first (`lib/commonty` on Linux,

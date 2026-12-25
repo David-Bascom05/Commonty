@@ -269,6 +269,8 @@ struct Active {
     over: Arc<std::sync::atomic::AtomicBool>,
     /// the streaming recogniser's end of the recording: it gives back the model and the whole text (`stream`)
     stream: Option<std::sync::mpsc::Receiver<StreamEnd>>,
+    /// this recording was heard to be in a language the streaming recogniser does not know (`which_language`)
+    foreign: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What the streaming recogniser hands back when the recording is over
@@ -291,8 +293,14 @@ const STREAM_END_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The languages the streaming recogniser knows (English and Chinese): for any other the heavier one hears the sentence
 fn streams(languages: &[String]) -> bool {
-    languages.iter().all(|l| matches!(l.split(['-', '_']).next().unwrap_or(""), "en" | "zh"))
+    languages.iter().all(|l| streamed_language(l))
 }
+fn streamed_language(l: &str) -> bool {
+    matches!(l.split(['-', '_']).next().unwrap_or(""), "en" | "zh")
+}
+/// How much of a dictation the heavier recogniser hears to tell its language, when the person has set none: with less it takes some
+/// Spanish and French for Chinese (docs/design/dictation.md)
+const LANGUAGE_SOUND: usize = 16_000 * 7 / 2;
 
 /// How often the words so far are asked for while a dictation is spoken, and the pass that is too slow for it: a computer
 /// that takes longer than this for one pass of what has been said does not show words while they are spoken (it would keep the
@@ -324,16 +332,18 @@ pub struct Recorder {
     // the last dictation's sound, held in memory for the heavier recogniser's second look and zeroed after it
     second: Mutex<Option<Vec<f32>>>,
     hint: Mutex<(Vec<String>, Vec<String>)>,
+    // the language the heavier recogniser last heard here, in memory only: what to expect of the next dictation when none is set
+    spoken: Arc<Mutex<Option<String>>>,
 }
 
 impl Recorder {
     pub fn new(source: Arc<dyn Source>) -> Recorder {
-        Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), listen_files: Mutex::new(None), listener: Arc::new(Mutex::new(Slot::Empty)), second: Mutex::new(None), hint: Mutex::new((Vec::new(), Vec::new())) }
+        Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), listen_files: Mutex::new(None), listener: Arc::new(Mutex::new(Slot::Empty)), second: Mutex::new(None), hint: Mutex::new((Vec::new(), Vec::new())), spoken: Arc::new(Mutex::new(None)) }
     }
 
     /// Engines already loaded (the tests', or kept from a first run).
     pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder {
-        Recorder { source, engines: Arc::new(Mutex::new(Some(Arc::new(engines)))), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), listen_files: Mutex::new(None), listener: Arc::new(Mutex::new(Slot::Empty)), second: Mutex::new(None), hint: Mutex::new((Vec::new(), Vec::new())) }
+        Recorder { source, engines: Arc::new(Mutex::new(Some(Arc::new(engines)))), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), listen_files: Mutex::new(None), listener: Arc::new(Mutex::new(Slot::Empty)), second: Mutex::new(None), hint: Mutex::new((Vec::new(), Vec::new())), spoken: Arc::new(Mutex::new(None)) }
     }
 
     /// Runs the models in a process of their own, started with `command` (the app itself with its worker
@@ -396,7 +406,10 @@ impl Recorder {
     pub fn second_look(&self, dir: &Path, device: &Device, vocab: &Vocabulary) -> Option<String> {
         let mut pcm = self.second.lock().unwrap_or_else(|e| e.into_inner()).take()?;
         let text = self.engines(dir, Kind::Dictation).ok().and_then(|e| {
-            dictate::recognise(e.ears.as_ref(), &pcm, device, vocab).ok().map(|segs| segs.iter().map(|s| s.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" "))
+            dictate::recognise(e.ears.as_ref(), &pcm, device, vocab).ok().map(|segs| {
+                self.was_spoken(segs.iter().find_map(|s| s.lang.as_deref()));
+                segs.iter().map(|s| s.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
+            })
         });
         pcm.iter_mut().for_each(|s| *s = 0.0);
         text.filter(|t| !t.is_empty())
@@ -431,8 +444,11 @@ impl Recorder {
     // The streaming recogniser, if it is loaded and the person's languages are its own: a thread feeds it the sound as it comes, a
     // tenth of a second at a time, and the words are shown as they are written. When the recording is over the thread gives the
     // model back with the whole text (`StreamEnd`). Never more than the recogniser's own work: nothing waits for it but the end.
-    fn stream(&self, buf: Arc<Mutex<AudioBuffer>>, over: Arc<std::sync::atomic::AtomicBool>) -> Option<std::sync::mpsc::Receiver<StreamEnd>> {
-        if !streams(&self.hint.lock().unwrap_or_else(|e| e.into_inner()).0) {
+    // With no language set it is not used while the last thing heard here was in a language it does not know, and what it writes is
+    // shown until this recording is heard to be in one (`foreign`).
+    fn stream(&self, buf: Arc<Mutex<AudioBuffer>>, over: Arc<std::sync::atomic::AtomicBool>, foreign: Arc<std::sync::atomic::AtomicBool>) -> Option<std::sync::mpsc::Receiver<StreamEnd>> {
+        let set = self.hint.lock().unwrap_or_else(|e| e.into_inner()).0.clone();
+        if !streams(&set) || (set.is_empty() && self.spoken.lock().unwrap_or_else(|e| e.into_inner()).as_deref().is_some_and(|l| !streamed_language(l))) {
             return None;
         }
         let mut listener = {
@@ -474,7 +490,12 @@ impl Recorder {
                     let new = listener.hear(&chunk);
                     chunk.iter_mut().for_each(|s| *s = 0.0);
                     text.push_str(&new?);
-                    *heard.lock().unwrap_or_else(|e| e.into_inner()) = text.trim().to_string();
+                    {
+                        let mut shown = heard.lock().unwrap_or_else(|e| e.into_inner());
+                        if !foreign.load(Relaxed) {
+                            *shown = text.trim().to_string();
+                        }
+                    }
                     if !last && over.load(Relaxed) {
                         break;
                     }
@@ -494,6 +515,62 @@ impl Recorder {
             let _ = tx.send(StreamEnd { listener, text: result });
         });
         Some(rx)
+    }
+
+    fn was_spoken(&self, lang: Option<&str>) {
+        if let Some(l) = lang.filter(|l| !l.is_empty()) {
+            *self.spoken.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.to_string());
+        }
+    }
+
+    // With no language set, the streaming recogniser would write English-sounding words for any other language. So the heavier one hears
+    // the first seconds of the recording once, behind, and says which language it is: when it is not the streaming one's, its words
+    // are taken away and the sentence is the heavier one's (`stop`).
+    fn which_language(&self, buf: Arc<Mutex<AudioBuffer>>, over: Arc<std::sync::atomic::AtomicBool>, foreign: Arc<std::sync::atomic::AtomicBool>) {
+        let (engines, heard, spoken) = (self.engines.clone(), self.heard.clone(), self.spoken.clone());
+        // ends with the recording (`over`), or when the language is told
+        std::thread::spawn(move || {
+            use std::sync::atomic::Ordering::Relaxed;
+            let mut from = 0;
+            while !over.load(Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let Some(engine) = engines.lock().unwrap_or_else(|e| e.into_inner()).clone() else { continue };
+                let pcm = {
+                    let b = buf.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(first) = b.samples().get(from..from + LANGUAGE_SOUND) else { continue };
+                    first.to_vec()
+                };
+                let job = Job::Transcribe { pcm, languages: Vec::new(), context: Vec::new() };
+                let mut told = None;
+                let ran = engine.ears.run(&job, &mut |e| {
+                    if let Event::Segment { lang, .. } = e {
+                        told = told.take().or(lang);
+                    }
+                    Flow::Go
+                });
+                if let Job::Transcribe { mut pcm, .. } = job {
+                    pcm.iter_mut().for_each(|s| *s = 0.0);
+                }
+                if ran.is_err() {
+                    return;
+                }
+                // nothing was said yet: the sound after it tells
+                let Some(l) = told.filter(|l| !l.is_empty()) else {
+                    from += LANGUAGE_SOUND / 2;
+                    continue;
+                };
+                if !streamed_language(&l) {
+                    let mut shown = heard.lock().unwrap_or_else(|e| e.into_inner());
+                    foreign.store(true, Relaxed);
+                    // after the end the words shown may be the next recording's
+                    if !over.load(Relaxed) {
+                        shown.clear();
+                    }
+                }
+                *spoken.lock().unwrap_or_else(|e| e.into_inner()) = Some(l);
+                return;
+            }
+        });
     }
 
     // A thread that asks the engine, once a second, for the words of the last stretch said: they appear while the person speaks,
@@ -599,14 +676,17 @@ impl Recorder {
         let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.forget_second();
+        let foreign = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut stream = None;
         if kind == Kind::Dictation {
-            stream = self.stream(buf.clone(), over.clone());
+            stream = self.stream(buf.clone(), over.clone(), foreign.clone());
             if stream.is_none() {
                 self.hear_meanwhile(buf.clone(), over.clone());
+            } else if self.hint.lock().unwrap_or_else(|e| e.into_inner()).0.is_empty() {
+                self.which_language(buf.clone(), over.clone(), foreign.clone());
             }
         }
-        *active = Some(Active { kind, buf, capture, started: std::time::Instant::now(), over, stream });
+        *active = Some(Active { kind, buf, capture, started: std::time::Instant::now(), over, stream, foreign });
         drop(active);
         self.warm(kind);
         Ok(())
@@ -616,7 +696,7 @@ impl Recorder {
     /// closed before anything else happens, and the audio is zeroed after.
     pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String> {
         let a = self.active.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("Not recording")?;
-        let Active { kind, buf, capture, over, stream, .. } = a;
+        let Active { kind, buf, capture, over, stream, foreign, .. } = a;
         // the microphone first, so that the last sound is in the buffer before the streaming recogniser is told it is over
         drop(capture);
         over.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -625,7 +705,11 @@ impl Recorder {
         let pcm: Vec<f32> = buf.lock().unwrap_or_else(|e| e.into_inner()).samples().to_vec();
         // the words were heard while they were spoken: the text is ready now. The heavier recogniser's second look at the sound
         // (kept in memory until it has run) and the clean-up model come after, behind, and only replace history.
-        if let Some(text) = streamed.filter(|t| !t.trim().is_empty()) {
+        // Not when the words are of a language the streaming one does not know, nor when none is set and none was heard here yet (a first
+        // sentence too short to tell): the heavier one hears those now, if this device has it.
+        let told = !ctx.device.languages.is_empty() || self.spoken.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let theirs = !foreign.load(std::sync::atomic::Ordering::Relaxed) && (told || self.engines(dir, kind).is_err());
+        if let Some(text) = streamed.filter(|t| theirs && !t.trim().is_empty()) {
             let d = dictate::dictate_streamed(&text, ctx.account.clean_up, ctx.app, ctx.account, ctx.device, ctx.vocab, ctx.device_name, ctx.id, ctx.now);
             buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
             return match d {
@@ -742,7 +826,10 @@ impl Recorder {
                 ctx.id,
                 ctx.now,
             )
-            .map(|d| Finished::Dictation(Box::new(d)))
+            .map(|d| {
+                self.was_spoken(d.lang.as_deref());
+                Finished::Dictation(Box::new(d))
+            })
             .map_err(|e| e.to_string()),
             Kind::Meeting => {
                 let speech = speech_of(&engines, pcm)?;

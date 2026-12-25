@@ -323,10 +323,11 @@ mod stream {
     // the one test that uses the shared statics: they are not for two at once
     #[test]
     fn the_words_come_while_speaking_the_sentence_is_final_at_once_and_the_second_look_comes_behind() {
-        let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+        let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
         let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(20)));
         let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
         r.hear_with_listener(stand_in());
+        r.hint(vec!["en".into()], vec![]);
         r.start(Kind::Dictation, None).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1500));
         let heard = r.heard();
@@ -363,7 +364,7 @@ mod stream {
         std::thread::sleep(std::time::Duration::from_millis(1200));
         let Finished::Dictation(f) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!() };
         assert!(f.outcome.text.contains("samples"), "{:?}", f.outcome.text);
-        r.hint(vec![], vec![]);
+        r.hint(vec!["en".into()], vec![]);
 
         // a recogniser that breaks: the sentence is heard by the heavier one, nothing is lost
         FAIL.store(true, Ordering::SeqCst);
@@ -385,6 +386,67 @@ mod stream {
         assert!(f.outcome.text.contains("samples"), "{:?}", f.outcome.text);
         SLOW.store(false, Ordering::SeqCst);
         assert!(CALLS.load(Ordering::SeqCst) > 5);
+        with_no_language_set();
+    }
+
+    /// The heavier recogniser: hears `0`, and keeps how many samples it was given each time
+    struct Tells(std::sync::Mutex<&'static str>, std::sync::Mutex<Vec<usize>>);
+    impl commonty_ai_runtime::backend::Backend for Tells {
+        fn describe(&self) -> commonty_ai_runtime::backend::Described {
+            commonty_ai_runtime::backend::Described { engine: "t".into(), version: String::new(), model: None, slots: 1, context: 0 }
+        }
+        fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+            Ok(())
+        }
+        fn unload(&self) {}
+        fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+            use commonty_ai_runtime::backend::*;
+            let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
+            self.1.lock().unwrap().push(pcm.len());
+            // "later": the first time it is asked, nothing was said yet
+            let mut says = self.0.lock().unwrap();
+            let lang = if *says == "later" { *says = "de"; None } else { Some(says.to_string()) };
+            out(Event::Segment { start: 0.0, end: 1.0, text: "whole sentence".into(), lang });
+            Ok(Done { usage: Default::default(), finish: Finish::Stop })
+        }
+        fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+            Ok(())
+        }
+    }
+
+    // called by the one test above: it uses the same shared statics
+    fn with_no_language_set() {
+        let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+        let ears = Arc::new(Tells(std::sync::Mutex::new("en"), Default::default()));
+        let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+        r.hear_with_listener(stand_in());
+        let say = |ms: u64| {
+            r.start(Kind::Dictation, None).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            let shown = r.heard();
+            let Finished::Dictation(f) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!() };
+            (shown, f.outcome.text.clone())
+        };
+        // the first one, too short to tell its language, and none was heard before: the heavier one writes it
+        let (shown, text) = say(900);
+        assert!(shown.starts_with("word") && text.contains("sentence"), "{shown:?} {text:?}");
+        // English was heard: the next short one is final at once
+        let before = ears.1.lock().unwrap().len();
+        let (_, text) = say(900);
+        assert!(text.trim_end().ends_with("last"), "{text:?}");
+        assert_eq!(ears.1.lock().unwrap().len(), before, "nothing was waited for");
+        // then another language: it is told once something was said, the wrong words go away, and the sentence is the heavier one's
+        *ears.0.lock().unwrap() = "later";
+        let (shown, text) = say(6500);
+        assert_eq!(shown, "", "no words of the wrong language stay");
+        assert!(text.contains("sentence"), "{text:?}");
+        assert_eq!(ears.1.lock().unwrap()[before..before + 2], [56_000, 56_000], "three and a half seconds each time");
+        // the next is known to be in it from its start, and once English is heard again its words stream again
+        *ears.0.lock().unwrap() = "en";
+        let (shown, text) = say(900);
+        assert!(shown.is_empty() && text.contains("sentence"), "{shown:?} {text:?}");
+        let (shown, text) = say(900);
+        assert!(shown.starts_with("word") && text.trim_end().ends_with("last"), "{shown:?} {text:?}");
     }
 }
 
@@ -418,6 +480,8 @@ impl Source for Playing {
 /// `COMMONTY_LISTEN_LIB` (libcommonty_listen.so), `COMMONTY_LISTEN_DIR` (encoder-480ms.onnx, decoder-480ms.onnx, joiner-480ms.onnx, tokens.txt)
 /// and `COMMONTY_WAV_DIR` (16 kHz mono 16-bit wavs): for each of the ten shortest and ten longest, when the first words show after the
 /// speech begins and when the text is ready after the speech ends. Real time: a recording of 30 s takes 30 s.
+/// With `COMMONTY_TEST_ASR_MODEL` and `COMMONTY_TEST_ASR_PROJECTOR` too, no language is set and Qwen3-ASR tells it, as in the app; else
+/// English is set.
 /// `cargo test -p commonty-voice-run --test record -- --ignored --nocapture the_first_words`
 #[test]
 #[ignore = "a measuring tool"]
@@ -439,12 +503,22 @@ fn the_first_words_and_the_final_text_through_the_recorder() {
     }).collect();
     all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     let n = all.len();
-    let picks: Vec<_> = all.iter().take(10).chain(all.iter().skip(n - 10)).collect();
-    let (a, dv, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
-    let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(1)));
+    let picks: Vec<_> = all.iter().take(10).chain(all.iter().skip(n.saturating_sub(10).max(10))).collect();
+    let qwen = std::env::var("COMMONTY_TEST_ASR_MODEL").ok().zip(std::env::var("COMMONTY_TEST_ASR_PROJECTOR").ok());
+    let languages: Vec<String> = if qwen.is_some() { vec![] } else { vec!["en".into()] };
+    let (a, dv, v) = (Account { clean_up: false, ..Account::default() }, Device { languages: languages.clone(), ..Device::default() }, Vocabulary::default());
+    let ears: Arc<dyn commonty_ai_runtime::backend::Backend> = match qwen {
+        Some((model, projector)) => {
+            let g = Ggml::new();
+            g.load(&LoadSpec { sha256: "q".into(), context: 0, slots: 1, gpu_layers: Some(0), cpu_moe: 0, threads: 4 }, std::path::Path::new(&model), Some(std::path::Path::new(&projector))).unwrap();
+            Arc::new(g)
+        }
+        None => Arc::new(Counting(Default::default(), std::time::Duration::from_millis(1))),
+    };
     let shared = Arc::new(std::sync::Mutex::new(Vec::new()));
     let r = Recorder::with_engines(Arc::new(Playing(shared.clone(), Arc::new(AtomicBool::new(false)))), Engines { ears, brain: None, vad: None, warm: None });
     r.hear_with_listener(listener);
+    r.hint(languages, vec![]);
     let (mut first, mut ready) = (Vec::new(), Vec::new());
     for (secs, pcm) in picks {
         // 0.3 s of quiet first, as when the key is pressed before the person speaks
@@ -474,6 +548,9 @@ fn the_first_words_and_the_final_text_through_the_recorder() {
     }
     let stat = |name: &str, mut v: Vec<f32>| {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        if v.is_empty() {
+            return println!("{name}: none");
+        }
         println!("{name}: median {:.2} s, worst {:.2} s ({} of 20)", v[v.len() / 2], v[v.len() - 1], v.len());
     };
     stat("first words after the speech began", first);
