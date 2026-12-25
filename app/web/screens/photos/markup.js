@@ -13,11 +13,11 @@ const COLOURS = ["#E0A21B", "#B3401F", "#FFFFFF", "#1A1F1C", "#1D5C42", "#1D4470
 // `ed`, the editor's: its stage, its recipe and where the photo is on the page
 export function markup(ed) {
   let tool = "pen", colour = COLOURS[0], drawing = null, start = null, drop = null;
-  const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" });
-  const names = ["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) => el("button", { type: "button", className: "ph-btn", value: t,
+  const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" }); // on the editor's dark strip, which the kit's field has no form for
+  const names = ["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) => el("button", { type: "button", className: "ph-btn", value: t, // on the dark strip
     text: t === "rect" ? "Rectangle" : t[0].toUpperCase() + t.slice(1), onclick: () => { tool = t; show(); } }));
-  const chips = COLOURS.map((c) => el("button", { type: "button", value: c, ariaLabel: `Colour ${c}`, style: `background:${c}`, onclick: () => { colour = c; show(); } }));
-  const own = el("button", { type: "button", hidden: true, onclick: () => { colour = own.value; show(); } });
+  const chips = COLOURS.map((c) => el("button", { type: "button", value: c, ariaLabel: `Colour ${c}`, style: `background:${c}`, onclick: () => { colour = c; show(); } })); // a colour to press, not a button with words
+  const own = el("button", { type: "button", hidden: true, onclick: () => { colour = own.value; show(); } }); // the same, for the colour picked
   const dropIt = iconButton("Pick a colour from the photo", "dropper", () => (drop ? drop.stop() : sample()), { key: "I" });
   function show() {
     for (const b of names) b.ariaPressed = String(b.value === tool);

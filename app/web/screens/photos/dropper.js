@@ -62,7 +62,7 @@ export function dropper(ed, done) {
     g.strokeRect(half * CELL - 3, half * CELL - 3, CELL + 6, CELL + 6);
     const c = pixels.now(p.x, p.y);
     name.textContent = c ? hex(c) : "";
-    if (missing) pixels.get(p.x, p.y).then(() => setTimeout(() => { if (!over && last === e) show(e); }, 30), () => {});
+    if (missing) pixels.get(p.x, p.y).then(() => setTimeout(() => { if (!over && last === e) show(e); }, 30), () => {}); // a press there asks again, and says why it cannot
   }
   return {
     move: show,
