@@ -660,6 +660,19 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // the original, saved where the person picks (a video this window
         // cannot play, or any photo)
+        // several at once: into a folder the person picks
+        #[cfg(not(target_os = "android"))]
+        Some("download") if action["ids"].is_array() => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let Some(to) = app.dialog().file().set_title("Save the originals").blocking_pick_folder() else { return Ok(serde_json::json!({ "saved": false })) };
+            let count = device.photos_download_start(&action, to.into_path().map_err(|e| e.to_string())?)?;
+            Ok(serde_json::json!({ "saved": true, "count": count }))
+        }
+        #[cfg(not(target_os = "android"))]
+        Some("downloadState") => device.photos_download_state(),
+        #[cfg(not(target_os = "android"))]
+        Some("downloadStop") => device.photos_download_stop(),
         #[cfg(not(target_os = "android"))]
         Some("download") => {
             use tauri_plugin_dialog::DialogExt;

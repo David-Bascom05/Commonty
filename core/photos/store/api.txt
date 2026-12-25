@@ -51,6 +51,7 @@ crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
 crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::joined: pub fn details(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
@@ -76,7 +77,10 @@ crate::library: impl Photos :: pub fn add_big(&mut self, b: &dyn Blobs, open: Op
 crate::library: impl Photos :: pub fn add_frame(&mut self, b: &dyn Blobs, id: &[u8; 32], jpeg: &[u8]) -> Result<(), String>
 crate::library: impl Photos :: pub fn add_raw(&mut self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String>
 crate::library: impl Photos :: pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
+crate::library: impl Photos :: pub fn album_details(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut core::Details)) -> Result<(), String>
+crate::library: impl Photos :: pub fn album_kept(&self, album: &str) -> Option<(core::Album, core::Details)>
 crate::library: impl Photos :: pub fn album_named(&mut self, b: &dyn Blobs, name: &str, now: i64) -> Result<String, String>
+crate::library: impl Photos :: pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String>
 crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
 crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
@@ -131,7 +135,9 @@ crate::library: impl Ready :: pub fn name(&self) -> &str
 crate::library: impl<R: std::io::Read> std::io::Read for Checked<R>
 crate::library: impl<R: std::io::Read> std::io::Read for Watched<R>
 crate::library: impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T
+crate::library: pub const ALBUMS: &str
 crate::library: pub const BIG: u64
+crate::library: pub const DETAILS: &str
 crate::library: pub const LAG: i64
 crate::library: pub const MOST_READ: u64
 crate::library: pub const OPENING_MS: u64
