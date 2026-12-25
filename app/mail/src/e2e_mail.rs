@@ -39,6 +39,10 @@ use zeroize::Zeroizing;
 
 #[path = "e2e_drafts.rs"]
 mod drafts;
+// a send cut off at each step
+mod sending;
+// what is kept here and cannot be read, or does not open
+mod unread;
 
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
@@ -175,6 +179,7 @@ struct World {
 }
 
 fn world(tmp: &Path) -> World {
+    // drafts are saved under Mail's name, which the app registers at its start
     crate::register();
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
