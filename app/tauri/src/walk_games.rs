@@ -181,6 +181,10 @@ impl Source for Stand {
         }
     }
 
+    fn hosting(&self, _: &str) -> Option<[u8; 32]> {
+        Some(HOME)
+    }
+
     fn ask(&self, carrier: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
         if *carrier != HOME {
             return Err("not the walk's box".into());
