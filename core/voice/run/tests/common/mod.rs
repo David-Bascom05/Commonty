@@ -33,7 +33,8 @@ fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
     let mut body = Vec::new();
     ureq::get(url).call().expect("model download").into_body().into_reader().read_to_end(&mut body).unwrap();
     assert_eq!(sha_hex(&body), sha, "the downloaded model is not the pinned file");
-    let tmp = path.with_extension("part");
+    // a name of its own: tests that start together each fetch it, and one must not rename the other's half-written file
+    let tmp = path.with_extension(format!("part-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::write(&tmp, &body).unwrap();
     std::fs::rename(&tmp, &path).unwrap();
     path

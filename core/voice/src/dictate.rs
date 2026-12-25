@@ -61,34 +61,72 @@ pub struct Dictated {
     pub tidy: Option<Tidy>,
 }
 
-/// What the clean-up model is given after the text has been typed: the words as heard, the vocabulary, the room its answer may take.
+/// What is left to do behind a dictation that has been typed (`dictate_now`, `dictate_streamed`): the clean-up model's turn, and
+/// the heavier recogniser's second look at the whole sentence. Neither is waited for, and neither changes what is typed: the
+/// person may have written on. What they make goes to history.
 #[derive(Clone)]
 pub struct Tidy {
     pub raw: String,
+    /// what was typed
+    pub typed: String,
+    pub mode: Mode,
     pub vocab: Vocabulary,
     pub room: u32,
+    /// the clean-up model may be asked (a clean sentence, a command or Chinese do not need it)
+    pub clean: bool,
+}
+
+fn cleaner_of<'a>(brain: &'a dyn Backend, room: u32) -> impl FnMut(&[Message]) -> Option<String> + 'a {
+    move |messages: &[Message]| {
+        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None };
+        let mut answer = String::new();
+        brain
+            .run(&job, &mut |e| {
+                if let Event::Text { text } = e {
+                    answer.push_str(&text);
+                }
+                Flow::Go
+            })
+            .ok()?;
+        Some(answer)
+    }
+}
+
+/// How many words the heavier recogniser may differ by from the first ones before its text is not believed (it may have heard
+/// something else, or have run on)
+fn same_length(a: &str, b: &str) -> bool {
+    let (a, b) = (a.split_whitespace().count() as f32, b.split_whitespace().count() as f32);
+    a < 3.0 || (b >= a * 0.6 && b <= a * 1.6)
 }
 
 impl Tidy {
     /// Runs the model. The cleaned text, if it passed the guard and says something other than the raw text; otherwise None.
     pub fn run(&self, brain: &dyn Backend) -> Option<String> {
-        let room = self.room;
-        let mut cleaner = |messages: &[Message]| -> Option<String> {
-            let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None };
-            let mut answer = String::new();
-            brain
-                .run(&job, &mut |e| {
-                    if let Event::Text { text } = e {
-                        answer.push_str(&text);
-                    }
-                    Flow::Go
-                })
-                .ok()?;
-            Some(answer)
-        };
-        let out = pipeline::process(&self.raw, Mode::Clean, &self.vocab, Some(&mut cleaner));
-        let plain = pipeline::process(&self.raw, Mode::Clean, &self.vocab, None).text;
+        if !self.clean {
+            return None;
+        }
+        let mut cleaner = cleaner_of(brain, self.room);
+        let out = pipeline::process(&self.raw, self.mode, &self.vocab, Some(&mut cleaner));
+        let plain = pipeline::process(&self.raw, self.mode, &self.vocab, None).text;
         (out.note.is_none() && out.text != plain).then_some(out.text)
+    }
+
+    /// The text the heavier recogniser's second look gives, cleaned if it wants it, if it says something other than what was
+    /// typed and about as much. Never typed: it replaces the history entry.
+    pub fn second_look(&self, better: &str, brain: Option<&dyn Backend>) -> Option<String> {
+        let better = better.trim();
+        if better.is_empty() || !same_length(&self.raw, better) {
+            return None;
+        }
+        let worth = self.clean && brain.is_some();
+        let mut cleaner = brain.map(|b| cleaner_of(b, self.room));
+        #[allow(clippy::type_complexity)]
+        let cleaner: Option<&mut dyn FnMut(&[Message]) -> Option<String>> = match (&mut cleaner, worth) {
+            (Some(c), true) => Some(c),
+            _ => None,
+        };
+        let out = pipeline::process(better, self.mode, &self.vocab, cleaner);
+        (out.note.is_none() && out.command.is_none() && out.text != self.typed).then_some(out.text)
     }
 }
 
@@ -127,6 +165,45 @@ pub fn dictate_now(
     now: u64,
 ) -> Result<Dictated, Refused> {
     dictation(ears, brain, true, pcm, app, account, device, vocab, device_name, id, now)
+}
+
+/// A dictation whose words were heard while the person spoke (the streaming recogniser): the text is ready the moment they stop. What
+/// the heavier recogniser makes of the whole sentence, and the clean-up model of that, is left in `tidy`, to run behind.
+#[allow(clippy::too_many_arguments)]
+pub fn dictate_streamed(
+    raw: &str,
+    can_clean: bool,
+    app: Option<&str>,
+    account: &Account,
+    device: &Device,
+    vocab: &Vocabulary,
+    device_name: &str,
+    id: &str,
+    now: u64,
+) -> Result<Dictated, Refused> {
+    let mode = account.mode_for(app).ok_or(Refused::NeverHere)?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(Refused::NothingHeard);
+    }
+    let room = ((raw.chars().count() / 2) as u32 + 48).min(1024);
+    let lang = None;
+    let skip = !account.clean_up_chinese && crate::text::is_chinese(None, raw);
+    let clean = mode == Mode::Clean && can_clean && !skip;
+    let outcome = pipeline::process(raw, mode, vocab, None);
+    let tidy = outcome.command.is_none().then(|| Tidy { raw: raw.to_string(), typed: outcome.text.clone(), mode, vocab: vocab.clone(), room, clean });
+    let record = history::keep(account.history, false).then(|| Record {
+        id: id.to_string(),
+        text: outcome.text.clone(),
+        raw: outcome.raw.clone(),
+        lang,
+        mode,
+        app: app.map(String::from),
+        device: device_name.to_string(),
+        at: now,
+    });
+    let _ = device;
+    Ok(Dictated { outcome, record, lang: None, tidy })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,7 +249,7 @@ fn dictation(
     let cleaning = mode == Mode::Clean && brain.is_some() && !skip;
     let outcome = pipeline::process(&raw, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
     // what is left for the model to do once the text has gone out
-    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: raw.clone(), vocab: vocab.clone(), room });
+    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: raw.clone(), typed: outcome.text.clone(), mode, vocab: vocab.clone(), room, clean: true });
     let record = history::keep(account.history, false).then(|| Record {
         id: id.to_string(),
         text: outcome.text.clone(),
@@ -232,6 +309,25 @@ mod tests {
         let rec = d.record.unwrap();
         assert_eq!((rec.id.as_str(), rec.at, rec.app.as_deref(), rec.device.as_str()), ("d1", 1000, Some("Firefox"), "laptop"));
         assert_eq!(d.lang.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn words_heard_while_speaking_are_typed_at_once_and_the_second_look_only_replaces_history() {
+        let acct = Account::default();
+        let d = dictate_streamed("so um i think we should ship it on friday", true, Some("Firefox"), &acct, &Device::default(), &Vocabulary::default(), "laptop", "s1", 5).unwrap();
+        assert!(d.outcome.text.contains("ship it on friday"), "{:?}", d.outcome.text);
+        let tidy = d.tidy.clone().expect("a second look is left");
+        let brain = Scripted::text(&["So I think we should ship it on Friday."]);
+        // the heavier recogniser heard the same words with a better spelling: its text, cleaned, is what history gets
+        let better = tidy.second_look("So, um, I think we should ship it on Friday.", Some(&brain)).expect("a better text");
+        assert_eq!(better, "So I think we should ship it on Friday.");
+        // what it heard is not believed when it is very different in length (it ran on, or heard something else)
+        assert_eq!(tidy.second_look("ship", None), None);
+        assert_eq!(tidy.second_look(&"word ".repeat(40), None), None);
+        // the same text as was typed: nothing to replace
+        assert_eq!(tidy.second_look(&d.outcome.raw, None), None);
+        // no words, no dictation; an app never dictated into refuses
+        assert!(matches!(dictate_streamed("  ", true, None, &acct, &Device::default(), &Vocabulary::default(), "l", "s2", 5), Err(Refused::NothingHeard)));
     }
 
     #[test]

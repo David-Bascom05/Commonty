@@ -29,7 +29,8 @@ fn model() -> PathBuf {
     let mut body = Vec::new();
     ureq::get(URL).call().expect("model download").into_body().into_reader().read_to_end(&mut body).unwrap();
     assert_eq!(hex(&body), SHA256, "the downloaded model is not the pinned file");
-    let tmp = path.with_extension("part");
+    // a name of its own: tests that start together each fetch it, and one must not rename the other's half-written file
+    let tmp = path.with_extension(format!("part-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::write(&tmp, &body).unwrap();
     std::fs::rename(&tmp, &path).unwrap();
     path
@@ -272,4 +273,209 @@ fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_i
     assert_eq!(ears.0.lock().unwrap().len(), 1, "and no second pass: the engine is the sentence's");
     let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
     assert!(r.stop(std::path::Path::new("/nonexistent"), &ctx).is_ok());
+}
+
+// ---- words while the person speaks: the streaming recogniser (a stand-in of its three calls) ----
+
+mod stream {
+    use super::*;
+    use commonty_voice_run::listen::Listener;
+    use std::ffi::{c_char, c_int, c_void};
+
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static CLOSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static FAIL: AtomicBool = AtomicBool::new(false);
+    static SLOW: AtomicBool = AtomicBool::new(false);
+
+    // one word for each 0.4 s of sound, and the last held back until the end
+    unsafe extern "C" fn hear(model: *mut c_void, _pcm: *const i16, n: usize, end: c_int, out: *mut c_char, room: usize) -> c_int {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        if SLOW.load(Ordering::SeqCst) && end != 0 {
+            std::thread::sleep(std::time::Duration::from_secs(6));
+        }
+        if FAIL.load(Ordering::SeqCst) {
+            let why = b"the recogniser broke\0";
+            std::ptr::copy_nonoverlapping(why.as_ptr(), out.cast(), why.len().min(room));
+            return -1;
+        }
+        let held = &mut *(model as *mut usize);
+        *held += n;
+        let words = if end != 0 { " last".to_string() } else { " word".repeat(*held / 6400) };
+        if end == 0 {
+            *held %= 6400;
+        }
+        let b = words.as_bytes();
+        std::ptr::copy_nonoverlapping(b.as_ptr(), out.cast(), b.len().min(room));
+        b.len() as c_int
+    }
+    unsafe extern "C" fn close(model: *mut c_void) {
+        CLOSED.fetch_add(1, Ordering::SeqCst);
+        drop(Box::from_raw(model as *mut usize));
+    }
+    fn stand_in() -> Listener {
+        // SAFETY: the two functions are the library's calls, and `close` frees what the model is
+        unsafe { Listener::from_functions(Box::into_raw(Box::new(0usize)).cast(), hear, close) }
+    }
+    fn ctx<'a>(a: &'a Account, d: &'a Device, v: &'a Vocabulary) -> Context<'a> {
+        Context { account: a, device: d, vocab: v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] }
+    }
+
+    // the one test that uses the shared statics: they are not for two at once
+    #[test]
+    fn the_words_come_while_speaking_the_sentence_is_final_at_once_and_the_second_look_comes_behind() {
+        let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+        let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(20)));
+        let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+        r.hear_with_listener(stand_in());
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let heard = r.heard();
+        assert!(heard.starts_with("word"), "words while speaking: {heard:?}");
+        assert!(ears.0.lock().unwrap().is_empty(), "the heavier recogniser is not asked while the person speaks");
+        let t = std::time::Instant::now();
+        let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!("not a dictation") };
+        assert!(t.elapsed() < std::time::Duration::from_millis(900), "the end waits for no model: {:?}", t.elapsed());
+        assert!(done.outcome.text.contains("word") && done.outcome.text.trim_end().ends_with("last"), "{:?}", done.outcome.text);
+        assert!(ears.0.lock().unwrap().is_empty(), "no recognition at the end: the words were heard while they were spoken");
+        assert_eq!(r.heard(), "");
+        // the second look: the heavier recogniser hears the kept sound once, behind, and the sound is gone after
+        let said = r.second_look(std::path::Path::new("/nonexistent"), &d, &v).expect("a second look");
+        assert!(said.ends_with(" samples"), "{said}");
+        assert_eq!(ears.0.lock().unwrap().len(), 1);
+        assert!(r.second_look(std::path::Path::new("/nonexistent"), &d, &v).is_none(), "the sound is not kept for a second one");
+        // the model is back in its place: the next dictation has words too
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        assert!(r.heard().starts_with("word"), "the next one: {:?}", r.heard());
+        // cancel gives the model back and keeps nothing
+        r.cancel();
+        assert_eq!(r.heard(), "");
+        assert!(r.second_look(std::path::Path::new("/nonexistent"), &d, &v).is_none());
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        assert!(r.heard().starts_with("word"), "after a cancel: {:?}", r.heard());
+        r.cancel();
+        assert_eq!(CLOSED.load(Ordering::SeqCst), 0, "the model was kept all the time");
+
+        // a language it does not know: the heavier recogniser hears the sentence, as when there is none
+        r.hint(vec!["fr".into()], vec![]);
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let Finished::Dictation(f) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!() };
+        assert!(f.outcome.text.contains("samples"), "{:?}", f.outcome.text);
+        r.hint(vec![], vec![]);
+
+        // a recogniser that breaks: the sentence is heard by the heavier one, nothing is lost
+        FAIL.store(true, Ordering::SeqCst);
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let Finished::Dictation(f) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!() };
+        assert!(f.outcome.text.contains("samples"), "{:?}", f.outcome.text);
+        FAIL.store(false, Ordering::SeqCst);
+        assert!(CLOSED.load(Ordering::SeqCst) >= 1, "a model that broke is dropped");
+
+        // one that does not answer at the end is given up after a moment, and the sentence is heard by the heavier one
+        r.hear_with_listener(stand_in());
+        SLOW.store(true, Ordering::SeqCst);
+        r.start(Kind::Dictation, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let t = std::time::Instant::now();
+        let Finished::Dictation(f) = r.stop(std::path::Path::new("/nonexistent"), &ctx(&a, &d, &v)).unwrap() else { panic!() };
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(f.outcome.text.contains("samples"), "{:?}", f.outcome.text);
+        SLOW.store(false, Ordering::SeqCst);
+        assert!(CALLS.load(Ordering::SeqCst) > 5);
+    }
+}
+
+// ---- the measuring tool: the real streaming recogniser through the recorder, a recording played in real time ----
+
+/// A recording played to the recorder as a microphone does: a tenth of a second of sound each tenth of a second.
+struct Playing(Arc<std::sync::Mutex<Vec<f32>>>, Arc<AtomicBool>);
+impl Source for Playing {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn Capture>, String> {
+        let (pcm, open) = (self.0.clone(), self.1.clone());
+        open.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let pcm = pcm.lock().unwrap().clone();
+            let start = std::time::Instant::now();
+            for (i, c) in pcm.chunks(1600).enumerate() {
+                // each chunk is given when it has been spoken
+                let due = std::time::Duration::from_millis(100 * (i as u64 + 1));
+                if let Some(wait) = due.checked_sub(start.elapsed()) {
+                    std::thread::sleep(wait);
+                }
+                if !open.load(Ordering::SeqCst) {
+                    return;
+                }
+                sink(c);
+            }
+        });
+        Ok(Box::new(Mic(self.1.clone())))
+    }
+}
+
+/// `COMMONTY_LISTEN_LIB` (libcommonty_listen.so), `COMMONTY_LISTEN_DIR` (encoder-480ms.onnx, decoder-480ms.onnx, joiner-480ms.onnx, tokens.txt)
+/// and `COMMONTY_WAV_DIR` (16 kHz mono 16-bit wavs): for each of the ten shortest and ten longest, when the first words show after the
+/// speech begins and when the text is ready after the speech ends. Real time: a recording of 30 s takes 30 s.
+/// `cargo test -p commonty-voice-run --test record -- --ignored --nocapture the_first_words`
+#[test]
+#[ignore = "a measuring tool"]
+fn the_first_words_and_the_final_text_through_the_recorder() {
+    use commonty_voice_run::listen::Listener;
+    let (lib, dir, wavs) = (std::env::var("COMMONTY_LISTEN_LIB").unwrap(), std::env::var("COMMONTY_LISTEN_DIR").unwrap(), std::env::var("COMMONTY_WAV_DIR").unwrap());
+    let d = std::path::PathBuf::from(dir);
+    let files = ["encoder-480ms.onnx", "decoder-480ms.onnx", "joiner-480ms.onnx", "tokens.txt"].map(|n| d.join(n));
+    let t = std::time::Instant::now();
+    let listener = Listener::open(&files, Some(std::path::Path::new(&lib))).expect("the recogniser opens");
+    println!("the recogniser opened in {:.1} s (once, behind, at unlock)", t.elapsed().as_secs_f32());
+    let mut all: Vec<(f32, Vec<f32>)> = std::fs::read_dir(wavs).unwrap().filter_map(|e| {
+        let p = e.ok()?.path();
+        let b = std::fs::read(&p).ok()?;
+        // the samples start after the "data" chunk's header, wherever it is
+        let at = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let pcm: Vec<f32> = b[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        Some((pcm.len() as f32 / 16000.0, pcm))
+    }).collect();
+    all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let n = all.len();
+    let picks: Vec<_> = all.iter().take(10).chain(all.iter().skip(n - 10)).collect();
+    let (a, dv, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(1)));
+    let shared = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let r = Recorder::with_engines(Arc::new(Playing(shared.clone(), Arc::new(AtomicBool::new(false)))), Engines { ears, brain: None, vad: None, warm: None });
+    r.hear_with_listener(listener);
+    let (mut first, mut ready) = (Vec::new(), Vec::new());
+    for (secs, pcm) in picks {
+        // 0.3 s of quiet first, as when the key is pressed before the person speaks
+        let mut p = vec![0.0f32; 4800];
+        p.extend_from_slice(pcm);
+        let onset = p.iter().position(|s| s.abs() > 0.025).unwrap() as f32 / 16000.0;
+        let end = p.len() as f32 / 16000.0;
+        *shared.lock().unwrap() = p;
+        let began = std::time::Instant::now();
+        r.start(Kind::Dictation, None).unwrap();
+        let mut at = None;
+        while began.elapsed().as_secs_f32() < end {
+            if at.is_none() && !r.heard().is_empty() {
+                at = Some(began.elapsed().as_secs_f32() - onset);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let stopped = std::time::Instant::now();
+        let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &Context { account: &a, device: &dv, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] }).unwrap() else { panic!() };
+        let after = stopped.elapsed().as_secs_f32();
+        println!("{secs:5.1} s: first words {:?} s after the speech began; text ready {after:.2} s after the end: {}", at.map(|x| (x * 100.0).round() / 100.0), done.outcome.text);
+        if let Some(x) = at {
+            first.push(x);
+        }
+        ready.push(after);
+        r.forget_second();
+    }
+    let stat = |name: &str, mut v: Vec<f32>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("{name}: median {:.2} s, worst {:.2} s ({} of 20)", v[v.len() / 2], v[v.len() - 1], v.len());
+    };
+    stat("first words after the speech began", first);
+    stat("final text after the end", ready);
 }

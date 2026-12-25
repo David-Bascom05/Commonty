@@ -17,6 +17,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+pub mod listen;
 pub mod worker;
 
 /// A meeting may be recorded this long (two hours); a dictation, ten minutes.
@@ -266,6 +267,31 @@ struct Active {
     started: std::time::Instant,
     /// ends the hearing thread (a dictation's words while it is spoken)
     over: Arc<std::sync::atomic::AtomicBool>,
+    /// the streaming recogniser's end of the recording: it gives back the model and the whole text (`stream`)
+    stream: Option<std::sync::mpsc::Receiver<StreamEnd>>,
+}
+
+/// What the streaming recogniser hands back when the recording is over
+struct StreamEnd {
+    listener: listen::Listener,
+    text: Result<String, String>,
+}
+
+/// The streaming recogniser, loaded once (a dozen seconds) and kept between dictations
+enum Slot {
+    Empty,
+    Loading,
+    Ready(listen::Listener),
+}
+
+/// How long the end of a recording waits for the streaming recogniser to give its last words: it has a tenth of a second of
+/// sound left to hear and what it held back, about a quarter of a second of work. Past this it is given up for the sentence
+/// (the heavier recogniser does it, as when there is none), and loaded again for the next.
+const STREAM_END_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The languages the streaming recogniser knows (English and Chinese): for any other the heavier one hears the sentence
+fn streams(languages: &[String]) -> bool {
+    languages.iter().all(|l| matches!(l.split(['-', '_']).next().unwrap_or(""), "en" | "zh"))
 }
 
 /// How often the words so far are asked for while a dictation is spoken, and the pass that is too slow for it: a computer
@@ -292,17 +318,22 @@ pub struct Recorder {
     kept: Mutex<Option<(Kind, Vec<f32>)>>,
     // the words of a dictation so far, while it is spoken (zeroed when it ends), and what to expect of it
     heard: Arc<Mutex<String>>,
+    // the streaming recogniser: its four files, the library, and the model once loaded
+    listen_files: Mutex<Option<([std::path::PathBuf; 4], Option<std::path::PathBuf>)>>,
+    listener: Arc<Mutex<Slot>>,
+    // the last dictation's sound, held in memory for the heavier recogniser's second look and zeroed after it
+    second: Mutex<Option<Vec<f32>>>,
     hint: Mutex<(Vec<String>, Vec<String>)>,
 }
 
 impl Recorder {
     pub fn new(source: Arc<dyn Source>) -> Recorder {
-        Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), hint: Mutex::new((Vec::new(), Vec::new())) }
+        Recorder { source, engines: Arc::new(Mutex::new(None)), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), listen_files: Mutex::new(None), listener: Arc::new(Mutex::new(Slot::Empty)), second: Mutex::new(None), hint: Mutex::new((Vec::new(), Vec::new())) }
     }
 
     /// Engines already loaded (the tests', or kept from a first run).
     pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder {
-        Recorder { source, engines: Arc::new(Mutex::new(Some(Arc::new(engines)))), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), hint: Mutex::new((Vec::new(), Vec::new())) }
+        Recorder { source, engines: Arc::new(Mutex::new(Some(Arc::new(engines)))), active: Mutex::new(None), helper: Mutex::new(None), command: Mutex::new(None), kept: Mutex::new(None), heard: Arc::new(Mutex::new(String::new())), listen_files: Mutex::new(None), listener: Arc::new(Mutex::new(Slot::Empty)), second: Mutex::new(None), hint: Mutex::new((Vec::new(), Vec::new())) }
     }
 
     /// Runs the models in a process of their own, started with `command` (the app itself with its worker
@@ -322,6 +353,69 @@ impl Recorder {
         }
     }
 
+    /// Words while the person speaks: the streaming recogniser's four files (checked by the caller) and, for a test, the library.
+    /// It is loaded now, behind this call (a dozen seconds, once), so that the first dictation has it; a computer without the
+    /// library, or whose model does not open, dictates without it.
+    pub fn hear_with(&self, files: [std::path::PathBuf; 4], library: Option<std::path::PathBuf>) {
+        *self.listen_files.lock().unwrap_or_else(|e| e.into_inner()) = Some((files, library));
+        self.load_listener();
+    }
+
+    /// A recogniser already loaded (the tests').
+    #[doc(hidden)]
+    pub fn hear_with_listener(&self, l: listen::Listener) {
+        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Ready(l);
+    }
+
+    fn load_listener(&self) {
+        let Some((files, library)) = self.listen_files.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        {
+            let mut slot = self.listener.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(*slot, Slot::Empty) {
+                return;
+            }
+            *slot = Slot::Loading;
+        }
+        let slot = self.listener.clone();
+        // ends when the model is in (or has failed)
+        std::thread::spawn(move || {
+            let loaded = listen::Listener::open(&files, library.as_deref());
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            *s = match loaded {
+                Ok(l) => Slot::Ready(l),
+                Err(e) => {
+                    eprintln!("words while you speak: {e}");
+                    Slot::Empty
+                }
+            };
+        });
+    }
+
+    /// The heavier recogniser's second look at the last dictation, from the sound held for it, which is zeroed as it is done. The
+    /// text it makes (None if it is not there, or hears nothing). Never waited for: run it behind, and let it only replace history.
+    pub fn second_look(&self, dir: &Path, device: &Device, vocab: &Vocabulary) -> Option<String> {
+        let mut pcm = self.second.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        let text = self.engines(dir, Kind::Dictation).ok().and_then(|e| {
+            dictate::recognise(e.ears.as_ref(), &pcm, device, vocab).ok().map(|segs| segs.iter().map(|s| s.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" "))
+        });
+        pcm.iter_mut().for_each(|s| *s = 0.0);
+        text.filter(|t| !t.is_empty())
+    }
+
+    /// What the heavier recogniser's second look (`second_look`) makes of the dictation, cleaned if the clean-up model is there and wanted:
+    /// the text that replaces the history entry, if it is another than was typed.
+    pub fn second_text(&self, dir: &Path, t: &dictate::Tidy, better: &str) -> Option<String> {
+        let engines = self.engines(dir, Kind::Dictation).ok()?;
+        t.second_look(better, engines.brain.as_deref())
+    }
+
+    /// Throws the sound kept for the second look away (the next recording does it too)
+    pub fn forget_second(&self) {
+        if let Some(mut p) = self.second.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            p.iter_mut().for_each(|s| *s = 0.0);
+        }
+    }
+
     /// The languages the person speaks and the words to expect, for the words shown while a dictation is spoken (the recording's own
     /// final pass is given them by its `Context`).
     pub fn hint(&self, languages: Vec<String>, context: Vec<String>) {
@@ -332,6 +426,74 @@ impl Recorder {
     /// not up yet, or when this computer is too slow to hear while it is spoken.
     pub fn heard(&self) -> String {
         self.heard.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    // The streaming recogniser, if it is loaded and the person's languages are its own: a thread feeds it the sound as it comes, a
+    // tenth of a second at a time, and the words are shown as they are written. When the recording is over the thread gives the
+    // model back with the whole text (`StreamEnd`). Never more than the recogniser's own work: nothing waits for it but the end.
+    fn stream(&self, buf: Arc<Mutex<AudioBuffer>>, over: Arc<std::sync::atomic::AtomicBool>) -> Option<std::sync::mpsc::Receiver<StreamEnd>> {
+        if !streams(&self.hint.lock().unwrap_or_else(|e| e.into_inner()).0) {
+            return None;
+        }
+        let mut listener = {
+            let mut slot = self.listener.lock().unwrap_or_else(|e| e.into_inner());
+            match std::mem::replace(&mut *slot, Slot::Empty) {
+                Slot::Ready(l) => l,
+                other => {
+                    *slot = other;
+                    drop(slot);
+                    self.load_listener();
+                    return None;
+                }
+            }
+        };
+        let heard = self.heard.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // ends when the recording does: it sends the model back, and is gone
+        std::thread::spawn(move || {
+            use std::sync::atomic::Ordering::Relaxed;
+            let (mut fed, mut text) = (0usize, String::new());
+            let mut failed = None;
+            let mut feed = |listener: &mut listen::Listener, text: &mut String, last: bool| -> Result<(), String> {
+                loop {
+                    let chunk: Vec<f32> = {
+                        let b = buf.lock().unwrap_or_else(|e| e.into_inner());
+                        let all = b.samples();
+                        if fed >= all.len() {
+                            Vec::new()
+                        } else {
+                            let to = (fed + 1600 * 4).min(all.len());
+                            all[fed..to].to_vec()
+                        }
+                    };
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    fed += chunk.len();
+                    let mut chunk = chunk;
+                    let new = listener.hear(&chunk);
+                    chunk.iter_mut().for_each(|s| *s = 0.0);
+                    text.push_str(&new?);
+                    *heard.lock().unwrap_or_else(|e| e.into_inner()) = text.trim().to_string();
+                    if !last && over.load(Relaxed) {
+                        break;
+                    }
+                }
+                Ok(())
+            };
+            while !over.load(Relaxed) && failed.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if let Err(e) = feed(&mut listener, &mut text, false) {
+                    failed = Some(e);
+                }
+            }
+            let result = match failed {
+                Some(e) => Err(e),
+                None => feed(&mut listener, &mut text, true).and_then(|()| listener.finish().map(|t| text.push_str(&t))).map(|()| text.trim().to_string()),
+            };
+            let _ = tx.send(StreamEnd { listener, text: result });
+        });
+        Some(rx)
     }
 
     // A thread that asks the engine, once a second, for the words of the last stretch said: they appear while the person speaks,
@@ -436,10 +598,15 @@ impl Recorder {
         }))?;
         let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.forget_second();
+        let mut stream = None;
         if kind == Kind::Dictation {
-            self.hear_meanwhile(buf.clone(), over.clone());
+            stream = self.stream(buf.clone(), over.clone());
+            if stream.is_none() {
+                self.hear_meanwhile(buf.clone(), over.clone());
+            }
         }
-        *active = Some(Active { kind, buf, capture, started: std::time::Instant::now(), over });
+        *active = Some(Active { kind, buf, capture, started: std::time::Instant::now(), over, stream });
         drop(active);
         self.warm(kind);
         Ok(())
@@ -449,11 +616,30 @@ impl Recorder {
     /// closed before anything else happens, and the audio is zeroed after.
     pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String> {
         let a = self.active.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("Not recording")?;
-        let Active { kind, buf, capture, over, .. } = a;
-        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        let Active { kind, buf, capture, over, stream, .. } = a;
+        // the microphone first, so that the last sound is in the buffer before the streaming recogniser is told it is over
         drop(capture);
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        let streamed = stream.and_then(|rx| self.streamed(rx));
         self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let pcm: Vec<f32> = buf.lock().unwrap_or_else(|e| e.into_inner()).samples().to_vec();
+        // the words were heard while they were spoken: the text is ready now. The heavier recogniser's second look at the sound
+        // (kept in memory until it has run) and the clean-up model come after, behind, and only replace history.
+        if let Some(text) = streamed.filter(|t| !t.trim().is_empty()) {
+            let d = dictate::dictate_streamed(&text, ctx.account.clean_up, ctx.app, ctx.account, ctx.device, ctx.vocab, ctx.device_name, ctx.id, ctx.now);
+            buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            return match d {
+                Ok(d) => {
+                    *self.second.lock().unwrap_or_else(|e| e.into_inner()) = Some(pcm);
+                    Ok(Finished::Dictation(Box::new(d)))
+                }
+                Err(e) => {
+                    let mut pcm = pcm;
+                    pcm.iter_mut().for_each(|s| *s = 0.0);
+                    Err(e.to_string())
+                }
+            };
+        }
         let result = self.finish(kind, &pcm, dir, ctx);
         buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let mut pcm = pcm;
@@ -477,15 +663,42 @@ impl Recorder {
         t.run(engines.brain.as_deref()?)
     }
 
+    // The streaming recogniser's last words and the model back in its place, waiting a little for it (`STREAM_END_WAIT`): the whole
+    // text, or none when it failed or took too long (the heavier recogniser then hears the sentence, as when there is none).
+    fn streamed(&self, rx: std::sync::mpsc::Receiver<StreamEnd>) -> Option<String> {
+        match rx.recv_timeout(STREAM_END_WAIT) {
+            Ok(end) => {
+                let text = end.text.clone();
+                // a model that failed is not kept: it is loaded again for the next dictation
+                if text.is_ok() {
+                    *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Ready(end.listener);
+                } else {
+                    drop(end.listener);
+                    self.load_listener();
+                }
+                text.ok()
+            }
+            Err(_) => {
+                self.load_listener();
+                None
+            }
+        }
+    }
+
     /// Throws the recording away.
     pub fn cancel(&self) {
         if let Some((_, mut pcm)) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take() {
             pcm.iter_mut().for_each(|s| *s = 0.0);
         }
+        self.forget_second();
         if let Some(a) = self.active.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            a.over.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
             drop(a.capture);
+            a.over.store(true, std::sync::atomic::Ordering::Relaxed);
+            // the streaming recogniser gives its model back (and what it heard is dropped, zeroed with the buffer)
+            if let Some(rx) = a.stream {
+                let _ = self.streamed(rx);
+            }
+            self.heard.lock().unwrap_or_else(|e| e.into_inner()).clear();
             a.buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
