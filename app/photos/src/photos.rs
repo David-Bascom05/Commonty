@@ -35,7 +35,8 @@ impl OfSitting for HiddenUntil {
 // with the token picture addresses carry: new each time the library opens,
 // so a lock makes every address the window's cache holds useless; and the
 // pictures fitted to the viewer (photos_fit.rs), gone with it. Pictures and
-// queries read the library together; only changes wait for each other
+// queries read the library together; only changes wait for each other, and
+// nothing for a refresh
 #[derive(Clone)]
 struct Opened {
     lib: Arc<Shared>,
@@ -300,7 +301,7 @@ pub enum Bring {
 /// The library reads what changed under photos/ (only those entries and
 /// packs: library.rs, refresh): the screen reads the library's own list
 pub fn read_again(device: &Device) {
-    let done = opened(device).and_then(|o| o.lib.write().refresh(&Store(device)));
+    let done = opened(device).and_then(|o| o.lib.refresh(&Store(device)));
     if let Err(e) = done {
         eprintln!("photos not read again: {e}");
     }
@@ -600,8 +601,7 @@ impl PhotosExt for Device {
             return self.photos_shared(action);
         }
         if what == "refresh" {
-            let mut lib = p.write();
-            lib.refresh(&b)?;
+            p.refresh(&b)?;
             return Ok(json!({ "ok": true }));
         }
         let shown = self.hidden_open();

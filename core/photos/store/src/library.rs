@@ -497,7 +497,7 @@ impl Photos {
         f.entry(name.to_string()).or_default().clone()
     }
 
-    fn save(&self) -> Result<(), String> {
+    pub(crate) fn save(&self) -> Result<(), String> {
         let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
         self.disk.put(STATE, &serde_json::to_vec(&local).map_err(|e| e.to_string())?)
     }
@@ -525,6 +525,12 @@ impl Photos {
     /// read, stops nothing else: it stays as last seen, is counted in
     /// `unread`, and is tried again at the next refresh.
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
+        self.take_in(b)?;
+        self.save()
+    }
+
+    // `refresh`, in memory alone
+    pub(crate) fn take_in(&mut self, b: &dyn Blobs) -> Result<(), String> {
         let mut unread = 0;
         let listed = Self::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
@@ -604,7 +610,7 @@ impl Photos {
         }
         self.packs = packs;
         self.unread = unread;
-        self.save()
+        Ok(())
     }
 
     // the entry ids a pack holds, read from its table
