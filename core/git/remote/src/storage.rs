@@ -14,6 +14,9 @@ pub trait Storage {
     // whether this box was taken off the account: what it holds counts no more
     fn removed(&self, _place: u64) -> bool { false }
     fn list(&self) -> Vec<Listed>;
+    /// `list`, of the folder `folder` (ending in `/`): asked for each
+    /// repository, so where it can, it looks at that folder's files alone
+    fn list_under(&self, folder: &str) -> Vec<Listed> { self.list().into_iter().filter(|l| l.path.starts_with(folder)).collect() }
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
     fn delete(&mut self, name: &str) -> Result<(), String>;
@@ -41,6 +44,7 @@ impl Storage for Client {
     fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { Client::store(self, place) }
     fn removed(&self, place: u64) -> bool { self.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { Client::list(self) }
+    fn list_under(&self, folder: &str) -> Vec<Listed> { Client::list_under(self, folder) }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Client::get(self, name).map_err(|e| e.to_string()) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Client::put(self, name, data).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&mut self, name: &str) -> Result<(), String> { Client::delete(self, name).map_err(|e| e.to_string()) }

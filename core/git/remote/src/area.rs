@@ -173,7 +173,7 @@ impl Area for Private<'_> {
     fn names(&mut self, dir: &str) -> Vec<String> {
         let under = format!("{}{dir}/", self.base);
         self.c
-            .list()
+            .list_under(&under)
             .into_iter()
             .filter(|l| !l.conflict)
             .filter_map(|l| l.path.strip_prefix(&under).map(str::to_string))

@@ -890,6 +890,7 @@ crate::storage: pub trait Storage :: fn device_key(&self) -> Arc<dyn DeviceKey>
 crate::storage: pub trait Storage :: fn dir(&self) -> &Path
 crate::storage: pub trait Storage :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
 crate::storage: pub trait Storage :: fn list(&self) -> Vec<Listed>
+crate::storage: pub trait Storage :: fn list_under(&self, folder: &str) -> Vec<Listed>
 crate::storage: pub trait Storage :: fn on_boxes(&self, _prefix: &str) -> bool
 crate::storage: pub trait Storage :: fn owner(&self) -> Key
 crate::storage: pub trait Storage :: fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>
