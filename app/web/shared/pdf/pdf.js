@@ -86,6 +86,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
           const w = sizes[i].w, h = sizes[i].h;
           const span = el("span", { text: l.text, dataset: { line: String(k) },
             style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;width:${((x1 - x0) / w * 100).toFixed(3)}%;height:${((y1 - y0) / h * 100).toFixed(3)}%` });
+          // a line that runs down a page turned on its side
+          if (l.text.length > 1 && y1 - y0 > x1 - x0) span.style.writingMode = "vertical-rl";
           return span;
         }));
         mark();
