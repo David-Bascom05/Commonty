@@ -64,3 +64,4 @@ testing = ["dep:tempfile"]
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+rayon = "1"

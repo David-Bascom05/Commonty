@@ -5635,6 +5635,9 @@ impl Client {
             });
         }
         self.save()?;
+        // these writes must take the way along: they give way to a person as
+        // the question of room does, and on the pool's threads they would
+        // otherwise run under whatever another caller left there
         let way = crate::boxes::carried();
         files
             .par_iter()

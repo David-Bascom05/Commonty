@@ -540,16 +540,21 @@ impl Prepared {
     /// boxes: slow, and with no client.
     pub fn send(&self) -> Result<(), Error> {
         let (k, m) = (self.k as u32, self.m as u32);
+        // the pool's threads are shared: without this a write could run under
+        // what another caller's thread gives way to
+        let way = crate::boxes::carried();
         self.files
             .par_iter()
             .zip(self.chosen.par_iter())
             .enumerate()
             .try_for_each(|(i, (f, place))| -> Result<(), Error> {
-                let store = self.stores.get(place).ok_or(Error::Corrupt("place without a store"))?;
-                let name=piece_name(&self.rec.id,k,m,i as u32);
-                crate::recovery::reserve_write(store.as_ref(),&name,&f.file)?;
-                store.put(&name, &f.file)?;
-                Ok(())
+                crate::boxes::carry_on(&way, || {
+                    let store = self.stores.get(place).ok_or(Error::Corrupt("place without a store"))?;
+                    let name=piece_name(&self.rec.id,k,m,i as u32);
+                    crate::recovery::reserve_write(store.as_ref(),&name,&f.file)?;
+                    store.put(&name, &f.file)?;
+                    Ok(())
+                })
             })?;
         put_stripe_records(&self.stores, &self.st)?;
         put_keep(&self.stores, self.device.as_ref(), &self.signers, &self.st, &self.st.holders, 1, vec![0; self.st.n() as usize]);
