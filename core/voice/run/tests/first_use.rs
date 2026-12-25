@@ -241,3 +241,30 @@ fn the_time_the_models_take_to_load_cold_and_warm() {
         drop(w);
     }
 }
+
+/// How fast the clean-up model answers a chat on this computer: the first token, and tokens a second after it.
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
+fn how_fast_the_chat_model_answers() {
+    use commonty_ai_runtime::backend::{Event, Flow, Job, Limits, Message, Role};
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    let t = Instant::now();
+    let engines = commonty_voice_run::Engines::from_store(&dir, true).expect("engines");
+    println!("model loaded in {:.1?}", t.elapsed());
+    let brain = engines.brain.as_ref().expect("the chat model");
+    for (what, ask, most) in [("a short answer", "What is the capital of France? Answer in one sentence.", 40u32), ("a paragraph", "Explain in a paragraph why the sky is blue.", 160)] {
+        let messages = vec![Message::text(Role::User, ask.to_string())];
+        let t = Instant::now();
+        let mut answer = String::new();
+        let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: most, ..Limits::default() }, slot: None };
+        let done = brain.run(&job, &mut |e| {
+            if let Event::Text { text } = e {
+                answer.push_str(&text);
+            }
+            Flow::Go
+        })
+        .unwrap();
+        let took = t.elapsed().as_secs_f32();
+        println!("{what}: {took:.1}s for {} tokens ({:.1} tokens a second, the whole answer given at once): {:?}", done.usage.output, done.usage.output as f32 / took, answer.chars().take(120).collect::<String>());
+    }
+}
