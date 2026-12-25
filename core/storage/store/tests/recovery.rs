@@ -461,3 +461,162 @@ fn failed_retained_history_revalidation_invalidates_ack_even_when_live_state_is_
     for (i,store) in stores.into_iter().enumerate(){store.offline.store(false,Ordering::SeqCst);client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store);}
     client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
 }
+
+// The boxes' own authority, not MemStore: it freezes what MemStore forgets
+#[cfg(unix)]
+fn authorities(dir:&std::path::Path,n:usize)->Vec<Arc<DirStore>> {
+    (0..n).map(|i|{
+        let path=dir.join(format!("disk{i}"));
+        let authority=Arc::new(DirStore::create_local(&path).unwrap());
+        let socket=dir.join(format!("authority{i}.sock"));
+        let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move||commonty_storage::retention_rpc::serve_listener(listener,
+            vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority,0)))]).unwrap());
+        Arc::new(DirStore::remote(&path,&socket,0))
+    }).collect()
+}
+
+#[cfg(unix)]
+fn saved(c:&mut Client,name:&str) {
+    c.put(name,name.as_bytes()).unwrap();
+    let report=c.flush().unwrap();
+    assert!(c.protection_status().current_protected,"{name}: {report:?}");
+}
+
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[cfg(unix)]
+#[test]
+fn a_second_device_saves_protected_and_the_two_take_turns() {
+    let disks=TempDir::new().unwrap();let stores=authorities(disks.path(),3);
+    let attach=|c:&mut Client|for (i,s) in stores.iter().enumerate(){c.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),s.clone());};
+    let first=TempDir::new().unwrap();let (mut a,key)=Client::init(first.path(),"laptop").unwrap();
+    attach(&mut a);
+    saved(&mut a,"one");
+    let second=TempDir::new().unwrap();let mut b=Client::recover(second.path(),"replacement",&key).unwrap();
+    attach(&mut b);b.sync().unwrap();
+    saved(&mut b,"two");
+    a.sync().unwrap();
+    saved(&mut a,"three");
+    b.sync().unwrap();
+    saved(&mut b,"four");
+}
+
+// boxes as the app has them: homes observed, never claimed or pinned
+#[cfg(unix)]
+struct Observed {keys:Vec<[u8;32]>}
+#[cfg(unix)]
+impl Observed {
+    fn attach(c:&mut Client,stores:&[Arc<DirStore>])->Observed {
+        let keys:Vec<[u8;32]>=(1..=stores.len() as u8).map(|i|[i;32]).collect();
+        for (i,(k,s)) in keys.iter().zip(stores).enumerate() {
+            c.attach(commonty_storage::locate::box_place(k),"unknown","unknown",&format!("box{i}"),s.clone());
+        }
+        c.set_worker_key([5;32]).unwrap();
+        Observed{keys}
+    }
+    fn homes(&self,c:&mut Client,ids:&[&str]) {
+        c.set_observed_homes(self.keys.iter().copied().zip(ids.iter().map(|s|s.to_string())).collect()).unwrap();
+    }
+}
+
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[cfg(unix)]
+#[test]
+fn a_home_learned_after_a_save_protects_it() {
+    let disks=TempDir::new().unwrap();let stores=authorities(disks.path(),3);
+    let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"phone").unwrap();
+    let boxes=Observed::attach(&mut c,&stores);
+    boxes.homes(&mut c,&["obs:aa","obs:aa","obs:bb"]);
+    c.put("early",b"two boxes look like one home").unwrap();c.flush().unwrap();
+    assert!(!c.protection_status().established);
+    boxes.homes(&mut c,&["obs:aa","obs:bb","obs:cc"]);
+    saved(&mut c,"later");
+}
+
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[cfg(unix)]
+#[test]
+fn homes_renamed_or_split_after_protection_never_stop_saves() {
+    let disks=TempDir::new().unwrap();let stores=authorities(disks.path(),4);
+    let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"phone").unwrap();
+    let boxes=Observed::attach(&mut c,&stores);
+    boxes.homes(&mut c,&["obs:aa","obs:bb","obs:cc","obs:cc"]);
+    saved(&mut c,"first");
+    // the same homes under new names (a box joining a home renames it)
+    boxes.homes(&mut c,&["obs:a2","obs:b2","obs:c2","obs:c2"]);
+    saved(&mut c,"renamed");
+    // two boxes that shared a home at protection are seen apart: still one
+    boxes.homes(&mut c,&["obs:aa","obs:bb","obs:cc","obs:dd"]);
+    saved(&mut c,"split");
+    let places=c.pinned_recovery_locations().unwrap();
+    let homes:std::collections::BTreeSet<_>=places.values().map(|v|v.0).collect();
+    assert_eq!(homes.len(),3,"a box cannot gain a home of its own: {places:?}");
+    // and merged: less independence, still saving
+    boxes.homes(&mut c,&["obs:aa","obs:aa","obs:cc","obs:cc"]);
+    let _=c.put("merged",b"fewer homes");let _=c.flush();
+    assert!(c.protection_status().established);
+    assert_eq!(c.get("first").unwrap(),b"first");
+}
+
+// The order everyone who sets up boxes and starts to use them goes through
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[cfg(unix)]
+#[test]
+fn saved_before_the_homes_are_known_then_protected_and_a_second_device_joins() {
+    let disks=TempDir::new().unwrap();let stores=authorities(disks.path(),3);
+    let first=TempDir::new().unwrap();let (mut a,_)=Client::init(first.path(),"phone").unwrap();
+    let boxes=Observed::attach(&mut a,&stores);
+    a.put("at-once",b"saved before any home is known").unwrap();
+    let _=a.flush();
+    assert!(!a.protection_status().established);
+    // one box seen apart, the others not yet; then all three
+    boxes.homes(&mut a,&["obs:aa","obs:aa","obs:bb"]);
+    let _=a.flush();
+    boxes.homes(&mut a,&["obs:aa","obs:bb","obs:cc"]);
+    saved(&mut a,"once-known");
+    let second=TempDir::new().unwrap();let second=second.path().join("laptop");
+    let through=commonty_storage::catalog::BoxRec{place:commonty_storage::locate::box_place(&boxes.keys[0]),path:"mem:0".into(),region:"unknown".into(),home:"unknown".into(),name:"box0".into()};
+    let code=commonty_storage::client::request_join(&second,"laptop",stores[0].clone(),&through).unwrap();
+    a.approve(&code).unwrap();
+    let (mut b,_)=commonty_storage::client::finish_join(&second,stores[0].clone()).unwrap();
+    let theirs=Observed::attach(&mut b,&stores);
+    b.sync().unwrap();
+    // it has not heard of any home yet, then hears them under names of its own
+    b.put("early",b"the new device saves at once too").unwrap();
+    let _=b.flush();
+    theirs.homes(&mut b,&["obs:a2","obs:b2","obs:c2"]);
+    saved(&mut b,"joined");
+    b.sync().unwrap();
+    a.sync().unwrap();
+    saved(&mut a,"back");
+    assert_eq!(a.get("joined").unwrap(),b"joined");
+    assert_eq!(a.get("at-once").unwrap(),b"saved before any home is known");
+}
+
+// A device closed or lost before it committed leaves its saves to the others:
+// one that sees them commits them at a sync, once, and then both rest
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[cfg(unix)]
+#[test]
+fn saves_no_commit_covers_are_committed_once_by_whoever_sees_them() {
+    let disks=TempDir::new().unwrap();let stores=authorities(disks.path(),3);
+    let first=TempDir::new().unwrap();let (mut a,key)=Client::init(first.path(),"phone").unwrap();
+    let boxes=Observed::attach(&mut a,&stores);
+    boxes.homes(&mut a,&["obs:aa","obs:bb","obs:cc"]);
+    a.put("mine",b"one").unwrap();a.sync().unwrap();
+    let second=TempDir::new().unwrap();let mut b=Client::recover(second.path(),"laptop",&key).unwrap();
+    let theirs=Observed::attach(&mut b,&stores);
+    theirs.homes(&mut b,&["obs:aa","obs:bb","obs:cc"]);
+    b.sync().unwrap();
+    b.put("theirs",b"two").unwrap();b.sync().unwrap();
+    let commits=||stores[0].list("recovery/commits/").unwrap().len();
+    // as if it had been closed before committing: no mark says it did
+    for s in &stores {for n in s.list("index/").unwrap() {if n.starts_with("index/covered.") {s.delete(&n).unwrap();}}}
+    let before=commits();
+    a.sync().unwrap();
+    assert!(commits()>before,"the first device commits what it sees");
+    assert_eq!(a.get("theirs").unwrap(),b"two");
+    let after=commits();
+    for _ in 0..3 {b.sync().unwrap();a.sync().unwrap();}
+    assert_eq!(commits(),after,"nobody commits the same saves again");
+}

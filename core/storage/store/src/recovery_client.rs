@@ -1,6 +1,6 @@
 use super::*;
 use crate::recovery::{self, Envelope, Snapshot};
-use crate::recovery_certificate::{Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
+use crate::recovery_certificate::{keep_together, ASSIGNMENT_NAME, Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
 use serde::{Deserialize, Serialize};
 
 const JOURNAL: &str = "recovery-journal";
@@ -202,10 +202,33 @@ impl Client {
         Ok(next)
     }
 
-    fn recovery_assignment(&self,places:&[Place])->Result<Assignment,Error> {
-        let previous:Option<Assignment>=kept::read(&self.dir.join("recovery-assignment"))?
+    /// The account's newest home assignment: this device's, or a newer one a
+    /// box holds, kept here from then on. Whether no other says otherwise
+    /// under the same number (two devices made one at once)
+    fn newest_assignment(&self)->Result<(Option<Assignment>,bool),Error> {
+        let mut newest:Option<Assignment>=kept::read(&self.dir.join("recovery-assignment"))?
             .map(|b|serde_json::from_slice(&b).map_err(|_|Error::Corrupt("recovery assignment"))).transpose()?;
-        if let Some(old)=&previous {old.verify(self.owner())?;}
+        if let Some(old)=&newest {old.verify(self.owner())?;}
+        let (mut alone,mut taken)=(true,false);
+        for store in self.stores.values() {
+            let Ok(bytes)=store.get(ASSIGNMENT_NAME) else {continue};
+            let Ok(found)=serde_json::from_slice::<Assignment>(&bytes) else {continue};
+            // signed by a device of this account, as it was or as it is now
+            if found.verify(self.owner()).is_err() || !Account::decode(&found.account).is_ok_and(|a|self.account.extends(&a)||a.extends(&self.account)) {continue;}
+            match newest.as_ref() {
+                Some(n) if found.epoch<n.epoch => {}
+                Some(n) if found.epoch==n.epoch => alone&=found.bindings==n.bindings && found.account==n.account,
+                _ => {newest=Some(found);alone=true;taken=true;}
+            }
+        }
+        if let Some(n)=newest.as_ref().filter(|_|taken) {
+            atomic_write(&self.dir,"recovery-assignment",&serde_json::to_vec(n).unwrap(),self.faults.as_deref())?;
+        }
+        Ok((newest,alone))
+    }
+
+    fn recovery_assignment(&self,places:&[Place])->Result<Assignment,Error> {
+        let (previous,alone)=self.newest_assignment()?;
         // Observed homes merge and split (homes.rs): a binding issued before
         // protection promised nothing, so a box's binding follows its home;
         // one issued under it waits for a migration, never best effort
@@ -216,18 +239,24 @@ impl Client {
             if !store.retention_capability().unwrap_or(false){continue;}
             let authority=store.authority_key()?;
             let binding=Binding{authority,place:p.id,home:p.home,region:p.region};
-            if established && previous.as_ref().is_some_and(|old|old.bindings.iter().any(|b|b.place==p.id && *b!=binding)) {
-                return Err(Error::Refused("retention authority or pinned home changed; explicit safe migration required".into()));
+            if established && previous.as_ref().is_some_and(|old|old.bindings.iter().any(|b|b.place==p.id && b.authority!=authority)) {
+                return Err(Error::Refused("retention authority changed; explicit safe migration required".into()));
             }
             bindings.push(binding);
         }
         // Keep identities of temporarily offline holders in the signed map;
         // failure consumes redundancy, it does not rewrite home assignments.
         if let Some(old)=&previous {for binding in &old.bindings {
-            if !bindings.iter().any(|b|b.place==binding.place){bindings.push(binding.clone());}
+            if bindings.iter().any(|b|b.place==binding.place){continue;}
+            let mut kept=binding.clone();
+            // under protection it goes on in the home of those it shares one with
+            if established {
+                if let Some(mate)=old.bindings.iter().filter(|m|m.home==binding.home).find_map(|m|bindings.iter().find(|n|n.authority==m.authority)) {kept.home=mate.home;}
+            }
+            bindings.push(kept);
         }}
         bindings.sort_by_key(|b|b.authority);
-        if let Some(old)=previous.as_ref().filter(|old|old.bindings==bindings && old.account==self.account.encode()) {return Ok(old.clone());}
+        if let Some(old)=previous.as_ref().filter(|old|alone && old.bindings==bindings && old.account==self.account.encode()) {return Ok(old.clone());}
         let epoch=previous.map_or(Some(1),|a|a.epoch.checked_add(1)).ok_or(Error::Corrupt("home assignment epoch exhausted"))?;
         let assignment=Assignment::issue(epoch,&self.account,bindings,self.device.as_ref())?;
         atomic_write(&self.dir,"recovery-assignment",&serde_json::to_vec(&assignment).unwrap(),self.faults.as_deref())?;
@@ -251,10 +280,10 @@ impl Client {
         };
         for record in records {
             for anchor in &record.envelope.bootstrap_anchors {
-                if anchors.iter().any(|a|a.authority==anchor.authority && a!=anchor || a.place==anchor.place && a!=anchor) {
+                if anchors.iter().any(|a|(a.authority==anchor.authority)!=(a.place==anchor.place)) {
                     return Err(Error::Tampered("bootstrap authority changed identity or home"));
                 }
-                if !anchors.contains(anchor){anchors.push(anchor.clone());}
+                if !anchors.iter().any(|a|a.same_box(anchor)){anchors.push(anchor.clone());}
             }
             for witness in &record.envelope.protection_witnesses {
                 if !witnesses.iter().any(|w|w.authority==witness.authority){witnesses.push(witness.clone());}
@@ -631,7 +660,7 @@ impl Client {
         }
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
-        Ok(all.map(|(id,base)| {
+        let mut places:Vec<Place> = all.map(|(id,base)| {
             let mut p=Place{id,box_id:base,region:0,home:0,free:0,up:true};
             match pins.homes.get(&base) {
                 Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
@@ -642,7 +671,15 @@ impl Client {
                 _ => p.up = false,
             }
             p
-        }).collect())
+        }).collect();
+        // a save that counted them as one home goes on counting them so
+        let kept:Option<Assignment>=fs::read(self.dir.join("recovery-assignment")).ok().and_then(|b|serde_json::from_slice(&b).ok());
+        if let Some(old)=kept.filter(|a|a.verify(self.owner()).is_ok() && Account::decode(&a.account).is_ok_and(|a|a.protected())) {
+            let mut homes:Vec<(u64,u64)>=places.iter().map(|p|(p.id,p.home)).collect();
+            keep_together(&old.bindings,&mut homes);
+            for (p,(_,home)) in places.iter_mut().zip(homes) {p.home=home;}
+        }
+        Ok(places)
     }
 
     pub fn pinned_recovery_locations(&self)->Result<BTreeMap<u64,(u64,u64)>,Error> {
@@ -1343,6 +1380,8 @@ impl Client {
             if facts.key_state!=Some(key_state){*facts=RecoveryFacts::default();facts.key_state=Some(key_state);}
         }
         self.recovery_admission = None;
+        // what another device held together counts so here too
+        self.newest_assignment()?;
         // Revalidation covers retained history as well as the current catalog.
         // Persist pending before work so a failed attempt or restart cannot
         // keep advertising a stale successful acknowledgement.
@@ -1353,17 +1392,22 @@ impl Client {
                 let mut topology:Vec<_>=self.protection_places()?.into_iter().map(|p|(p.id,p.home,p.region,p.up,
             self.stores.get(&p.id).and_then(|s|s.authority_key().ok()).unwrap_or([0;32]),
             self.stores.get(&p.id).is_some_and(|s|s.retention_protected("").unwrap_or(false)))).collect();
-        topology.sort();self.recovery_admission = Some((self.recovery_ack_hash()?, topology));
+        topology.sort();
+        if self.recovery_admission.as_ref().is_none_or(|(_,last)|*last!=topology) { self.check_failed_anew(); }
+        self.recovery_admission = Some((self.recovery_ack_hash()?, topology));
         Ok(self.protection_status())
     }
 
     // protected already, or enough independent homes to become so now
-    fn mark_when_protecting(&mut self) -> Result<(), Error> {
-        if self.account.protected() { return Ok(()); }
-        let state = self.protection_state()?;
+    pub(super) fn can_protect(&self) -> Result<bool, Error> {
+        if self.protection_state()? == Protection::Established { return Ok(true); }
         let places = self.protection_places()?;
         let homes:BTreeSet<_> = places.iter().filter(|p|p.up && self.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false))).map(|p|p.home).collect();
-        if state == Protection::Established || homes.len()>=3 { self.mark_account_protected()?; }
+        Ok(homes.len()>=3)
+    }
+
+    fn mark_when_protecting(&mut self) -> Result<(), Error> {
+        if !self.account.protected() && self.can_protect()? { self.mark_account_protected()?; }
         Ok(())
     }
 
@@ -1676,6 +1720,17 @@ impl Client {
         atomic_write(&self.dir,name,&bytes,None)?;Ok(())
     }
 
+    // A check that failed runs again now, not after its period: after a commit
+    // to other boxes or homes than the last, what failed for want of them may
+    // pass. What it finds is recorded as any check's is
+    fn check_failed_anew(&self) {
+        let failed=|name| {let r=self.verification_record(name);r.checked_at!=0 && !r.success && !r.skipped && !r.pending};
+        // a failure is in its record, which the status reads
+        if failed("recovery-ciphertext-verification") {let _=self.verify_recovery_ciphertext();}
+        if failed("recovery-verification") {let _=self.verify_recovery_sample(16);}
+        if failed("recovery-synthetic-verification") {let _=self.verify_recovery_synthetic();}
+    }
+
     pub(super) fn verification_record(&self,name:&str)->VerificationStatus {
         fs::read(self.dir.join(name)).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -1947,6 +2002,23 @@ mod resource_tests {
             assert!(status.pending && passes<8,"{status:?}");
         }
         assert!(checked>75_000,"{checked} objects verified");
+    }
+
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+    #[test]
+    fn a_failed_check_runs_again_after_a_commit_to_other_boxes() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"again").unwrap();
+        let mut stores=Vec::new();
+        for i in 0..3 {let store=Arc::new(MemStore::retaining(256<<20));client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),store.clone());stores.push(store);}
+        client.put("file",b"retained").unwrap();client.flush().unwrap();client.clock=Some(100);
+        client.verify_recovery_if_due(false).unwrap();
+        for store in &stores{store.offline.store(true,std::sync::atomic::Ordering::SeqCst);}
+        client.clock=Some(100+7*86400);assert!(client.verify_recovery_if_due(false).is_err());
+        for store in &stores{store.offline.store(false,std::sync::atomic::Ordering::SeqCst);}
+        assert!(!client.recovery_verification_status().success);
+        client.attach(103,"r","h3","b3",Arc::new(MemStore::retaining(256<<20)));
+        assert!(client.commit_recovery().unwrap().current_protected);
+        assert!(client.recovery_verification_status().success);
     }
 
     #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]

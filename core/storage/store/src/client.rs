@@ -161,6 +161,9 @@ const UNSENT: &str = "unsent";
 // file: the pieces of an upload cut short may then stay on the boxes, unused
 const UPLOADS: &str = "uploads";
 pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
+// this device's mark on the boxes, and the last commit it made for others
+const COVERED: &str = "recovery-covered";
+const COVER_TRIED: &str = "recovery-cover-tried";
 
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
@@ -5519,7 +5522,10 @@ impl Client {
             // what arrives changes nothing of this device's own: every flush
             // tries again until it has
             Ok(p) if p.on_their_way > 0 => format!("{} waiting", self.cat.seq),
-            Ok(p) if p.current_protected => format!("{} ok", self.cat.seq),
+            Ok(p) if p.current_protected => {
+                self.mark_covered();
+                format!("{} ok", self.cat.seq)
+            }
             Ok(_) => format!("{} best-effort {now}", self.cat.seq),
             Err(_) => format!("{} failed {now}", self.cat.seq),
         };
@@ -5532,6 +5538,65 @@ impl Client {
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
+        }
+        Ok(())
+    }
+
+    // The mark for the saves this catalog holds: keyed, so a box can neither
+    // read it nor make one up (hiding one costs a commit more, no worse)
+    fn covered_mark(&self) -> String {
+        let mut held: Vec<(u64, u64, bool)> = self.cat.index.versions.iter().map(|v| (v.id.device, v.id.seq, v.deleted)).collect();
+        held.sort_unstable();
+        let mut hash = blake3::Hasher::new_keyed(&self.ring.current().1.index);
+        hash.update(b"commonty saves covered v1\0");
+        for (device, seq, deleted) in held {
+            hash.update(&device.to_le_bytes());
+            hash.update(&seq.to_le_bytes());
+            hash.update(&[u8::from(deleted)]);
+        }
+        format!("{MARKS}covered.{:016x}.{}", self.cat.device, &hash.finalize().to_hex()[..32])
+    }
+
+    // tells the account's other devices that the saves held here are covered,
+    // and takes this device's earlier word away
+    fn mark_covered(&mut self) {
+        let mark = self.covered_mark();
+        let before = fs::read_to_string(self.dir.join(COVERED)).unwrap_or_default();
+        for store in self.stores.values() {
+            if store.put(&mark, b"1").is_ok() && before != mark && before.starts_with(MARKS) {
+                let _ = store.delete(&before);
+            }
+        }
+        let _ = atomic_write(&self.dir, COVERED, mark.as_bytes(), None);
+    }
+
+    /// Saves of the account's devices that no protected commit covers are
+    /// committed by whichever device sees them. A device cannot be counted on
+    /// to commit its own: it may have been closed, or lost, between sending
+    /// them and committing. Where no mark comes of it, tried again hourly
+    fn cover_saves(&mut self, listed: &HashMap<u64, Vec<String>>) -> Result<(), Error> {
+        // its own saves a flush commits; this is for the others'
+        if !crate::protection::ON || self.account.links.is_empty() || self.reading_only || self.cat.index.versions.iter().all(|v| v.id.device == self.cat.device) {
+            return Ok(());
+        }
+        let mark = self.covered_mark();
+        let hash = mark.rsplit('.').next().unwrap_or_default().to_string();
+        if listed.values().flatten().any(|n| n.starts_with(&format!("{MARKS}covered.")) && n.ends_with(&hash)) {
+            return Ok(());
+        }
+        // where no commit could protect them, none reads everything back
+        if !self.can_protect()? {
+            return Ok(());
+        }
+        let now = self.now();
+        let note = fs::read_to_string(self.dir.join(COVER_TRIED)).unwrap_or_default();
+        if note.split_once(' ').is_some_and(|(h, at)| h == hash && at.parse::<u64>().is_ok_and(|at| at <= now && now - at < 3600)) {
+            return Ok(());
+        }
+        atomic_write(&self.dir, COVER_TRIED, format!("{hash} {now}").as_bytes(), None)?;
+        let status = self.commit_recovery()?;
+        if status.current_protected && status.on_their_way == 0 {
+            self.mark_covered();
         }
         Ok(())
     }
@@ -6271,6 +6336,9 @@ impl Client {
             for (device, place) in left {
                 self.delete_catalog(device, place);
             }
+        }
+        if let Err(e)=self.cover_saves(&listed) {
+            report.flush.get_or_insert(format!("RECOVERY COMMIT PENDING: {e}"));
         }
         if let Err(e)=self.verify_recovery_if_due(took_in) {
             let warning=format!("recovery verification failed: {e}");

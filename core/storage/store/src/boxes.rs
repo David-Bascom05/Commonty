@@ -1090,6 +1090,7 @@ impl PieceStore for DirStore {
             crate::retention::admit_certificate(self, name, bytes)?;
         }
         self.put(name, bytes)?;
+        crate::retention::publish_assignment(self, name, bytes)?;
         if serde_json::from_slice::<serde_json::Value>(bytes).map_err(io::Error::other)?.get("upgrade").and_then(serde_json::Value::as_bool)==Some(true) {return Ok(());}
         self.with_authority_lock(|store| crate::retention_lifecycle::observe_certificate(&store.root, name, &store.retention_policy))
     }
@@ -1280,8 +1281,8 @@ impl Drop for MemStore {
     }
 }
 
-// one owner's assignments by epoch, and the home each authority was given
-type Assigned = (BTreeMap<u64, Vec<u8>>, BTreeMap<[u8; 32], crate::recovery_certificate::Binding>);
+// one owner's assignments by epoch, and what protection held together
+type Assigned = (BTreeMap<u64, Vec<u8>>, crate::retention::Together);
 
 #[derive(Default)]
 struct MemoryRetention {
@@ -1292,8 +1293,8 @@ struct MemoryRetention {
     commits: BTreeMap<String, Vec<(String, [u8; 32])>>,
     key: Option<[u8; 32]>,
     grants: BTreeMap<String, u64>,
-    // per owner: each epoch's assignment as first admitted, and every home an
-    // authority was given (retention.rs, admit_certificate)
+    // per owner: each epoch's assignment as first admitted, and what protected
+    // certificates held together (retention.rs, admit_certificate)
     assignments: BTreeMap<[u8; 32], Assigned>,
     anchors: BTreeMap<[u8; 32], Vec<crate::recovery_certificate::Binding>>,
     // the newest account chain seen, never rolled back (retention.rs,
@@ -1303,7 +1304,7 @@ struct MemoryRetention {
     shared_challenges:BTreeMap<String,BTreeSet<[u8;32]>>,
     shared_pending:BTreeMap<[u8;32],(String,[u8;32],Vec<u8>)>,
     shared_epochs:BTreeMap<String,crate::shared_recovery::Envelope>,
-    shared_bindings:BTreeMap<String,(u64,BTreeMap<[u8;32],crate::recovery_certificate::Binding>)>,
+    shared_bindings:BTreeMap<String,(u64,crate::retention::Together)>,
 }
 
 impl MemoryRetention {
@@ -1660,14 +1661,14 @@ impl PieceStore for MemStore {
                 if scope!=&envelope.namespace{return Err(io::Error::other("another shared authorization namespace"));}
                 let auth:crate::shared_recovery::Authorization=serde_json::from_slice(authorization).map_err(io::Error::other)?;
                 auth.verify(retention.shared_trust.as_ref().ok_or_else(||io::Error::other("shared trust absent"))?,nonce,&envelope).map_err(io::Error::other)?;
-                if retention.shared_epochs.get(namespace).is_some_and(|old|!envelope.verify_successor(old) || old.bootstrap_anchors.iter().any(|anchor|!envelope.bootstrap_anchors.contains(anchor))){return Err(io::Error::other("shared epoch rollback or bootstrap anchor removal"));}
+                if retention.shared_epochs.get(namespace).is_some_and(|old|!envelope.verify_successor(old) || old.bootstrap_anchors.iter().any(|anchor|!envelope.bootstrap_anchors.iter().any(|a|a.same_box(anchor)))){return Err(io::Error::other("shared epoch rollback or bootstrap anchor removal"));}
                 shared_admission=Some((commit,envelope));
             }
         }
         let mut anchors = None;
         if !namespace.starts_with("s/") {
             let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
-            if retention.anchors.get(&account.owner).is_some_and(|old| old.iter().any(|a| !envelope.bootstrap_anchors.contains(a))) {
+            if retention.anchors.get(&account.owner).is_some_and(|old| old.iter().any(|a| !envelope.bootstrap_anchors.iter().any(|n| n.same_box(a)))) {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "bootstrap anchors cannot be dropped"));
             }
             retention.observe_account(&account, true)?;
@@ -1740,10 +1741,8 @@ impl PieceStore for MemStore {
             if state.protected.contains(namespace) && !certificate.protected{return Err(io::Error::other("shared policy cannot downgrade"));}
             let (epoch,bindings)=state.shared_bindings.entry(namespace.into()).or_default();
             if certificate.assignment_epoch<*epoch{return Err(io::Error::other("shared assignment rollback"));}
-            for binding in &certificate.bindings {
-                if bindings.get(&binding.authority).is_some_and(|old|old!=binding){return Err(io::Error::other("pinned shared home changed"));}
-            }
-            *epoch=certificate.assignment_epoch;for binding in &certificate.bindings{bindings.insert(binding.authority,binding.clone());}
+            crate::retention::hold_together(bindings,&certificate.bindings,certificate.protected && !certificate.upgrade)?;
+            *epoch=certificate.assignment_epoch;
             state.versions.insert((name.into(),blake3::hash(bytes).to_hex().to_string()),bytes.to_vec());
             self.blobs.lock().unwrap_or_else(|e|e.into_inner()).insert(name.into(),bytes.to_vec());return Ok(());
         }
@@ -1763,18 +1762,19 @@ impl PieceStore for MemStore {
         retention.observe_account(&crate::account::Account::decode(&certificate.assignment.account).map_err(io::Error::other)?, false)?;
         let denied = |why: &str| Err(io::Error::new(io::ErrorKind::PermissionDenied, why.to_string()));
         let assignment = serde_json::to_vec(&certificate.assignment).map_err(io::Error::other)?;
-        let (epochs, homes) = retention.assignments.entry(certificate.owner).or_default();
+        let (epochs, held) = retention.assignments.entry(certificate.owner).or_default();
         if epochs.last_key_value().is_some_and(|(newest, _)| certificate.assignment.epoch < *newest) {
             return denied("home assignment epoch cannot roll back");
         }
-        if certificate.assignment.bindings.iter().any(|b| homes.get(&b.authority).is_some_and(|old| old != b)) {
-            return denied("an enrolled authority cannot be relabelled into another home");
-        }
+        let mut together = held.clone();
+        crate::retention::hold_together(&mut together, &certificate.assignment.bindings, certificate.protected && !certificate.upgrade)?;
         if epochs.get(&certificate.assignment.epoch).is_some_and(|old| *old != assignment) {
             return denied("home assignment epoch already has a different immutable value");
         }
-        homes.extend(certificate.assignment.bindings.iter().map(|b| (b.authority, b.clone())));
+        *held = together;
         epochs.insert(certificate.assignment.epoch, assignment);
+        let newest = epochs.last_key_value().map(|(_, a)| a.clone()).unwrap_or_default();
+        self.blobs.lock().unwrap_or_else(|e| e.into_inner()).insert(format!("{prefix}{}", crate::recovery_certificate::ASSIGNMENT_NAME), newest);
         retention.versions.insert((name.into(), blake3::hash(bytes).to_hex().to_string()), bytes.to_vec());
         self.blobs.lock().unwrap_or_else(|e| e.into_inner()).insert(name.into(), bytes.to_vec());
         Ok(())

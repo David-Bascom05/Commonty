@@ -868,6 +868,8 @@ impl Repairer {
             }
         };
         let mut taken = 0;
+        let reachable = || -> std::collections::BTreeSet<Key> { listed.boxes().into_iter().filter(|b| b.key != me && !b.addrs.is_empty()).map(|b| b.key).collect() };
+        let before = reachable();
         for key in ask {
             let Some(b) = boxes.iter().find(|b| b.key == key) else { continue };
             let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
@@ -896,6 +898,11 @@ impl Repairer {
             }
         }
         listed.asks().know(&keys, &listed.missing(&me), t);
+        // an address just learned is asked at soon: the box behind it sees
+        // where this one comes from only when this one connects to it
+        for key in reachable().difference(&before) {
+            listed.asks().meet(*key, t);
+        }
         taken
     }
 

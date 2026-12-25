@@ -41,6 +41,7 @@ fn protected(c: &mut Client, who: &str) {
 }
 
 // the first device is lost: the owner goes on with one set up from the key
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_replacement_devices_saves_are_protected() {
     let t = tempfile::TempDir::new().unwrap();
@@ -61,6 +62,7 @@ fn a_replacement_devices_saves_are_protected() {
 }
 
 // both in use, saving in turns: neither shuts the other out
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn two_devices_in_use_are_both_protected() {
     let t = tempfile::TempDir::new().unwrap();
@@ -84,6 +86,7 @@ fn two_devices_in_use_are_both_protected() {
 
 // every device and one house lost: the recovery key and two boxes' disks give
 // back what any device saved
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn the_recovery_tool_restores_what_a_second_device_saved() {
     let t = tempfile::TempDir::new().unwrap();
@@ -106,6 +109,7 @@ fn the_recovery_tool_restores_what_a_second_device_saved() {
 
 // one device, no pins: it saves while two boxes count as one home; then the
 // boxes work out that they are three
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn homes_learned_after_the_first_save_protect() {
     let t = tempfile::TempDir::new().unwrap();
@@ -125,4 +129,36 @@ fn homes_learned_after_the_first_save_protect() {
     c.sync().unwrap();
     protected(&mut c, "the device");
     direct(&mut c, "video", &vec![7; 100_000]).unwrap();
+}
+
+// the worst day: every device and one house lost. A new device with the
+// recovery key reads it all from the two homes left and does not call a new
+// save protected until a third home is there
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[test]
+fn with_two_homes_left_everything_reads_and_a_third_protects_again() {
+    let t = tempfile::TempDir::new().unwrap();
+    let mut boxes = three();
+    let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    attach(&mut laptop, &boxes);
+    laptop.put("file", b"kept").unwrap();
+    laptop.sync().unwrap();
+    protected(&mut laptop, "the laptop");
+    drop(laptop);
+    let mut new = Client::recover(&t.path().join("new"), "new", &key).unwrap();
+    attach(&mut new, &boxes[..2]);
+    new.sync().unwrap();
+    assert_eq!(new.get("file").unwrap(), b"kept");
+    new.put("since", b"two homes").unwrap();
+    new.sync().unwrap();
+    let status = new.protection_status();
+    assert!(!status.current_protected, "protected in two homes: {status:?}");
+    assert_eq!(new.get("since").unwrap(), b"two homes");
+    // a new house, with a new box
+    boxes[2] = Arc::new(MemStore::retaining(256 << 20));
+    new.attach(103, "eu", "home3", "box3", boxes[2].clone());
+    new.sync().unwrap();
+    new.sync().unwrap();
+    protected(&mut new, "with a third home");
+    assert_eq!(new.get("file").unwrap(), b"kept");
 }

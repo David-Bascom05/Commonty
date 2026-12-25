@@ -77,6 +77,7 @@ impl Fleet {
 }
 
 // whichever way the new box's key sorts
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_second_box_in_a_home_leaves_the_account_protected() {
     let keys = boxes(12);
@@ -98,6 +99,7 @@ fn a_second_box_in_a_home_leaves_the_account_protected() {
 // two of four homes come from one address for a while (a carrier's shared
 // address, a box carried to the other house): three homes are left, enough to
 // protect; and when the statement has run out it is as before
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn two_homes_that_look_like_one_for_a_while_leave_the_account_protected() {
     let keys = boxes(12);

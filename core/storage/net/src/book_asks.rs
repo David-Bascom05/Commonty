@@ -93,6 +93,11 @@ impl Asks {
         w.pause += 1;
     }
 
+    /// A box whose address was just learned: asked once more, at that address
+    pub fn meet(&mut self, key: Key, t: u64) {
+        self.waits.entry(key).or_insert(Wait { pause: 1, at: t + stretched(PAUSES[0]), called: None });
+    }
+
     /// The relay's budget held it back: it was not asked
     pub fn held_back(&mut self, key: Key, t: u64) {
         self.waits.entry(key).or_insert(Wait { pause: 0, at: t, called: None }).at = t + stretched(HELD_BACK);
@@ -123,6 +128,17 @@ mod tests {
             }
         }
         n
+    }
+
+    #[test]
+    fn an_address_just_learned_is_asked_at_once_more_and_then_left_to_the_hour() {
+        let mut a = Asks::default();
+        let k = [1; 32];
+        a.meet(k, 100);
+        assert!(a.due(100).is_empty());
+        assert_eq!(a.due(100 + 2 * PAUSES[0]), vec![k]);
+        a.answered(&k);
+        assert!(a.next().is_none());
     }
 
     #[test]
