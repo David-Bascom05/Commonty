@@ -38,12 +38,14 @@ crate::pages: pub use sync_::
 crate::pages::comments: impl Pages
 crate::pages::comments: pub const MAX_COMMENT: usize
 crate::pages::comments: pub fn comments_id(page: &DocId) -> DocId
+crate::pages::copy: impl Pages
 crate::pages::db: impl Pages
 crate::pages::db: pub const MAX_CELL: usize
 crate::pages::db: pub const MAX_COLUMNS: usize
 crate::pages::db: pub const MAX_ROWS: usize
 crate::pages::db: pub fn from_cell(c: &Cell) -> Value
 crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
+crate::pages::lines: impl Pages
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64

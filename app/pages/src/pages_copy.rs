@@ -1,0 +1,102 @@
+// Copies: a page with every page and table in it, and a page made again as it
+// was. Words go with their marks, blocks with all they carry
+use super::*;
+
+const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo"];
+
+// Adds blocks at the end, the first in the place of `first`. `to`: the page a
+// line stands for here, or None where there is none
+pub(super) fn write(d: &mut Doc, blocks: &[Block], mut first: Option<String>, to: impl Fn(&str) -> Option<String>) -> Result<(), String> {
+    for b in blocks {
+        let sub = lines::target(b).and_then(&to);
+        // a line without its page is only the words an older app put in it
+        if b.kind == LINE && sub.is_none() && b.text.is_empty() { continue; }
+        let kind = if sub.is_some() { LINE } else { KINDS.iter().find(|k| **k == b.kind).copied().unwrap_or("text") };
+        let id = match first.take() {
+            Some(f) => { d.set_block_type(&f, kind).map_err(err)?; f }
+            None => d.add_block(None, usize::MAX, kind).map_err(err)?,
+        };
+        d.splice(&id, 0, 0, &plain(b)).map_err(err)?;
+        let mut at = 0;
+        for s in &b.text {
+            let end = at + utf16(&s.text);
+            for (k, v) in &s.marks { d.mark(&id, at, end, k, v).map_err(err)?; }
+            at = end;
+        }
+        for k in PROPS { if let Some(v) = b.props.get(*k) { d.set_block_prop(&id, k, v).map_err(err)?; } }
+        if let Some(sub) = sub { d.set_block_prop(&id, LINE, &json!(sub)).map_err(err)?; }
+    }
+    Ok(())
+}
+
+fn table(from: &Doc, d: &mut Doc, to: &HashMap<String, String>) -> Result<(), String> {
+    for (id, mut def) in from.schema() {
+        if let Some(t) = def["target"].as_str().and_then(|t| to.get(t)) { def["target"] = json!(t); }
+        d.set_schema(&id, &def).map_err(err)?;
+    }
+    for (id, def) in from.views() { d.set_view(&id, &def).map_err(err)?; }
+    let rows = from.rows();
+    for (i, row) in from.order().iter().enumerate() {
+        d.add_row(row, i).map_err(err)?;
+        for (prop, v) in rows.get(row).into_iter().flatten() { d.set_cell(row, prop, v).map_err(err)?; }
+    }
+    Ok(())
+}
+
+impl Pages {
+    /// A copy of a page right behind it, with the pages and tables in it: lines
+    /// and relations between them lead to the copies (a template is a page that
+    /// is copied). Comments and history stay with the page
+    pub(super) fn duplicate(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let (section, node, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).ok_or("no such page")?;
+        let over = parent.as_ref().and_then(|p| self.find(p)).map(|(_, n)| n);
+        let beside = match &over { Some(n) => n.children.clone(), None => self.sidebar(&section)?.pages() };
+        let at = beside.iter().position(|n| n.page == page).map_or(usize::MAX, |i| i + 1);
+        // parents before what is in them: the page, and the place of its copy's parent
+        let mut all: Vec<(&PageNode, Option<usize>)> = vec![(&node, None)];
+        let mut i = 0;
+        while i < all.len() { let n = all[i].0; all.extend(n.children.iter().map(|c| (c, Some(i)))); i += 1; }
+        let mut to = HashMap::new();
+        let mut ids: Vec<DocId> = vec![];
+        for (n, _) in &all {
+            let mut id = [0u8; 16];
+            getrandom::getrandom(&mut id).map_err(err)?;
+            to.insert(n.page.clone(), hex(&id));
+            ids.push(id);
+        }
+        // the copies are whole before the sidebar names them
+        let mut docs = vec![];
+        for ((n, _), id) in all.iter().zip(&ids) {
+            let mut d = Doc::new(*id, &self.device).map_err(err)?;
+            let from = self.page_doc(&n.page)?;
+            if n.kind == "database" { table(from, &mut d, &to)?; } else { write(&mut d, &from.blocks(), None, |p| to.get(p).cloned())?; }
+            if n.kind != "database" && d.blocks().is_empty() { d.add_block(None, 0, "text").map_err(err)?; }
+            docs.push((*id, d));
+        }
+        let sb = self.sidebar(&section)?;
+        let mut made: Vec<String> = vec![];
+        for ((n, up), id) in all.iter().zip(&ids) {
+            let (under, place, title) = match up {
+                Some(i) => (Some(made[*i].clone()), usize::MAX, n.title.clone()),
+                None => (over.as_ref().map(|o| o.id.clone()), at, format!("{} (copy)", n.title).trim().to_string()),
+            };
+            let new = sb.add_page(under.as_deref(), place, &hex(id), &title, &n.kind).map_err(err)?;
+            if !n.icon.is_empty() { sb.set_page(&new, "icon", &n.icon).map_err(err)?; }
+            made.push(new);
+        }
+        let sid = sb.id();
+        self.pages.extend(docs);
+        self.touched.extend(ids);
+        self.touched.push(sid);
+        let copy = to[page].clone();
+        // its line stands behind the page's own
+        if let Some(p) = parent.filter(|_| over.is_some_and(|o| o.kind != "database")) {
+            let pid = unhex(&p).ok_or("not a page")?;
+            self.part(&pid)?;
+            self.move_line_behind(&p, pid, &copy, page)?;
+            self.touched.push(pid);
+        }
+        Ok(json!({ "id": copy }))
+    }
+}

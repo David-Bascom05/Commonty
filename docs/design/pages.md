@@ -567,8 +567,11 @@ the document model in JavaScript).
   it. What another device writes in it meanwhile is taken, and is there when
   it is put back; a page put in it meanwhile stands at the top.
 - A version put back changes where the lines stand, never which pages are
-  inside. A copy of a page has no lines: the pages inside stay where they
-  are. An export has the title in the line's place.
+  inside. An export has the title in the line's place.
+- Duplicate copies a page with every page and table in it, right behind it:
+  words with their marks, rows, columns and views. Lines and relations
+  between what is copied lead to the copies, others to where they led.
+  Comments and history stay with the page.
 - An app from before lines (0.14 and older) shows one as an empty line of
   text, and the page in its sidebar as always. Words typed in that line
   stand under it, as text. Deleting that line there deletes no page: it

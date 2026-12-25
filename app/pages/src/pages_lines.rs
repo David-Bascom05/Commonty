@@ -9,7 +9,7 @@ use super::*;
 pub(super) const LINE: &str = "page";
 const ID: &str = "page:";
 
-fn target(b: &Block) -> Option<&str> {
+pub(super) fn target(b: &Block) -> Option<&str> {
     if b.kind == LINE { b.props.get(LINE)?.as_str() } else { None }
 }
 
@@ -106,6 +106,11 @@ impl Pages {
         let to = match &after { Some(a) => { let i = place(a)?; if from < i { i } else { i + 1 } } None => 0 };
         if to != from { d.move_block(&b, None, to).map_err(err)?; }
         Ok(())
+    }
+
+    /// A page's line right behind another's
+    pub(super) fn move_line_behind(&mut self, page: &str, id: DocId, sub: &str, other: &str) -> Result<(), String> {
+        self.move_block(page, id, &format!("{ID}{sub}"), Some(&format!("{ID}{other}")))
     }
 
     /// The page goes to Deleted. Its line stays unseen, for when it is put back
