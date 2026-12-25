@@ -4,7 +4,6 @@
 .org-mark { width: 44px; height: 44px; border-radius: 12px; background: var(--navy); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; flex-shrink: 0; }
 .org-mark.family { background: var(--green); }
 .org-name { font-size: 20px; font-weight: 700; }
-.org-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; }
 .org-role { display: flex; flex-direction: column; gap: 14px; }
 .org-ask { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
 .org-ask c-pin { width: 320px; max-width: 100%; }
@@ -15,7 +14,6 @@
 .org-set legend { font-size: 14px; font-weight: 600; margin-bottom: 10px; padding: 0; }
 
 @media (max-width: 720px) {
-  .org-pair { grid-template-columns: minmax(0, 1fr); gap: var(--sect-gap); }
   /* a row's actions under its name, so the name is never cut short */
   .org-tab c-row, .org-list c-row { flex-wrap: wrap; }
   .org-tab c-row .body, .org-list c-row .body { flex-basis: calc(100% - 48px); }

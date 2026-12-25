@@ -153,9 +153,7 @@ function settingsPart(v, tab) {
     }
     return section(title, body);
   };
-  return el("div", { className: "org-pair" },
-    part("Storage", storage, "storage", "box"),
-    part("A leaver's things", leaving, "leaving", "folder"));
+  return [part("Storage", storage, "storage", "box"), part("A leaver's things", leaving, "leaving", "folder")];
 }
 
 function leaveRow(v) {
@@ -230,7 +228,7 @@ function orgPage(v) {
     teams.length || v.can.teams
       ? section("Teams", teams.length ? rows(...teams) : rows(empty("No teams yet")), v.can.teams ? button("New team", () => go("orgTeam", { org: v.id })) : null)
       : null,
-    settingsPart(v, tab),
+    ...settingsPart(v, tab),
     v.role !== "owner" && v.can.leave ? leaveRow(v) : null];
 }
 

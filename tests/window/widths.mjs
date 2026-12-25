@@ -53,7 +53,7 @@ const APP = `(() => {
 const settings = (tab, more = {}) => ({ name: `Settings, ${tab}`, screen: "settings", params: { tab, ...more }, room: ".settings > .page", ready: ".settings .page > :nth-child(2)" });
 const PAGES = [
   ...["account", "apps", "movies", "music", "pages", "admin", "storage", "hardware", "monty", "device", "network", "programs", "orgs", "developer"].map((t) => settings(t)),
-  { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-pair" },
+  { ...settings("orgs", { org: "o" }), name: "Settings, an organisation", ready: ".org-tab > section" },
   { name: "Projects, for me", screen: "projects", params: { place: { kind: "settings" } }, room: ".pj-notify-cols", ready: ".pj-notify-cols" },
   { name: "Projects, a team", screen: "projects", params: { place: { kind: "settings", team: "t" } }, room: ".pj-settings", ready: ".pj-settings .pj-wip" },
   { name: "Passwords", screen: "passwordsSettings", params: {}, room: ".pw-set", ready: ".pw-set .pw-sec" },
