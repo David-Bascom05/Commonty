@@ -1,0 +1,280 @@
+//! The engine in a process of its own: what it does wrong (a crash in a
+//! driver, a model that stops answering) ends that process and not the app,
+//! and ending it gives all its memory back, the person's words in it too.
+//! `Worker` is the app's side; `serve` the other, run by the app's own
+//! program started with `FLAG`. Between them, over the child's input and
+//! output, one JSON message a line. The child ends when its input does, so
+//! none is left behind by an app that is gone.
+use crate::models::{self, Hardware};
+use commonty_ai_engine::Ggml;
+use commonty_ai_runtime::backend::{Backend, Done, Event, Flow, Job, LoadSpec};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The app's program started with this is the engine and nothing else
+pub const FLAG: &str = "--ai-engine";
+/// Between two signs of life: a word, or a stretch of the question read
+const SILENT: Duration = Duration::from_secs(60);
+/// A model read from a slow disk, and a graphics driver preparing for it
+const LOADING: Duration = Duration::from_secs(240);
+
+#[derive(Serialize, Deserialize)]
+enum Ask {
+    Hardware,
+    Load { sha256: String, path: PathBuf, gpu: bool },
+    Run(Job),
+    Stop,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Answer {
+    Hardware(Hardware),
+    /// whether it is on the GPU
+    Loaded(bool),
+    Event(Event),
+    Done(Done),
+    Failed(String),
+}
+
+fn send<T: Serialize>(w: &mut impl Write, m: &T) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(m).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    w.write_all(&line)?;
+    w.flush()
+}
+
+fn load(engine: &Ggml, sha256: String, path: &Path, gpu: bool) -> Result<bool, String> {
+    let spec = |layers, context| LoadSpec { sha256: sha256.clone(), context, slots: 1, gpu_layers: Some(layers), cpu_moe: 0, threads: models::cores() };
+    // a card whose memory something else took: the processor answers instead
+    if gpu && engine.load(&spec(999, 16_384), path, None).is_ok() {
+        return Ok(true);
+    }
+    engine.load(&spec(0, 8_192), path, None).map(|()| false).map_err(|e| e.to_string())
+}
+
+/// The engine's process, until its input ends; the exit code
+pub fn serve() -> i32 {
+    serve_to(&mut std::io::stdout())
+}
+
+/// `serve`, with its answers written to `out`
+pub fn serve_to(out: &mut impl Write) -> i32 {
+    if let Err(e) = commonty_ai_engine::cpu_supported() {
+        let _ = send(out, &Answer::Failed(e));
+        return 2;
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let (tx, asks) = mpsc::channel();
+    let heard = stop.clone();
+    // Stop comes while an answer is written, so the input is read beside it
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            match serde_json::from_str::<Ask>(&line) {
+                Ok(Ask::Stop) => heard.store(true, Ordering::SeqCst),
+                Ok(ask) => {
+                    if tx.send(ask).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        // the app is gone: whatever is being written is for nobody
+        std::process::exit(0);
+    });
+    let engine = Ggml::new();
+    for ask in asks {
+        let answer = match ask {
+            Ask::Hardware => Answer::Hardware(Hardware { gpu: commonty_ai_engine::gpu(), ram: models::ram() }),
+            Ask::Load { sha256, path, gpu } => load(&engine, sha256, &path, gpu).map_or_else(Answer::Failed, Answer::Loaded),
+            Ask::Run(job) => {
+                let done = engine.run(&job, &mut |e| {
+                    let told = send(out, &Answer::Event(e)).is_ok();
+                    if told && !stop.load(Ordering::SeqCst) { Flow::Go } else { Flow::Stop }
+                });
+                // it was for this answer, or came just after its end
+                stop.store(false, Ordering::SeqCst);
+                done.map_or_else(|e| Answer::Failed(e.to_string()), Answer::Done)
+            }
+            Ask::Stop => continue,
+        };
+        if send(out, &answer).is_err() {
+            return 1;
+        }
+    }
+    0
+}
+
+struct Live {
+    child: Arc<Mutex<Child>>,
+    stdin: ChildStdin,
+    answers: Receiver<Answer>,
+    /// the model in it, and whether on the GPU
+    model: Option<(String, bool)>,
+}
+
+impl Live {
+    fn wait(&self, most: Duration) -> Result<Answer, String> {
+        match self.answers.recv_timeout(most) {
+            Ok(Answer::Failed(e)) => Err(e),
+            Ok(a) => Ok(a),
+            Err(RecvTimeoutError::Timeout) => Err("The model stopped answering".into()),
+            Err(RecvTimeoutError::Disconnected) => Err("The model ended unexpectedly".into()),
+        }
+    }
+}
+
+fn end(child: &Mutex<Child>) {
+    let mut c = child.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = c.kill();
+    let _ = c.wait();
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        end(&self.child);
+    }
+}
+
+type Program = Arc<dyn Fn() -> Command + Send + Sync>;
+
+/// One engine process, started when it is first needed
+pub struct Worker {
+    program: Program,
+    live: Mutex<Option<Live>>,
+    /// the process now, to end it while it answers
+    now: Mutex<Option<Arc<Mutex<Child>>>>,
+}
+
+/// Tests start their engine in a way of their own (feature `testing`)
+#[cfg(feature = "testing")]
+pub static INSTEAD: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+
+/// This program again, as the engine
+pub fn this_program() -> Program {
+    #[cfg(feature = "testing")]
+    if let Some(p) = INSTEAD.get() {
+        return p.clone();
+    }
+    Arc::new(|| {
+        let mut c = Command::new(std::env::current_exe().unwrap_or_default());
+        c.arg(FLAG);
+        c
+    })
+}
+
+impl Worker {
+    pub fn new(program: Program) -> Worker {
+        Worker { program, live: Mutex::new(None), now: Mutex::new(None) }
+    }
+
+    /// Ends the process, whatever it is doing: an answer being written fails
+    /// at once. The next one starts another
+    pub fn end(&self) {
+        if let Some(c) = self.now.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            end(&c);
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.now.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn start(&self) -> Result<Live, String> {
+        let mut child = (self.program)().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("The model could not start: {e}"))?;
+        let (stdin, stdout) = (child.stdin.take().ok_or("no input")?, child.stdout.take().ok_or("no output")?);
+        let (tx, answers) = mpsc::channel();
+        // ends when the process does
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let Ok(a) = serde_json::from_str(&line) else { break };
+                if tx.send(a).is_err() {
+                    break;
+                }
+            }
+        });
+        let child = Arc::new(Mutex::new(child));
+        *self.now.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.clone());
+        Ok(Live { child, stdin, answers, model: None })
+    }
+
+    /// `f` with the process, started if there is none; one that failed is
+    /// ended, and the next call starts another
+    fn with<T>(&self, f: impl FnOnce(&mut Live) -> Result<T, String>) -> Result<T, String> {
+        let mut slot = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        // ended between two answers
+        if !self.running() {
+            *slot = None;
+        }
+        if slot.is_none() {
+            *slot = Some(self.start()?);
+        }
+        let r = f(slot.as_mut().ok_or("no process")?);
+        if r.is_err() {
+            *slot = None;
+            self.now.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
+        r
+    }
+
+    pub fn hardware(&self) -> Result<Hardware, String> {
+        self.with(|l| {
+            send(&mut l.stdin, &Ask::Hardware).map_err(|e| e.to_string())?;
+            match l.wait(SILENT)? {
+                Answer::Hardware(h) => Ok(h),
+                _ => Err("not an answer".into()),
+            }
+        })
+    }
+
+    /// The model `sha256` at `path` (a checked file), loaded unless it is
+    /// already; whether it is on the GPU
+    pub fn load(&self, sha256: &str, path: &Path, gpu: bool) -> Result<bool, String> {
+        self.with(|l| {
+            if let Some((_, on)) = l.model.as_ref().filter(|m| m.0 == sha256) {
+                return Ok(*on);
+            }
+            l.model = None;
+            send(&mut l.stdin, &Ask::Load { sha256: sha256.into(), path: path.into(), gpu }).map_err(|e| e.to_string())?;
+            match l.wait(LOADING)? {
+                Answer::Loaded(on) => {
+                    l.model = Some((sha256.into(), on));
+                    Ok(on)
+                }
+                _ => Err("not an answer".into()),
+            }
+        })
+    }
+
+    /// Each event as it comes. Never starts a process: one ended since its
+    /// `load` (a lock) is not given the words. `out` is asked, with an empty text, while the
+    /// question is still being read too
+    pub fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, String> {
+        self.with(|l| {
+            if l.model.is_none() {
+                return Err("no model is loaded".into());
+            }
+            send(&mut l.stdin, &Ask::Run(job.clone())).map_err(|e| e.to_string())?;
+            let mut stopped = false;
+            loop {
+                match l.wait(SILENT)? {
+                    Answer::Event(e) if !stopped => {
+                        if out(e) == Flow::Stop {
+                            stopped = true;
+                            send(&mut l.stdin, &Ask::Stop).map_err(|e| e.to_string())?;
+                        }
+                    }
+                    Answer::Event(_) => {}
+                    Answer::Done(d) => return Ok(d),
+                    _ => return Err("not an answer".into()),
+                }
+            }
+        })
+    }
+}

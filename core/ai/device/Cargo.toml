@@ -1,0 +1,24 @@
+[package]
+name = "commonty-ai-device"
+description = "Models on this device (docs/design/ai.md, Models): which one suits it, its download, and the engine in a process of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[features]
+# the GPU through Vulkan
+vulkan = ["commonty-ai-engine/vulkan"]
+# another model in place of the large ones: tests only
+testing = []
+
+[dependencies]
+commonty-ai-engine = { path = "../engine" }
+commonty-ai-runtime = { path = "../runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
