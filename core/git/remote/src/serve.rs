@@ -188,6 +188,18 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             }
             Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all)?))
         }),
+        Request::GitWorkflows { repo, at } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::manual::workflows(c, local, &repo, at.as_deref())?))
+        }),
+        Request::GitRunWorkflow { repo, workflow, at, inputs } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::manual::start(c, local, &repo, &workflow, at.as_deref(), &inputs)?))
+        }),
         Request::GitRuns { repo } => run(with, |c| {
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");

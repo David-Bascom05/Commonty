@@ -120,6 +120,26 @@ fn contexts(spec: &JobSpec) -> Contexts {
     c
 }
 
+/// `inputs` keeps a boolean or a number as one, as on GitHub
+/// (`github.event.inputs` holds them as text)
+fn typed_inputs(c: &mut Contexts, source: &str) {
+    use commonty_ci_workflow::workflow::InputKind;
+    let Ok(w) = commonty_ci_workflow::workflow::parse("run.yml", source.as_bytes()) else { return };
+    let (Some(on), Some(serde_json::Value::Object(mut inputs))) = (w.trigger("workflow_dispatch"), c.roots.get("inputs").cloned()) else { return };
+    for i in &on.inputs {
+        let Some(given) = inputs.get(&i.name).and_then(|v| v.as_str()) else { continue };
+        let typed = match i.kind {
+            InputKind::Boolean => Some(serde_json::Value::Bool(given == "true")),
+            InputKind::Number => given.parse::<serde_json::Number>().ok().map(serde_json::Value::Number),
+            _ => None,
+        };
+        if let Some(v) = typed {
+            inputs.insert(i.name.clone(), v);
+        }
+    }
+    c.set("inputs", serde_json::Value::Object(inputs));
+}
+
 /// The spec of one leg of a job that may start
 fn leg_spec(run: &Run, key: &str, ready: &Ready, now: u64) -> Result<JobSpec, String> {
     let mut spec = run.jobs.get(&ready.job).cloned().ok_or("a job the run does not have")?;
@@ -227,7 +247,8 @@ impl Runs {
     /// first, so a stop in between queues the same jobs again, not none
     fn advance(&self, key: &str, graph: &Graph, mut run: Run, queue: &Queue, now: u64) -> Result<Moved, String> {
         let first = run.jobs.values().next().ok_or("a run of no job")?.clone();
-        let base = contexts(&first);
+        let mut base = contexts(&first);
+        typed_inputs(&mut base, &run.source);
         let mut moved = Moved::default();
         let before: Vec<String> = run.progress.jobs.iter().filter(|(_, s)| **s == JobState::Stopped).map(|(j, _)| j.clone()).collect();
         loop {

@@ -99,6 +99,20 @@ pub enum Git {
     DeleteBranch { repo: String, name: String },
     /// CI runs, releases and caches (docs/design/ci.md)
     Runs { repo: String },
+    /// the workflows that can be started by hand, and starting one
+    Workflows {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+    },
+    RunWorkflow {
+        repo: String,
+        workflow: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+    },
     RunDelete { repo: String, run: String },
     RunSave { repo: String, run: String, name: String },
     RunSummary { repo: String, run: String },
@@ -499,6 +513,14 @@ impl Git {
             Git::PackageDelete { repo: r, kind, name, version } => repo(r).and(package(kind, name, version)),
             Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
                 if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },
+            ),
+            Git::Workflows { repo: r, at: a } => repo(r).and(at(a)),
+            Git::RunWorkflow { repo: r, workflow, at: a, inputs } => repo(r).and(at(a)).and(
+                if workflow.is_empty() || workflow.len() > 255 || workflow.chars().any(char::is_control) || inputs.len() > 25 || inputs.iter().any(|(k, v)| k.len() > 100 || v.len() > 65_535) {
+                    Err("a workflow's name, and at most 25 inputs of at most 64 KiB".into())
+                } else {
+                    Ok(())
+                },
             ),
             Git::RunDelete { repo: r, run } | Git::RunSummary { repo: r, run } => repo(r).and(run_ok(run)),
             Git::Secrets { repo: r } => repo(r),
