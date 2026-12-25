@@ -305,7 +305,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "addCost", "addField", "addLabel", "alarms", "comment", "create", "csv", "cycles", "delete", "deleteComment", "deleteCost",
             "deleteView", "editComment", "editField", "editTime", "exportTeam", "gantt", "gitFollow", "gitIssues", "gitPulls", "gitRepos",
             "home", "importApi", "importApply", "importRead", "inbox", "issue", "issueLinks", "label", "library", "link", "list", "logTime",
-            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "postUpdate", "project",
+            "milestone", "money", "move", "mute", "newProject", "newTeam", "note", "notifySettings", "openSite", "postUpdate", "project",
             "projectLinks", "readAll", "redo", "relate", "report", "restore", "roadmap", "save", "saveView", "schedule", "search", "set", "setBudget",
             "setCalendar", "setCapacity", "setCloses", "setCustom", "setExtras", "setGitFollow", "setProject", "setRate", "setReach",
             "issueTemplate", "favourite", "initiative", "setTeam", "subscribe", "subscribeProject", "team", "template", "time", "timerStart", "timerStop", "triage", "undo", "unlink",

@@ -508,6 +508,7 @@ impl MailExt for Device {
             }
             Mail::Mark { id, read, spam } => {
                 self.by("mail").with_client_mut(|c| {
+                    lists::settle(c)?;
                     let (mut index, read_from) = lists::read_index(c)?;
                     let (mut filter, filter_from) = match lists::read_filter(c) {
                         Ok((f, from)) => (f, Some(from)),
@@ -519,6 +520,7 @@ impl MailExt for Device {
                     let file = index.entries.iter().find(|e| &e.id == id).map(message_file);
                     let raw = file.and_then(|f| c.get(&f).ok()).unwrap_or_default();
                     let e = index.get_mut(id).ok_or("no such message")?;
+                    let mut trained = false;
                     if let Some(r) = read {
                         e.read = *r;
                     }
@@ -534,11 +536,12 @@ impl MailExt for Device {
                         }
                         e.spam = Some(*s);
                         e.labels.retain(|l| l != "filtered");
-                        if let Some(from) = &filter_from {
-                            lists::write_filter(c, from, &filter)?;
-                        }
+                        trained = true;
                     }
-                    lists::write_index(c, &read_from, &index)?;
+                    match &filter_from {
+                        Some(from) if trained => lists::write_marked(c, &read_from, &index, from, &filter)?,
+                        _ => lists::write_index(c, &read_from, &index)?,
+                    }
                     c.save().map_err(|e| e.to_string())
                 })?;
                 json!({ "ok": true })
