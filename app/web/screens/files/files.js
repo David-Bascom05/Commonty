@@ -9,6 +9,8 @@ import { bucketThings } from "../../shared/buckets/things.js";
 // what this screen is made of beside what every screen has, asked for as it opens
 const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
 
+const BUCKET_HITS = 200;
+
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
   const pre = folder ? `${folder}/` : "";
@@ -66,7 +68,8 @@ export const files = {
         Promise.all([bucketThings(false), parts()]).then(([t]) => { inBuckets = t; draw(); })
           .catch((e) => { unsearched = true; inBuckets = []; fail(e); draw(); });
       }
-      tell(!q ? "" : !listed || (top && !inBuckets) ? "Still looking…" : top && unsearched ? "Buckets could not be searched" : "");
+      const looking = !q ? "" : !listed || (top && !inBuckets) ? "Still looking…" : top && unsearched ? "Buckets could not be searched" : "";
+      tell(looking);
       // the bucket names may come after an empty listing was drawn
       if (!q && !things.length && !buckets.length) {
         table.replaceWith(empty);
@@ -75,11 +78,14 @@ export const files = {
       empty.replaceWith(table);
       const file = (t, name) => ({ name, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, namespace: t.namespace, bucket }) });
       if (q) {
-        // the table draws only the rows near the view, however many there are
         const found = (t) => (t.low ??= t.name.toLowerCase()).includes(q);
+        // a bucket holds what programs write, often tens of thousands: a
+        // letter draws the first matches only, and says how many are left
+        const hits = ((top && inBuckets) || []).filter(found);
+        if (!looking && hits.length > BUCKET_HITS) tell(`and ${hits.length - BUCKET_HITS} more in buckets`);
         table.items = [
           ...things.filter(found).map((t) => file(t, t.name)),
-          ...((top && inBuckets) || []).filter(found).map((t) => ({ id: `bucket:${t.bucket}/${t.name}`, name: `${t.bucket}/${t.name}`, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, bucket: t.bucket }) })),
+          ...hits.slice(0, BUCKET_HITS).map((t) => ({ id: `bucket:${t.bucket}/${t.name}`, name: `${t.bucket}/${t.name}`, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, bucket: t.bucket }) })),
         ];
       } else {
         const here = inside(things, folder);
