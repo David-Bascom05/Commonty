@@ -1089,6 +1089,11 @@ impl Photos {
         out
     }
 
+    /// The timeline's photos, in no order: Hidden and Trash never show here.
+    pub fn timeline(&self) -> Vec<&Item> {
+        self.lib.items.values().filter(|i| self.shown(i, false) && i.trashed.is_none()).collect()
+    }
+
     /// The timeline's photos with a place, for the map: id, latitude,
     /// longitude, when taken; newest first. Hidden and Trash never show here.
     pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {

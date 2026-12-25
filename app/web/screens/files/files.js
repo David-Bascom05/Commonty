@@ -10,7 +10,7 @@ import { rows as longList } from "../../kit/rows.js";
 import { copyDetails, failure, keep } from "../../kit/failure.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
 import { kindOf, iconOf } from "./kinds.js";
-import { catalog } from "../../apps.js";
+import { catalog, screenOn } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
 import { base, parent, join, within } from "./store.js";
@@ -82,7 +82,8 @@ export const files = {
     // made, renamed and moved only where the device stores it
     const arranges = () => mine && Boolean(store.list()?.arranges);
     // two in Trash may have one name
-    const idOf = (t) => (view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
+    // a photo may be called as one of the person's own files is
+    const idOf = (t) => (t.id ? t.id : view === "trash" ? t.version : t.twin ? `${t.name}//` : t.name);
     const picked = new Set(p.sel ? [p.sel] : []);
     let from = p.sel ?? null; // where a shift-click reaches from
     let naming = null; // { name, fresh }: a name typed in its row
@@ -102,6 +103,7 @@ export const files = {
     const list = el("div", { className: "fs-list", role: "listbox", ariaLabel: "Files", ariaMultiSelectable: "true", dataset: { monty: "files.table" } });
 
     const appsOn = () => Boolean(status?.settings?.filesApps);
+    const readPhotos = () => { if (appsOn() && !key && screenOn("Photos") && (view === "apps" || view === "search")) store.readPhotos(); };
     const listing = () => {
       const l = store.list();
       if (view === "trash") return (store.trash() ?? []).map((t) => t);
@@ -109,9 +111,9 @@ export const files = {
       if (view === "recent") return [...l.things].sort((a, b) => b.time - a.time).slice(0, 200);
       if (view === "search") {
         const q = (p.query ?? "").toLowerCase();
-        return sorted([...l.things, ...l.apps].filter((t) => t.name.toLowerCase().includes(q)));
+        return sorted([...l.things, ...(appsOn() && !key ? store.apps() : [])].filter((t) => t.name.toLowerCase().includes(q)));
       }
-      const all = view === "apps" ? inside(l.apps, [], folder) : inside(l.things, l.folders, folder);
+      const all = view === "apps" ? inside(store.apps(), [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
       if (mine) {
         const there = new Map(all.map((t) => [t.name, t]));
@@ -131,6 +133,8 @@ export const files = {
 
     const open = (t) => {
       if (view === "trash" || t.fresh) return;
+      // a photo is looked at in Photos' viewer, and changed in Photos alone
+      if (t.id) { go("photo", { id: t.id, media: t.media, readOnly: true, from: { view, folder, query: p.query }, among: shown.filter((x) => x.id) }); return; }
       if (t.folder) go("files", { ...(view === "apps" ? { view } : {}), folder: t.name });
       else if (t.app) { if (view !== "apps") go("files", { view: "apps", folder: parent(t.name), sel: t.name }); }
       else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace, size }) => ({ name, namespace, size })) });
@@ -162,12 +166,12 @@ export const files = {
       f(l);
       (rowOf(from) ?? body).focus({ preventScroll: true });
     };
-    const remove = () => { const l = pickedThings(); if (mine && l.length && view !== "trash") leaving(l, store.remove); };
+    const remove = () => { const l = pickedThings().filter((t) => !t.app); if (mine && l.length && view !== "trash") leaving(l, store.remove); };
     const putBack = () => { const l = pickedThings(); if (l.length) leaving(l, store.putBack); };
     const rename = (t) => { naming = { name: t.name, id: idOf(t) }; draw(); };
     const move = () => { const l = pickedThings(); if (l.length) { moving = { list: l, at: parent(l[0].name) }; drawPane(); } };
     const moveTo = (l, to) => {
-      const going = l.filter((t) => parent(t.name) !== to && !(t.folder && within(to, t.name)));
+      const going = l.filter((t) => !t.app && parent(t.name) !== to && !(t.folder && within(to, t.name)));
       moving = null; picked.clear();
       if (going.length) store.move(going, to); else draw();
     };
@@ -448,7 +452,7 @@ export const files = {
           const on = e.detail;
           settingsWrite(() => invoke("set_setting", { name: "filesApps", value: on })).then((s) => {
             status.settings = s;
-            if (!on && view === "apps") go("files"); else { drawBar(); store.read(); }
+            if (!on && view === "apps") go("files"); else { drawBar(); store.read(); readPhotos(); }
           }, (x) => { fail(x); drawPane(); });
         });
         pane.replaceChildren(head("Files settings", () => { look.set = false; }),
@@ -462,7 +466,7 @@ export const files = {
       if (!t) { pane.replaceChildren(head(l.length ? `${l.length} selected` : folder ? base(folder) : "My files", close)); return; }
       const fact = (k, v) => (v ? el("div", { className: "fact" }, el("span", { text: k }), el("span", { text: v })) : null);
       pane.replaceChildren(head(base(t.name), close),
-        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))));
+        el("section", {}, fact("Kind", t.folder ? "Folder" : kindOf(t.name, true)), fact("Size", size(t.size)), fact("Files", t.folder ? String(t.count) : ""), fact(t.id ? "Taken" : view === "trash" ? "Deleted" : "Changed", t.time ? when(t.time) : ""), fact("In", parent(t.name) || (view === "apps" ? "" : "My files"))));
     };
     // a press that began on something ends on it: what is drawn meanwhile
     // waits for the pointer to go up
@@ -486,7 +490,7 @@ export const files = {
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
-      if (e.button || touch(e) || !arranges() || view === "trash" || e.target.closest("button, input")) return;
+      if (e.button || touch(e) || !arranges() || t.app || view === "trash" || e.target.closest("button, input")) return;
       const x0 = e.clientX, y0 = e.clientY;
       let ghost = null, over = null, going = [];
       const end = () => { removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); removeEventListener("keydown", onkey, true); over?.classList.remove("into"); ghost?.remove(); page.classList.remove("carrying"); busy = false; };
@@ -586,7 +590,7 @@ export const files = {
       if (from) from = now(from);
     });
     this.leave = () => { this.first = null; unwatch(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
-    this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
+    this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } if (services.includes("photos")) readPhotos(); };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
       else if (view !== "mine") go("files");
@@ -625,6 +629,7 @@ export const files = {
     parts().catch(fail);
     draw();
     store.read();
+    readPhotos();
     if (!key) store.look();
     if (view === "trash") store.readTrash();
     return page;

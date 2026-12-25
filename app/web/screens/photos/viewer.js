@@ -91,8 +91,10 @@ export const photo = {
     const change = async (what, extra = {}) => {
       try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
     };
+    this.back = p.readOnly ? () => { go("files", { ...p.from, sel: list[at]?.id ?? p.id }); return true; } : undefined;
     const eye = viewer({
-      actions: [
+      // looked at from another app: nothing here changes it
+      actions: p.readOnly ? [act("Back", "back", () => this.back()), el("span", { className: "grow" }), "details"] : [
         act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
         el("span", { className: "grow" }),
         "details",
@@ -142,10 +144,10 @@ export const photo = {
       try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
       if (list[at] !== e) return;
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
-      const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
-      info.replaceChildren(el("div", { className: "ph-info-in" }, el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
+      const caption = p.readOnly ? null : el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      info.replaceChildren(el("div", { className: "ph-info-in" }, caption && el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
         el("div", { className: "ph-facts" }, ...[
-          row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
+          p.readOnly ? row("Caption", d.caption) : null, row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
           row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from)].filter(Boolean))));
     }
     // the picture first, from what was decoded on the way here
@@ -154,7 +156,7 @@ export const photo = {
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
     // added) stays what is shown, alone, never replaced by another
-    ready().then(() => month(view, p.month)).then((entries) => {
+    ready().then(() => p.among ?? month(view, p.month)).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
       list = i >= 0 ? entries : [first];
       show(Math.max(0, i));

@@ -19,6 +19,7 @@ pub mod photos_backup;
 pub mod photos_fit;
 pub mod photos_import;
 pub mod photos_mend;
+pub mod photos_named;
 pub mod photos_zoom;
 
 use commonty_accounts_worker::content::Namespace;

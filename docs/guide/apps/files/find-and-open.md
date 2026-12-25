@@ -16,6 +16,14 @@ You get to any file by folder or by name, and read it if it is text.
 
 A text file shows its words. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
 
+## See your photos in Files
+
+1. In Files, open **Files settings** at the top right and turn on **Show apps' folders**.
+2. Open **Apps' folders** at the side, then **Photos**. Your photos are in folders by year and month.
+3. Double-click a photo to look at it; on a phone, tap it.
+
+Files only shows photos. To change or delete one, open it in **Photos**.
+
 ## If something goes wrong
 
 - **No files yet**: nothing has been added. [Add a file](upload.md). If you added it on another device, make sure that device is online and unlocked, then open Files again.

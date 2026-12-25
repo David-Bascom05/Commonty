@@ -84,6 +84,12 @@ file. A new viewer is one line in `kinds.js`.
 - The apps' own files are a place of their own in the sidebar, shown by a
   switch in Files' settings (`filesApps`, kept on this device). They can be
   looked through, not changed.
+- What Photos keeps has ids for names, so Files shows its photos instead, by
+  names Photos makes from its own library (`photos_named.rs`): the file's own
+  name, or when it was taken, in `Photos/2026/12 December`. Two of one name
+  are told apart by a number, the earlier taken first. Nothing stored is
+  renamed. Hidden photos and Trash are left out. One opens in Photos' viewer
+  with nothing there that changes it.
 - Names and lists are dropped at a lock.
 - Nothing is drawn over a name being typed or things being carried.
 
@@ -91,6 +97,8 @@ file. A new viewer is one line in `kinds.js`.
 |---|---|---|
 | a list read during a change shows the old names again | changes not answered yet are laid over each read | the walk's `FilesNewFolder` to `FilesSynced`, under a sync that does not end |
 | a change is made to an app's file | it is not offered, and the device refuses it | `the_apps_files_are_listed_on_the_switch_alone_and_never_changed` |
+| a photo called as one of the person's files is deleted for it | photos go by their id, and no change takes an app's file | `files-test.js` |
+| a hidden photo's name shows in Files | the names are the timeline's, whether Hidden is open or not | `photos_are_named_for_files_and_nothing_stored_changes` |
 | a locked app answers | every action is refused | `doortest.rs`, rows `files` |
 
 ## Uploads

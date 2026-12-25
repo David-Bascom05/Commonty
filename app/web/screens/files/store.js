@@ -10,6 +10,8 @@ import { hold, tell as tellApp } from "../../leaving.js";
 const seen = new Map(); // by space: { things, folders, apps }
 const asked = new Set(); // changes the device has not answered yet
 let gone = null; // Trash, read last
+let photos = null; // Photos' library by names a person reads, as Photos says them, read last
+let mixed = {}; // the apps' files, made once for each list: { of, photos, all }
 const unread = new Map(); // why a list never read could not be: by space, and "trash"
 let undone = null; // the last delete or move, and what takes it back: { count, name, did, back, answer }
 let line = Promise.resolve();
@@ -20,7 +22,7 @@ let cut = null; // how far the uploads were that a lock ended, until it is close
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = undone = sending = cut = null; reads++; locks++; held(); });
+addEventListener("commonty-locked", () => { seen.clear(); unread.clear(); asked.clear(); gone = photos = undone = sending = cut = null; mixed = {}; reads++; locks++; held(); });
 // a change the device has not answered would be lost, and so would what is
 // still to come in: the app waits for the change
 // before it locks, closes or quits, and then asks (leaving.js)
@@ -37,6 +39,13 @@ export const within = (name, folder) => name === folder || name.startsWith(`${fo
 export const spaceKey = () => currentSpace()?.id ?? "";
 export const list = () => seen.get(spaceKey()) ?? null;
 export const trash = () => gone;
+// the apps' files. What Photos keeps has letters for names: its photos stand
+// for it, by their own names
+export function apps() {
+  const of = list()?.apps ?? [];
+  if (mixed.of !== of || mixed.photos !== photos) mixed = { of, photos, all: [...of.filter((t) => t.app !== "photos"), ...(photos ?? [])] };
+  return mixed.all;
+}
 export const why = (inTrash) => unread.get(inTrash ? "trash" : spaceKey());
 export const uploads = () => sending;
 export const cutOff = () => cut;
@@ -102,6 +111,15 @@ export async function read(bySent) {
     unread.delete(key);
     tell(bySent === true && "list");
   } catch (e) { if (mine === reads) missed(key, seen.has(key), e); }
+}
+
+export async function readPhotos() {
+  const mine = locks;
+  try {
+    const l = await invoke("photos", { action: { do: "named" } });
+    if (mine !== locks) return;
+    photos = l.map((t) => ({ ...t, app: "photos" })); tell();
+  } catch (e) { if (mine === locks) fail(e); }
 }
 
 export async function readTrash() {

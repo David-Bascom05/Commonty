@@ -16,7 +16,7 @@ async function until(what, ready) {
 }
 
 // the device: names as app/device/src/files.rs makes them
-const device = { things: [], folders: [], held: null, asked: [], left: [], more: {} };
+const device = { things: [], folders: [], held: null, asked: [], left: [], more: {}, photos: [], changed: [] };
 const has = (n, name) => (name.endsWith("/") ? n.startsWith(name) : n === name);
 const taken = (n) => device.things.some((t) => t.name === n || t.name.startsWith(`${n}/`)) || device.folders.some((f) => f.startsWith(`${n}/`));
 const named = (path) => {
@@ -65,6 +65,13 @@ const answers = {
     const f = device.more[action.do] ?? doing[action.do];
     if (!f) throw `no such action: ${action.do}`;
     return f(action);
+  },
+  photos: ({ action }) => {
+    if (action.do === "named") return device.photos;
+    if (action.do === "session") return { token: "t" };
+    if (action.do === "details") return { name: "lake.jpg", taken: now, width: 40, height: 30, caption: "At the lake" };
+    device.changed.push(action.do);
+    return {};
   },
   leave: (said) => { device.left.push(said); },
   lock: () => { device.left.push("locked"); },
@@ -394,6 +401,36 @@ const tests = {
     line.querySelector("[aria-label=Close]").click();
     await until("closed", () => line.hidden);
   },
+};
+
+// made-up photos, by the names the device gives them
+tests["photos are shown by their names, opened, and changed nowhere here"] = async () => {
+  const { go, status } = await import("/app.js");
+  const id = (n) => String(n).repeat(64), dir = "Photos/2026/12 December";
+  device.photos = ["lake.jpg", "lake (2).jpg"].map((n, i) => ({ id: id(i + 1), name: `${dir}/${n}`, size: 9, time: now, media: 0, w: 40, h: 30 }));
+  const list = doing.list;
+  doing.list = () => ({ ...list(), apps: [{ app: "photos", name: `photos/o/${id("a")}`, size: 5, time: now }, { app: "git", name: "git/tips", size: 5, time: now }] });
+  const shown = () => all(".fs-body .t").map((t) => t.textContent);
+  try {
+    // off: they are nowhere, and Photos is not asked
+    await fresh([`${dir}/lake.jpg`, "b.txt"]);
+    go("files", { view: "search", query: "lake" }); await until("the search", () => names().length === 1);
+    status.settings.filesApps = true;
+    go("files", { view: "apps" }); await until("the apps' folders", () => shown().join() === "git,Photos");
+    go("files", { view: "apps", folder: dir }); await until("the photos", () => shown().join() === "lake (2).jpg,lake.jpg");
+    check("no letters", !document.querySelector(".fs").textContent.includes("aaaa"));
+    // one of the person's own is called the same: Delete is for theirs alone
+    go("files", { view: "search", query: "lake" }); await until("both kinds", () => names().length === 3);
+    click(id(1)); key("Delete"); key("F2"); await frame();
+    check("a photo is not deleted or renamed", !device.asked.length && !document.querySelector(".fs-name") && device.things.length === 2, device.asked);
+    go("files", { view: "apps", folder: dir }); await until("the photos again", () => names().length === 2);
+    row(id(1)).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until("the viewer", () => document.querySelector(".ph-viewer .ph-fact"));
+    check("only looked at", all(".ph-bar button").map((b) => b.ariaLabel).join() === "Back,Details" && !document.querySelector(".ph-viewer textarea"), all(".ph-bar button").map((b) => b.ariaLabel));
+    check("nothing of Photos changed", !device.changed.some((d) => ["trash", "hide", "edit", "caption", "favourite"].includes(d)), device.changed);
+    document.querySelector(".ph-bar button").click();
+    await until("back at it", () => picked().join() === id(1));
+  } finally { doing.list = list; status.settings.filesApps = false; go("files"); }
 };
 
 async function run() {

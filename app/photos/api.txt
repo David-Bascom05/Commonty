@@ -10,6 +10,7 @@ crate: pub mod photos_backup
 crate: pub mod photos_fit
 crate: pub mod photos_import
 crate: pub mod photos_mend
+crate: pub mod photos_named
 crate: pub mod photos_zoom
 crate: pub mod prelude
 crate::map: impl OfSitting for Opened
@@ -154,6 +155,7 @@ crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
 crate::photos_mend: pub trait PhotosMendExt
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool
+crate::photos_named: pub fn named(mut items: Vec<&Item>) -> Vec<(String, &Item)>
 crate::photos_zoom: impl<T> Default for Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
