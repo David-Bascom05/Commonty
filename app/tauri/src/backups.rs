@@ -255,6 +255,10 @@ impl BackupsExt for Device {
                 self.write_shared(|s| settings::add_folders(s, &me, &paths))?;
                 Ok(self.backups_view())
             }
+            // the system's folder picker is a computer's: a phone has none to give
+            #[cfg(not(desktop))]
+            "addFolders" => Err("folders are picked on a computer".into()),
+            #[cfg(desktop)]
             "addFolders" => {
                 use tauri_plugin_dialog::DialogExt;
                 let picked = app.dialog().file().set_title("Folders to back up").blocking_pick_folders().unwrap_or_default();
