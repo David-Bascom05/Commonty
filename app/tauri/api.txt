@@ -53,6 +53,7 @@ crate::agent_kept: pub type Sealed = (MacKey, u64)
 crate::agenttest: impl T
 crate::agenttest: pub fn device(dir: &Path) -> Device
 crate::agenttest: pub fn on() -> bool
+crate::agenttest: pub fn picked(folders: bool) -> Option<Vec<PathBuf>>
 crate::agenttest: pub fn run(app: tauri::AppHandle)
 crate::agenttest: pub fn seen_status()
 crate::agenttest: pub fn start()

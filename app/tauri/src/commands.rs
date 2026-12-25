@@ -1126,6 +1126,7 @@ pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_
         #[cfg(not(target_os = "android"))]
         {
             use tauri_plugin_dialog::DialogExt;
+            if let Some(picked) = crate::agenttest::picked(*folders) { return device.upload(picked, to); }
             let d = app.dialog().file().set_title("Upload");
             let picked = if *folders { d.blocking_pick_folders() } else { d.blocking_pick_files() };
             return device.upload(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(), to);
