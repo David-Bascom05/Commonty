@@ -1,8 +1,8 @@
 //! Mail's drafts (docs/design/email.md, Drafts): one saved name a draft,
 //! `mail/drafts/<id>`, holding who it is to, the subject, the text and the
 //! list of attached files, saved through core's one way to save
-//! (commonty_app_device::saves). Each attached file is kept once in storage,
-//! by the hash of its bytes. A draft changed on two devices holds both texts
+//! (commonty_app_device::saves). Each attached file is kept in storage under
+//! a random name; its hash is in the draft alone, which is sealed. A draft changed on two devices holds both texts
 //! until the person removes one.
 use commonty_app_core::commands::{DraftFile, DraftRef, DraftText};
 use commonty_app_core::message::{self, Attached};
@@ -43,6 +43,11 @@ fn hex_of(s: &str, len: usize) -> Result<&str, String> {
         .ok_or_else(|| "not a draft's".to_string())
 }
 
+// where storage has an attached file
+fn stored(f: &DraftFile) -> Result<String, String> {
+    Ok(format!("{STORED}{}", hex_of(&f.id, 32)?))
+}
+
 fn name_of(id: &str) -> Result<String, String> {
     Ok(format!("{NAMES}{}", hex_of(id, 32)?))
 }
@@ -68,6 +73,7 @@ fn stamp_of(s: &str) -> Result<Stamp, String> {
 /// `on` is what the window typed it on
 pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&str>) -> Result<Value, String> {
     for f in &text.files {
+        stored(f)?;
         hex_of(&f.hash, 64)?;
     }
     let (name, bytes, on) = (name_of(id)?, encode(text)?, on.map(stamp_of).transpose()?);
@@ -97,6 +103,22 @@ fn texts(s: &Saves, name: &str) -> Vec<(Draft, Stamp, u64)> {
     });
     let others = read.others.iter().filter_map(|o| Some((decode(&s.read_other(name, o.stamp).ok()?)?, o.stamp, o.at)));
     first.into_iter().chain(others).collect()
+}
+
+// where the files are that the texts of a draft name; an error when one of the
+// texts cannot be read now (it is on a box, or a newer version wrote it)
+fn files_of(s: &Saves, name: &str) -> Result<BTreeSet<String>, String> {
+    let Some(read) = s.read(name)? else { return Ok(BTreeSet::new()) };
+    let mut texts = vec![read.bytes];
+    for o in &read.others {
+        texts.push(s.read_other(name, o.stamp)?);
+    }
+    let mut files = BTreeSet::new();
+    for t in texts {
+        let draft = decode(&t).ok_or("not a draft this version reads")?;
+        files.extend(draft.text.files.iter().filter_map(|f| stored(f).ok()));
+    }
+    Ok(files)
 }
 
 /// Every draft, the newest first
@@ -132,9 +154,9 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
     finish_sends(d);
     let s = saves(d);
     // its files back where a removal that did not see this draft took them
-    for hash in texts(&s, &name).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash) {
-        if hex_of(&hash, 64).is_ok() && s.stamp(&format!("{STORED}{hash}"))?.is_none() {
-            if let Err(e) = bring_back(d, &hash) {
+    for file in texts(&s, &name).into_iter().flat_map(|t| t.0.text.files).filter_map(|f| stored(&f).ok()) {
+        if s.stamp(&file)?.is_none() {
+            if let Err(e) = bring_back(d, &file) {
                 eprintln!("mail: an attached file not brought back: {e}");
             }
         }
@@ -162,8 +184,7 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
 pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     let name = name_of(id)?;
     let s = saves(d);
-    let files = |n: &str| texts(&s, n).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash);
-    let had: BTreeSet<String> = files(&name).collect();
+    let had: BTreeSet<String> = texts(&s, &name).into_iter().flat_map(|t| t.0.text.files).filter_map(|f| stored(&f).ok()).collect();
     s.remove(&name, stamp_of(stamp)?).map_err(|e| e.to_string())?;
     // nothing is left of a send of it to finish
     if s.read(&name).is_ok_and(|r| r.is_none()) {
@@ -172,12 +193,21 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     if had.is_empty() {
         return Ok(());
     }
-    // its files go too, unless a draft still names them
-    let kept: BTreeSet<String> = names(d)?.iter().flat_map(|n| files(n)).collect();
-    for hash in had.difference(&kept).filter(|h| hex_of(h, 64).is_ok()) {
-        let stored = format!("{STORED}{hash}");
-        while let Some(stamp) = s.stamp(&stored)? {
-            s.remove(&stored, stamp).map_err(|e| e.to_string())?;
+    // its files go too, unless a draft still names them, or cannot be read now
+    // and so may name them
+    let mut kept = BTreeSet::new();
+    for n in names(d)? {
+        match files_of(&s, &n) {
+            Ok(files) => kept.extend(files),
+            Err(e) => {
+                eprintln!("mail: the files of a draft let go stay, another draft is not read: {e}");
+                return Ok(());
+            }
+        }
+    }
+    for file in had.difference(&kept) {
+        while let Some(stamp) = s.stamp(file)? {
+            s.remove(file, stamp).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -185,36 +215,32 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
 
 /// A picked file kept, for a draft to name
 pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFile, String> {
-    let hash = blake3::hash(bytes).to_hex().to_string();
-    let stored = format!("{STORED}{hash}");
-    let s = saves(d);
-    if s.stamp(&stored)?.is_none() {
-        s.save(&stored, bytes, None).map_err(|e| e.to_string())?;
-    }
+    let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let name = message::safe_file_name(name);
-    Ok(DraftFile { mime: message::mime_for(&name).into(), size: bytes.len() as u64, name, hash })
+    let file = DraftFile { id, mime: message::mime_for(&name).into(), size: bytes.len() as u64, name, hash: blake3::hash(bytes).to_hex().to_string() };
+    saves(d).save(&stored(&file)?, bytes, None).map_err(|e| e.to_string())?;
+    Ok(file)
 }
 
 /// An attached file's bytes
-fn bytes_of(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
-    let hash = hex_of(hash, 64)?;
-    let read = saves(d).read(&format!("{STORED}{hash}")).map(|t| t.map(|t| t.bytes));
-    let bytes = read.and_then(|b| b.map_or_else(|| bring_back(d, hash), Ok)).map_err(|e| {
+fn bytes_of(d: &Device, file: &DraftFile) -> Result<Vec<u8>, String> {
+    let name = stored(file)?;
+    let read = saves(d).read(&name).map(|t| t.map(|t| t.bytes));
+    let bytes = read.and_then(|b| b.map_or_else(|| bring_back(d, &name), Ok)).map_err(|e| {
         eprintln!("mail: an attached file is not here: {e}");
         "an attached file has not reached this device yet".to_string()
     })?;
-    (blake3::hash(&bytes).to_hex().as_str() == hash).then_some(bytes).ok_or_else(|| "an attached file was changed".to_string())
+    (blake3::hash(&bytes).to_hex().as_str() == file.hash).then_some(bytes).ok_or_else(|| "an attached file was changed".to_string())
 }
 
 // A removal elsewhere could not see a draft this device had not sent yet, so
 // its file may be gone though a draft names it. Storage keeps deleted files
 // (90 days, storage.md): read from there and put back
-fn bring_back(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
-    let stored = format!("{STORED}{hash}");
+fn bring_back(d: &Device, stored: &str) -> Result<Vec<u8>, String> {
     let c = d.read_copy()?;
-    let version = c.versions_of(&stored).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| v.time).ok_or("it was never here")?;
+    let version = c.versions_of(stored).into_iter().filter(|v| !v.deleted && !c.is_forgotten(v.id)).max_by_key(|v| v.time).ok_or("it was never here")?;
     let bytes = c.read_version(&version).map_err(|e| e.to_string())?;
-    saves(d).save(&stored, &bytes, None).map_err(|e| e.to_string())?;
+    saves(d).save(stored, &bytes, None).map_err(|e| e.to_string())?;
     Ok(bytes)
 }
 
@@ -296,7 +322,7 @@ pub(crate) fn attached(d: &Device, files: &[DraftFile]) -> Result<Vec<Attached>,
         .iter()
         .map(|f| {
             let name = message::safe_file_name(&f.name);
-            Ok(Attached { mime: message::mime_for(&name).into(), name, bytes: bytes_of(d, &f.hash)? })
+            Ok(Attached { mime: message::mime_for(&name).into(), name, bytes: bytes_of(d, f)? })
         })
         .collect()
 }

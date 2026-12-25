@@ -577,9 +577,11 @@ pub struct DraftText {
     pub files: Vec<DraftFile>,
 }
 
-/// A file attached to a draft, kept by the hash of its bytes
+/// A file attached to a draft, kept under `id`, a random name: one made from
+/// its bytes would tell whoever has the disk which file it is
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
+    pub id: String,
     pub name: String,
     pub mime: String,
     pub size: u64,

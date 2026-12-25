@@ -213,7 +213,7 @@ WRITES = {
     "app/movies/src/movies_cast.rs": (1, 0, "yes: the TVs paired here; paired again if lost"),
     "app/tauri/src/agent_kept.rs": (1, 0, "yes: the Allows remembered; asked again if lost"),
     "app/tauri/src/agent.rs": (1, 3, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
-    "app/computers/src/computers.rs": (3, 0, "yes: when this device last connected to each; the list and the terminal's script: no"),
+    "app/computers/src/computers.rs": (2, 0, "no: the controller's list, and the terminal's script"),
     "app/music/src/music_server.rs": (2, 0, "yes: the login of the server on this computer; made again if lost"),
     # storage or a box has it, and it is asked for again
     "app/music/src/music.rs": (1, 5, "yes: playlists, settings and marks, until storage has them; a song: no, it is at its source; the file: made from the keys"),

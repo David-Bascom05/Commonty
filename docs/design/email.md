@@ -114,7 +114,7 @@ closes or locks. It is on this device's disk first (sealed to the device's key,
 written beside, synced, renamed, the folder synced), which works locked,
 offline and during a sync, and goes into the account's storage after. A draft
 is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
-list of attached files, each file kept once by the hash of its bytes (text is
+list of attached files, each kept under a random name (text is
 at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
 that was open when the app locked, quit or showed another screen, at the same
 place. Sending or discarding removes it on every device.
@@ -126,7 +126,10 @@ typed elsewhere since stays.
 
 Saving is core's one way to save (`device.saves("mail")`, layers.md), which
 takes no files: an attached file goes into storage when it is picked
-(`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
+(`mail/drafts-files/<random>`; its hash is in the sealed draft alone, so the disk
+does not tell which file it is), and goes when no draft names it. While a draft
+cannot be read (its text on a box, or written by a newer version), it may name
+any file, so none goes. While a save
 fails, the screen says so and tries again until it is saved.
 
 A send is written down on this device before the message goes and again once
