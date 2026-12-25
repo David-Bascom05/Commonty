@@ -169,9 +169,11 @@ export function deep(layer, url) {
   const here = new Map(); // "level/c-r" -> img
   let want = new Set(), over = false;
   const tidy = () => {
-    // the ones out of sight go once those in sight are all drawn
-    if ([...want].some((k) => !here.get(k)?.isConnected)) return;
-    for (const [k, img] of here) if (!want.has(k)) { img.remove(); here.delete(k); }
+    // the ones out of sight go once those in sight are all drawn; while some
+    // are not (a drag faster than they decode), only the latest of them stay
+    const old = [...here.keys()].filter((k) => !want.has(k));
+    const spare = [...want].some((k) => !here.get(k)?.isConnected) ? want.size : 0;
+    for (const k of old.slice(0, Math.max(0, old.length - spare))) { here.get(k).remove(); here.delete(k); }
   };
   return {
     show(view, box, pic, original) {

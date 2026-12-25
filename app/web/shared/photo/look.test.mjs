@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, whole, within, zoomed, swiped, pieces, PIECE, MOST, look } from "./look.js";
+import { fitted, whole, within, zoomed, swiped, pieces, deep, PIECE, MOST, look } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -78,4 +78,24 @@ test("100 % is the original's own, also when its size is learnt after the double
   eye.by(2);
   eye.known({ w: 4000, h: 3000 });
   assert.equal(eye.view.s, 2);
+});
+
+test("dragged faster than pieces decode, few are ever held", () => {
+  const held = new Set();
+  const before = globalThis.document;
+  // pieces that never finish decoding, as on a machine that cannot keep up
+  globalThis.document = { createElement: () => { const img = { decode: () => new Promise(() => {}), remove: () => held.delete(img) }; held.add(img); return img; } };
+  globalThis.devicePixelRatio = 1;
+  try {
+    const d = deep({ append() {}, replaceChildren() {} }, (level, c, r) => `${level}/${c}-${r}`);
+    // at 100 %, from one corner of the picture to the other
+    const s = whole(pic, original, 1), at = (t) => within({ s, x: -t * (pic.w * s - box.w), y: -t * (pic.h * s - box.h) }, box, pic);
+    for (let i = 0; i <= 100; i++) {
+      d.show(at(i / 100), box, pic, original);
+      const sight = pieces(at(i / 100), box, pic, original, 1).length;
+      assert.ok(held.size <= 2 * sight, `${held.size} held for ${sight} in sight`);
+    }
+  } finally {
+    globalThis.document = before;
+  }
 });
