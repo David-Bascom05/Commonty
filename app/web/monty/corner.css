@@ -56,7 +56,7 @@
 :root.corner-shove:not([data-shoved~="up"]) .fab { --corner-held: corner-shove-up-held; animation: corner-shove-up .5s ease-in-out both; }
 :root.corner-shove:not([data-shoved~="bar"]) :is(.mu-bar :is(.mu-ctls, .mu-prog, .mu-right), .ph-left .ph-time, .ph-map-credit) { --corner-held: corner-shove-held; animation: corner-shove .3s cubic-bezier(.3, 1.35, .5, 1) both; }
 :root.corner-scene:not([data-shoved~="up"]) .fab { --corner-held: corner-scene-up-held; animation: corner-scene-up 1.25s linear both; }
-:root.corner-scene:not([data-shoved~="up"]) .fab::before { content: ""; position: absolute; left: 9px; right: 9px; top: 100%; height: 9px; border-radius: 50%; background: radial-gradient(closest-side, rgba(15, 25, 40, .8), transparent); opacity: 0; pointer-events: none; animation: corner-scene-shade 1.25s linear both; }
+:root.corner-scene:not([data-shoved~="up"]) .fab::before { content: ""; position: absolute; left: 9px; right: 9px; top: 100%; height: 9px; border-radius: 50%; background: radial-gradient(closest-side, rgba(15, 25, 40, .8), transparent); opacity: 0; pointer-events: none; animation: corner-scene-shade 1.25s linear both; } /* his button's own shadow */
 :root.corner-scene:not([data-shoved~="bar"]) :is(.mu-bar :is(.mu-ctls, .mu-prog, .mu-right), .ph-left .ph-time, .ph-map-credit) { --corner-held: corner-scene-bar-held; animation: corner-scene-bar .8s ease-in-out both; }
 :root:is(.corner-shove, .corner-scene) .fab { z-index: 2; }
 :root:is(.corner-shove, .corner-scene) .mu-bar :is(.mu-ctls, .mu-right) button { position: relative; }

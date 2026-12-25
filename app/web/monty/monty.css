@@ -159,15 +159,15 @@
 /* the glow round what floats and a few sparkles, over from the wand's tip:
    they go up with it (the same way as the button) and with the scene */
 #monty .m-sparks { position: fixed; right: 16px; bottom: var(--corner-h); z-index: 3; width: 60px; height: 60px; pointer-events: none; --corner-x: -2px; --corner-y: calc(var(--corner-top) - 24px); animation: corner-scene-up 1.25s linear both; }
-#monty .m-sparks::before { content: ""; position: absolute; inset: 0; border-radius: 18px; box-shadow: 0 0 0 2px rgba(255, 221, 116, .9), 0 0 9px 4px rgba(255, 205, 70, .75), 0 0 24px 10px rgba(255, 205, 70, .4); opacity: 0; animation: m-spark-glow 1.25s ease-in-out both; }
+#monty .m-sparks::before { content: ""; position: absolute; inset: 0; border-radius: 18px; box-shadow: 0 0 0 2px rgba(255, 221, 116, .9), 0 0 9px 4px rgba(255, 205, 70, .75), 0 0 24px 10px rgba(255, 205, 70, .4); opacity: 0; animation: m-spark-glow 1.25s ease-in-out both; } /* a spark's own light */
 @keyframes m-spark-glow { 0%, 38% { opacity: 0; } 46% { opacity: 1; } 55% { opacity: .65; } 66% { opacity: .95; } 80% { opacity: .5; } 92%, 100% { opacity: 0; } }
-#monty .m-sparks i { position: absolute; left: 0; top: 0; width: 13px; height: 13px; background: #F7B92E; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); opacity: 0; animation: m-spark .6s ease-out both; }
+#monty .m-sparks i { position: absolute; left: 0; top: 0; width: 13px; height: 13px; background: #F7B92E; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); opacity: 0; animation: m-spark .6s ease-out both; } /* a spark's own light */
 #monty .m-sparks i:nth-child(1) { --x: -17px; --y: 4px; animation-delay: .47s; }
-#monty .m-sparks i:nth-child(2) { --x: 14px; --y: -19px; animation-delay: .5s; background: #FFD968; }
+#monty .m-sparks i:nth-child(2) { --x: 14px; --y: -19px; animation-delay: .5s; background: #FFD968; } /* a spark's own light */
 #monty .m-sparks i:nth-child(3) { --x: -14px; --y: 40px; animation-delay: .54s; }
-#monty .m-sparks i:nth-child(4) { --x: 62px; --y: 26px; animation-delay: .57s; background: #FFD968; }
+#monty .m-sparks i:nth-child(4) { --x: 62px; --y: 26px; animation-delay: .57s; background: #FFD968; } /* a spark's own light */
 #monty .m-sparks i:nth-child(5) { --x: 20px; --y: 64px; animation-delay: .62s; }
-#monty .m-sparks i:nth-child(6) { --x: -6px; --y: -12px; animation-delay: .66s; background: #9CC3EA; }
+#monty .m-sparks i:nth-child(6) { --x: -6px; --y: -12px; animation-delay: .66s; background: #9CC3EA; } /* a spark's own light */
 @keyframes m-spark { 0% { opacity: 0; transform: translate(48px, -22px) scale(.3); } 12% { opacity: 1; } 45% { opacity: 1; transform: translate(var(--x), var(--y)) scale(1.15) rotate(60deg); } 100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + 9px)) scale(.3) rotate(120deg); } }
 /* his hat swings with him, tipped back while he frowns */
 #monty:is(.m-bar, .m-up) .m-hat { animation: m-hat .4s ease-out .1s; }
