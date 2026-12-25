@@ -119,7 +119,8 @@ fn a_rename_told_as_failed_leaves_both_names_as_they_were() {
 }
 
 #[test]
-fn a_folder_and_a_deletion_of_many_told_as_failed_are_not_there() {
+fn a_folder_copies_and_a_deletion_of_many_told_as_failed_are_not_there() {
+    at_every_step(|c| c.copy_all(&[("f".into(), "f2".into()), ("other".into(), "other2".into())]).map(drop));
     at_every_step(|c| c.make_folder("empty").map(drop));
     at_every_step(|c| c.delete_all(&["f".into(), "other".into()]).map(drop));
 }
