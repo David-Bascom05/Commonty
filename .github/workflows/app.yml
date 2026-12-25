@@ -24,10 +24,11 @@ on:
 permissions:
   contents: read
 
-# a queue branch built again replaces its older run; no other run waits for one
+# a push: the running run ends and only the newest waiting one stays; a queue
+# branch built again replaces its older run; a run started by hand is its own
 concurrency:
-  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always

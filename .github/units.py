@@ -94,6 +94,10 @@ READ_BY = {
     "docs/design/example_screen.js": ["core/git/testing"],
 }
 
+# files outside a crate whose change starts that crate's tests, but not its
+# walk: app/core's page audits (tests/config.rs) read the window's pages
+TESTS_READ = {"app/web": ["app/core"], "app/isolation": ["app/core"]}
+
 # what else a unit's tests read, for whether an earlier pass still stands
 # (reads, below); a change here alone does not start them in the queue
 ALSO_READ = {
@@ -210,8 +214,11 @@ def plan(files, names, deps):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [],
                 "sections": list(SECTIONS), "walk": True}
     files = [f for f in files if any(matches(f, p) for p in READ_BY) or not any(matches(f, p) for p in NOTHING)]
-    touched, promised, sections = set(), set(), set()
+    touched, promised, sections, tested = set(), set(), set(), set()
     for f in files:
+        for p, ds in TESTS_READ.items():
+            if matches(f, p):
+                tested.update(x for x in ds if x in deps)
         for p, ds in READ_BY.items():
             if matches(f, p):
                 touched.update(x for x in ds if x in deps)
@@ -224,6 +231,7 @@ def plan(files, names, deps):
     run = touched | up(promised, rev)
     for d in run:
         sections.update(WALKED.get(names[d], []))
+    run |= tested
     # the window's own code, beyond the walk's fixtures: every section
     for f in files:
         if matches(f, "app/tauri") and f not in WALK_FILES and f not in WALK_ALL:

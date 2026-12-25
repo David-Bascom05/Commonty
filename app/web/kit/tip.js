@@ -26,7 +26,7 @@ let on = null, timer = 0, tip = null;
 // the titles under the mouse, kept here while it is on them (WebKit looks
 // past an empty title to those around it, so all of them)
 let kept = new Map();
-function take(from) {
+function keep(from) {
   const all = new Map();
   for (let t = from?.closest?.("[title]:not(iframe)"); t; t = t.parentElement?.closest("[title]:not(iframe)")) {
     // an SVG element's title attribute has no property to write it by: left to the system
@@ -72,7 +72,7 @@ function show(t) {
   place(tip, t, { side: "top", align: "center", gap: 6 });
 }
 function over(e) {
-  if (e.pointerType !== "touch") take(e.target);
+  if (e.pointerType !== "touch") keep(e.target);
   const t = e.target.closest?.(`${HAS}, [title]:not(iframe)`) ?? null;
   if (t === on) return;
   hide();
@@ -82,8 +82,8 @@ function over(e) {
 }
 document.addEventListener("pointerover", over);
 // a title set anew under the mouse, and the mouse gone from the window
-document.addEventListener("pointermove", (e) => { for (const t of kept.keys()) if (t.getAttribute("title")) { take(e.target); break; } });
-document.addEventListener("pointerout", (e) => { if (!e.relatedTarget && kept.size) { hide(); take(null); } });
+document.addEventListener("pointermove", (e) => { for (const t of kept.keys()) if (t.getAttribute("title")) { keep(e.target); break; } });
+document.addEventListener("pointerout", (e) => { if (!e.relatedTarget && kept.size) { hide(); keep(null); } });
 document.addEventListener("focusin", (e) => {
   const t = e.target.closest?.(HAS);
   let keyed = false;
