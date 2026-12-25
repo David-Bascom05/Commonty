@@ -114,5 +114,6 @@ crate: pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error>
 crate: pub fn json_to_loro(v: &serde_json::Value) -> LoroValue
 crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
 crate: pub fn loro_to_value(v: &LoroValue) -> Value
+crate: pub fn range_of(bytes: &[u8], peer: u64) -> Option<(i32, i32)>
 crate: pub fn value_to_loro(v: &Value) -> LoroValue
 crate: pub struct Doc

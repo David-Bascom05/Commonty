@@ -217,7 +217,82 @@ fn a_second_window_is_told_and_overwrites_nothing() {
     assert_eq!(texts(&a), ["one two"]);
 }
 
+#[cfg(unix)]
+mod files {
+    use super::super::{attached, keep_file, name_of, open, remove, save, saves, stored};
+    use commonty_app_core::commands::{DraftFile, DraftText};
+    use commonty_app_device::device::Device;
+    use commonty_app_device::testing::{alone, PIN};
+    use std::path::Path;
+
+    fn unlocked(dir: &Path) -> Device {
+        crate::register();
+        let d = alone(dir);
+        d.unlock(Some(PIN)).unwrap();
+        d
+    }
+
+    fn with_file(d: &Device, id: &str, file: &DraftFile) -> String {
+        let text = DraftText { body: "see the file".into(), files: vec![file.clone()], ..DraftText::default() };
+        save(d, id, &text, None).unwrap()["stamp"].as_str().unwrap().into()
+    }
+
+    // A draft that cannot be read now (its text on a box, or written by a newer
+    // version) may name the file that goes with another draft: it stays
+    #[test]
+    fn a_file_stays_while_a_draft_that_may_name_it_cannot_be_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let file = keep_file(&d, "a.txt", b"a note").unwrap();
+        let (one, two) = ("1".repeat(32), "2".repeat(32));
+        let (first, second) = (with_file(&d, &one, &file), with_file(&d, &two, &file));
+        let s = saves(&d);
+        let name = name_of(&two).unwrap();
+        let newer = s.save(&name, b"\x02 as a newer version writes it", Some(second.parse().unwrap())).unwrap();
+        remove(&d, &one, &first).unwrap();
+        // readable again
+        let bytes = super::encode(&DraftText { files: vec![file.clone()], ..DraftText::default() }).unwrap();
+        s.save(&name, &bytes, Some(newer)).unwrap();
+        assert!(s.stamp(&stored(&file).unwrap()).unwrap().is_some(), "the file went");
+        assert_eq!(attached(&d, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
+        // the last draft that names it takes it along
+        let last = open(&d, &two).unwrap()["stamp"].as_str().unwrap().to_string();
+        remove(&d, &two, &last).unwrap();
+        assert!(s.stamp(&stored(&file).unwrap()).unwrap().is_none(), "nothing names it now");
+    }
+
+    // Whoever has the disk and a copy of a file cannot tell that it was
+    // attached: neither its hash nor a name made from it is anywhere
+    #[test]
+    fn nothing_on_the_disk_is_named_after_an_attached_files_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let bytes = b"a file others have too";
+        let file = keep_file(&d, "a.txt", bytes).unwrap();
+        with_file(&d, &"1".repeat(32), &file);
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        let made = [hash.clone(), blake3::hash(format!("mail/drafts-files/{hash}").as_bytes()).to_hex()[..32].to_string()];
+        let mut left = vec![tmp.path().to_path_buf()];
+        let mut seen = 0;
+        while let Some(p) = left.pop() {
+            if p.is_dir() {
+                left.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            seen += 1;
+            let kept = std::fs::read(&p).unwrap();
+            for m in &made {
+                assert!(!p.to_string_lossy().contains(m.as_str()), "{} is named after it", p.display());
+                assert!(!kept.windows(m.len()).any(|w| w == m.as_bytes()), "{} says it", p.display());
+            }
+        }
+        assert!(seen > 3);
+        assert_ne!(stored(&keep_file(&d, "a.txt", bytes).unwrap()), stored(&file), "the same file twice has two names");
+    }
+}
+
 // A draft typed on, and one discarded, by an app that ends at every step
+#[cfg(unix)]
 #[test]
 fn a_draft_is_there_whichever_step_the_app_ends_at() {
     use commonty_app_core::commands::DraftText;
