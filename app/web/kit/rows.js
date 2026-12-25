@@ -100,13 +100,26 @@ export function rows(host, items, make) {
   const restyled = new ResizeObserver(() => {
     if (!host.isConnected) { restyled.disconnect(); return; }
     const now = sample.getBoundingClientRect().height;
-    if (now > 0 && Math.abs(now - high) >= 1) { high = now; guess(high); }
+    if (!(now > 0 && Math.abs(now - high) >= 1)) return;
+    // whoever is scrolling keeps the row at the top of the view where it was
+    // last seen: rows above it grew with the styles, parts above it take the
+    // new guess. Only rows not yet made change here, never the sample, so this
+    // cannot call itself again
+    high = now;
+    guess(high);
+    if (pin?.row.isConnected) scroller.scrollTop += pin.row.getBoundingClientRect().top - top() - pin.at;
   });
   restyled.observe(sample);
   host.append(...blocks.slice(1).map((b) => b.box));
   scroller.scrollTop = at;
 
   let left = blocks.slice(1);
+  let pin;
+  const pinned = () => {
+    const first = scroller.scrollTop > 0 ? inView(host.children) : undefined;
+    const r = first?.matches(".rows-block") ? inView(first.querySelectorAll("[data-id]")) ?? first : first;
+    pin = r ? { row: r, at: r.getBoundingClientRect().top - top() } : undefined;
+  };
   const near = () => {
     const view = scroller.getBoundingClientRect();
     const seen = new Set(left.filter((b) => {
@@ -115,6 +128,7 @@ export function rows(host, items, make) {
     }));
     left = left.filter((b) => !seen.has(b));
     seen.forEach(fill);
+    pinned();
   };
   const stop = () => { left = []; scroller.removeEventListener("scroll", near); restyled.disconnect(); drawn.delete(host); };
   const turn = () => {
