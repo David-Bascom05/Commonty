@@ -50,6 +50,19 @@ export function rows(host, items, make) {
   const part = at > 0 ? inView(host.children) : undefined;
   const row = part?.matches(".rows-block") ? inView(part.querySelectorAll("[data-id]")) : part;
   const held = row?.dataset.id === undefined ? undefined : [row.dataset.id, row.getBoundingClientRect().top - top()];
+  // their places in the old list (its part times BLOCK, and where in it): the
+  // new list's part there is made at once, so that they are found by their id
+  // however far the guessed heights put them (a row first measured before the
+  // page's styles came, say)
+  const placeOf = (r) => {
+    let e = r && host.contains(r) ? r : null;
+    while (e && e.parentElement !== host && !e.parentElement?.classList.contains("rows-block")) e = e.parentElement;
+    if (!e) return -1;
+    const part = e.parentElement;
+    if (part === host) return [...host.children].indexOf(e);
+    return [...host.children].indexOf(part) * BLOCK + [...part.children].indexOf(e);
+  };
+  const near0 = [placeOf(row), placeOf(focus === undefined ? null : rowOf(focus))].filter((i) => i >= 0);
   const refocus = () => { if (focus !== undefined && document.activeElement === document.body) rowOf(focus)?.focus({ preventScroll: true }); };
   const back = () => {
     scroller.scrollTop = at;
@@ -72,12 +85,24 @@ export function rows(host, items, make) {
   blocks[0].box.style.contentVisibility = "visible";
   fill(blocks[0]);
   host.replaceChildren(blocks[0].box);
-  const high = blocks[0].box.lastElementChild.getBoundingClientRect().height;
-  for (const b of blocks) {
-    const px = `${Math.round((b.to - b.from) * high)}px`;
-    b.box.style.containIntrinsicBlockSize = `auto ${px}`;
-    if (b !== blocks[0]) b.box.style.minHeight = px;
-  }
+  const sample = blocks[0].box.lastElementChild;
+  const guess = (high) => {
+    for (const b of blocks) {
+      const px = `${Math.round((b.to - b.from) * high)}px`;
+      b.box.style.containIntrinsicBlockSize = `auto ${px}`;
+      if (b !== blocks[0] && !b.box.childElementCount) b.box.style.minHeight = px;
+    }
+  };
+  let high = sample.getBoundingClientRect().height;
+  guess(high);
+  // measured before the screen's styles had come, the guess is put right once
+  // they have: rows not yet made take the height the made ones really have
+  const restyled = new ResizeObserver(() => {
+    if (!host.isConnected) { restyled.disconnect(); return; }
+    const now = sample.getBoundingClientRect().height;
+    if (now > 0 && Math.abs(now - high) >= 1) { high = now; guess(high); }
+  });
+  restyled.observe(sample);
   host.append(...blocks.slice(1).map((b) => b.box));
   scroller.scrollTop = at;
 
@@ -91,7 +116,7 @@ export function rows(host, items, make) {
     left = left.filter((b) => !seen.has(b));
     seen.forEach(fill);
   };
-  const stop = () => { left = []; scroller.removeEventListener("scroll", near); drawn.delete(host); };
+  const stop = () => { left = []; scroller.removeEventListener("scroll", near); restyled.disconnect(); drawn.delete(host); };
   const turn = () => {
     if (!host.isConnected) stop();
     for (const until = performance.now() + TURN; left.length && performance.now() < until;) fill(left.shift());
@@ -100,6 +125,16 @@ export function rows(host, items, make) {
   };
   drawn.set(host, stop);
   scroller.addEventListener("scroll", near, { passive: true });
+  for (const at of near0) {
+    const b = Math.floor(at / BLOCK);
+    const ahead = left.filter((x) => Math.abs(blocks.indexOf(x) - b) <= 1);
+    left = left.filter((x) => !ahead.includes(x));
+    ahead.forEach(fill);
+  }
+  near();
+  back();
+  // the rows the anchor brought into view, and the place once more: a part
+  // filled above it is as high as its rows, no longer a guess
   near();
   back();
   afterFrame(turn);
