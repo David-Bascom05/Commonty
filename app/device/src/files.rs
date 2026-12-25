@@ -255,7 +255,7 @@ impl Device {
                 _ => Err("Only in your own files".into()),
             };
         }
-        let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut_bg(f);
+        let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut(f);
         match action {
             Action::List {} => {
                 let c = self.read_copy()?;
@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(d.get_file("photos/state").unwrap(), b"photos/state");
     }
 
-    // a sync has the storage for longer than a save would wait: the change is
+    // a sync has the storage and is at a step it cannot leave: the change is
     // made when it lets go, and the list is read meanwhile
     #[test]
     fn a_change_asked_during_a_sync_is_made() {
@@ -464,7 +464,7 @@ mod tests {
         let syncing = { let d = d.clone(); std::thread::spawn(move || d.with_client_away(|_| { out.send(()).unwrap(); may_go.recv().unwrap(); })) };
         is_out.recv().unwrap();
         let asked = { let d = d.clone(); std::thread::spawn(move || ask(&d, json!({ "do": "rename", "name": "a.txt", "to": "b.txt" }))) };
-        std::thread::sleep(crate::reads::WRITE_WAIT + std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(!asked.is_finished(), "refused, or done under the sync");
         assert_eq!(all(&d), ["a.txt"]);
         go.send(()).unwrap();
