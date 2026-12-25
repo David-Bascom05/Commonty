@@ -167,7 +167,7 @@ export async function find(q) {
 // the placement choice's line (docs/design/compute.md, Where things run)
 const RUNS_ON = {
   any: "Your boxes first, then others",
-  mine: "Up to half of what yours have",
+  mine: "Only yours, up to a share of them",
 };
 
 // the game opened over the library: a ribbon the width of the window, the
