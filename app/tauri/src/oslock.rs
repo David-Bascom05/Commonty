@@ -8,6 +8,8 @@
 use crate::services::prelude::*;
 use std::sync::Arc;
 
+/// Locks, once the window has had its moment to save (leaving.rs): it waits,
+/// so never on the main thread, which the window answers on
 pub type OnLock = Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(target_os = "linux")]
@@ -66,9 +68,21 @@ pub fn watch(on_lock: OnLock) {
     let l = on_lock;
     spawn("sleep", Box::new(move || {
         let m = Proxy::new(&conn, LOGIN1, "/org/freedesktop/login1", "org.freedesktop.login1.Manager")?;
-        for msg in m.receive_signal("PrepareForSleep")? {
+        // the computer waits for this before it sleeps (logind's "delay",
+        // 5 s at most), so it sleeps locked
+        let hold = || {
+            m.call::<_, _, zbus::zvariant::OwnedFd>("Inhibit", &("sleep", "Commonty", "Locks before the computer sleeps", "delay"))
+                .map_err(|e| eprintln!("the computer does not wait for the lock when it sleeps: {e}"))
+                .ok()
+        };
+        let signals = m.receive_signal("PrepareForSleep")?;
+        let mut held = hold();
+        for msg in signals {
             if msg.body().deserialize::<bool>().unwrap_or(false) {
                 l();
+                held = None;
+            } else if held.is_none() {
+                held = hold();
             }
         }
         Ok(())
@@ -175,7 +189,10 @@ pub fn watch(on_lock: OnLock) {
 
     let queue = NSOperationQueue::mainQueue();
     let l = on_lock.clone();
-    let locked = RcBlock::new(move |_: NonNull<NSNotification>| l());
+    let locked = RcBlock::new(move |_: NonNull<NSNotification>| {
+        let l = l.clone();
+        std::thread::spawn(move || l());
+    });
     let center = NSDistributedNotificationCenter::defaultCenter();
     let name = NSString::from_str(MAC_SCREEN_LOCKED);
     let token = unsafe {
@@ -183,7 +200,15 @@ pub fn watch(on_lock: OnLock) {
     };
     std::mem::forget(token);
 
-    let sleeping = RcBlock::new(move |_: NonNull<NSNotification>| on_lock());
+    // the Mac sleeps once this returns: the lock is waited for, and the main
+    // thread's events go on meanwhile, as the window saves through them
+    let sleeping = RcBlock::new(move |_: NonNull<NSNotification>| {
+        let l = on_lock.clone();
+        let locking = std::thread::spawn(move || l());
+        while !locking.is_finished() {
+            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0) };
+        }
+    });
     let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
     let token = unsafe {
         workspace.addObserverForName_object_queue_usingBlock(
@@ -194,6 +219,13 @@ pub fn watch(on_lock: OnLock) {
         )
     };
     std::mem::forget(token);
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+    fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, one_source: u8) -> i32;
 }
 
 #[cfg(target_os = "macos")]

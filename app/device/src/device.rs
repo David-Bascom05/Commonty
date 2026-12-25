@@ -1408,6 +1408,11 @@ impl Device {
         self.locked_now(&mut inner, why);
     }
 
+    /// Whether the app locks for idleness within `most`, untouched
+    pub fn idle_within(&self, most: std::time::Duration) -> bool {
+        self.inner().lock.idle_within(now(), most.as_secs())
+    }
+
     /// Lock if idle too long; true when this locked it
     pub fn tick(&self) -> bool {
         let mut inner = self.inner();
