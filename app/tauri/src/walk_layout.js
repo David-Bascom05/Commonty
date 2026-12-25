@@ -178,6 +178,11 @@ window.__layoutCheck = (scope = document.body) => {
     if (r.right > u.right + 1.5 || r.left < u.left - 1.5) out.add(`wider than its box: ${say(e)} in ${tag(up)}`);
   }
 
+  // a dialog whose contents are wider than it: it scrolls down, never sideways
+  for (const e of scope.querySelectorAll(".c-popup-body")) {
+    if (shown(e) && e.scrollWidth > e.clientWidth + 1) out.add(`a dialog scrolls sideways: ${say(e)}, ${e.scrollWidth} in ${e.clientWidth}`);
+  }
+
   // a popup higher or wider than the page it is over, one that has to be
   // scrolled sideways, a field cut at its edge, and a dropdown too narrow for its choice
   for (const p of strict ? scope.querySelectorAll(".c-popup") : []) {
