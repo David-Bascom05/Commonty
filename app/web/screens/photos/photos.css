@@ -83,7 +83,7 @@
   /* the menu is one row above the page, moved sideways */
   .ph-page { flex-direction: column; }
   .ph-page .ph-nav { flex: none; flex-direction: row; gap: 20px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .ph-page .ph-nav button { flex: none; gap: 0; min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; font: 500 15px var(--sans); color: var(--ink-4); }
+  .ph-page .ph-nav button { flex: none; gap: 0; min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; font: 500 var(--t) var(--sans); color: var(--ink-4); }
   .ph-page .ph-nav button[aria-selected="true"] { border-bottom-color: var(--green); font-weight: 600; color: var(--navy); }
   .ph-page .ph-nav .icon { display: none; }
   .ph-main { flex: 1; min-height: 0; padding: 12px 4px 0; }

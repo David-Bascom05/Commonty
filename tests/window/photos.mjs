@@ -52,7 +52,7 @@ for (const [width, height] of [[390, 844], [411, 914], [700, 800], [780, 900], [
     const where = `${view} at ${width}x${height}`;
     await go(p, "photos", { view });
     await p.until("document.querySelector('.ph-count')?.textContent.replace(/[^0-9]/g, '') === '3600'", `${where}: the count`);
-    const seen = await seenOnce(p, (s) => s.n > 2);
+    const seen = await seenOnce(p, (s) => s.n > 2 && s.end > height * 0.8);
     hold(seen.n > 2, `${where}: ${seen.n} photos on the glass`);
     hold(seen.end > height * 0.8, `${where}: the photos end at ${Math.round(seen.end)}`);
     hold(seen.top < 300, `${where}: the photos begin at ${Math.round(seen.top)}`);
