@@ -6,7 +6,8 @@ import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { sexp } from "../../app/web/shared/preview/read/sexp.js";
 import { board } from "../../app/web/shared/preview/read/board.js";
 import { schematic, symbols } from "../../app/web/shared/preview/read/schematic.js";
-import { AREA, dashed, extent } from "../../app/web/shared/preview/read/plan.js";
+import { AREA, Plan, dashed, extent } from "../../app/web/shared/preview/read/plan.js";
+import { told } from "../../app/web/shared/preview/read/told.js";
 import { glyph } from "../../app/web/shared/preview/read/strokes.js";
 import * as made from "./preview/kicad.mjs";
 
@@ -92,6 +93,40 @@ test("what changed is told by item, in whatever order the file has them", () => 
   assert.deepEqual(items(made.board("", made.part(20, 20, 0) + made.part(30, 25, 90, "R2"))), items(made.board("", made.part(30, 25, 90, "R2") + made.part(20, 20, 0))));
   const a = schematic(made.sheet()).plan.items, b = schematic(made.sheet(made.placed(40, 60, 130, 0, "U9"))).plan.items;
   assert.equal(b.filter((i) => !a.includes(i)).length, 1);
+});
+
+test("nothing is called the same for its number alone", () => {
+  // the numbers made equal on purpose: each item is still found, and only it
+  const numb = (plan) => { plan.items.fill(7); return plan; }, sum = (l) => l.reduce((n, v) => n + v, 0);
+  const of = (more, ...parts) => board(made.board(more, parts.join(""))).plan, one = made.part(20, 20, 0), two = made.part(30, 25, 90, "R2");
+  const line = (x, more = "") => `(gr_line (start ${x} 12) (end 20 12) (stroke (width 0.2) (type solid)) (layer "F.SilkS") ${more})`;
+  const pairs = [
+    [["", one, two], ["", two, one], 0, 0], // the order alone
+    [["", one, two], ["", one, made.part(30, 25, 90, "R3")], 1, 1],
+    [[line(12), one], [line(12.000001), one], 1, 1], // KiCad's own smallest step
+    [[line(12), one], [line(12) + line(12), one], 0, 1], // the same twice
+    [[`(gr_text "\u6f22" (at 30 12 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))`, one], [`(gr_text "\u5b57" (at 30 12 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))`, one], 1, 1], // a letter of another script
+  ];
+  for (const [was, is, gone, added] of pairs) {
+    for (const by of [(p) => p, numb]) {
+      assert.deepEqual(told(by(of(...was)), by(of(...is))).map(sum), [gone, added], JSON.stringify([was[0], is[0]]));
+      assert.deepEqual(told(by(of(...is)), by(of(...was))).map(sum), [added, gone]);
+    }
+  }
+  // a colour of its own, a width, a layer
+  const drawn = (name, colour, width, end = true) => { const p = new Plan(); p.layer("other"); p.layer(name).line([0, 0, 5, 5], width, { colour }); if (end) p.end(); return p; };
+  for (const [was, is, off] of [[["a", "#112233", 1], ["a", "#112233", 1], 0], [["a", "#112233", 1], ["a", "#112234", 1], 1], [["a", undefined, 1], ["a", "#112233", 1], 1], [["a", undefined, 1], ["a", undefined, 1.5], 1], [["a", undefined, 1], ["b", undefined, 1], 1], [["a", undefined, 1], ["a", undefined, 1.5, false], 1]]) {
+    for (const by of [(p) => p, numb]) assert.deepEqual(told(by(drawn(...was)), by(drawn(...is))).map(sum), [off, off], JSON.stringify([was, is]));
+  }
+  // more colours than most: each is still its own
+  const many = (last) => { const p = new Plan(); for (let i = 0; i < 3000; i++) { p.layer("a").line([i, 0, i, 5], 1, { colour: `#${(i === 2999 ? last : i).toString(16).padStart(6, "0")}` }); p.end(); } return p; };
+  assert.deepEqual(told(many(1), many(2)).map(sum), [1, 1]);
+});
+
+test("a drawing whose items all have one number is compared quickly", () => {
+  const p = (by) => { const q = new Plan(); for (let i = 0; i < 200_000; i++) { q.layer("a").line([i, by, i, 5], 1); q.end(); } q.items.fill(7); return q; }, at = performance.now();
+  const [gone, added] = told(p(0), p(1));
+  assert.ok(!gone.includes(0) && !added.includes(0) && performance.now() - at < 4000, `${performance.now() - at} ms`);
 });
 
 test("a library lays its symbols out by name, two of them alike", () => {

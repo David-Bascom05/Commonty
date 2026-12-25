@@ -8,7 +8,10 @@ import { glyph } from "./strokes.js";
 
 const TOO_MUCH = "This drawing has more in it than can be shown here.";
 export const LINE = 0, AREA = 1, HOLE = 2, LETTER = 3; // HOLE: one more ring of the area before it
+export const FINE = 1e6; // to a mm: finer than KiCad's own smallest step is the same place
 const TAU = Math.PI * 2;
+// a number for a word, to find what may be the same
+const numberOf = (s) => { let h = 7; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return h; };
 
 // a place: turned and mirrored about a point, then moved
 export const still = [1, 0, 0, 1, 0, 0];
@@ -80,6 +83,7 @@ class Layer {
   constructor(plan, name, look) {
     Object.assign(this, { plan, name, label: name, colour: "#888888", clear: 1, of: [name], least: 0 }, look);
     this.letters = [];
+    this.number = numberOf(name);
     if (plan.bare) return;
     this.pts = new Grow(Float64Array, 40_000_000, TOO_MUCH);
     this.from = new Grow(Uint32Array, 4_000_000, TOO_MUCH);
@@ -111,15 +115,15 @@ class Layer {
       if (x > x1) x1 = x;
       if (y < y0) y0 = y;
       if (y > y1) y1 = y;
-      // a tenth of a thousandth of a mm is the same place
-      h = Math.imul(h ^ Math.round(x * 1e4), 0x01000193); h = Math.imul(h ^ (h >>> 15) ^ Math.round(y * 1e4), 0x85ebca6b);
+      h = Math.imul(h ^ Math.round(x * FINE), 0x01000193); h = Math.imul(h ^ (h >>> 15) ^ Math.round(y * FINE), 0x85ebca6b);
     }
     this.pts.n = i;
     this.width.push(width);
     this.kind.push(kind);
     this.tint.push(colour ? p.tint(colour) : 0);
     this.item.push(p.items.length);
-    p.hash = Math.imul(h ^ (Math.round(width * 1e4) + kind * 7 + this.number * 31), 0x5bd1e995) ^ (colour ? p.tint(colour) * 131 : 0);
+    p.hash = Math.imul(h ^ ((kind === LETTER ? numberOf(this.letters[width]) : Math.round(width * 1e4)) + kind * 7 + this.number), 0x5bd1e995) ^ (colour ? numberOf(colour) : 0);
+    p.open = true;
     const w = width / 2;
     if (around) { x0 = Math.min(x0, around[0]); y0 = Math.min(y0, around[1]); x1 = Math.max(x1, around[2]); y1 = Math.max(y1, around[3]); }
     this.box.push3(x0 - w, y0 - w, x1 + w); this.box.push(y1 + w);
@@ -139,24 +143,26 @@ export class Plan {
     this.byName = new Map();
     this.points = of?.points ?? new Budget(30_000_000, TOO_MUCH);
     this.shapes = of?.shapes ?? new Budget(4_000_000, TOO_MUCH);
-    this.items = []; // a number for each item, from all that is drawn of it
+    this.items = []; // a number for each item, from all that is drawn of it: only to find those that may be the same (told.js)
     this.hash = 1;
+    this.open = false; // something is drawn since the last
     this.tints = [""]; // colours other than their layer's
+    this.tinted = new Map();
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
     this.left = 0; // items there is no way to draw here
   }
   layer(name, look = {}) {
     let l = this.byName.get(name);
-    if (!l) { l = new Layer(this, name, look); l.number = this.layers.length; this.layers.push(l); this.byName.set(name, l); }
+    if (!l) { l = new Layer(this, name, look); this.layers.push(l); this.byName.set(name, l); }
     return l;
   }
   tint(colour) {
-    let i = this.tints.indexOf(colour);
-    if (i < 0) { if (this.tints.length >= 500) return 0; i = this.tints.push(colour) - 1; }
+    let i = this.tinted.get(colour);
+    if (i === undefined) { if (this.tints.length > 60_000) throw new Bad(TOO_MUCH); i = this.tints.push(colour) - 1; this.tinted.set(colour, i); }
     return i;
   }
   // what was drawn since the last is one item, for telling what changed
-  end() { if (this.hash !== 1) { this.items.push(this.hash >>> 0); this.hash = 1; } }
+  end() { if (this.open) { this.items.push(this.hash >>> 0); this.hash = 1; this.open = false; } }
 }
 
 // KiCad's marks in a text: ~{over}, ^{raised}, _{lowered}

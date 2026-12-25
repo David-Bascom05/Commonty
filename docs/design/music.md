@@ -777,9 +777,16 @@ its licence and where it is from. A press shows in the bar at once, and the
 newest press is the one that plays. Not yet:
 Music's own settings.
 
+The page changes only where something changed (`fill` in music.js): a sync
+that ends, a song added or taken out, the next song and a dialog leave every
+other row, cover and scroll place as they are. What the app answers never
+puts back what the person did after it was asked.
+
 On a phone the sidebar is the Library tab, beside Home and Search at the
-foot; a press on what plays opens the player over the page, with the order,
-the lyrics, the queue and where it plays; Esc or its button closes it.
+foot. On both, a press on the cover or the title in the bar opens the player
+over the page, with the order, the lyrics, the queue and where it plays; a
+second press, Esc or its button closes it. The artist's and the record's
+names in it lead to their pages.
 
 `+` beside "Your library" makes a
 playlist or a folder of playlists and nothing else; songs, podcasts and

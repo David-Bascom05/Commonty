@@ -7,6 +7,7 @@ import { serve } from "./read/given.js";
 import { board } from "./read/board.js";
 import { namesIn, schematic, symbols } from "./read/schematic.js";
 import { ink } from "./read/ink.js";
+import { told } from "./read/told.js";
 
 const READ = {
   kicad_pcb: (b) => board(b), kicad_mod: (b) => board(b), kicad_sch: (b) => schematic(b),
@@ -17,12 +18,6 @@ const FIRST = 250; // ms, then what there is of a first picture is shown
 const RED = "#d64545", GREEN = "#2f9e5f";
 let files = {}, turn = 0, colours = {};
 
-// which items of each are not in the other, however often there
-function apart(a, b) {
-  const left = new Map();
-  for (const h of b.items) left.set(h, (left.get(h) ?? 0) + 1);
-  return Uint8Array.from(a.items, (h) => { const n = left.get(h) ?? 0; if (n) left.set(h, n - 1); return n ? 0 : 1; });
-}
 const joined = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 
 serve(Object.keys(READ), ({ kind, old, now }) => {
@@ -33,7 +28,7 @@ serve(Object.keys(READ), ({ kind, old, now }) => {
   if (all.every((f) => !Number.isFinite(f.plan.box[0]))) throw new Bad("There is nothing drawn in this file.");
   const layers = new Map();
   for (const f of all) for (const l of f.layers ?? []) if (!layers.has(l.name)) layers.set(l.name, l);
-  if (files.old && files.now) { files.now.other = apart(files.now.plan, files.old.plan); files.old.other = apart(files.old.plan, files.now.plan); }
+  if (files.old && files.now) [files.old.other, files.now.other] = told(files.old.plan, files.now.plan);
   // the same grey for what stayed, on a light sheet or a dark one
   const dark = one.ground === "#001023";
   colours = { stayed: dark ? "#5a6b7f" : "#a9aeb6", under: dark ? "#14263c" : "#ebebe6" };
