@@ -485,6 +485,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
             "actions": ["get", "head", "list", "put"] }] })),
+        "git_keys" => Ok(json!({ "address": "http://127.0.0.1:41732/ann/", "repos": ["garden"], "made": null, "keys": [{
+            "id": "CMNTYEXAMPLE", "name": "Build server", "repos": ["garden"], "ends": 1_800_000_000u64, "lastUsed": null,
+            "actions": ["create-branch", "fetch", "push"] }] })),
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),

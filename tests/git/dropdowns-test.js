@@ -8,6 +8,7 @@ const is = (got, want, what) => { if (got !== want) bad.push(`${what}: ${JSON.st
 const branch = (name) => ({ name, commit: { id: "a".repeat(40), summary: name, committer: { time: 1 } } });
 const said = (name, answer) => async (...a) => { called.push([name, ...a].join(" ")); return answer; };
 const answers = {
+  keys: async () => ({ keys: [], repos: [], address: "commonty://" }),
   repo: async (o, r) => ({ name: r, defaultBranch: "main", public: true, forkOf: r === "fork" ? "ann/plans" : undefined }),
   branches: async (o) => ["beans", "main", ...(o === "ann" ? ["theirs"] : [])].map(branch),
   tags: async () => [{ name: "v2" }, { name: "v1" }],

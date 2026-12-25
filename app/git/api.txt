@@ -5,6 +5,7 @@ crate: pub mod beside
 crate: pub mod ci
 crate: pub mod git
 crate: pub mod gitworld
+crate: pub mod keys
 crate: pub mod local
 crate: pub mod prelude
 crate: pub mod shared
@@ -81,6 +82,17 @@ crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, repos: Vec<String>, write: bool, force: bool, delete: bool, pulls: bool, releases: bool, packages: bool, workflows: bool, ends: Option<u64>}
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: List {}
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
+crate::keys: impl<H: Holds> Own<H>
+crate::keys: impl<H: Holds> Owner for Own<H>
+crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
+crate::keys: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
+crate::keys: pub use commonty_git_keys::server::PORT
+crate::local: pub fn counted(device: &Device, local: Local) -> Local
 crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn site() -> String
 crate::prelude: pub use crate::beside::GitStorage

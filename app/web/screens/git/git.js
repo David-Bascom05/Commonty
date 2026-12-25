@@ -16,6 +16,7 @@ import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
+import { deployKeys, keysPage } from "./keys.js";
 
 // ---- addresses
 
@@ -32,6 +33,8 @@ export const to = {
   search: (q, type = "repos", more = {}) => `/search${qs({ q, type: type === "repos" ? "" : type, ...more })}`,
   newRepo: () => "/new",
   notifications: () => "/notifications",
+  // `settings` is nobody's username
+  keys: () => "/settings/keys",
   profile: (o) => `/${enc(o)}`,
   repo: (o, r) => `/${enc(o)}/${enc(r)}`,
   tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
@@ -68,6 +71,7 @@ export function parse(href) {
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
+  if (segs[0] === "settings") return segs.length === 2 && segs[1] === "keys" ? { view: "keys" } : { view: "missing" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -103,7 +107,7 @@ export function up(href) {
   const p = parse(href);
   switch (p.view) {
     case "home": case "missing": return null;
-    case "search": case "new": case "profile": case "notifications": return to.home();
+    case "search": case "new": case "profile": case "notifications": case "keys": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
       const cut = p.path.lastIndexOf("/");
@@ -126,6 +130,7 @@ export function title(href) {
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
     case "notifications": return "Notifications";
+    case "keys": return "Keys";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -254,11 +259,11 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications, keys };
   const view = views[p.view];
   // issues and pull requests are the app's: the site has no reader of their records
   const appOnly = ["threads", "thread", "newIssue", "newPull", "notifications"].includes(p.view);
-  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "newPull")) || (host.web && appOnly)) {
+  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "keys" || p.view === "newPull")) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -287,6 +292,7 @@ function home(p, host, root) {
   const section = el("section", { className: "main-col" },
     el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
       host.web ? null : bell(host),
+      host.web || host.readOnly ? null : linkBtn(to.keys(), "Keys", "key"),
       host.web || host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
   // the list redraws in place
@@ -1296,6 +1302,10 @@ function images(p, host, root) {
   });
 }
 
+function keys(p, host, root) {
+  keysPage(host, root);
+}
+
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "settings", (main, repo) => {
@@ -1343,6 +1353,7 @@ function settings(p, host, root) {
     main.append(
       el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
       el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
+      deployKeys(host, p.repo, to.keys()),
       ...ciSettings(p, host),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
   });
