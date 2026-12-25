@@ -163,6 +163,32 @@ impl Blobs for Store<'_> {
     }
 }
 
+/// The writes of an add a person or a program waits for: `Store`'s, ahead
+/// of a sync rather than in turn with the background work
+struct Asked<'a>(Store<'a>);
+
+impl Asked<'_> {
+    fn with<T>(&self, name: &str, f: impl FnOnce(&mut commonty_storage::client::Client) -> Result<T, commonty_storage::Error>) -> Result<T, String> {
+        let d = self.0 .0;
+        commonty_app_device::plans::changed(&d.dir, name);
+        d.by("photos").with_client_mut(|c| f(c).map_err(|e| d.write_failed(e)))
+    }
+}
+
+impl Blobs for Asked<'_> {
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.get(name) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX { return self.0.put(name, bytes); }
+        self.with(name, |c| c.put(name, bytes).map(drop))
+    }
+    fn delete(&self, name: &str) -> Result<(), String> { self.0.delete(name) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.0.update(name, join, change) }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { self.0.list(prefix) }
+    fn age(&self) -> Option<i64> { self.0.age() }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.0.get_range(name, offset, len) }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { self.with(name, |c| c.put_reader(name, r).map(drop)) }
+}
+
 // one bundle up through the upload steps, the client held only between them
 pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
     let p = up.prepare().map_err(|e| d.write_failed(e))?;
@@ -283,6 +309,17 @@ pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or
 /// boxes failed.
 pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 
+/// Where an added file's bytes go before it is answered for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// On this device, for the sync to send: what a person or a program
+    /// asks for never waits for a box.
+    Here,
+    /// Straight to the boxes, with no copy here: an import or a backup,
+    /// which run behind (photos.md, Import).
+    Boxes,
+}
+
 /// A file to bring into Photos: held whole, or too large to (read from its
 /// path in parts).
 pub enum Bring {
@@ -384,7 +421,7 @@ pub trait PhotosExt {
     fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>;
     fn photos_close_hidden(&self) -> Result<Value, String>;
     fn photos_weekly(&self);
-    fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
+    fn photos_bring(&self, files: Vec<Bring>, keep: Keep) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
@@ -460,19 +497,23 @@ impl PhotosExt for Device {
     /// (`make`, `store`), only read to place it; then committed together.
     /// Each result with the original's hash; and whether a send to the
     /// boxes failed (the files then wait to go on by themselves).
-    fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String> {
+    fn photos_bring(&self, files: Vec<Bring>, keep: Keep) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
         let fp_key = p.read().unwrap_or_else(|e| e.into_inner()).fp_key();
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
-        let b = Sending::new(self);
+        let (direct, here) = (Sending::new(self), Asked(Store(self)));
+        let b: &dyn Blobs = match keep {
+            Keep::Here => &here,
+            Keep::Boxes => &direct,
+        };
         let now = commonty_app_device::device::now() as i64;
         let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
         let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
             let before = self.refused_for_room();
-            let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
+            let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(b, rs, now)?;
             let full = self.refused_for_room() != before;
             out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
@@ -483,10 +524,10 @@ impl PhotosExt for Device {
             let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
-                let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
+                let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(b, &mut made)?;
                 self.photos_unlocked()?;
                 let before = self.refused_for_room();
-                match store::store(&b, made, placed) {
+                match store::store(b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
                     Err(e) => { let room = self.refused_for_room() != before; finish(ready, out)?; out.push((Added::Failed(e), Some(hash), room)); }
                 }
@@ -506,7 +547,9 @@ impl PhotosExt for Device {
             }
         }
         finish(&mut ready, &mut out)?;
-        Ok((out, b.boxes_failed.load(std::sync::atomic::Ordering::SeqCst)))
+        // sent by the next sync, which is not waited for
+        if keep == Keep::Here { self.sync_soon(); }
+        Ok((out, direct.boxes_failed.load(std::sync::atomic::Ordering::SeqCst)))
     }
 
     /// Entries put in the album of this name, made if there is none.
@@ -548,7 +591,7 @@ impl PhotosExt for Device {
                 if up.bytes.len() as u64>=commonty_photos_store::library::BIG{up.bytes.clear();up.bytes.shrink_to_fit();Ok(Bring::Big(path.clone(),up))}else{Ok(Bring::Whole(up))}
             })();
             // one that fails says so by its name, and the next is tried
-            match prepared.and_then(|file|self.photos_bring(vec![file])) {
+            match prepared.and_then(|file|self.photos_bring(vec![file], Keep::Here)) {
                 Err(error)=>results.push(not_added(&name,&error)),
                 Ok((added,_))=>results.extend(added.iter().map(|(a,..)|added_json(&name,a))),
             }
@@ -562,7 +605,7 @@ impl PhotosExt for Device {
         self.photos_unlocked()?;
         let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
-        let (added, _) = self.photos_bring(ups)?;
+        let (added, _) = self.photos_bring(ups, Keep::Here)?;
         Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 

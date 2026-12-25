@@ -228,7 +228,7 @@ impl PhotosImportExt for Device {
         } else {
             Bring::Whole(Upload { bytes: std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?, ..up })
         };
-        match self.photos_bring(vec![one])?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
+        match self.photos_bring(vec![one], crate::photos::Keep::Boxes)?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
 
     fn pending_read(&self) -> Result<Vec<Pending>, String> {
@@ -324,7 +324,7 @@ impl PhotosImportExt for Device {
             let (which, files): (Vec<usize>, Vec<Bring>) = batch.into_iter().unzip();
             let n = which.len();
             let before = self.refused_for_room();
-            match self.photos_bring(files) {
+            match self.photos_bring(files, crate::photos::Keep::Boxes) {
                 Ok((added, away)) => {
                     boxes_away |= away;
                     for (i, (a, hash, no_room)) in which.into_iter().zip(added) {

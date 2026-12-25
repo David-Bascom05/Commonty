@@ -276,12 +276,11 @@ impl PhotosAgentExt for Device {
                 if let Some(a) = &album {
                     if !p.read().unwrap_or_else(|e| e.into_inner()).albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
                 }
-                // one file in memory at most: a large one is read in parts,
-                // and sent from its file straight to the boxes either way
+                // one file in memory at most: a large one is read in parts
                 let _ = size;
                 let len = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
                 let one = if len >= BIG { Bring::Big(file.to_path_buf(), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
-                let (mut added, _) = self.photos_bring(vec![one])?;
+                let (mut added, _) = self.photos_bring(vec![one], crate::photos::Keep::Here)?;
                 let (id, shared) = match added.pop().ok_or("nothing was added")?.0 {
                     Added::Entry { id, shared } => (id, shared),
                     Added::Failed(e) => return Err(e),

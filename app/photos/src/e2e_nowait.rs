@@ -42,6 +42,10 @@ fn what_each_photos_action_does_while_a_sync_is_held() {
         image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&img).unwrap();
         out
     };
+    // past what a small save takes: the original is kept the other way
+    let mut big = jpeg(30);
+    big.resize(2 << 20, 0);
+    let late = vec![("sea.jpg".into(), big, 1_700_000_300)];
     let added = laptop.photos_add(vec![("beach.jpg".into(), jpeg(60), 1_700_000_000), ("hill.jpg".into(), jpeg(200), 1_700_000_100), ("old.jpg".into(), jpeg(120), 1_700_000_200)]).unwrap();
     let (id, other) = (added[0]["id"].as_str().unwrap().to_string(), added[1]["id"].as_str().unwrap().to_string());
     let ask = |v: serde_json::Value| laptop.photos(&v);
@@ -76,5 +80,6 @@ fn what_each_photos_action_does_while_a_sync_is_held() {
         ask(serde_json::json!({ "do": "hide", "id": id, "on": true }));
         ask(serde_json::json!({ "do": "emptyTrash" }));
         ask(serde_json::json!({ "do": "sharedList" }));
+        does.act("photos", "add", move || laptop.photos_add(late).map(drop));
     });
 }
