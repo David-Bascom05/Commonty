@@ -1,0 +1,120 @@
+// A pull request's Files over made-up answers (docs/design/git.md, Pages):
+// every file, one alone, and conversations on lines. The verdict is the
+// page's text
+import "./kit/late.js";
+import { render, to } from "./screens/git/git.js";
+
+const settle = (ms = 40) => new Promise((done) => setTimeout(done, ms));
+const box = document.getElementById("box");
+const head = "b".repeat(40), from = "a".repeat(40);
+const line = (kind, old, now, text) => ({ kind, old, new: now, text });
+const FILES = [
+  { path: "beds.txt", status: "modified", additions: 1, deletions: 1, binary: false, truncated: false,
+    hunks: [{ header: "@@ -1,2 +1,2 @@", lines: [line("context", 1, 1, "north"), line("del", 2, null, "south"), line("add", null, 2, "south <b>wet</b>")] }] },
+  { path: "part.stl", status: "added", additions: 0, deletions: 0, binary: true, truncated: false, hunks: [] },
+];
+const said = (id, text, at, more = {}) => ({ id, author: "bob", time: 5, text, edited: false, hidden: 0, resolved: false, line: { rev: 1, path: null, line: null, old: null, reply: null, ...at }, reactions: [], ...more });
+
+async function page(href, { comments = [], host: extra = {}, refuse = false } = {}) {
+  const asked = [], went = [];
+  const pull = { number: 2, kind: "pull", title: "Wet beds", body: "", state: "open", author: "ann", created: 1, labels: [], comments, reviews: [], checks: [], head: "wet", base: "main", mine: true, canManage: true,
+    revisions: [{ n: 1, head, base: from, time: 1, by: "ann" }] };
+  const ANSWERS = { repo: { owner: "ann", name: "garden", public: false, defaultBranch: "main", commits: 1, branches: 1 }, issues: { open: 0, closed: 0, items: [] }, issue: pull,
+    pullDiff: { rev: 1, head, from, files: FILES, truncated: false, more: false }, notifications: { unread: 0, items: [] } };
+  const data = new Proxy({}, { get: (_, name) => async (...args) => {
+    asked.push([name, ...args]);
+    if (name === "lineComment" && refuse) throw new Error("this conversation is locked");
+    return structuredClone(ANSWERS[name] ?? null);
+  } });
+  const host = { web: false, readOnly: false, me: () => "ann", data, go: (h) => went.push(h), back: () => {}, redirect: () => {}, toast: () => {}, fail: () => {}, ...extra };
+  box.replaceChildren(render(href, host));
+  await settle(100);
+  return { asked: (name) => asked.filter((a) => a[0] === name), went };
+}
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+const all = (s) => [...box.querySelectorAll(s)];
+const press = (s, words, top = box) => { const b = [...top.querySelectorAll(s)].find((x) => x.textContent.trim() === words); must(b, `no ${words}`); b.click(); };
+const files = to.pullFiles("ann", "garden", 2);
+
+const TESTS = {
+  async "the conversation leads to the files, and back"() {
+    const talk = await page(to.pull("ann", "garden", 2));
+    press("c-tabs a", "Files");
+    must(talk.went[0] === files, `went to ${talk.went}`);
+    must(!talk.asked("pullDiff").length, "the change was read before it was asked for");
+    const here = await page(files);
+    press("c-tabs a", "Conversation");
+    must(here.went[0] === to.pull("ann", "garden", 2), `went to ${here.went}`);
+  },
+  async "every file shows as in a commit, and one alone"() {
+    await page(files);
+    must(all("c-diff").length === 2, `${all("c-diff").length} files`);
+    must(box.textContent.includes("south <b>wet</b>"), "the text is not text");
+    must(all(".pull-file-row").map((r) => r.querySelector(".name").textContent).join() === "All 2 files,beds.txt,part.stl", "the list");
+    await page(to.pullFiles("ann", "garden", 2, "part.stl"));
+    must(all("c-diff").length === 1 && all("c-diff .path")[0].textContent === "part.stl", "not that file alone");
+    must(all(".pull-file-row[aria-current]").length === 1, "the list does not say which");
+  },
+  async "a comment is written on a line of either side"() {
+    const p = await page(files);
+    const numbers = all("c-diff button.n");
+    must(numbers.map((b) => b.textContent).join() === "1,2,2", `numbers ${numbers.map((b) => b.textContent)}`);
+    numbers[1].click();
+    await settle();
+    box.querySelector(".line-form c-field").value = "Why gone?";
+    press(".line-form c-button button", "Comment");
+    await settle(80);
+    must(JSON.stringify(p.asked("lineComment")[0]) === JSON.stringify(["lineComment", "ann", "garden", 2, { path: "beds.txt", line: 2, old: true, text: "Why gone?" }]), JSON.stringify(p.asked("lineComment")));
+    must(p.asked("issue").length === 2, "the pull request was not read again");
+  },
+  async "a refused comment keeps its words and says why"() {
+    await page(files, { refuse: true });
+    all("c-diff button.n")[0].click();
+    await settle();
+    box.querySelector(".line-form c-field").value = "Kept";
+    press(".line-form c-button button", "Comment");
+    await settle(80);
+    must(box.querySelector(".line-form textarea")?.value === "Kept", "the words are gone");
+    must(box.querySelector(".line-form").textContent.includes("locked"), "it does not say why");
+  },
+  async "a conversation stands under its line, is answered and resolved"() {
+    const comments = [said("c1", "How wet?", { path: "beds.txt", line: 2, old: false }), said("c2", "Very.", { reply: "c1" }), said("c3", "Done", { path: "beds.txt", line: 1, old: false }, { resolved: true })];
+    const p = await page(files, { comments });
+    const under = all("c-diff .under");
+    must(under.length === 2 && under[1].previousElementSibling.classList.contains("add"), "not under its line");
+    must(under[1].textContent.includes("How wet?") && under[1].textContent.includes("Very."), under[1].textContent);
+    must(under[0].querySelector("details") && !under[0].querySelector("details").open, "a resolved one is open");
+    press("c-button button", "Reply", under[1]);
+    await settle();
+    under[1].querySelector(".line-form c-field").value = "Ok";
+    press(".line-form c-button button", "Reply");
+    await settle(80);
+    must(JSON.stringify(p.asked("lineComment")[0][4]) === JSON.stringify({ reply: "c1", text: "Ok" }), JSON.stringify(p.asked("lineComment")));
+    press("c-button button", "Resolve", all("c-diff .under")[1]);
+    await settle(80);
+    must(p.asked("setIssue")[0].slice(4).join() === "resolve,on,c1", JSON.stringify(p.asked("setIssue")));
+  },
+  async "one of an earlier revision, or of a line not shown, says which"() {
+    await page(files, { comments: [said("c1", "Old", { path: "beds.txt", line: 2, old: false, rev: 0 }), said("c2", "Far", { path: "beds.txt", line: 90, old: false }), said("c3", "Lost", { path: "gone.txt", line: 1, old: false, rev: 0 })] });
+    must(!all("c-diff .under").length, "it stands under a line it was not on");
+    const notes = all(".line-apart .note").map((n) => n.textContent).join("|");
+    must(notes === "Line 2 of revision 0|Line 90|gone.txt, line 1 of revision 0", notes);
+  },
+  async "a file with a viewer of its own opens in it, with both sides"() {
+    const seen = [];
+    const p = await page(files, { host: { changed: (f) => { seen.push(f); return f.text ? null : document.createElement("hr"); } } });
+    must(all("hr").length === 1 && all("c-diff").length === 1, "the viewer is not used");
+    const stl = seen.find((f) => f.name === "part.stl");
+    must(stl.old === null && stl.id === head, "what is before an added file");
+    await seen[0].old(); await seen[0].now();
+    must(p.asked("bytes").map((a) => a.slice(1).join()).join("|") === `ann,garden,${from},beds.txt|ann,garden,${head},beds.txt`, JSON.stringify(p.asked("bytes")));
+  },
+};
+
+const lines = [];
+let failed = false;
+for (const [name, test] of Object.entries(TESTS)) {
+  try { await test(); lines.push(`ok ${name}`); } catch (e) { failed = true; lines.push(`FAILED ${name}: ${e.message}`); }
+}
+box.replaceChildren();
+document.getElementById("out").textContent = `${failed ? "PULL FAILED" : "PULL OK"}\n${lines.join("\n")}`;
