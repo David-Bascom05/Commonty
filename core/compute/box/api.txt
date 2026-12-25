@@ -157,7 +157,6 @@ crate::now: pub fn cpu_share(before: (Instant, u64), after: (Instant, u64), cpu_
 crate::now: pub fn cpu_usec(stat: &str) -> Option<u64>
 crate::now: pub fn event_of(verb: &str) -> Option<&'static str>
 crate::now: pub fn filesystems(fsinfo: &Value) -> (Option<Value>, Option<Value>)
-crate::now: pub fn guest_memory(stat: &str) -> Option<u64>
 crate::now: pub fn push(r: &mut Record, what: &str, why: Option<String>)
 crate::now: pub fn unit_facts(show: &str) -> (Option<String>, Option<u64>)
 crate::order: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Order

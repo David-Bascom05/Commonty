@@ -847,9 +847,8 @@ Built:
   service's `now.sock` (group `commonty-compute-now`, the storage
   service's only), which answers by that node: running, since when (its
   unit's start), CPU as a share of its cores (its cgroup's `cpu.stat`),
-  memory (its cgroup's anonymous memory, `anon` in `memory.stat`, never
-  past its size: `memory.current` counts the box's page cache of its disks
-  too), / and /home from the guest agent's `guest-get-fsinfo` (never beside an
+  memory (its cgroup's `memory.current`, never past its size), / and
+  /home from the guest agent's `guest-get-fsinfo` (never beside an
   order's own talk with the guest), and its last 20 events. Events are
   kept on the box's record: created, started, stopped, rebuilt, resized,
   trashed, restored, failed with the box's words, and a start after the

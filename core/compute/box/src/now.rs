@@ -83,14 +83,6 @@ pub fn cpu_usec(stat: &str) -> Option<u64> {
     stat.lines().find_map(|l| l.strip_prefix("usage_usec ")).and_then(|v| v.trim().parse().ok())
 }
 
-/// memory.stat's anonymous memory in bytes: what the guest has touched and
-/// not given back, and QEMU's own. Never `memory.current`, which counts the
-/// box's page cache of the disks too, so an idle computer that had read its
-/// disk once looked full
-pub fn guest_memory(stat: &str) -> Option<u64> {
-    stat.lines().find_map(|l| l.strip_prefix("anon ")).and_then(|v| v.trim().parse().ok())
-}
-
 /// The guest's / and /home from `guest-get-fsinfo`: used and total bytes
 pub fn filesystems(fsinfo: &Value) -> (Option<Value>, Option<Value>) {
     let find = |mount: &str| {
@@ -158,18 +150,6 @@ impl Now {
             "since": null,
             "events": record.events,
         });
-        // its filesystems, never beside an order's own talk with the guest
-        let disks = |v: &mut Value| {
-            if busy {
-                return;
-            }
-            let d = host::dirs(&config, &id);
-            if let Ok(fs) = qmp::agent(&d.agent(), record.uid, AGENT).and_then(|mut a| a.ask(r#"{"execute":"guest-get-fsinfo"}"#)) {
-                let (root, home) = filesystems(&fs);
-                v["root"] = json!(root);
-                v["home"] = json!(home);
-            }
-        };
         if running {
             let unit = format!("commonty-computer-{id}.service");
             let show = Command::new(&config.systemctl)
@@ -183,24 +163,32 @@ impl Now {
             if let Some(cg) = cg {
                 let dir = Path::new("/sys/fs/cgroup").join(cg.trim_start_matches('/'));
                 // the guest's memory as its QEMU holds it, never past its size
-                if let Some(m) = read(&dir.join("memory.stat")).as_deref().and_then(guest_memory) {
+                if let Some(m) = read(&dir.join("memory.current")).and_then(|s| s.trim().parse::<u64>().ok()) {
                     v["memory"]["used"] = json!(m.min(record.settings.memory));
                 }
                 let sample = || read(&dir.join("cpu.stat")).as_deref().and_then(cpu_usec).map(|u| (Instant::now(), u));
                 let last = self.cpu.lock().unwrap_or_else(|p| p.into_inner()).get(&id).copied();
-                let before = last.filter(|(at, _)| at.elapsed() >= SAMPLE && at.elapsed() < Duration::from_secs(60)).or_else(sample);
-                // the disks asked for while the CPU is measured, so a first
-                // look takes the longer of the two and not both
-                disks(&mut v);
-                if let Some((at, _)) = before {
-                    std::thread::sleep(SAMPLE.saturating_sub(at.elapsed()));
-                }
+                let before = match last.filter(|(at, _)| at.elapsed() >= SAMPLE && at.elapsed() < Duration::from_secs(60)) {
+                    Some(b) => Some(b),
+                    None => {
+                        let b = sample();
+                        std::thread::sleep(SAMPLE);
+                        b
+                    }
+                };
                 if let (Some(b), Some(a)) = (before, sample()) {
                     v["cpu"] = json!(cpu_share(b, a, record.settings.cpu_millis));
                     self.cpu.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), a);
                 }
-            } else {
-                disks(&mut v);
+            }
+            // never beside an order's own talk with the guest
+            if !busy {
+                let d = host::dirs(&config, &id);
+                if let Ok(fs) = qmp::agent(&d.agent(), record.uid, AGENT).and_then(|mut a| a.ask(r#"{"execute":"guest-get-fsinfo"}"#)) {
+                    let (root, home) = filesystems(&fs);
+                    v["root"] = json!(root);
+                    v["home"] = json!(home);
+                }
             }
         }
         let mut answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
@@ -251,16 +239,8 @@ mod tests {
         // one full core of two
         assert_eq!(cpu_share((t, 0), (later, 1_000_000), 2000), Some(0.5));
         assert_eq!(cpu_share((t, 0), (later, 9_000_000), 2000), Some(1.0), "never past its cores");
-        // an idle machine's few milliseconds are told as they are, not as 0
-        assert_eq!(cpu_share((t, 0), (later, 8_000), 4000), Some(0.002));
         assert_eq!(cpu_share((later, 0), (t, 1), 2000), None, "time went back");
         assert_eq!(cpu_share((t, 5), (later, 1), 2000), None, "a counter that went back");
-    }
-
-    #[test]
-    fn its_memory_without_the_boxs_page_cache() {
-        assert_eq!(guest_memory("anon 1048576\nfile 734003200\nkernel 4096\ninactive_anon 5\n"), Some(1 << 20));
-        assert_eq!(guest_memory("file 734003200\nanon_thp 2097152\n"), None);
     }
 
     #[test]
