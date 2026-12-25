@@ -916,6 +916,7 @@ pub fn close_libraries(device: &Device) {
 }
 
 /// The titles of `space` whose place has not reached storage.
+// only the Linux test of a place not yet saved uses it (e2e.rs)
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
     opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
