@@ -224,7 +224,7 @@ impl PhotosAlbumsExt for Device {
                 // the album's thing, made from this account: its name is taken from it
                 let (thing, nonce) = album::make_thing(&account, nonce);
                 let ns = Namespace { record: hex::encode(record), service: "photos".into(), thing: hex::encode(thing) };
-                self.with_shared_device(ns.clone(), true, |c, device| {
+                self.with_shared_waiting(ns.clone(), |c, _, device| {
                     let way = Speak(device.as_ref());
                     let mut space = Space { c, users: &users, account, way: &way };
                     album::put_name(&mut space, &name, Some(nonce))?;
@@ -393,7 +393,7 @@ impl PhotosAlbumsExt for Device {
             }
         }
         drop(one);
-        self.with_shared_client(ns.clone(), true, |c, client, device| {
+        self.with_shared_waiting(ns.clone(), |c, client, device| {
             let way = Speak(device.as_ref());
             // the readers' phones told how many were added, signed by this
             // device's note key; the reader key the users Worker names now,

@@ -16,7 +16,6 @@ use commonty_photos_store::{joined, Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
@@ -144,7 +143,10 @@ impl Blobs for Store<'_> {
             // no mark, as nearly always: known at once, no file gone through
             _ if name.starts_with("photos/gone/") && self.0.with_client(|c| Ok(c.heads_of(name).is_empty()))? => Err(format!("{name} is not there")),
             Some(join) if self.saves().waits() => self.saves().update_joined(name, join, &mut |_| Ok(None))?.ok_or_else(|| format!("{name} is not there")),
-            _ => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
+            _ => match self.saves().kept(name)? {
+                Some(kept) => kept.ok_or_else(|| format!("{name} is not there")),
+                None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
+            },
         }
     }
     // a small file by Device::save_file (plain screen state into the inbox
@@ -156,7 +158,7 @@ impl Blobs for Store<'_> {
             return self.saves().update_joined(name, joined::album, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ());
         }
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.by("photos").save_file(name, bytes);
+            return self.saves().write(name, bytes);
         }
         self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
@@ -167,7 +169,7 @@ impl Blobs for Store<'_> {
             while let Some(stamp) = s.stamp(name)? { s.remove(name, stamp).map_err(|e| e.to_string())?; }
             return Ok(());
         }
-        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
+        self.saves().delete(name)
     }
     // on this device's disk when it returns, a sync under way or not
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
@@ -181,17 +183,9 @@ impl Blobs for Store<'_> {
             [one] => vec![(prefix.to_string(), stamp(&one.id))],
             _ => c.list().into_iter().filter(|l| l.name.starts_with(prefix)).map(|l| (l.name, stamp(&l.version))).collect(),
         }))?;
-        let s = self.saves();
-        if record(prefix).is_none() || !s.waits() { return Ok(all); }
         // what storage has not heard of yet: made, changed or let go here
-        let (there, waiting) = (s.names(prefix)?, s.waiting());
-        all.retain(|(n, _)| record(n).is_none() || there.contains(n));
-        let mut all: BTreeMap<String, String> = all.into_iter().collect();
-        for w in waiting {
-            let Some(name) = w.name.filter(|n| there.contains(n)) else { continue };
-            all.insert(name, format!("saved here {}", w.at));
-        }
-        Ok(all.into_iter().collect())
+        self.saves().overlay(prefix, &mut all)?;
+        Ok(all)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -903,5 +897,44 @@ mod tests {
         assert!(r[1]["id"].is_string(), "{r}");
         // storage's own refusals begin with the name: said once
         assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
+    }
+}
+
+// What a sync holding the storage would have refused is kept by core's saves
+#[cfg(all(test, unix))]
+mod kept_when_busy {
+    use super::*;
+    use commonty_app_device::testing::{alone, hold_client, PIN};
+
+    #[test]
+    fn a_write_and_a_delete_are_kept_while_a_sync_holds_the_storage() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let s = Store(&d);
+        let listed = || s.list("photos/x/").unwrap().into_iter().map(|l| l.0).collect::<Vec<_>>();
+        s.put("photos/x/changed", b"one").unwrap();
+        s.put("photos/x/gone", b"old").unwrap();
+        assert_eq!(s.get("photos/x/changed").unwrap(), b"one");
+
+        let sync = hold_client(&d);
+        s.put("photos/x/changed", b"two").unwrap();
+        s.delete("photos/x/gone").unwrap();
+        assert_eq!(s.get("photos/x/changed").unwrap(), b"two", "read back at once");
+        assert!(s.get("photos/x/gone").is_err(), "deleted at once");
+        assert_eq!(listed(), ["photos/x/changed"]);
+        drop(sync);
+
+        // given to storage before the next change there
+        d.with_client_mut(|c| {
+            assert_eq!(c.get("photos/x/changed").map_err(|e| e.to_string())?, b"two");
+            assert!(c.heads_of("photos/x/gone").is_empty(), "the delete reached storage");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(s.get("photos/x/changed").unwrap(), b"two");
+        assert!(s.get("photos/x/gone").is_err());
+        assert_eq!(listed(), ["photos/x/changed"]);
     }
 }

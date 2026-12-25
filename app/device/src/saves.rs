@@ -1215,6 +1215,11 @@ impl Folder {
     }
 }
 
+// a whole file has no parts to join: the one written last is the file
+fn newest(_: Option<&[u8]>, mine: &[u8], _: &[u8]) -> Option<Vec<u8>> {
+    Some(mine.to_vec())
+}
+
 // time for storage to have it
 fn due(k: &Kept) -> bool {
     let (pause, most) = if k.how == How::Grows { (GROWS_PAUSE_MS, GROWS_MOST_MS) } else { (PAUSE_MS, MOST_MS) };
@@ -1400,6 +1405,65 @@ impl Saves {
     /// Works while locked
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
         self.told(name, self.folder().remove(self.app, name, upto))
+    }
+
+    /// A whole file, the newest wins: into storage as `Device::save_file`
+    /// does, and where that would be refused because a sync holds the client,
+    /// kept here (`update_joined`). Not for a key, a counter, a grant or a
+    /// record of who may do what: those are refused (`save_file`)
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if crate::reads::deferrable(name) || !self.device.away() {
+            match self.device.by(self.app).save_file(name, bytes) {
+                Err(e) if e == crate::device::BUSY => {}
+                other => return other,
+            }
+        }
+        self.update_joined(name, newest, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ())
+    }
+
+    /// A file deleted: in storage at once, or, a sync holding the client,
+    /// every text of it let go here (`remove`) and in storage after
+    pub fn delete(&self, name: &str) -> Result<(), String> {
+        if !self.device.away() {
+            match self.device.by(self.app).with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| self.device.write_failed(e))) {
+                Err(e) if e == crate::device::BUSY => {}
+                other => return other,
+            }
+        }
+        while let Some(stamp) = self.stamp(name)? {
+            self.remove(name, stamp).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// What waits here of `name`: None when storage has all there is, then
+    /// read it as any file; Some(None) when it was deleted here
+    pub fn kept(&self, name: &str) -> Result<Option<Option<Vec<u8>>>, String> {
+        if !self.waits() {
+            return Ok(None);
+        }
+        match self.stamp(name)? {
+            None => Ok(Some(None)),
+            Some(s) if s.at == 0 => Ok(None),
+            Some(_) => Ok(Some(self.read(name)?.map(|t| t.bytes))),
+        }
+    }
+
+    /// `list`, storage's names under `prefix` each with a mark of its
+    /// version, as it is with what waits here
+    pub fn overlay(&self, prefix: &str, list: &mut Vec<(String, String)>) -> Result<(), String> {
+        if !self.waits() {
+            return Ok(());
+        }
+        let (there, waiting) = (self.names(prefix)?, self.waiting());
+        list.retain(|(n, _)| n.contains(" (conflict from ") || there.contains(n));
+        let mut all: std::collections::BTreeMap<String, String> = std::mem::take(list).into_iter().collect();
+        for w in waiting {
+            let Some(name) = w.name.filter(|n| there.contains(n)) else { continue };
+            all.insert(name, format!("saved here {}", w.at));
+        }
+        list.extend(all);
+        Ok(())
     }
 
     /// Whether this device's storage lacks something of this app's: until

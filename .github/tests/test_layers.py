@@ -185,10 +185,10 @@ WRITES = {
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
     "app/git/src/shared.rs": (0, 3, "no: git and the window keep what they push until it is answered"),
-    "app/photos/src/photos.rs": (0, 12, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
+    "app/photos/src/photos.rs": (0, 10, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
-    "app/movies/src/movies.rs": (1, 9, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
-    "app/passwords/src/passwords.rs": (1, 2, "no: an import, or a large attachment, is still at its source until storage has it; the file: made from the keys"),
+    "app/movies/src/movies.rs": (1, 7, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
+    "app/passwords/src/passwords.rs": (1, 3, "no: an import, or a large attachment, is still at its source until storage has it; the file: made from the keys"),
     "core/git/remote/src/notify.rs": (1, 0, "yes: which repositories are watched, on this device alone"),
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
     "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),
@@ -200,7 +200,7 @@ WRITES = {
     "app/tauri/src/agent.rs": (1, 4, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
     "app/computers/src/computers.rs": (3, 0, "yes: when this device last connected to each; the list and the terminal's script: no"),
     # storage or a box has it, and it is asked for again
-    "app/games/src/games.rs": (1, 2, "no: the controller's list, and backups the game's box has"),
+    "app/games/src/games.rs": (1, 1, "no: the controller's list, and backups the game's box has"),
     "app/games/src/games_worlds.rs": (2, 0, "no: a backup on its way, and a world saved where the person picked"),
     "app/git/src/git.rs": (0, 1, "no: git and the window keep what they push until it is answered"),
     "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
@@ -238,7 +238,7 @@ class Writes(unittest.TestCase):
                      "File::create(p)", "std::fs::File::options().append(true)", "std::fs::OpenOptions::new()", "tempfile::NamedTempFile::new()",
                      "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)", "commonty_app_core::files::replace_file(to, f)"):
             self.assertEqual(len(layers.FILES.findall(line)), 1, line)
-        for line in ("d.with_client_mut(|c| x)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
+        for line in ("d.with_client_mut(|c| x)", "d.by(a).with_client_waiting(f)", "d.with_shared_waiting(ns, f)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
                      "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "inbox::save_locked(d, n, b, t)"):
             self.assertEqual(len(layers.CLIENT.findall(line)), 1, line)
         for line in ("std::fs::read(p)", "File::open(p)", "d.with_client(|c| x)", "d.saves(\"mail\").save(n, b, on)", "std::fs::remove_file(p)"):
