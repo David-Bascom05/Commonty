@@ -21,9 +21,17 @@ RULES = {
     "made": ("*.js", re.compile(r"""el\("(button|input|select|textarea|dialog)\""""),
              "a control made by hand: c-button, c-field, c-select, c-check, c-search or another of app/web/kit"),
     "colour": ("*.css", re.compile(DECLARED + r"(#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\()"), "a colour of its own: one of kit.css (var(--ink), var(--panel), ...)"),
+    # `x ${kindOf(t)}`, `x ${b.state}`: what it says may be another screen's name
+    "worked": ("*.js", re.compile(r"className(?::|\s*=)\s*`(?:[^`$]*\s)?\$\{[\w.]*(?:\w\(|\w\.\w)[^}\"'?]*\}(?=[\s`])"),
+               "a style name made of what something says: dataset, or a prefix of its own (`cp-${...}`)"),
     "size": ("*.css", re.compile(r"\bfont(-size)?\s*" + DECLARED + r"\d(px|r?em)"), "a font size of its own: one of kit.css (var(--t), var(--t-sm), ...)"),
 }
 HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
+
+# Names one screen styles wherever they stand and others use too, meaning the
+# same by them, from before this was looked at: fewer, never more
+SHARED = {"check-number", "files", "grow", "locked", "quiet", "state-word"}
+ALONE = re.compile(r"\.([\w-]+)(?:::?[\w-]+(?:\([^)]*\))?|\[[^\]]*\])*")
 
 IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)
 
@@ -39,6 +47,23 @@ def screens(pattern):
             name = path.relative_to(ROOT).as_posix()
             if "/vendor/" not in name and "/kit/" not in name:
                 yield name, path.read_text()
+
+
+# the style names that more than one screen means something by: one of them
+# styles it with nothing around it (`.mail { }`), so it holds on every screen
+def shared(files):
+    styled, used = {}, {}
+    for name, text in files:
+        at = name.split("/screens/")[1].split("/")[0].split(".")[0]
+        if name.endswith(".css"):
+            for selectors in re.findall(r"([^{}]+)\{", re.sub(r"/\*.*?\*/", "", text, flags=re.S)):
+                for m in filter(None, (ALONE.fullmatch(s.strip()) for s in selectors.split(","))):
+                    styled.setdefault(m[1], set()).add(at)
+        else:
+            for words in re.findall(r"""className(?::|\s*=)\s*["`]([^"`]*)["`]""", text):
+                for word in re.sub(r"\S*\$\{[^}]*\}\S*", " ", words).split():
+                    used.setdefault(word, set()).add(at)
+    return {n for n, by in styled.items() if len(by | used.get(n, set())) > 1}
 
 
 # the scripts the window reads before its first screen: app.js and all it
@@ -95,6 +120,8 @@ class Web(unittest.TestCase):
             ("made", ['el("button", { text: "Go" })', 'x(el("input", {}))'], ['el("c-button", { label: "Go" })', 'el("button", {}) // a whole card']),
             ("colour", [".a { color: #E9EDF2; }", ".a { box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }", "  background: #fff;"],
              [".a { color: var(--ink); }", "#add:hover { color: var(--ink); }", ".a { color: #fff; } /* on a picture */"]),
+            ("worked", ["s.className = `fv-stage ${kindOf(t.name)}`;", "className: `word ${b.state}`"],
+             ["className: `cp-${b.state}`", "className: `row${b.on ? \" on\" : \"\"}`", "className: `btn ${cls}`"]),
             ("size", [".a { font-size: 13px; }", ".a { font: 600 14px var(--sans); }"], [".a { font-size: var(--t-sm); }", ".a { font: 600 var(--t)/1.4 var(--sans); }", ".a { height: 14px; }"]),
         ):
             for line in bad:
@@ -108,6 +135,15 @@ class Web(unittest.TestCase):
                 if now > had:
                     more.append(f"{name}: {now}, {had} before. {instead}, or say why in a comment on its line")
         self.assertEqual(more, [], "\n" + "\n".join(more))
+
+    def test_no_two_screens_share_a_style_name(self):
+        mail, files = ("app/web/screens/mail/mail.css", ".x, .mail:hover { }"), "app/web/screens/files/view.js"
+        self.assertEqual(shared([mail, (files, 'el("div", { className: "stage mail" })')]), {"mail"})
+        self.assertEqual(shared([mail, ("app/web/screens/files/files.css", ".mail { }")]), {"mail"})
+        self.assertEqual(shared([mail, (files, 'el("div", { className: "fv-mail" })'), ("app/web/screens/files/files.css", ".fv .mail { }")]), set())
+        now = shared([f for pattern in ("*.css", "*.js") for f in screens(pattern) if "/screens/" in f[0]])
+        self.assertEqual(sorted(now - SHARED), [], "a name that another screen styles for itself: give it one of its own")
+        self.assertEqual(sorted(SHARED - now), [], "shared no longer: take it out of SHARED")
 
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")

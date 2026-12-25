@@ -288,6 +288,26 @@ const tests = {
     said["a letter typed over 10000 files, ms"] = Math.round(worst);
     check(`the page hangs at a letter: ${Math.round(worst)} ms`, worst < 2000); // this is for a hang alone
   },
+  async "a file of any kind can be read once it is open, or says what it is"() {
+    const { go } = await import("/app.js");
+    const { kindOf } = await import("/screens/files/kinds.js");
+    const kinds = ["model.blend", "letter.eml", "paper.pdf", "lake.jpg", "swim.mp4", "song.mp3", "plan.md", "run.py", "notes.txt"];
+    const rgb = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return { a, l: [r, g, b].map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0) }; };
+    const ground = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a === 1) return c.l; } return 1; };
+    answers.open_thing = ({ name }) => ({ name, size: 5, text: /\.(md|py|txt)$/.test(name) ? "words" : null });
+    try {
+      for (const name of kinds) {
+        go("file", { name, size: 5 });
+        const words = () => all(".fv-stage *").filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length);
+        await until(`${name} open`, () => words().length);
+        for (const e of words()) {
+          const [a, b] = [rgb(getComputedStyle(e).color).l, ground(e)].sort((x, y) => y - x), contrast = (a + .05) / (b + .05);
+          check(`${name}: "${e.textContent.slice(0, 20)}" can be read`, contrast >= 4.5, contrast.toFixed(1));
+        }
+        check(`${name}: the stage is the viewer's own dark`, ground(document.querySelector(".fv-stage")) < .05, kindOf(name));
+      }
+    } finally { delete answers.open_thing; }
+  },
   async "ten thousand files stay as they are while others come in"() {
     const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
     await fresh(many);

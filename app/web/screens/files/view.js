@@ -38,7 +38,7 @@ export const file = {
       title.textContent = title.title = base(t.name);
       count.textContent = among.length > 1 ? `${at + 1} of ${among.length}` : "";
       prev.hidden = at <= 0; next.hidden = at >= among.length - 1;
-      stage.className = `fv-stage ${kindOf(t.name)}`;
+      stage.dataset.kind = kindOf(t.name); // no style name: `mail` and `other` are Mail's own
       stage.replaceChildren();
       // what the app itself answered is said, and asked again; an Error is the
       // viewer's own: this file is not one it shows

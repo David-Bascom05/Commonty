@@ -93,7 +93,7 @@
 .fv-mid .prev { left: 14px; } .fv-mid .next { right: 14px; } .fv-mid .next .icon { transform: rotate(180deg); }
 .fv-mid [hidden] { display: none; }
 .fv-stage { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 20px 20px; outline: 0 !important; overflow: auto; }
-.fv-stage.text, .fv-stage.code, .fv-stage.markdown { align-items: stretch; }
+.fv-stage:is([data-kind=text], [data-kind=code], [data-kind=markdown]) { align-items: stretch; }
 .fv-page { width: 860px; max-width: 100%; overflow: auto; background: var(--paper); color: var(--ink); border-radius: var(--r-sm); }
 .fv-page.plain { padding: 32px 40px; font: var(--t-sm)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fv-page.md { padding: 32px 48px; font-size: var(--t-md); line-height: 1.6; }

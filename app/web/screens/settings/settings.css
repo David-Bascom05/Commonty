@@ -79,7 +79,7 @@
 .sub-box { display: grid; gap: var(--s4); }
 
 /* Add a device: the code for the new one, then who is asking */
-.adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }
+.flow .adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }
 .adding .show-code { align-items: center; text-align: center; }
 .adding .show-code p { margin: 0; }
 .adding canvas { width: 220px; height: 220px; image-rendering: pixelated; }
