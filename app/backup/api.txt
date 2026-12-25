@@ -7,6 +7,8 @@ crate: pub mod restore
 crate: pub mod schedule
 crate: pub mod settings
 crate: pub mod store
+crate: pub mod usb_restore
+crate: pub mod usb_tools
 crate: pub mod view
 crate: pub use commonty_backup as engine
 crate::folders: #[derive(Clone, Debug)] pub struct Node
@@ -172,6 +174,41 @@ crate::store: pub trait Sink: BackupStore :: fn abort(&mut self, session: &str) 
 crate::store: pub trait Sink: BackupStore :: fn begin(&mut self) -> Result<String>
 crate::store: pub trait Sink: BackupStore :: fn pin(&mut self, session: &str, refs: &[ChunkRef]) -> Result<Vec<bool>>
 crate::store: pub type Lend = Arc<dyn Fn(&mut dyn FnMut(&mut Client)) -> std::result::Result<(), String> + Send + Sync>
+crate::usb_restore: #[derive(Debug)] pub struct Done
+crate::usb_restore: #[derive(Debug)] pub struct Done :: pub steps_finished: usize
+crate::usb_restore: #[derive(Debug)] pub struct Proposal
+crate::usb_restore: #[derive(Debug)] pub struct Proposal :: pub question: String
+crate::usb_restore: impl Proposal
+crate::usb_restore: impl Proposal :: pub fn disk(&self) -> &str
+crate::usb_restore: impl Proposal :: pub fn identity(&self) -> &DiskIdentity
+crate::usb_restore: impl Proposal :: pub fn plan(&self) -> &RestorePlan
+crate::usb_restore: pub fn go(s: &BootSession, m: &mut dyn Machine, store: &dyn BackupStore, snap: &Snapshot, p: &Proposal, typed: &str, backup_targets: &[DiskIdentity]) -> Result<Done>
+crate::usb_restore: pub fn propose(m: &mut dyn Machine, snap: &Snapshot, src_disk: usize, disk: &str, backup_targets: &[DiskIdentity]) -> Result<Proposal>
+crate::usb_restore: pub struct Context<'a>
+crate::usb_restore: pub struct Context<'a> :: pub snap: &'a Snapshot
+crate::usb_restore: pub struct Context<'a> :: pub src_disk: usize
+crate::usb_restore: pub struct Context<'a> :: pub store: &'a dyn BackupStore
+crate::usb_restore: pub trait Machine: DiskLayer
+crate::usb_restore: pub trait Machine: DiskLayer :: fn attached(&mut self, except: &str) -> Result<Vec<AttachedDisk>>
+crate::usb_restore: pub trait Machine: DiskLayer :: fn esp_has_fallback(&mut self, disk: &str) -> bool
+crate::usb_restore: pub trait Machine: DiskLayer :: fn finish(&mut self, disk: &str, step: &Step, cx: &Context) -> Result<()>
+crate::usb_restore: pub trait Machine: DiskLayer :: fn memory(&mut self) -> u64
+crate::usb_restore: pub trait Machine: DiskLayer :: fn open(&mut self, disk: &str) -> Result<Box<dyn Disk + '_>>
+crate::usb_tools: impl Runner for Process
+crate::usb_tools: impl<R: Runner> Tools<R>
+crate::usb_tools: impl<R: Runner> Tools<R> :: pub fn new(runner: R, scratch: PathBuf, scratch_limit: u64) -> Self
+crate::usb_tools: impl<R: Runner> Tools<R> :: pub fn run_step(&mut self, disk: &str, step: &Step, cx: &Context) -> Result<()>
+crate::usb_tools: pub struct Process
+crate::usb_tools: pub struct Tools<R: Runner>
+crate::usb_tools: pub struct Tools<R: Runner> :: pub esp_mount: PathBuf
+crate::usb_tools: pub struct Tools<R: Runner> :: pub mapper: Box<dyn Fn(&str) -> PathBuf>
+crate::usb_tools: pub struct Tools<R: Runner> :: pub part_path: PartPath
+crate::usb_tools: pub struct Tools<R: Runner> :: pub passphrase: Passphrases
+crate::usb_tools: pub struct Tools<R: Runner> :: pub runner: R
+crate::usb_tools: pub struct Tools<R: Runner> :: pub scratch: PathBuf
+crate::usb_tools: pub struct Tools<R: Runner> :: pub scratch_limit: u64
+crate::usb_tools: pub trait Runner
+crate::usb_tools: pub trait Runner :: fn run(&mut self, argv: &[&str], stdin: Option<&[u8]>) -> Result<String>
 crate::view: pub const PHONE_ROOTS: &[&str]
 crate::view: pub fn check(s: &Snapshot) -> Value
 crate::view: pub fn entry_view(e: &Entry) -> Value

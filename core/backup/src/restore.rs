@@ -252,6 +252,9 @@ pub struct Pending {
 pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &mut dyn Disk) -> Result<Pending> {
     let mut pending = Vec::new();
     let mut written = RangeSet::new();
+    // volumes whose write was left to the machine (they shrink): nothing of them
+    // is on the disk yet, so their read-back is the machine's too
+    let mut deferred = std::collections::BTreeSet::new();
     for step in &plan.steps {
         match step {
             Step::WriteTable { .. } => {
@@ -262,6 +265,7 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &
             }
             Step::WriteVolume { volume, start, len, overflow } => {
                 if *overflow > 0 {
+                    deferred.insert(*volume);
                     pending.push(step.clone());
                     continue;
                 }
@@ -274,6 +278,7 @@ pub fn run(store: &dyn BackupStore, snap: &Snapshot, plan: &RestorePlan, disk: &
                     written.insert(start + a, start + b);
                 }
             }
+            Step::ReadBack { volume } if deferred.contains(volume) => pending.push(step.clone()),
             Step::ReadBack { volume } => {
                 let v = &snap.volumes[*volume];
                 let w = Window { disk: &mut *disk, start: v.start, len: v.size };
