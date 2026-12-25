@@ -805,6 +805,7 @@ crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
+crate::testing: pub fn ended_at_every_step(before: &dyn Fn(&Device), change: Change, shows: &(dyn Fn(&Device) -> String + Sync))
 crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
 crate::testing: pub fn hold_client(d: &Device) -> Held
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>

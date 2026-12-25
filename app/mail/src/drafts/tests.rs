@@ -216,3 +216,33 @@ fn a_second_window_is_told_and_overwrites_nothing() {
     assert_eq!(saved(&at, "other", None), Err(NotSaved::Changed));
     assert_eq!(texts(&a), ["one two"]);
 }
+
+// A draft typed on, and one discarded, by an app that ends at every step
+#[test]
+fn a_draft_is_there_whichever_step_the_app_ends_at() {
+    use commonty_app_core::commands::DraftText;
+    use commonty_app_device::testing::ended_at_every_step;
+    use commonty_app_device::device::Device;
+    crate::register();
+    const ID: &str = "00112233445566778899aabbccddeeff";
+    let open = |d: &Device| crate::drafts::open(d, ID);
+    let typed = |d: &Device, body: &str| -> Result<(), String> {
+        let on = open(d)?["stamp"].as_str().map(String::from);
+        let r = crate::drafts::save(d, ID, &DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() }, on.as_deref())?;
+        r["stamp"].as_str().map(drop).ok_or(r.to_string())
+    };
+    let shows = |d: &Device| {
+        let v = open(d).unwrap();
+        format!("{} {} {}", v["body"], v["others"].as_array().map_or(0, Vec::len), crate::drafts::list(d).unwrap().len())
+    };
+    let before = |d: &Device| typed(d, "Dear").unwrap();
+    ended_at_every_step(&before, &|d| typed(d, "Dear Bob"), &shows);
+    ended_at_every_step(
+        &before,
+        &|d| {
+            let on = open(d)?["stamp"].as_str().map(String::from).ok_or("no draft")?;
+            crate::drafts::remove(d, ID, &on)
+        },
+        &shows,
+    );
+}
