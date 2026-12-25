@@ -9,9 +9,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Web(unittest.TestCase):
-    def test_the_film_player(self):
-        r = subprocess.run(["node", "--test", "tests/movies/player.test.mjs"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    def run_node(self, test):
+        r = subprocess.run(["node", "--test", test], cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_film_player(self):
+        self.run_node("tests/movies/player.test.mjs")
+
+    def test_the_example_screen(self):
+        self.run_node("tests/web/example_screen.test.mjs")
+
+    def test_markdown_from_anyone(self):
+        self.run_node("tests/web/markdown.test.mjs")
+
+    def test_the_screen_a_state_gives_and_the_settings_race(self):
+        self.run_node("tests/web/app.test.mjs")
+
+    def test_musics_late_answers(self):
+        self.run_node("tests/web/music.test.mjs")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Confirm
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Failed(String)
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Gone
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NeedsPin
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLock
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Refused
 crate: impl From<std::io::Error> for Error
 crate: impl KeyStore for Missing
@@ -24,6 +25,7 @@ crate: pub trait KeyStore: Send + Sync :: fn kind(&self) -> &'static str
 crate: pub trait KeyStore: Send + Sync :: fn needs_pin(&self) -> bool
 crate: pub trait KeyStore: Send + Sync :: fn presence(&self, reason: &str) -> Result<()>
 crate: pub trait KeyStore: Send + Sync :: fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()>
+crate: pub trait KeyStore: Send + Sync :: fn ready(&self) -> Result<()>
 crate: pub type Result<T> = std::result::Result<T, Error>
 crate: pub type Secret = Zeroizing<Vec<u8>>
 crate: pub use file::
@@ -42,6 +44,9 @@ crate::file: pub struct FileStore
 crate::hello: pub const NOT_SET_UP: &str
 crate::hello: pub fn available() -> bool
 crate::hello: pub fn presence(_reason: &str) -> Result<()>
+crate::long: pub const MOST: usize
+crate::long: pub fn open(name: &str, bytes: &[u8], hardware: impl FnOnce(&[u8]) -> Result<Secret>) -> Result<Secret>
+crate::long: pub fn seal(name: &str, secret: &[u8], hardware: impl FnOnce(&[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>>
 crate::macos: impl KeyStore for KeychainStore
 crate::macos: pub struct KeychainStore
 crate::secret: impl KeyStore for SecretStore

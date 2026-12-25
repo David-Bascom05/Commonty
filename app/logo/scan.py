@@ -24,6 +24,8 @@ IMAGES = {".png", ".ico", ".icns", ".bmp", ".svg", ".jpg", ".jpeg", ".webp", ".g
 NOT_THE_LOGO = (
     "app/web/kit/icons/",
     "app/web/vendor/",
+    # Monty's own drawings: his marks, arrow and costumes
+    "app/web/monty/",
     "app/photos/map/",
     "workers/site/static/android.svg",
     "workers/site/static/apple.svg",
@@ -34,6 +36,7 @@ NOT_THE_LOGO = (
     "core/photos/codecs/tests/",
     "core/photos/render/tests/",
     "core/photos/import/tests/",
+    "app/photos/tests/data/",
 )
 PNG = b"\x89PNG\r\n\x1a\n"
 

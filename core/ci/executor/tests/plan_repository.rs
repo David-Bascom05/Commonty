@@ -28,30 +28,23 @@ fn input(job: &str) -> Input {
 }
 
 /// What the deciding jobs would say when everything has to run
-fn outputs_of(name: &str) -> String {
+fn outputs_of(name: &str, event: &str) -> String {
     match name {
-        "bundles" => r#"[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-latest","platform":"windows-x86_64"}]"#.into(),
-        // the walk's machines, as .github/walk-shards.py prints them
-        "walk_shards" => r#"[{"shard":1,"sections":"settings,org,mail,files","agent":true},{"shard":2,"sections":"git,pages","agent":false}]"#.into(),
-        "checks" | "early" | "candidates" => r#"["ci-vm","storage"]"#.into(),
-        "rest" => r#"[{"check":"ci-vm","drv":"/nix/store/x.drv"}]"#.into(),
-        "skipped" | "drvs" => "{}".into(),
-        "platform_os" => r#"["windows-latest","macos-latest"]"#.into(),
-        "windows" => r#"["ci-vm-windows"]"#.into(),
-        "units" | "app_units" => "commonty-app-core commonty-app".into(),
-        "sections" => String::new(),
-        "tree" => "f".repeat(40),
-        n if n.ends_with("proven") => "false".into(),
+        "mode" => if event == "push" { "cache" } else { "test" }.into(),
+        "platforms" => r#"[{"os":"windows-latest","units":"commonty-app"},{"os":"macos-latest","units":"commonty-app"}]"#.into(),
+        "walk" => r#"[{"shard":1,"sections":"settings,org","agent":true},{"shard":2,"sections":"git,pages","agent":false}]"#.into(),
+        "vm" => r#"[{"check":"ci-vm","base":""},{"check":"storage-boxes","base":""}]"#.into(),
+        "linux" | "lint" => "commonty-app-core commonty-app".into(),
         _ => "true".into(),
     }
 }
 
-fn declared_outputs(workflow: &[u8], job: &str) -> BTreeMap<String, String> {
+fn declared_outputs(workflow: &[u8], job: &str, event: &str) -> BTreeMap<String, String> {
     let doc: yaml_serde::Value = yaml_serde::from_slice(workflow).unwrap();
     doc["jobs"][job]
         .get("outputs")
         .and_then(yaml_serde::Value::as_mapping)
-        .map(|m| m.keys().map(|k| k.as_str().unwrap().to_string()).map(|k| (k.clone(), outputs_of(&k))).collect())
+        .map(|m| m.keys().map(|k| k.as_str().unwrap().to_string()).map(|k| (k.clone(), outputs_of(&k, event))).collect())
         .unwrap_or_default()
 }
 
@@ -109,7 +102,7 @@ fn every_job_of_this_repository_plans() {
         // a push to main, and the merge queue's dispatch
         for (event, reference, inputs) in [
             ("push", "refs/heads/main", json!({})),
-            ("workflow_dispatch", "refs/heads/queue/1", json!({"base": "c".repeat(40), "check": "ci-vm", "rev": "c".repeat(40)})),
+            ("workflow_dispatch", "refs/heads/queue/1", json!({"base": "c".repeat(40), "check": "ci-vm", "rev": "c".repeat(40), "platform": "linux-x86_64"})),
         ] {
             let parsed = commonty_ci_workflow::workflow::parse(&format!(".github/workflows/{file}"), &bytes).unwrap();
             if parsed.trigger(event).is_none() {
@@ -135,7 +128,7 @@ fn every_job_of_this_repository_plans() {
                             Err(e) => failures.push(format!("{file} {} on {event}: {e}", r.name)),
                         }
                     }
-                    progress.report(&r.job, r.leg, Conclusion::Success, declared_outputs(&bytes, &r.job)).unwrap();
+                    progress.report(&r.job, r.leg, Conclusion::Success, declared_outputs(&bytes, &r.job, event)).unwrap();
                 }
             }
             for (job, state) in &progress.jobs {

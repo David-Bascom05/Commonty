@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 fn before_chunk_keys(c: &mut Client, cache: &Path) {
     let gen = c.ring().current().1.data;
     let naming = *c.ring().naming();
-    for (b, rec) in c.cat.bundles.clone() {
+    for (&b, rec) in &c.cat.bundles.clone() {
         let (old, mut new) = (std::fs::read(cache.join(hex(&b))).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {
             let mut loc = c.cat.chunks[&r.id];
@@ -55,6 +55,13 @@ fn takes_pieces(dir: &Path, yes: bool) {
     }
 }
 
+// a folder of a box's pieces
+fn pieces_folder(dir: &Path) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).find_map(|p| {
+        if p.file_name().is_some_and(|n| n == "pieces") { Some(p) } else { pieces_folder(&p) }
+    })
+}
+
 #[test]
 fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     crate::register();
@@ -76,7 +83,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
     let device = |name: &str, boxes: &[BoxRec]| {
         let dir = tmp.path().join(name);
-        Device::with_parts(&dir, Box::new(FileStore::new(dir.join("keys"))), Config {
+        Device::with_parts(&dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config {
             transport: Arc::new(Http::new(&url)),
             owner: Some(owner_key),
             admins: vec![admin_public.clone()],
@@ -129,7 +136,18 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     }
     let sync = |d: &Device| d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string()));
     sync(&ann).unwrap();
-    let on_boxes = |yes| for n in 1..=2 { takes_pieces(&tmp.path().join(format!("box{n}")), yes) };
+    let on_boxes = |yes: bool| {
+        for n in 1..=2 { takes_pieces(&tmp.path().join(format!("box{n}")), yes) }
+        // the refusal is the folders' modes, which root does not meet: said
+        // here, not as some later step that does not hold
+        if !yes {
+            let probe = pieces_folder(&tmp.path().join("box1")).expect("a box with pieces").join(".probe");
+            if std::fs::write(&probe, b"").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                panic!("the boxes still take pieces: this test makes them refuse with folder modes, which root ignores; run it as an ordinary user");
+            }
+        }
+    };
     // as stored (an original is kept packed)
     let read = |d: &Device| d.with_client(|c| {
         let name = c.list().into_iter().map(|f| f.path).find(|p| p.starts_with("photos/o/")).ok_or("not listed")?;

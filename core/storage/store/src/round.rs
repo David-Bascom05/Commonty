@@ -14,7 +14,7 @@ use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Round {
@@ -91,7 +91,7 @@ struct Watched {
 
 // nothing against the box: its own signed answer, whatever it says, or this
 // one's word that it may not ask (the relay's budget)
-fn answered(e: &io::Error) -> bool {
+pub(crate) fn answered(e: &io::Error) -> bool {
     says_absent(e) || not_asked(e) || matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::InvalidInput | ErrorKind::Unsupported)
 }
 
@@ -152,6 +152,8 @@ impl PieceStore for Watched {
     fn space(&self) -> io::Result<(u64, u64)> { self.ask(|s| s.space()) }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.ask(|s| s.disks()) }
     fn takes_checkpoints(&self) -> io::Result<bool> { self.ask(|s| s.takes_checkpoints()) }
+    fn ask_again(&self) { self.inner.ask_again() }
+    fn ask_again_hourly(&self) { self.inner.ask_again_hourly() }
     fn retention_capability(&self) -> io::Result<bool> { self.ask(|s| s.retention_capability()) }
     fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> { self.ask(|s| s.commit_recovery(name, bytes, dependencies)) }
     fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &ListRef) -> io::Result<()> { self.ask(|s| s.commit_recovery_listed(name, bytes, list)) }

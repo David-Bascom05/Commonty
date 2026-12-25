@@ -106,11 +106,35 @@ leave the boxes once the encrypted copy is safe.
   every box took it; dropped only once the repository is confirmed private
   (its whole copy is purged then), never for want of a record.
 
+### Deleting
+
+- The order is written in storage, so every device of the owner has it,
+  before anything is removed, and said by names alone, so it counts where no
+  file can be read: `git/.deleted/<repo>/order-<number>`. The number is the
+  next multiple of 2^24 past the repository's last record. A public
+  repository's record is first ordered private with the users service, as
+  going private orders it, so no device writes it in the clear from then on.
+- Each box's public files of it are deleted and the versions it keeps purged,
+  and `done-<number>-<box>` notes a box that did. Until then nothing of the
+  name is read from or written to that box, so whatever it holds is the
+  deleted repository's. Each git request and each look at a repository tries
+  the rest, from any of the owner's devices, and the app says how many boxes
+  have not answered, or that removing it is not finished.
+- Its encrypted files are removed once. What turns up after that was saved on
+  a device that had not heard: its records are moved to
+  `git/.deleted/<repo>/left-<number>/`, packs and large files stay.
+- The order stays. A record numbered below it, on a box or in a device's own
+  copy, is not the repository, and a device drops such a copy: every push it
+  accepted is in storage. A repository made again under the name is numbered
+  past the order.
+- A private repository leaves the list and can no longer be opened; its
+  earlier versions stay on the boxes, encrypted.
+
 ### Writing in the clear
 
 Redesigned 2026-12-08 (David): a public push needed every box the device
-knew to answer, so one box down (home2 waiting on a boot fix, home3 not yet
-in) stopped every public push. The rule it kept is kept: a device that
+knew to answer, so one box down or not yet in
+stopped every public push. The rule it kept is kept: a device that
 missed the repository going private writes nothing in the clear.
 
 - Every repository record (made, described, renamed, going public or
@@ -949,9 +973,8 @@ users service did not answer, say) takes it away and says why.
 
 Git's home draws the member's list from the copy of it kept on the device
 (`cards.json` beside the copies, rewritten by every fresh look), with no
-storage, box or network; measured in the live app 0.9 on 2026-12-08 it
-waited 1.7 to 2 s, listing every box and the repository record on each
-one, while a fresh look held the device's state for 3 to 5 s and every
+storage, box or network. Listing every box and the repository record on
+each one would keep it waiting, while a fresh look held the device's state for 3 to 5 s and every
 other call (the members' column, the bell, each tab) queued behind it. A
 call now borrows the device's client and holds nothing else while it waits
 on the boxes, and the site's reads wait for no client at all. The UI walk

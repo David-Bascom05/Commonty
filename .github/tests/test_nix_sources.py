@@ -147,6 +147,9 @@ def problems(root):
             t = re.search(r"cargoTestFlags\s*=\s*\[(.*?)\];", text, re.S)
             if t:
                 tested = set(re.findall(r'"-p"\s+"([\w-]+)"', t.group(1)))
+                # without its -p a crate's name is a filter, which nearly no test's name matches
+                for n in sorted(set(re.findall(r'"(\w[\w-]*)"', t.group(1))) & set(crates) - tested):
+                    out.append(f"{nf.relative_to(root)}: {n} in cargoTestFlags has no \"-p\" before it")
             for d in re.findall(r"\bcd ([\w/-]+)", text):
                 if d in by_dir:
                     built.add(by_dir[d])
@@ -217,6 +220,17 @@ class NixSources(unittest.TestCase):
                 "app/package.nix: core/two/pages/a.html (core/two/src/lib.rs compiles it in) is not in its cargoSource list"])
             (t / "app/package.nix").write_text(nix.replace("./x", "./x ../core/two/build.rs ../core/two/pages"))
             self.assertEqual(problems(t), [])
+
+    # A package's source leaves a crate's tests/ out (cargoSource takes the
+    # manifests, src/ and benches/), and Cargo reads every [[test]] a manifest
+    # names before it builds anything: one names a file that is not there, and
+    # every package with that crate fails at its first step (2026-12-23,
+    # scale_pins, os.yml rust-checks). A test gated by features gates itself
+    # in its own file, `#![cfg(feature = ...)]`
+    def test_no_manifest_names_a_test_target(self):
+        ws = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+        named = [d for d in ws["members"] if "test" in tomllib.loads((ROOT / d / "Cargo.toml").read_text())]
+        self.assertEqual(named, [], "gate the test in its own file instead of a [[test]] entry")
 
 
 if __name__ == "__main__":

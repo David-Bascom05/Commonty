@@ -67,10 +67,11 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
   own data disks: a suspended pool is cleared; one the box booted without is
   imported from that disk alone and unlocked as at boot. It is then mounted and
   storage restarted, which treats the disk as after any restart: repair drops
-  only copies that nothing still pins. Nothing is formatted or forced. A disk
-  brought back three times in a day is left out, and the report says so, as it
-  does when ZFS will not let go of a suspended pool: a restart brings that one
-  back (the `disk-back` VM test).
+  only copies that nothing still pins. A scrub then reads every block against
+  its checksum. Nothing is formatted or forced. A disk brought back three times
+  in a day is left out, and the report says so, as it does when a disk is there
+  but does not answer, or ZFS will not let go of a suspended pool: a restart
+  brings that one back (the `disk-back` VM test).
 - Space is shared within the system pool, with some reserved so a full pool
   cannot stop services starting or an update installing.
 - The system stays on disk between boots. It is not erased at each boot.
@@ -88,6 +89,10 @@ Admin boxes need two halves to make the disk key:
 - one sealed in the box's TPM, released only under its own signed boot;
 - one held by a Cloudflare Worker, released to that TPM only when the box
   appears to be at home, or after approval. A box marked stolen gets nothing.
+
+What the TPM asks for is the Secure Boot state and the key that signed the boot,
+not which kernel: a release with another kernel, signed on the box as every one
+is, opens the disks too, and so does the one before it.
 
 The signed boot is read from the TPM's SHA-256 measurements. Some older firmware
 keeps only SHA-1 ones and cannot switch; such a machine uses those, the install
@@ -113,7 +118,7 @@ still ask for approval.
 **The TPM.** Whatever talks to the TPM (the unlock, enrolling, the report, the
 rollout question, storage's vouching, systemd's own setup) does it from the first
 CPU, one at a time. On AMD's processors with a GPU built in, the early boot
-brings the GPU up (amdgpu, with its firmware) before it uses the TPM: home2's
+brings the GPU up (amdgpu, with its firmware) before it uses the TPM: one
 firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28, started through ACPI)
 corrupted what ran on its second core whenever the GPU driver had not brought
 the GPU up, as in every early boot, and never once it had. The install's probe
@@ -169,7 +174,8 @@ stayed mended for an hour (a check that comes and goes is one problem, and a
 rollout it stops is mailed once, again after an admin resumes it), with a daily
 reminder while it stays: a box silent for twenty minutes,
 an update that failed or rolled back and a paused rollout, a disk or storage
-problem, and the Cloudflare plan past half of a free limit. Everything else (an
+problem, a box running on its battery, and the Cloudflare plan past half of a
+free limit. Everything else (an
 update, a restart that comes back well, a check that fails for less than eight
 minutes, another service down, a reboot loop, the weekly summary) goes only to
 the history admins read in the app. Admins choose mail or app-only for each kind
@@ -181,6 +187,20 @@ ONLY" is said only of a list that was read and names no other box; a list none
 of whose entries check out names none. A fetch that fails changes nothing: after
 a day without a list the report says that the list of boxes could not be
 fetched, a check of its own that never stops a rollout.
+
+A box with a battery and no mains or USB-C supply online says it runs on the
+battery, within moments of the change (a udev event). After two minutes of it
+the box's owner is mailed, once, and once when the mains has been back two
+minutes. A silent box's mail says since when, and what the battery had if it
+was last on it. Power never stops a rollout, and a box on battery installs no
+release until the mains is back. It still goes back from a release that fails.
+A box on battery for a day that has not taken a release is left out of its
+wave, and the admin told; if it was the whole wave, the next one starts with
+nothing yet proven, and must itself prove the release before the one after. A box without a battery says nothing of power. The service
+watches the boxes in the admin's published list only: a box a member added is
+not in it, so its owner is not mailed. In the app, the row of a box you added
+says it is on battery, with what is left, and since when it has not been
+reached.
 
 ## Releases
 
@@ -265,8 +285,7 @@ keeps 256 MiB however short memory is and is the last place memory is taken
 from up to 384 MiB; the admin's sessions keep 64 MiB. Its named services are
 the last the kernel would kill, and systemd-oomd never looks at them. SSH's
 listener is; what an admin runs in a session is not: a session at the core's
-score once made a 7.7 GB import the one process the kernel spared (home1,
-2026-12-09).
+score once made a 7.7 GB import the one process the kernel spared.
 
 **Services are shed.** Commonty's services run in `commonty.slice`, with no
 memory limit each: in normal running a service may use all the memory there
@@ -732,8 +751,7 @@ the command line.
 
 ## Built and not yet
 
-Built (tested in virtual machines; see `docs/internal/status.md` for what has
-run on real hardware): everything above except what follows.
+Built (tested in virtual machines): everything above except what follows.
 
 Not yet:
 

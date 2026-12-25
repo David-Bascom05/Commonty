@@ -87,6 +87,11 @@ const USERS_PENDING: &str = "users-pending.json";
 const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
+/// How long signing in waits for the services, all its calls together: past
+/// this the person is told, and tries again (accounts.md, No answer)
+pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const NO_ANSWER: &str = "Commonty's servers cannot be reached. Check your connection, then try again.";
+
 // every file of `from` moved into `to`; the first error, after trying all
 fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let items = match std::fs::read_dir(from) {
@@ -805,9 +810,11 @@ impl Device {
     /// doubles, until the users service has answered since `before` or this
     /// sitting ends. Another read's answer is not one about this device: it
     /// is judged here before the asking ends. A device then found removed
-    /// locks. True once it answered, when the
-    /// window is to read the account again
-    pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
+    /// locks. True once it answered, when the window is to read the account
+    /// again. Still unanswered after the first wait, the services are asked
+    /// at once and `offline` is told what changed, apart from the loop that
+    /// syncs
+    pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration), offline: &dyn Fn(bool)) -> bool {
         if self.bound().is_none_or(|b| b.joining) {
             return false;
         }
@@ -819,6 +826,11 @@ impl Device {
             pause(wait);
             if self.session() != Some(sitting) {
                 return false;
+            }
+            if wait == ASK_AGAIN_FIRST && self.users_answered() <= before {
+                if let Some(down) = self.check_online() {
+                    offline(down);
+                }
             }
             if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
                 let judged = match self.judge_standing(key.as_ref()) {
@@ -907,7 +919,7 @@ impl Device {
             | SignIn::SecurityKey { name, .. }
             | SignIn::NativePasskey { name, .. }
             | SignIn::Password { name, .. } => Some(name),
-            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop => None,
+            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop | SignIn::ScreenLock => None,
             _ => return Err("this device is already signed in".into()),
         };
         if self.inner().lock.is_unlocked() {
@@ -926,7 +938,7 @@ impl Device {
             | SignIn::Password { pin, .. } => (pin.clone(), false),
             SignIn::Add { pin, .. } => (pin.clone(), false),
             SignIn::Poll { pin } => (pin.clone(), true),
-            SignIn::Stop => (None, true),
+            SignIn::Stop | SignIn::ScreenLock => (None, true),
             _ => (None, false),
         };
         if poll {
@@ -947,6 +959,8 @@ impl Device {
             SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Stop => self.stop_joining(),
+            // answered before any of this
+            SignIn::ScreenLock => Ok(Step::default()),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1003,6 +1017,8 @@ impl Device {
         let live = self.dir.join(crate::device::STORAGE);
         let staged = self.dir.join(crate::device::AGAIN);
         let old = staged.join("old");
+        // a sync still at work on the old storage writes nothing into the new
+        drop(commonty_storage::folder::hold(&live).map_err(|e| e.to_string())?);
         std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
         std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
         // saved while locked, and the apps' saves still waiting (saves.rs):
@@ -1012,6 +1028,7 @@ impl Device {
         for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
             moved = move_all(&old.join(folder), &live.join(folder)).and(moved);
         }
+        crate::saves::folder(&live).replaced();
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();
@@ -1073,7 +1090,8 @@ impl Device {
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
-        inner.synced = now();
+        inner.sync_ended(true);
+        inner.heard = 0;
         let epoch = inner.lock.epoch();
         self.begin_sitting(epoch);
         drop(inner);
@@ -1100,7 +1118,9 @@ impl Device {
         if boxes.is_empty() {
             return Err("the users service cannot be reached, and no box is known".into());
         }
-        let st = self.users()?.read_copy(&BoxesLog(boxes))?;
+        let users = self.users()?;
+        let st = commonty_accounts::budget::wait(move || users.read_copy(&BoxesLog(boxes)))
+            .unwrap_or_else(|| Err("no box answered in time".into()))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
     }
@@ -1164,7 +1184,10 @@ impl Device {
     fn known_boxes_records(&self, access: &Access) -> Vec<BoxRec> {
         let mut all = self.cfg.boxes.clone();
         if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
+            let (url, key, signer) = (url.clone(), *key, access.signer.clone());
+            // within the sign-in's limit, as every wait of it is
+            let heard = commonty_accounts::budget::wait(move || crate::net::fleet_records(&url, &key, Some(signer)));
+            match heard.unwrap_or_else(|| Err("no answer in time".into())) {
                 Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
                 Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
             }
@@ -1175,13 +1198,7 @@ impl Device {
     // the boxes a device signing in starts from: those it was built with
     // (tests) and the fleet's, as the storage Worker signed them
     fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
-        let mut all = self.cfg.boxes.clone();
-        if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
-                Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
-                Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
-            }
-        }
+        let all = self.known_boxes_records(access);
         all.iter()
             .filter_map(|b| reach(b, access).map(|s| (b.clone(), s)))
             .collect()
@@ -1218,6 +1235,32 @@ impl Device {
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
+        let total = Duration::from_millis(self.sign_in_wait.load(std::sync::atomic::Ordering::SeqCst));
+        commonty_accounts::budget::within(total, total * 2 / 3, || self.sign_in_now(way)).map_err(|e| {
+            if !e.contains("cannot be reached") {
+                return e;
+            }
+            eprintln!("sign-in: {e}");
+            NO_ANSWER.into()
+        })
+    }
+
+    /// The tests' shorter wait for an answer
+    pub fn set_sign_in_wait(&self, total: Duration) {
+        self.sign_in_wait.store(total.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn sign_in_now(&self, way: &SignIn) -> Result<Step, String> {
+        match way {
+            SignIn::ScreenLock => {
+                #[cfg(target_os = "android")]
+                crate::android::lock_settings()?;
+                return Ok(Step::default());
+            }
+            SignIn::Stop => {}
+            // before anything is asked or spent: a code, an invite, a name
+            _ => self.store.ready().map_err(|e| e.to_string())?,
+        }
         // a sign-up that stopped after its keys were made goes on with Create
         if self.set_up() && !matches!(way, SignIn::Create { .. } | SignIn::Guest { .. }) {
             return self.sign_in_again(way);
@@ -1231,6 +1274,7 @@ impl Device {
             SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Stop => self.stop_joining(),
+            SignIn::ScreenLock => Ok(Step::default()),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1637,31 +1681,33 @@ impl Device {
         Ok(())
     }
 
-    /// A change to the client: waited for at most WRITE_WAIT while a sync
-    /// has it (a sync hands it back between its steps), then BUSY. Reads
+    /// A change to the client: a sync that has it gives way to it. Reads
     /// after it see it (reads.rs: a new copy)
+    #[track_caller]
     pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.client_change(Some(crate::reads::WRITE_WAIT), f)
+        self.client_change(true, None, f)
     }
 
     /// The same for the device's own background work (the uploader, an
     /// import), which waits as long as a sync takes
+    #[track_caller]
     pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.client_change(None, f)
+        self.client_change(false, None, f)
     }
 
-    fn client_change<T>(&self, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.client_inner(wait)?;
-        let unlocked = inner.lock.is_unlocked();
-        let epoch = inner.lock.epoch();
-        let out = match inner.client.as_mut() {
-            Some(c) if unlocked => f(c),
-            _ => return Err("locked".into()),
+    // `by`: the app that changes something, if it said so
+    #[track_caller]
+    pub(crate) fn client_change<T>(&self, first: bool, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let out = {
+            let mut inner = self.client_inner(first)?;
+            if !inner.lock.is_unlocked() {
+                return Err("locked".into());
+            }
+            self.lend(&mut inner).ok_or("locked")?
         };
-        if let Some(c) = inner.client.as_ref() {
-            self.views.changed(c, epoch);
-        }
-        out
+        // the device's state not held while `f` runs: what it reads may be
+        // at a box, and every screen asks the state; the other apps told by Lent
+        crate::device::Lent::to(self, out, by, f)
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {
@@ -2058,7 +2104,7 @@ impl Device {
     pub fn test_mail_key(&self) -> ([u8; 32], u64, String) {
         self.with_client(|c| {
             let (g, k) = c.ring().current();
-            Ok((commonty_mail::keys::mail_public(k).unwrap(), g, hex::encode(c.owner())))
+            Ok((k.mail_public(), g, hex::encode(c.owner())))
         })
         .unwrap()
     }
@@ -2092,72 +2138,6 @@ impl Device {
     pub fn test_device_key(&self) -> String {
         self.with_client(|c| Ok(hex::encode(c.device_key().public())))
             .unwrap_or_default()
-    }
-
-    /// what a box does for this account: its hold's mail kept in the
-    /// account's space on the box at `dir`
-    /// A box of the test's own key takes this member's mail into `dir`, as
-    /// the device's own key does in `test_box_fetch`
-    pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String> {
-        let account = self.bound().and_then(|b| b.key()).unwrap();
-        let owner = self.with_client(|c| Ok(c.owner())).unwrap();
-        // a box keeps each owner's blobs under o/<owner>/; this test's boxes
-        // are folders the devices use as that owner's space directly
-        struct Space(DirStore, String);
-        impl PieceStore for Space {
-            fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
-                self.0.put(n.strip_prefix(&self.1).unwrap_or(n), b)
-            }
-            fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
-                self.0.get(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
-                self.0.get_range(n.strip_prefix(&self.1).unwrap_or(n), o, l)
-            }
-            fn exists(&self, n: &str) -> std::io::Result<bool> {
-                self.0.exists(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn delete(&self, n: &str) -> std::io::Result<()> {
-                self.0.delete(n.strip_prefix(&self.1).unwrap_or(n))
-            }
-            fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
-                let inner = p.strip_prefix(&self.1).unwrap_or(p);
-                Ok(self.0.list(inner)?.into_iter().map(|n| format!("{}{n}", self.1)).collect())
-            }
-            fn free(&self) -> std::io::Result<u64> {
-                self.0.free()
-            }
-            fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
-                commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
-            }
-            fn space(&self) -> std::io::Result<(u64, u64)> {
-                self.free().map(|f| (f, 0))
-            }
-            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
-                Ok(vec![])
-            }
-            fn takes_checkpoints(&self) -> std::io::Result<bool> {
-                Ok(true)
-            }
-            commonty_storage::no_retention!();
-        }
-        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
-        let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
-        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None).map(|r| r.stored)
-    }
-
-    pub fn test_box_fetch(&self, dir: &Path) -> usize {
-        let key = self.with_client(|c| Ok(c.device_key())).unwrap();
-        struct K(Arc<dyn DeviceKey>);
-        impl KeySigner for K {
-            fn public(&self) -> Key {
-                self.0.public()
-            }
-            fn sign(&self, m: &[u8]) -> [u8; 64] {
-                self.0.sign(m)
-            }
-        }
-        self.test_box_fetch_as(dir, Box::new(K(key))).unwrap()
     }
 }
 

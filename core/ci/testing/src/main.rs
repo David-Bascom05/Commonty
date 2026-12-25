@@ -340,7 +340,8 @@ fn verify(root: &Path) {
 /// job passed, its artifact survived and its log is whole
 fn check_output(saved: &Saved, output: &Output, fetch: impl Fn(&str) -> Vec<u8>) {
     let input = sign_input(&saved.input, &key(3)).unwrap();
-    assert!(output.matches(
+    assert!(commonty_ci_client::output_matches(
+        output,
         &saved.assignment,
         &saved.input,
         &digest(&serde_json::to_vec(&input).unwrap()),

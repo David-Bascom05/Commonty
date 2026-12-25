@@ -41,11 +41,16 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORLD = "/run/sim"
 PROFILE = "/nix/var/nix/profiles/system"
 INSIDE = "COMMONTY_SIM_NAMESPACE"
+# exit code: the box could not be set up, nothing was tried
+NO_WORLD = 3
+# the agent looks here for a battery: empty in the sim, whatever runs it has
+POWER = "/sys/class/power_supply"
 FAKES = ["systemctl", "zpool", "curl", "date", "df", "nix-store", "nix", "nix-env", "systemd-run"]
 
 # what each release does on the box, and whether booting into it is needed
@@ -72,12 +77,48 @@ def enter_namespace(argv):
     os.execvp("unshare", ["unshare", *flags, sys.executable, "-I", os.path.abspath(__file__), *argv])
 
 
+def mount(*args):
+    done = subprocess.run(["mount", *args], capture_output=True, text=True)
+    if done.returncode:
+        raise OSError(" ".join(done.stderr.split()))
+
+
+def folder(at):
+    """The folder `at`, where the machine may have none (no Nix, no power
+    supplies). Then a root of the namespace's own has it, and beside it
+    everything the machine has: nothing is made on the machine itself"""
+    if os.path.isdir(at):
+        return
+    root = tempfile.mkdtemp(prefix="sim-root-", dir="/run")
+    os.chmod(root, 0o755)
+    above = "/"
+    for name in at.strip("/").split("/"):
+        for other in os.listdir(above) if os.path.isdir(above) else []:
+            real = os.path.join(above, other)
+            if other == name:
+                continue
+            if os.path.islink(real):
+                os.symlink(os.readlink(real), root + real)
+                continue
+            if os.path.isdir(real):
+                os.mkdir(root + real)
+            else:
+                open(root + real, "w").close()
+            mount("--rbind", real, root + real)
+        above = os.path.join(above, name)
+        os.mkdir(root + above)
+    os.chroot(root)
+    os.chdir("/")
+
+
 def mount_world():
     # never outside the namespace: these hide the machine's own
     if os.environ.get(INSIDE) in (None, os.readlink("/proc/self/ns/mnt")):
         sys.exit("sim: not in a mount namespace of its own")
-    for at in ["/run", os.path.dirname(PROFILE)]:
-        subprocess.run(["mount", "-t", "tmpfs", "tmpfs", at], check=True)
+    mount("-t", "tmpfs", "tmpfs", "/run")
+    for at in [os.path.dirname(PROFILE), POWER]:
+        folder(at)
+        mount("-t", "tmpfs", "tmpfs", at)
 
 
 def write(path, text, mode=None):
@@ -332,6 +373,34 @@ def scenario(box, kind, mode, at, timer_first):
         raise Broken("moves-on", f"release 3 is out and it keeps {box.state()['counter']}")
 
 
+def waits_on_battery(box):
+    """nothing is installed while the box runs on its battery, and it is once
+    the mains is back; a release that fails its health check is still taken
+    back off, on battery or not"""
+    for name, files in [("AC", {"type": "Mains", "online": "0"}), ("BAT0", {"type": "Battery"})]:
+        for file, value in files.items():
+            write(f"{POWER}/{name}/{file}", value + "\n")
+    box.publish(2, "good")
+    box.run_agent("update")
+    if os.path.realpath("/run/current-system") != system(1, "good") or box.state().get("trial"):
+        raise Broken("on-battery", "it installed a release on its battery")
+    write(f"{POWER}/AC/online", "1\n")
+    box.settle(False)
+    if box.state()["counter"] != 2:
+        raise Broken("on-battery", "the mains is back and it took nothing")
+    # an unhealthy release, the cord pulled as it is switched to
+    box.make_system(3, "no-ssh")
+    write(f"{system(3, 'no-ssh')}/unplugs", "")
+    box.publish(3, "no-ssh")
+    box.run_agent("update")
+    if read(f"{POWER}/AC/online").strip() != "0":
+        raise Broken("on-battery", "the cord was not pulled")
+    if os.path.realpath("/run/current-system") != system(2, "good") or 3 not in box.state().get("failed", []):
+        raise Broken("on-battery", "on battery it did not go back from a release that failed")
+    shutil.rmtree(f"{POWER}/AC")
+    shutil.rmtree(f"{POWER}/BAT0")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--agent", required=True, help="the commonty-agent to run")
@@ -348,21 +417,35 @@ def main():
     if args.only:
         if INSIDE not in os.environ:
             enter_namespace(sys.argv[1:])
-        mount_world()
+        try:
+            mount_world()
+            keys = Keys("/run/sim-keys")
+        except (OSError, subprocess.CalledProcessError) as why:
+            print(f"sim: the box cannot be set up here: {why}")
+            sys.exit(NO_WORLD)
     elif args.fault:
         sys.exit("sim: --fault needs --only")
     else:
         sys.exit(every_kind(agent, old))
-    keys = Keys("/run/sim-keys")
     found = {}
     runs = 0
     for kind in [args.only]:
+        # the installed agent alone decides this one
+        if kind == "good" and not old:
+            box = Box(agent, keys)
+            try:
+                waits_on_battery(box)
+            except Broken as why:
+                sys.exit(f"sim: {why}\n" + "\n".join(box.log))
         # how many calls the undisturbed update makes
         box = Box(agent, keys, old)
         try:
             scenario(box, kind, None, 0, False)
         except Broken as why:
             sys.exit(f"sim: {kind} with no fault at all: {why}\n" + "\n".join(box.log))
+        told = "\n".join(box.log)
+        if kind == "never-boots" and (told.count("release 2 did not stay") != 2 or "release 2 failed here before" not in told):
+            sys.exit(f"sim: {kind}: not two chances and then never again\n{told}")
         box = Box(agent, keys, old)
         box.publish(2, kind)
         _, again = box.run_agent("update")
@@ -407,6 +490,11 @@ def every_kind(agent, old):
     worst = 0
     for box in boxes:
         print(box.communicate()[0], end="", flush=True)
+        if box.returncode == NO_WORLD:
+            # the others stand on the same machine
+            for other in boxes:
+                other.kill()
+            return NO_WORLD
         worst = max(worst, abs(box.returncode))
     return worst
 

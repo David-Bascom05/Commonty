@@ -254,6 +254,17 @@ Decided with David 2026-12-06; not implemented yet.
 - Email goes to a member's own outside address for two things only: an
   invite, and a new way in added to the account (accounts' Worker hands each
   to the mail side; email.md).
+- **No answer.** A sign-in step waits at most 15 seconds for the services, all
+  its calls together and at most 10 for any one, so that the boxes' copy of
+  the log still has a turn when the users service says nothing. Time spent
+  stretching a password does not count. Then it says Commonty's servers cannot
+  be reached, and the same button tries again. A request given up on may still
+  arrive, as with any timeout: a sign-up goes on from where it stood.
+
+- **A phone without a screen lock** can make no key that needs the person,
+  so before any way in it says to set one, with a button to Android's screen
+  for it, and goes on by itself once there is one. It never makes a weaker
+  key instead.
 
 ## Adding a device
 
@@ -568,11 +579,17 @@ once; each service says what its rungs mean and checks them at its edge.
   grant on one thing, the same mechanism.
 - Each account has a kind: a person, an organisation, or a guest. A guest
   is someone a member invites by link to particular things, game servers
-  first; it has no storage, no mail, creates nothing and invites nobody,
-  and loses access the moment it is revoked (games.md, Guests). A guest
+  first; it has no storage, no mail and invites nobody, and loses access
+  the moment it is revoked (games.md, Guests). It creates nothing, with one
+  exception (David, 2026-12-20): issues in a Projects project it was added
+  to, which land in triage and count against the project owner's storage,
+  not its own (projects.md, People, roles and guests). A guest
   takes a normal username from the names log (Names), on the member's
   invite alone, and keeps its account until it closes it or an admin
   removes it.
+
+Programs, computers and sites are not granted rungs: they use limited keys,
+which lend part of a person's rung and never more (limited-keys.md).
 
 ### The access record
 
@@ -879,7 +896,7 @@ owner-only privacy goal.
 - Later, a box will vouch that its owner may join with a ring signature: one
   of the fleet's qualifying boxes vouches, without saying which.
 - The public repository and releases hold, per admin box: an opaque name
-  (`box-7f3a`; `home1` is older), its architecture, drivers, time zone, TPM
+  (`box-7f3a`), its architecture, drivers, time zone, TPM
   bank and disks by their partitions' random ids, its public keys and its
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails
@@ -960,7 +977,9 @@ protocols need their own proofs and tests before these claims hold for them.
    keeps sealed copies, never an account-to-box directory. Live traffic is
    not in scope (Ownership and moderation).
 7. No account stores more than its limit.
-8. A guest can read and never change anything; someone who left an
+8. A guest can read and never change anything, but for the issues it
+   creates in a Projects project it was added to (into triage, the
+   project owner's storage; a target, not yet proved); someone who left an
    organisation cannot open what it writes after they left.
 9. No single device silences the others: a removal one way asks leaves every
    other way speaking, and completes only after its wait, by the way that

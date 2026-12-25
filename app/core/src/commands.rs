@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "open_thing",
     "unlock",
     "lock",
+    "leave",
     "activity",
     "sign_in",
     "manage",
@@ -35,6 +36,7 @@ pub const COMMANDS: &[&str] = &[
     "agent",
     "photos",
     "movies",
+    "music",
     "pages",
     "apps",
     "games",
@@ -42,7 +44,30 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
+    "buckets",
+    "projects",
     "passwords",
+];
+
+/// The commands a locked window may call: unlocking, signing in or
+/// recovering, and what the lock screen shows. The app refuses every other
+/// one before it runs (commonty-app's `gated`), so a new command is refused
+/// while locked until it is added here
+pub const WHILE_LOCKED: &[&str] = &[
+    // what the lock screen shows, and locking again
+    "status",
+    "lock",
+    // unlocking
+    "unlock",
+    // signing in and recovering, with a code scanned or opened by a link
+    "sign_in",
+    "scan_code",
+    "opened_code",
+    // no content: only whether the window still holds something typed, and
+    // the person's yes to closing. Refused, the flag would stay at what was
+    // said before the lock (lib.rs asks it at the close), and a question open
+    // when the idle lock came could not be answered
+    "leave",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
@@ -71,6 +96,8 @@ pub struct Status {
     pub unlocked: bool,
     /// the key store wants the device PIN to unlock
     pub needs_pin: bool,
+    /// this phone has no screen lock, so no key can be made: set one first
+    pub needs_lock: bool,
     /// the last unlock found this device's key gone (its TPM cleared): sign
     /// in another way to set it up again
     pub key_gone: bool,
@@ -97,6 +124,9 @@ pub struct Status {
     pub update_ready: Option<String>,
     /// unlocked, and the users, storage or mail service does not answer
     pub offline: bool,
+    /// unlocked, and the boxes or the relay refuse what this device signs
+    /// because its clock is wrong
+    pub clock_wrong: bool,
     /// the add-a-device code can be read with this device's camera (`scan_code`)
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
@@ -162,6 +192,9 @@ pub struct SharedProtection {
 pub struct Uploads {
     /// bundles here not on the boxes yet
     pub waiting: usize,
+    /// files, an app's own too, that are not on the boxes and cannot be sent
+    /// from here, so not everything is there though nothing waits
+    pub missing: usize,
     /// the last upload's error, until one goes up
     pub error: Option<String>,
     /// nothing of this account is on a box yet, and has not been for a while
@@ -356,6 +389,8 @@ pub struct BoxView {
     pub added: u64,
     /// answering this device now
     pub up: bool,
+    /// taken off the account, and still keeping files that have not moved
+    pub leaving: bool,
 }
 
 /// The account's storage, as one "X of Y" (docs/design/accounts.md, Storage
@@ -389,6 +424,8 @@ pub fn view(name: &str, bytes: &[u8]) -> View {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "way", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SignIn {
+    /// a phone without a screen lock: Android's screen for setting one
+    ScreenLock,
     /// sign-up, first: the invite's code and the username, held 30 minutes
     Hold { invite: String, name: String },
     /// sign-up, then: the recovery key, made and shown, and the groups of it
@@ -654,6 +691,14 @@ pub struct Alias {
 mod tests {
     use super::*;
 
+    // the list a locked app answers: commands there are, and short. Making it
+    // longer is a decision (docs/design/testing/device-core.md)
+    #[test]
+    fn what_a_locked_window_may_call_is_listed() {
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
+        assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
+    }
+
     #[test]
     fn a_scanned_code_is_only_a_code() {
         assert_eq!(scanned_code(" k7d2p-4X9M2-C8QRT \n").as_deref(), Some("K7D2P-4X9M2-C8QRT"));
@@ -672,8 +717,10 @@ mod tests {
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"passwords"));
+        assert!(COMMANDS.contains(&"projects"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
+        assert!(COMMANDS.contains(&"music"));
         assert!(COMMANDS.contains(&"pages"));
         assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"games"));

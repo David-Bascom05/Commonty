@@ -100,12 +100,16 @@ impl Client {
     }
 
     // a chunk as it goes into its new bundle, opened here before
-    fn to_move(&self, id: &Hash, fresh: bool) -> Result<(Hash, ChunkLoc, Vec<u8>), Error> {
+    pub(super) fn to_move(&self, id: &Hash, fresh: bool) -> Result<(Hash, ChunkLoc, Vec<u8>), Error> {
         let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
         let (sealed, key) = match loc.key {
             Some(k) if !fresh => {
-                let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-                crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut vec![0; loc.plain as usize])?;
+                let opens = |s: &[u8]| crypto::open_chunk(&k, self.ring.naming(), id, &mut s.to_vec(), &mut vec![0; loc.plain as usize]);
+                let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+                if opens(&sealed).is_err() && self.cat.bundles.get(&loc.bundle).is_some_and(|b| b.stripe.is_some()) {
+                    sealed = self.sealed_from_boxes(&loc)?;
+                }
+                opens(&sealed)?;
                 (sealed, k)
             }
             _ => {
@@ -164,7 +168,7 @@ impl Client {
         let chunks = m.chunks.into_iter().map(|(id, l)| (id, ChunkLoc { bundle, ..l })).collect();
         let target = m.target.unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         let up = self.memory_upload(bundle, self.ring.current().0, m.bytes, chunks, target, m.large);
-        Ok(Upload { keep: Some(self.dir.clone()), more, ..up })
+        Ok(Upload { keep: Some(self.dir.to_path_buf()), more, ..up })
     }
 
     /// Whether files can go straight to the boxes: this device is in the
@@ -268,6 +272,7 @@ impl Client {
     }
 
     fn memory_upload(&self, id: Hash, gen: u64, bytes: Vec<u8>, chunks: Vec<(Hash, ChunkLoc)>, target: (u64, u64), large: bool) -> Upload {
+        self.made(id);
         let rec = BundleRec {
             id,
             len: bytes.len() as u64,
@@ -280,6 +285,7 @@ impl Client {
         Upload {
             large,
             source: upload::Source::Memory(Arc::new(bytes)),
+            opens: self.opens_at(gen, chunks.iter().copied()),
             target,
             rec,
             device: self.device.clone(),
@@ -302,7 +308,11 @@ impl Client {
             if let Some(r) = d.files.iter().flat_map(|f| &f.refs).find(|r| !self.has_chunk(&r.id)) {
                 return Err(Error::NotUploaded(hex(&r.id)[..12].to_string()));
             }
-            d.files.into_iter().map(|f| self.commit(&f.path, f.refs, f.size, false)).collect()
+            // all of them or none
+            let added = d.files.into_iter().map(|f| self.add_version(&f.path, f.refs, f.size, false, Base::Head)).collect::<Vec<_>>();
+            let new: Vec<VersionId> = added.iter().filter(|(_, new)| *new).map(|(id, _)| *id).collect();
+            if new.is_empty() { self.settle()? } else { self.commit_new(&new)? }
+            Ok(added.into_iter().map(|(id, _)| id).collect())
         })();
         self.unpin(&pinned);
         let versions=out?;
@@ -330,8 +340,8 @@ impl Client {
 /// cache, and what checking it there needs: nothing of the client.
 pub struct Cached {
     pub bundle: Hash,
-    stripe: Stripe,
-    stores: HashMap<u64, Arc<dyn PieceStore>>,
+    pub(super) stripe: Stripe,
+    pub(super) stores: HashMap<u64, Arc<dyn PieceStore>>,
 }
 
 impl Cached {
@@ -374,13 +384,13 @@ impl Client {
             b.state == BundleState::Stored
                 && b.stripe.as_ref().is_some_and(|s| (s.k, s.m, s.len, &s.fingerprints) == (c.stripe.k, c.stripe.m, c.stripe.len, &c.stripe.fingerprints))
         });
-        same && fs::remove_file(self.cache_path(&c.bundle)).is_ok()
+        same && self.dir.remove(self.cache_path(&c.bundle)).is_ok()
     }
 
     /// Every Stored bundle's cached copy that is checked on the boxes, gone,
     /// with the client held throughout (the command line, tests); the app
     /// checks with no client (its uploader). How many went.
     pub fn reclaim_cache(&mut self) -> usize {
-        self.cached_stored().iter().filter(|c| c.stored_safely() && self.drop_cached(c)).count()
+        self.cached_stored().iter().filter(|c| c.stored_safely() && self.reads_here(&c.bundle) && self.drop_cached(c)).count()
     }
 }

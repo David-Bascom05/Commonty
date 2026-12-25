@@ -2,28 +2,20 @@
 //! (app-core's `Pages`, in memory) over a made-up world: a few pages, a
 //! database, a page in a shared space. Storage is not here: the walk is the
 //! window's own screens. A few walk-only actions say what the window sent
-//! (`walk_sent`) and make the sidebar's "could not be taken" notice appear
-use commonty_app_core::pages::Pages;
+//! (`walk_sent`), write as another device (`walk_other`) and make the sidebar's "could not be taken" notice appear
+use commonty_app_pages::pages::Pages;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-static ON: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
-/// Whether Pages is on in the walk's world (the apps the status lists)
-pub fn on() -> bool {
-    ON.load(Ordering::SeqCst)
-}
-
-/// The walk-world settings Pages reads: `pages` (the app on or off), `pagesProblems`
+/// The walk-world setting Pages reads: `pagesProblems` (Pages is on Home
+/// as every app is: `pages` in the world is no switch)
 pub fn set(world: &Value) {
-    if let Some(on) = world["pages"].as_bool() {
-        ON.store(on, Ordering::SeqCst);
-    }
     if let Some(on) = world["pagesProblems"].as_bool() {
         PROBLEMS.store(on, Ordering::SeqCst);
     }
@@ -83,6 +75,11 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     match action["do"].as_str().unwrap_or_default() {
         // what the window sent so far, for the steps to read
         "walk_sent" => return Ok(Value::Array(SENT.lock().unwrap_or_else(|e| e.into_inner()).clone())),
+        // the same person's other device wrote in the page last opened: `edits`
+        "walk_other" => {
+            let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
+            return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
+        }
         "edit" | "db_edit" => {
             let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();
             SENT.lock().unwrap_or_else(|e| e.into_inner()).push(json!({ "page": action["page"], "edits": kinds.len(), "kinds": kinds }));

@@ -17,6 +17,7 @@ relay = str(nix["relay"])
 owner = str(nix["owner"])
 older = set(cast(list[str], nix["older"]))
 by_key = {b["key"]: n for n, b in boxes.items()}
+by_place = {b["place"]: n for n, b in boxes.items()}
 tpm: dict[str, str] = {}
 # the relay's cap for a box, a minute (relay_budget.rs, BOX)
 MINUTE = 10
@@ -27,11 +28,43 @@ def until(what, check, timeout=300):
     while time.time() < end:
         if check():
             return
-        time.sleep(3)
+        time.sleep(0.5)
+    told()
     for n, m in named.items():
         print(n, m.execute("journalctl -u commonty-storage --no-pager | tail -25")[1])
     print(cloud.execute("journalctl -u storage-worker --no-pager | tail -40")[1])
     raise Exception(f"timed out: {what}")
+
+
+# what each box holds and last said, and its asks of each other box by the
+# relay: the last answer, and every ask in vain since with the time it is held
+# back for after it (core/storage/net/src/backoff.rs), in seconds from now; and
+# each rebuild begun and not done, with the box the piece was to go to
+def told():
+    for n, m in named.items():
+        held = m.execute(f"cd /data/storage/o/{owner} && find pieces -type f | sort")[1].split()
+        print(f"{n} ({'0.46' if n in older else 'new'}) holds {len(held)} pieces: {' '.join(held)}")
+        print(n, "last round:", m.execute("cat /var/lib/storage-key/last-round.json")[1])
+        print(n, "pieces unheard of:", m.execute("find / -xdev -name repair-quiet.json -exec cat {} +")[1])
+    asks = json.loads(cloud.execute("curl -sf http://127.0.0.1:8787/test/asks")[1] or "[]")
+    now = float(cloud.succeed("date +%s.%N"))
+    status, out = laptop.execute(f"commonty-storage fleet status --worker {relay}")
+    for lease, e in (json.loads(out)["leases"] if status == 0 else {}).items():
+        if e["until"] > 0:
+            to = by_place.get(e.get("claimed") or e["target"])
+            print(f"rebuild of {lease} by {by_key.get(e['holder'])} to {to}: not done, its lease ends in {e['until'] - now:.0f} s")
+    for n, b in boxes.items():
+        for other, o in boxes.items():
+            its = [a for a in asks if a["by"] == b["ip"] and a["to"] == o["key"]]
+            good = [a["at"] for a in its if a["status"] == 200]
+            vain = [a for a in its if not good or a["at"] > good[-1]]
+            if not vain:
+                continue
+            holds = [min(30 * 2**i, 1800) for i in range(len(vain))]
+            print(
+                f"{n} asked {other} by the relay: last answer {f'{good[-1] - now:.0f} s' if good else 'never'}; in vain since "
+                + ", ".join(f"{a['at'] - now:.0f} s ({a['status']}, held {h} to {min(h * 3 // 2, 1800)} s)" for a, h in zip(vain, holds, strict=True))
+            )
 
 
 def spec(name):
@@ -53,6 +86,99 @@ def device(d, recovery, program="commonty-storage"):
 def pieces(name):
     out = named[name].succeed(f"cd /data/storage/o/{owner} 2>/dev/null && find pieces -type f || true")
     return set(out.split())
+
+
+# What each box's disk holds, listed there every second, whether its service is
+# on or not: what a box may let go of is not its own list's to say but the
+# stripe's (kept_whole)
+SEEN = "/run/pieces-seen"
+Listing = tuple[float, frozenset[str]]
+listings: dict[str, list[Listing]] = {n: [] for n in named}
+clock: dict[str, float] = {}
+
+
+def watch():
+    for n, m in named.items():
+        m.succeed(
+            f"echo 'while :; do echo $(date +%s.%N) $(cd /data/storage/o/{owner} && find pieces -type f) .; sleep 1; done > {SEEN} 2>/dev/null' > {SEEN}.sh",
+            f"systemd-run --unit=pieces-seen --setenv=PATH=$PATH bash {SEEN}.sh",
+        )
+        clock[n] = time.time() - float(m.succeed("date +%s.%N"))
+
+
+def look():
+    for n, m in named.items():
+        for line in m.succeed(f"tail -n +{len(listings[n]) + 1} {SEEN}").splitlines():
+            at, *names = line.split()
+            # the last line may be half written
+            if names[-1:] == ["."]:
+                listings[n].append((float(at) + clock[n], frozenset(names[:-1])))
+
+
+def pieces_of(name):
+    stripe = name.rsplit(".", 1)[0]
+    k, m = stripe.rsplit(".", 1)[1].split("-")
+    return [f"{stripe}.{i}" for i in range(int(k) + int(m))]
+
+
+# When each piece may have been on a disk of `ls`: from the last listing without
+# it to the next one without it
+def spans(ls: list[Listing], name: str) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    since: float | None = None
+    before = ls[0][0]
+    for t, held in ls:
+        if name in held:
+            since = before if since is None else since
+        else:
+            if since is not None:
+                out.append((since, t))
+                since = None
+            before = t
+    return out if since is None else [*out, (since, float("inf"))]
+
+
+# The pieces of stripes once whole that were on no disk for a time, each with
+# when. Boxes are not listed at one moment, and a piece that moves is put down
+# before it is let go: only between two listings of each box that both lack it
+# is it surely not there
+def gone(seen: dict[str, list[Listing]]) -> dict[str, float]:
+    end = min(ls[-1][0] for ls in seen.values())
+    names = {p for ls in seen.values() for _, held in ls for p in held}
+    at = {p: sorted(x for ls in seen.values() for x in spans(ls, p)) for p in names}
+    out: dict[str, float] = {}
+    for name in names:
+        if not all(p in at for p in pieces_of(name)):
+            continue
+        # sure of it since each of the stripe's pieces was listed
+        there = max(min(t for ls in seen.values() for t, held in ls if p in held) for p in pieces_of(name))
+        for a, b in at[name]:
+            if a > there:
+                break
+            there = max(there, b)
+        if there < end:
+            out[name] = there
+    return out
+
+
+# a box for each piece of each stripe
+def apart(held: dict[str, frozenset[str]]) -> bool:
+    def fits(names: list[str], used: frozenset[str]) -> bool:
+        return not names or any(fits(names[1:], used | {b}) for b, on in held.items() if names[0] in on and b not in used)
+
+    return all(fits(pieces_of(p), frozenset()) for on in held.values() for p in on)
+
+
+def now_apart():
+    look()
+    return apart({n: ls[-1][1] for n, ls in listings.items()})
+
+
+def kept_whole(when):
+    look()
+    lost = gone(listings)
+    assert not lost, (when, {p: time.strftime("%H:%M:%S", time.gmtime(t)) for p, t in lost.items()})
+    until(f"each piece on a box of its own {when}", now_apart)
 
 
 def leases():
@@ -92,18 +218,72 @@ def all_read():
     laptop.succeed(f"{theirs} commonty-storage get theirs /tmp/out", "cmp /tmp/theirs /tmp/out")
 
 
+# When a box's last repair round ended and what time it is, by its own clock
+def last_round(name):
+    ended, now = named[name].succeed(
+        "ended=$(journalctl -u commonty-storage --no-pager -o short-unix | grep 'repair (disk 0)' | tail -1 | cut -d' ' -f1 || true); echo ${ended:-0} $(date +%s.%N)"
+    ).split()
+    return float(ended), float(now)
+
+
+# Not tested here: a box that stops while a round of a 0.46 box runs. Such a
+# round asks once which boxes are up, then goes on asking the stopped one: 4 to
+# 6 times a stripe at 23 s each (two dials of 10 s, 3 s for the direct address),
+# and may send the rebuilds to it. With this test's stripes that is up to half
+# an hour, and it is the released code: a box of this release gives such a box
+# up for the round (core/storage/store/src/round.rs, with its own tests). So a
+# box is stopped while every 0.46 box left is between two rounds: it sleeps 5 s
+# after the line that ends one (storage.nix, repairEvery). The boxes of this
+# release are not waited for: a stop may fall into their rounds
+def stop_between_rounds(name):
+    left = [n for n in named if n != name and n in older]
+
+    def between():
+        return all(now - ended < 3.5 for ended, now in map(last_round, left))
+
+    end = time.time() + 300
+    # all at one moment, and still so right before the stop
+    while not (between() and between()):
+        if time.time() > end:
+            told()
+            raise Exception(f"{name} was never stopped, no rebuild failed: for 300 s the 0.46 boxes left ({', '.join(left)}) were not between two rounds at one moment")
+        time.sleep(0.5)
+    named[name].succeed("systemctl stop commonty-storage")
+
+
+# By each 0.46 box's own clock, when a box last came back. The next round there
+# can wait half a minute on the connection it had to that box before, and the
+# next stop must not meet it: `settled` only once a round ended after this
+since: dict[str, float] = {}
+
+
+def came_back(name):
+    named[name].wait_for_open_port(7480)
+    for n in older:
+        since[n] = float(named[n].succeed("date +%s.%N"))
+
+
 # one box lost: every piece it held is on another within the deadline, and
 # the leases that say who did it, each as its kind of box names a piece
 def lose(name, worker):
     before = {k: len(v["grants"]) for k, v in leases().items()}
     lost = pieces(name)
-    named[name].succeed("systemctl stop commonty-storage")
+    stop_between_rounds(name)
     rest = [n for n in named if n != name]
-    until(f"the pieces of {name} rebuilt", lambda: lost <= set().union(*(pieces(n) for n in rest)))
+    # A box the relay alone reaches is asked again 3 hours after its last answer,
+    # 180 s here (resource.rs, ROOM_EVERY); that ask in vain is the silence a
+    # rebuild waits for. But an ask in vain holds back the next one, in real
+    # seconds (backoff.rs), and other asks can come first. So at the longest:
+    #   315 s  three holds before that ask: 45 + 90 + 180
+    #   360 s  the hold after it, before the ask that finds the box silent
+    #   120 s  two rounds, up to 60 s each with direct routes that time out
+    # is 795 s
+    until(f"the pieces of {name} rebuilt", lambda: lost <= set().union(*(pieces(n) for n in rest)), timeout=800)
     did: set[str] = set()
     for lease, e in leases().items():
         if len(e["grants"]) > before.get(lease, 0):
-            by = by_key[e["grants"][-1]["box"]]
+            by, to = by_key[e["grants"][-1]["box"]], by_place.get(e["grants"][-1]["place"])
+            print(f"{name} lost: {lease} rebuilt by {by} ({'0.46' if by in older else 'new'}) on {to}")
             did.add("old" if by in older else "new")
             assert ("." in lease) == (worker == "old" or by in older), (worker, by, lease)
     # the test's own stops and starts are no failures: a box's five starts an
@@ -113,18 +293,41 @@ def lose(name, worker):
         "systemctl reset-failed commonty-storage || ! systemctl is-failed --quiet commonty-storage",
         "systemctl start commonty-storage",
     )
-    named[name].wait_for_open_port(7480)
+    came_back(name)
     laptop.succeed("commonty-storage sync")
     return did
 
 
 def settled():
     # every box had a round lately, and none finds anything missing
+    if any(last_round(n)[0] <= since.get(n, 0.0) for n in older):
+        return False
     for m in named.values():
         said = m.succeed("journalctl -u commonty-storage --no-pager -o cat --since -20s | grep 'repair (disk' || true")
         if not said.strip() or re.search(r"(waiting|stuck) [1-9]", said):
             return False
     return True
+
+
+# A box whose loss gives a box of `kind` a rebuild for certain, by the rule
+# that picks who does it (commonty-storage-core, repairer): of the two left of a
+# stripe, sorted by place, the one at the lost piece's number modulo 2. Only of
+# a stripe with each piece once, on three boxes: the fourth is then free for it,
+# also to 0.46, which counts an extra copy as a holder
+def turn_of(kind):
+    stripes: dict[str, list[tuple[int, str]]] = {}
+    for n in named:
+        for p in pieces(n):
+            stripe, i = p.rsplit(".", 1)
+            stripes.setdefault(stripe, []).append((int(i), n))
+    for _, on in sorted(stripes.items()):
+        if sorted(i for i, _ in on) != [0, 1, 2] or len({n for _, n in on}) != 3:
+            continue
+        for i, lost in sorted(on):
+            left = sorted((n for _, n in on if n != lost), key=lambda n: int(boxes[n]["place"]))
+            if ("old" if left[i % 2] in older else "new") == kind:
+                return lost
+    return None
 
 
 def lost_in_turn(worker, kinds, which=None):
@@ -133,15 +336,22 @@ def lost_in_turn(worker, kinds, which=None):
     for name in which or named:
         did |= lose(name, worker)
         until(f"quiet after {name}", settled)
-    # which of a stripe's boxes rebuilds a piece is the rule's to pick: more
-    # files until each kind here has been picked
+    # which of a stripe's boxes rebuilds a piece is the rule's to pick: for a
+    # kind not picked yet, the box whose loss makes it the pick is stopped, and
+    # files are added while no stripe has such a box
     for _ in range(8):
         if did >= kinds:
             break
-        put(4)
-        did |= lose("b1", worker)
+        kind = min(kinds - did)
+        lost = turn_of(kind)
+        if lost is None:
+            put(4)
+            continue
+        did |= lose(lost, worker)
+        assert kind in did, (worker, kind, lost, did)
         until("quiet again", settled)
     assert did >= kinds, (worker, did)
+    kept_whole(f"under the {worker} Worker")
     all_read()
     minutes = (time.time() - at) / 60 + 1
     for n, b in boxes.items():
@@ -164,6 +374,7 @@ for name, m in named.items():
     m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+watch()
 
 
 # the four joined one after another, so the first read a list without the
@@ -201,12 +412,13 @@ with subtest("this Worker, deployed first: boxes of both releases repair"):
 
 for name in ("b2", "a1"):
     with subtest(f"{name} takes this release in place: nothing it held is lost"):
-        held = pieces(name)
+        kept_whole(f"before {name} is updated")
         out = named[name].execute("/etc/next/bin/switch-to-configuration test 2>&1")[1]
         named[name].succeed("systemctl start commonty-storage")
-        named[name].wait_for_open_port(7480)
+        came_back(name)
         assert "commonty-retention" in named[name].succeed("systemctl list-units --no-legend 'commonty-*'"), out
         older.discard(name)
-        assert held <= pieces(name), held - pieces(name)
         until("quiet after the update", settled)
+        # a copy that went from this box has its piece on another
+        kept_whole(f"after {name} is updated")
         lost_in_turn("new", {"new"} | ({"old"} if older else set()), which=["b1", name])

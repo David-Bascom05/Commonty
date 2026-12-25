@@ -311,6 +311,21 @@ test('the relay carries signed requests to a connected box and its answers back'
   assert.equal(await connecting(await url(stranger, stranger), env), null);
 });
 
+// a computer whose clock is wrong is refused, and told so: the app shows it
+test('the relay says in words that a frame was signed at another time', async () => {
+  const { env } = await service();
+  fakeBox(env, boxA, honest);
+  // signed, then an hour passes here (the sender's clock is behind), and back
+  for (const later_ of [3600, -3600]) {
+    const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
+    const signed = now();
+    later(later_);
+    const answer = await worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', body: frame }), env);
+    assert.equal(answer.status, 403);
+    assert.equal(await answer.text(), `stale request: signed ${signed}, the relay's clock ${now()}`);
+  }
+});
+
 // 2026-12-20: one box's repair went through the relay at 40 frames a second
 // (docs/internal/cloudflare-budget.md, Per path caps). Every sender and
 // every box is held to its caps; a refused frame asks no object, and a
@@ -627,6 +642,11 @@ test('repair falling behind, stuck or out of room is mailed once; quiet reports 
   assert.equal(mail.filter((m) => m.text.includes('well again: stuck')).length, 1);
   assert.equal(mail.filter((m) => m.text.includes('well again: behind')).length, 1);
   assert.equal((await call(boxA, 'report', { report: { ...quiet, waiting: -1 } }))[0], 400);
+  // behind because only the relay is left: it says which box, and no other text
+  await call(boxA, 'report', { report: { ...quiet, waiting: 7, relay_only: ['b2', '<b>x</b>'] } });
+  later(3700);
+  await call(boxA, 'report', { report: { ...quiet, waiting: 7, relay_only: ['b2', '<b>x</b>'] } });
+  assert.match(mail.at(-1).text, /7 piece\(s\) waiting for repair since \S+: only the relay reaches b2, a few pieces a day/);
 });
 
 test('numbers are written one way: a lease or a place cannot be named twice', async () => {

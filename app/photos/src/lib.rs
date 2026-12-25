@@ -6,7 +6,12 @@
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
+#[cfg(all(test, unix))]
+mod e2e_used;
 pub mod map;
+// they stand on the test device, which is unix-only
+#[cfg(all(test, unix))]
+mod e2e_no_wait;
 pub mod photos;
 pub mod photos_agent;
 pub mod photos_albums;

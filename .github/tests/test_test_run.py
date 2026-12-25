@@ -36,6 +36,13 @@ class TestRun(unittest.TestCase):
             self.assertIn(f"{stem} in tests", text)
         self.assertEqual(failed, ["p/b (exit 3)"])
 
+    def test_the_tests_folders_are_in_memory_while_there_is_enough(self):
+        for free, want in ((8 << 30, "/dev/shm"), (1 << 30, None)):
+            with mock.patch.object(test_run.shutil, "disk_usage", lambda _: mock.Mock(free=free)), \
+                    mock.patch.object(test_run.os.path, "isdir", lambda _: True), \
+                    mock.patch.object(test_run.os, "access", lambda *_: True):
+                self.assertEqual(test_run.memory(), want)
+
     def test_the_longest_go_first(self):
         runs = [run("x", stem, "") for stem in ("quick", "powercut", "net")]
         for r in runs:

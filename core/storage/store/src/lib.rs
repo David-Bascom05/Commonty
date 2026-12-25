@@ -20,12 +20,14 @@ pub mod folder;
 pub mod health;
 pub mod homes;
 pub mod inbox;
+pub mod keeps;
 pub mod kept;
 pub mod keys;
 pub mod locate;
 pub mod merged;
 pub mod mine;
 pub mod piece;
+pub mod pieces;
 pub mod pipeline;
 pub mod protection;
 pub mod public;
@@ -62,6 +64,9 @@ pub enum Error {
     NoRoom { pieces: u64 },
     /// no box said how much room it has: away, or not reached yet
     BoxesAway { asked: usize },
+    /// a box answered and refused this device: one that has not yet read the
+    /// account list naming it, or a device taken off the account
+    BoxesRefused { asked: usize },
     NotFound(String),
     NotUploaded(String),
     /// a file saved on another device whose contents cannot be read yet,
@@ -85,6 +90,7 @@ impl std::fmt::Display for Error {
             Error::NoRoom { pieces } => write!(f, "no room on the boxes for {pieces} pieces"),
             Error::BoxesAway { asked: 0 } => write!(f, "no boxes known yet to upload to"),
             Error::BoxesAway { asked } => write!(f, "none of the {asked} boxes answered: the upload waits for them"),
+            Error::BoxesRefused { asked } => write!(f, "the boxes refused this device ({asked} asked): the upload waits and is tried again"),
             Error::NotFound(p) => write!(f, "no such file: {p}"),
             Error::NotUploaded(p) => {
                 write!(f, "{p} is saved on another device and not uploaded yet")

@@ -1151,3 +1151,141 @@ fn a_device_replaces_a_lost_recovery_key_after_the_wait_unless_called_off() {
     assert!(!speaker_ok(&w, &s, &key(1), &key(64)), "a way the old root alone added goes");
     assert_eq!(apply(&mut w, &s, &done(key(61), key(70), after + 1)), Err(SignInRefused::NotListed));
 }
+
+#[test]
+fn the_times_a_removal_waits() {
+    assert_eq!((signin::WAIT, signin::ASK_EVERY, signin::DAY), (7 * 86_400, 3600, 86_400));
+    assert_eq!((signin::SECOND, signin::ROTATION_MOST), (14 * 86_400, 2 * 86_400));
+}
+
+#[test]
+fn a_way_is_of_a_known_kind() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    let reg = |kind| step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind }));
+    assert_eq!(apply(&mut w, &s, &reg(PASSWORD + 1)), Err(SignInRefused::BadKind));
+    // a root that is someone's way, and a first way that is someone's
+    let taken_root = step(key(1), key(1), 1, Change::Register(key(50), Way { key: key(61), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &taken_root), Err(SignInRefused::Taken));
+    let taken_way = step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(50), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &taken_way), Err(SignInRefused::Taken));
+    // the same key as root and way
+    let same = step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(60), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &same), Err(SignInRefused::Taken));
+    apply(&mut w, &s, &reg(PASSWORD)).unwrap();
+}
+
+#[test]
+fn a_key_is_named_by_the_log_only_when_the_log_holds_it() {
+    let (mut s, w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    log_apply(&mut s, &entry(key(1), 2, Action::RequestInvite(key(20)))).unwrap();
+    assert!(signin::asked_for(&s, &key(20)) && !signin::asked_for(&s, &key(21)));
+    assert!(signin::named(&s, &key(20)) && !signin::named(&s, &key(21)));
+    assert!(commonty_accounts_core::log::key_in_log(&s, &key(20)));
+    assert!(!commonty_accounts_core::log::key_in_log(&s, &key(21)));
+    // an organisation's key is an account nobody was invited as
+    let n = s.accounts.len();
+    log_apply(&mut s, &entry(OWNER, 4, Action::Found(name("acme"), key(40)))).unwrap();
+    assert_eq!(s.accounts.len(), n + 1);
+    assert!(signin::named(&s, &key(40)));
+    assert!(commonty_accounts_core::log::key_in_log(&s, &key(40)));
+    // no way's key is invited, asked for or made a guest's link
+    for (seq, action) in [
+        (5, Action::Invite(key(50))),
+        (5, Action::RequestInvite(key(50))),
+        (5, Action::InviteGuest(key(50))),
+    ] {
+        assert_eq!(check_entry(&w, &s, &entry(OWNER, seq, action.clone()), &OWNER), Err(SignInRefused::Taken), "{action:?}");
+    }
+    assert_eq!(check_entry(&w, &s, &entry(OWNER, 5, Action::InviteGuest(key(30))), &OWNER), Ok(()));
+}
+
+#[test]
+fn a_removal_asked_is_remembered_from_when_it_was_asked() {
+    use commonty_accounts_core::signin::{pending_since, Pending};
+    let p = |k: u8, since| Pending {
+        key: key(k), since, by: key(9), wait: signin::WAIT, contestable: false, disputed: false,
+    };
+    let all = [p(1, 77), p(2, 88)];
+    assert_eq!(pending_since(&all, &key(1)), Some(77));
+    assert_eq!(pending_since(&all, &key(2)), Some(88));
+    assert_eq!(pending_since(&all, &key(3)), None);
+}
+
+#[test]
+fn a_guest_signs_in_with_ways_of_its_own() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(OWNER, 4, Action::InviteGuest(key(30)))).unwrap();
+    let reg = step(key(30), key(30), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &reg), Err(SignInRefused::NoAccount), "no name yet");
+    log_apply(&mut s, &entry(key(30), 1, Action::Claim(name("gus")))).unwrap();
+    apply(&mut w, &s, &reg).unwrap();
+    assert!(speaker_ok(&w, &s, &key(30), &key(61)));
+}
+
+// a member's account: recovery key 60, device 61, a second device 62 it approved
+fn ann_with_two_devices() -> (Names, SignIn) {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(61), 2, Change::Add(Way { key: key(62), kind: DEVICE }))).unwrap();
+    (s, w)
+}
+
+// a rotation by a device is good from when it lands to at most two days on
+#[test]
+fn a_rotation_by_a_device_is_good_for_a_bounded_time() {
+    let (s, mut w) = ann_with_two_devices();
+    apply(&mut w, &s, &at(step(key(1), key(61), 3, Change::AskRoot(key(70))), 100)).unwrap();
+    let t = 100 + signin::WAIT;
+    let done = |until: u64| at(step(key(1), key(61), until, Change::RootByDevice(key(70))), t);
+    for until in [t, t + 1, t + signin::ROTATION_MOST] {
+        assert_eq!(apply(&mut w.clone(), &s, &done(until)), Ok(()), "{until}");
+    }
+    for until in [t - 1, t + signin::ROTATION_MOST + 1] {
+        assert_eq!(apply(&mut w.clone(), &s, &done(until)), Err(SignInRefused::Replayed), "{until}");
+    }
+}
+
+// the records from before the cut-over replay under the first rules, which
+// still say who may remove
+#[test]
+fn the_first_rules_still_say_who_removes() {
+    let (s, w) = ann_with_two_devices();
+    let first = |by: u8, k: u8, seq: u64| signin::check_rules(&w, &s, &step(key(1), key(by), seq, Change::Remove(key(k))), true);
+    assert_eq!(first(61, 62, 3), Ok(()));
+    assert_eq!(first(99, 62, 3), Err(SignInRefused::NotSpeaker));
+    assert_eq!(first(61, 99, 3), Err(SignInRefused::NotListed));
+    assert_eq!(first(61, 61, 3), Err(SignInRefused::Itself));
+    assert_eq!(first(61, 62, 2), Err(SignInRefused::Replayed), "a number used");
+    assert_eq!(first(61, 62, 900), Ok(()), "any number above the last");
+    let used = step(key(1), key(61), 2, Change::Remove(key(62)));
+    assert_eq!(signin::check(&w, &s, &used), Err(SignInRefused::Replayed));
+}
+
+#[test]
+fn a_passkey_or_password_a_vouched_device_added_asks_as_the_owner_does() {
+    let (s, mut w) = ann_with_two_devices();
+    apply(&mut w, &s, &step(key(1), key(61), 3, Change::Add(Way { key: key(63), kind: SECURITY_KEY }))).unwrap();
+    apply(&mut w, &s, &at(step(key(1), key(63), 4, Change::Remove(key(62))), 100)).unwrap();
+    let a = &w.accounts[signin::find(&w, &key(1)).unwrap()];
+    let p = signin::pending_of(&a.pending, &key(62)).unwrap();
+    assert_eq!((p.wait, p.contestable), (signin::DAY, false));
+    // the step that completes it asks the power to finish one's own ask
+    let finish = step(key(1), key(63), 5, Change::Remove(key(62)));
+    assert_eq!(signin::step_power(&w, &finish), signin::Power::Finish(100));
+    let other = step(key(1), key(61), 5, Change::Remove(key(62)));
+    assert_eq!(signin::step_power(&w, &other), signin::Power::Remove);
+}
+
+#[test]
+fn a_hold_is_of_one_ask_by_its_key_asker_and_time() {
+    use commonty_accounts_core::signin::{is_held, HoldRef, Pending};
+    let p = Pending { key: key(1), since: 5, by: key(2), wait: signin::DAY, contestable: false, disputed: false };
+    let h = |k: u8, by: u8, since| HoldRef { key: key(k), by: key(by), since };
+    assert!(is_held(&[h(9, 9, 9), h(1, 2, 5)], &p));
+    for wrong in [h(9, 2, 5), h(1, 9, 5), h(1, 2, 9), h(9, 9, 5), h(1, 9, 9), h(9, 2, 9)] {
+        assert!(!is_held(&[wrong], &p), "{wrong:?}");
+    }
+}
