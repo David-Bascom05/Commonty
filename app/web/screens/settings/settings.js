@@ -6,6 +6,7 @@ import { el, icon } from "../../kit/dom.js";
 import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
+import "../../kit/select.js";
 import "../../kit/sidenav.js";
 import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
@@ -421,9 +422,8 @@ function storageTab() {
   const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
   if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
   const mb = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
-  const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
-    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
-  keep.value = String(s.cacheMb);
+  const keep = el("c-select", { bare: true, size: "small", label: "Keep recently viewed", value: String(s.cacheMb), onchange: () => setting("cacheMb", Number(keep.value)),
+    options: sizes.sort((a, b) => a - b).map((n) => ({ value: String(n), label: mb(n) })) });
   // uploads as they go: read again while the tab is open
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
   const drawUploads = ({ uploads: u, notOnBoxes, notOnBoxesUnknown }) => {
@@ -491,9 +491,8 @@ function device() {
   const minutes = [5, 15, 30, 60, 240, 1440];
   if (!minutes.includes(s.idleMinutes)) minutes.push(s.idleMinutes);
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
-  const idle = el("select", { className: "lock-after", ariaLabel: "Lock after", onchange: () => setting("idleMinutes", Number(idle.value)) },
-    ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
-  idle.value = String(s.idleMinutes);
+  const idle = el("c-select", { bare: true, size: "small", label: "Lock after", value: String(s.idleMinutes), onchange: () => setting("idleMinutes", Number(idle.value)),
+    options: minutes.sort((a, b) => a - b).map((m) => ({ value: String(m), label: words(m) })) });
   return el("div", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
@@ -606,8 +605,8 @@ function developer() {
       };
       // its level in each service it used (cli.md, Levels)
       const levels = el("div", { className: "levels" }, ...p.services.map((name) => {
-        const pick = el("select", { ariaLabel: `${p.name} in ${name}` },
-          ...LEVELS.map(([value, words]) => el("option", { value, text: words, selected: (p.levels?.[name] ?? "default") === value })));
+        const pick = el("c-select", { bare: true, size: "small", label: `${p.name} in ${name}`, value: p.levels?.[name] ?? "default",
+          options: LEVELS.map(([value, words]) => ({ value, label: words })) });
         pick.addEventListener("change", async () => {
           try { devState = await invoke("agent", { action: { do: "level", key: p.key, service: name.toLowerCase(), level: pick.value } }); }
           catch (e) { fail(e); }

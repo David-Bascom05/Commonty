@@ -363,9 +363,9 @@ function renderAsk(q) {
   // Photos: how much the program may do, chosen here (photos.md, Programs and services)
   const scope = q.photos ? photoScope(q.albums ?? []) : null;
   // its level from here on (docs/design/cli.md, Levels)
-  const level = q.level ? el("select", { className: "ask-level", ariaLabel: "From now on" },
-    ...[["default", "Allow, ask before risky steps"], ["read", "Allow reads only"], ["all", "Allow everything"], ["ask", "Ask every time"]]
-      .map(([value, text]) => el("option", { value, text }))) : null;
+  const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
+    { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;
+  if (level) import("./kit/select.js");
   const answer = async (allow) => {
     const chosen = allow && scope ? scope.value() : null;
     if (allow && scope && !chosen) return;

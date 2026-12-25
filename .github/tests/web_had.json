@@ -18,7 +18,7 @@
     "app/web/screens/settings/settings.js": 4
   },
   "made": {
-    "app/web/app.js": 3,
+    "app/web/app.js": 2,
     "app/web/crash.js": 3,
     "app/web/monty/monty.js": 9,
     "app/web/screens/computers/computers.js": 10,
@@ -37,10 +37,9 @@
     "app/web/screens/photos/photos.js": 40,
     "app/web/screens/settings/about.js": 2,
     "app/web/screens/settings/monty.js": 1,
-    "app/web/screens/settings/movies.js": 1,
-    "app/web/screens/settings/org.js": 3,
+    "app/web/screens/settings/org.js": 2,
     "app/web/screens/settings/passwords.js": 6,
-    "app/web/screens/settings/settings.js": 7,
+    "app/web/screens/settings/settings.js": 4,
     "app/web/screens/signin/signin.js": 10
   },
   "colour": {
@@ -72,8 +71,8 @@
     "app/web/screens/pages/pages.css": 54,
     "app/web/screens/passwords/passwords.css": 15,
     "app/web/screens/photos/photos.css": 29,
-    "app/web/screens/settings/org.css": 5,
-    "app/web/screens/settings/settings.css": 16,
+    "app/web/screens/settings/org.css": 3,
+    "app/web/screens/settings/settings.css": 15,
     "app/web/screens/signin/signin.css": 11
   }
 }
