@@ -5,12 +5,14 @@ description: Your files, on every device you have added, and the ways to put the
 
 ![The Files screen: folders and files with when they changed and their size](list.png)
 
-Files shows what you keep in Commonty. You open and search files in the app. You add, fetch and delete them with the `commonty` command, or from programs through a bucket.
+Files shows what you keep in Commonty: folders first, then files, each with when it changed and its size. In the app you browse, search and read.
 
-The app has no upload, download or delete button for files.
+Files come in from a terminal, or from a program through a bucket. The Files screen itself has no button to upload or delete.
 
-## Tasks
+## Which way to use
 
-- [Find and open a file](find-and-open.md)
-- [Add, fetch and delete files from a terminal](command-line.md)
-- [Give a program storage with a bucket](buckets.md)
+- To look something up: [find and open a file](find-and-open.md).
+- To open files with your own programs on Linux: [your files as a folder](file-manager.md).
+- To add, fetch or delete files on a computer: [use a terminal](command-line.md).
+- To let a backup program or another tool keep its files here: [make a bucket](buckets.md).
+- To give out files at a web address: [make a bucket public](public-buckets.md).
