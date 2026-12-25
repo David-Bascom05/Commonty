@@ -255,7 +255,7 @@ pub fn matches(f: &Filter, i: &Issue, ctx: &Ctx) -> bool {
         let hit = match t {
             Term::Text(w) => {
                 let num = crate::numbers::label(ctx.prefix, i.number).to_lowercase();
-                num == *w || text.get_or_insert_with(|| (ctx.text)(i)).contains(w.as_str())
+                num == *w || i.was.iter().any(|n| crate::numbers::label(ctx.prefix, Some(*n)).to_lowercase() == *w) || text.get_or_insert_with(|| (ctx.text)(i)).contains(w.as_str())
             }
             Term::Field { field, op, values } => field_hit(field, *op, values, i, ctx),
             Term::Custom { name, op, values, raw } => match ctx.fields.iter().find(|f| f.name.to_lowercase() == *name) {

@@ -372,9 +372,19 @@ pub fn git_writes(team: &Team, git: &dyn GitView) -> Vec<(Key, Value)> {
     let prefix = team.settings().prefix;
     let ls = links(team);
     let issues: Vec<Issue> = team.issues().into_iter().filter(|i| i.archived.is_none()).collect();
-    let by_number: HashMap<u64, &Issue> = issues.iter().filter_map(|i| Some((i.number?, i))).collect();
+    let by_id: HashMap<&str, &Issue> = issues.iter().map(|i| (i.id.as_str(), i)).collect();
     let mut out: Vec<(Key, Value)> = Vec::new();
     let have: HashMap<String, &Link> = ls.iter().map(|l| (l.id.clone(), l)).collect();
+    let form = team.settings().branch;
+    // the issue a key means. Where two were called by it (numbers.rs): the one
+    // already linked to this, else the one whose branch this is by its title,
+    // else the one that kept the number
+    let meant = |n: u64, to: &To, branch: &str| -> Option<&Issue> {
+        let all: Vec<&Issue> = team.called(n).iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
+        let linked = || all.iter().find(|i| have.contains_key(&link_id(&From::Issue(i.id.clone()), to)));
+        let titled = || all.iter().find(|i| crate::workspace::branch_name(&form, &prefix, Some(n), &i.title).eq_ignore_ascii_case(branch));
+        linked().or_else(titled).or_else(|| all.first()).copied()
+    };
     let review = review_status(team);
     // the furthest status each issue is moved to this pass, and what moved it
     let mut moves: Moves = HashMap::new();
@@ -395,8 +405,8 @@ pub fn git_writes(team: &Team, git: &dyn GitView) -> Vec<(Key, Value)> {
         // branches naming an issue: "working on it"
         for b in git.branches(repo) {
             for n in words::named(&b).into_iter().filter(|n| n.prefix == prefix) {
-                let Some(i) = by_number.get(&n.number).copied().filter(|i| acts(i)) else { continue };
                 let to = To::Branch { repo: repo.clone(), branch: branch_key(repo, &b) };
+                let Some(i) = meant(n.number, &to, &b).filter(|i| acts(i)) else { continue };
                 let id = link_id(&From::Issue(i.id.clone()), &to);
                 if !have.contains_key(&id) {
                     out.extend(add(&From::Issue(i.id.clone()), &to, false));
@@ -418,8 +428,8 @@ pub fn git_writes(team: &Team, git: &dyn GitView) -> Vec<(Key, Value)> {
                 }
             }
             for (number, closes) in named {
-                let Some(i) = by_number.get(&number).copied().filter(|i| acts(i)) else { continue };
                 let to = To::Pull { repo: repo.clone(), pull: p.number };
+                let Some(i) = meant(number, &to, &p.branch).filter(|i| acts(i)) else { continue };
                 let id = link_id(&From::Issue(i.id.clone()), &to);
                 match have.get(&id) {
                     Some(l) if l.closes || !closes => {}

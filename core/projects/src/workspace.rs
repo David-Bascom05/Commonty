@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::numbers::{self, Block, Keeper};
 use crate::rules;
 use crate::search::Index;
-use crate::store::{Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
+use crate::store::{peer_of, Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
 use crate::views::{self, Group, Names, Order};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -23,6 +23,10 @@ type GiveBlock = Box<dyn FnMut(&str, u64) -> Option<Block> + Send>;
 type NewLog = Box<dyn Fn(&str, &str, bool) -> Box<dyn Log> + Send>;
 /// what a window needs to name things: statuses, labels, projects, milestones, cycles, people, prefix
 type CtxParts = (Vec<Status>, Vec<Label>, Vec<Project>, Vec<Milestone>, Vec<Cycle>, Vec<Person>, String);
+
+/// How long another device of the same person has to give its own issue a new
+/// number, in seconds, before this one does
+const RENUMBER_AFTER: i64 = 600;
 
 pub const MAX_TITLE: usize = 500;
 pub const MAX_TEXT: usize = 100_000;
@@ -233,7 +237,7 @@ impl Workspace {
                 .filter(|i| self.teams[t].team.reg(&Key::new(Entity::Issue, &i.id, "created")).is_some_and(|r| r.device == self.device))
                 .map(|i| i.id)
                 .collect();
-            for id in unnumbered {
+            for id in unnumbered.into_iter().chain(self.to_renumber(t, now)) {
                 let w = self.number_for(t, &id);
                 if w.is_empty() {
                     break;
@@ -243,7 +247,56 @@ impl Workspace {
         }
     }
 
+    /// The issues whose number another keeps, given a new one here: those this
+    /// device made, at once, and those another device of this person's made
+    /// once it had time to do it itself (it may never come back)
+    fn to_renumber(&self, t: usize, now: i64) -> Vec<String> {
+        let team = &self.teams[t].team;
+        let mut out: Vec<(u64, String)> = team
+            .issues()
+            .into_iter()
+            .filter(|i| i.clash && team.yields(&i.id))
+            .filter(|i| {
+                team.reg(&Key::new(Entity::Issue, &i.id, "created")).is_some_and(|r| {
+                    r.device == self.device || (r.author == self.me && team.number_came(&i.id).is_some_and(|came| now - came >= RENUMBER_AFTER))
+                })
+            })
+            .map(|i| (i.number.unwrap_or(0), i.id))
+            .collect();
+        out.sort();
+        out.into_iter().map(|i| i.1).collect()
+    }
+
+    /// Numbers this device gave and has not said are in the account's storage:
+    /// each team, and up to which Lamport time. Whoever keeps the changes says
+    /// so (`say_sent`) once they are there and what others wrote is read
+    pub fn numbers_unsaid(&self) -> Vec<(String, u64)> {
+        self.teams.iter().filter_map(|e| Some((e.team.id.clone(), e.team.numbers_unsaid(peer_of(&self.device, &e.team.id))?))).collect()
+    }
+
+    /// This device's changes up to these times are in the account's storage
+    pub fn say_sent(&mut self, upto: &[(String, u64)], now: i64) -> Result<(), String> {
+        for (team, upto) in upto {
+            let t = self.at(team)?;
+            let field = crate::store::sent_field(peer_of(&self.device, team));
+            self.write(t, now, vec![(Key::new(Entity::Team, "", &field), json!(upto))]);
+        }
+        self.keep()
+    }
+
+    /// What came from another device is taken up: this device's part of the
+    /// timer rules, and new numbers where one was given twice
+    pub fn settle(&mut self, now: i64) -> Result<(), String> {
+        self.tick(now);
+        self.keep()
+    }
+
     fn top_up(&mut self, t: usize) {
+        // another device gave numbers of a block of ours first: the rest of
+        // it is left to that device
+        let e = &mut self.teams[t];
+        let (team, peer) = (&e.team, peer_of(&self.device, &e.team.id));
+        e.keeper.blocks.retain(|b| team.keeps_block(b.first, b.last, peer));
         let team = self.teams[t].team.id.clone();
         let mut asks = 0;
         while asks < 2 && if self.block_ahead { self.teams[t].keeper.wants_more() } else { self.teams[t].keeper.left() == 0 } {
@@ -261,10 +314,13 @@ impl Workspace {
 
     fn number_for(&mut self, t: usize, id: &str) -> Vec<(Key, Value)> {
         self.top_up(t);
-        match self.teams[t].keeper.take() {
-            Some((n, b)) => vec![(Key::new(Entity::Issue, id, "number"), numbers::claim(n, &b))],
-            None => vec![],
+        while let Some((n, b)) = self.teams[t].keeper.take() {
+            if self.teams[t].team.called(n).is_empty() {
+                return vec![(Key::new(Entity::Issue, id, "number"), numbers::claim(n, &b))];
+            }
+            self.top_up(t);
         }
+        vec![]
     }
 
     // ---- reading ----
@@ -281,10 +337,20 @@ impl Workspace {
         numbers::label(&self.teams[t].team.settings().prefix, i.number)
     }
 
+    /// The keys an issue had before the one it has
+    fn was(&self, t: usize, i: &Issue) -> Vec<String> {
+        let prefix = self.teams[t].team.settings().prefix;
+        i.was.iter().map(|n| numbers::label(&prefix, Some(*n))).collect()
+    }
+
     fn text_of(&self, t: usize, i: &Issue) -> String {
         let team = &self.teams[t].team;
         let labels = team.labels();
         let mut s = format!("{} {} {}", self.key(t, i), i.title, i.description);
+        for k in self.was(t, i) {
+            s.push(' ');
+            s.push_str(&k);
+        }
         for l in &i.labels {
             if let Some(l) = labels.iter().find(|x| &x.id == l) {
                 s.push(' ');
@@ -341,7 +407,7 @@ impl Workspace {
             "kind": team.status_kind(&i.status), "assignee": i.assignee, "priority": i.priority.0,
             "labels": i.labels, "estimate": i.estimate, "due": i.due, "project": i.project,
             "milestone": i.milestone, "cycle": cycle, "carried": carried, "parent": i.parent,
-            "clash": i.clash, "order": i.order, "updated": i.updated, "created": i.created,
+            "clash": team.yields(&i.id), "was": self.was(t, i), "order": i.order, "updated": i.updated, "created": i.created,
             "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "triage": i.from_triage && !i.accepted,
             "custom": i.custom,
         })
@@ -595,11 +661,17 @@ impl Workspace {
             })
             .collect();
         let comments: Vec<Value> = team.comments(id).into_iter().map(|c| json!({ "id": c.id, "text": if c.deleted { String::new() } else { c.text.clone() }, "by": c.by, "name": self.name_of(&c.by), "at": c.at, "edited": c.edited, "deleted": c.deleted, "mine": c.by == self.me })).collect();
+        let prefix = team.settings().prefix;
         let activity: Vec<Value> = team
             .activity(id)
             .into_iter()
-            .filter(|x| x.field != "created" && x.field != "order" && x.field != "number")
-            .map(|x| json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "from": x.from, "to": x.to, "at": x.at }))
+            // a number is told of when it took another's place
+            .filter(|x| x.field != "created" && x.field != "order" && (x.field != "number" || !x.from.is_null()))
+            .map(|x| {
+                let key = |v: &Value| json!(numbers::label(&prefix, v["n"].as_u64()));
+                let (from, to) = if x.field == "number" { (key(&x.from), key(&x.to)) } else { (x.from, x.to) };
+                json!({ "who": x.who, "name": self.name_of(&x.who), "field": x.field, "from": from, "to": to, "at": x.at })
+            })
             .collect();
         let s = team.settings();
         let branch = branch_name(&s.branch, &s.prefix, i.number, &i.title);
@@ -1059,6 +1131,9 @@ impl Workspace {
                 Some(self.row(t, &i, &tm.cycles(), day, &HashMap::new()))
             })
             .collect();
+        // the one called so now before one that was
+        let mut rows = rows;
+        rows.sort_by_key(|r| !r["key"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(text.trim())));
         json!({ "rows": rows })
     }
 
