@@ -173,6 +173,11 @@ window.__layoutCheck = () => {
     if (r.right > u.right + 1.5 || r.left < u.left - 1.5) out.add(`wider than its box: ${say(e)} in ${tag(up)}`);
   }
 
+  // a dialog whose contents are wider than it: it scrolls down, never sideways
+  for (const e of document.querySelectorAll(".c-popup-body")) {
+    if (shown(e) && e.scrollWidth > e.clientWidth + 1) out.add(`a dialog scrolls sideways: ${say(e)}, ${e.scrollWidth} in ${e.clientWidth}`);
+  }
+
   // a menu or pop-up past the window's sides
   for (const e of document.body.querySelectorAll("*")) {
     const p = css(e).position;
