@@ -13,7 +13,7 @@ import { lockCard } from "../signin/signin.js";
 import { passwordsSettings } from "./settings.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
-import { reconcile, toKeep, draftName } from "./draft.js";
+import { reconcile, toKeep, newName } from "./draft.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -37,6 +37,9 @@ let sendBase = null;
 let drafts = [];
 let draftTimer = 0;
 let draftsRead = false;
+// the draft the entry being typed is kept under, and whether this edit wrote or opened one: only such a draft is its own to drop
+let editName = null;
+let editWrote = false;
 
 // What an edit was when it was opened is kept as a short fingerprint, never as a copy of it (a copy would hold the
 // password in the clear after the edit is over). Keys sorted, so the same edit is the same fingerprint
@@ -49,14 +52,14 @@ const fingerprint = (s) => {
 };
 const sorted = (k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 const snap = (x) => fingerprint(JSON.stringify(x, sorted));
-const startEditing = (r) => { editing = r; editBase = snap(r); };
+const startEditing = (r, name) => { editing = r; editBase = snap(r); editName = name ?? r.id ?? newName(); editWrote = false; };
 const startSend = (x) => { sendEditing = x; sendBase = snap(x); };
 // the one place an edit ends: what was typed and what it is compared with are let go together
 function endEdit(which = "both", locking = false) {
   if (which !== "send") {
-    // saved, discarded or trashed: its draft goes; at a lock it stays (it was kept as it was typed)
-    if (editing && !locking) dropDraft(editing);
-    editing = null; editBase = null;
+    // saved, discarded or trashed: the draft this edit wrote or opened goes (no other); at a lock it stays
+    if (editing && editWrote && !locking) dropDraft(editName);
+    editing = null; editBase = null; editName = null; editWrote = false;
   }
   if (which !== "item") { sendEditing = null; sendBase = null; }
 }
@@ -256,40 +259,51 @@ export async function settleEdits() {
 export function drop() {
   flushDraft();
   endEdit("both", true);
+  // read again at the next opening: the form opens by itself where it was
+  drafts = []; draftsRead = false;
   tell(invoke, fail);
 }
 
 // ---- an unfinished entry is kept as it is typed (sealed by the app, on this device), at most once a second ----
 function keepDraft() {
-  if (!editing || draftTimer || !dirtyItem()) return;
+  if (!editing || draftTimer) return;
+  if (!dirtyItem()) {
+    // typed and then undone: what was kept of it, with the typed password, goes
+    if (editWrote) dropDraft(editName);
+    return;
+  }
   draftTimer = setTimeout(flushDraft, 1000);
 }
 function flushDraft() {
   clearTimeout(draftTimer);
   draftTimer = 0;
   const plain = editing && dirtyItem() ? toKeep(editing) : null;
-  if (plain) ask({ do: "draftKeep", item: plain }).catch(() => {}); // locked meanwhile: what was kept before is what stays
+  if (!plain) return;
+  editWrote = true;
+  ask({ do: "draftKeep", name: editName, item: plain }).catch(() => {}); // locked meanwhile: what was kept before is what stays
 }
-// what was kept for this entry is removed (it is saved, discarded or trashed)
-function dropDraft(r, name = draftName(r)) {
+// the draft of this name is removed (the entry it belongs to is saved, discarded or trashed)
+function dropDraft(name) {
   clearTimeout(draftTimer);
   draftTimer = 0;
-  ask({ do: "draftDrop", id: name }).catch(() => {}); // locked: the keys that would read it go with the lock, it is dropped when read
+  if (name === editName) editWrote = false;
+  ask({ do: "draftDrop", name }).catch(() => {}); // locked: it stays, and comes back as an Unfinished row where it can be discarded
 }
 // after an unlock: what was typed is back where it was, with "Not saved yet"; more than one is listed as Unfinished
 async function readDrafts(page) {
   let found;
-  try { found = (await ask({ do: "draftRead" })).items ?? []; } catch { return; }
+  try { found = (await ask({ do: "draftRead" })).drafts ?? []; } catch { return; }
   const list = reconcile(found, everyItem());
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
-    editing = first.item; editBase = snap(first.base); picked = null;
-    drafts = rest;
-  } else drafts = list.filter((d) => !editing || draftName(d.item) !== draftName(editing));
+    openDraft(first, rest);
+  } else drafts = list.filter((d) => d.name !== editName);
   draftsRead = true;
   redraw(page);
 }
-const openDraft = (d) => { editing = d.item; editBase = snap(d.base); picked = null; drafts = drafts.filter((x) => x !== d); };
+function openDraft(d, rest = drafts.filter((x) => x !== d)) {
+  editing = d.item; editBase = snap(d.base); editName = d.name; editWrote = true; picked = null; drafts = rest;
+}
 
 // One save at a time: pressed again while it runs, the running one is given back, never a second save
 const saving = { item: null, send: null };
@@ -311,7 +325,7 @@ async function doSaveEntry(page, r) {
   picked = saved.id;
   if (editing === r && snap(r) !== snap(sent)) {
     // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
-    dropDraft(sent);
+    dropDraft(editName);
     r.id = saved.id;
     delete r._was; delete r._gone;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;

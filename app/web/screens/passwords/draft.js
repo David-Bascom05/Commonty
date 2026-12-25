@@ -4,27 +4,25 @@
 
 export const blank = () => ({ type: 1, name: "", login: { username: "", password: "", uris: [] } });
 
+// the name a new entry's draft is kept under: its own, so that no other new entry's draft is touched
+export const newName = () => (globalThis.crypto?.randomUUID?.() ?? `n${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
 // A draft of an entry that is there is that entry, changed: it is compared with the entry as it is now. A draft
 // of an entry another device deleted is not lost: it comes back as a new entry (what was typed is kept, saving
-// makes a new one), and `_was` keeps the draft's own name so that it is dropped when this one is. Newest first
+// makes a new one) under the draft's own name. Newest first, each as { name, item, base, gone }
 export function reconcile(drafts, items) {
   const there = new Map(items.map((r) => [r.id, r]));
-  return drafts.map((d) => {
-    if (d.id === undefined || d.id === null) return { item: d, base: blank(), gone: false };
-    const now = there.get(d.id);
-    if (now) return { item: d, base: now, gone: false };
-    const { id, revisionDate, ...rest } = d;
-    return { item: { ...rest, _was: id, _gone: true }, base: blank(), gone: true };
+  return drafts.map(({ name, item }) => {
+    if (item.id === undefined || item.id === null) return { name, item, base: blank(), gone: false };
+    const now = there.get(item.id);
+    if (now) return { name, item, base: now, gone: false };
+    const { id, revisionDate, ...rest } = item;
+    return { name, item: { ...rest, _gone: true }, base: blank(), gone: true };
   });
 }
 
-// what is sent to be kept: the entry as typed, without what the screen adds to it
+// what is sent to be kept: the entry as typed, without what the screen adds to it; a shared entry is not kept
 export function toKeep(r) {
-  const { _shared, editable, _gone, _was, ...plain } = r;
-  if (_shared) return null;
-  if (_was) plain.id = _was;
-  return plain;
+  const { _shared, editable, _gone, ...plain } = r;
+  return _shared ? null : plain;
 }
-
-// the name a draft is dropped by: the entry's id, none for a new entry
-export const draftName = (r) => r._was ?? r.id ?? null;

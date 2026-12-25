@@ -102,15 +102,20 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         "sends" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [] })),
         "items" => Err("Passwords is closed".into()),
         "draftKeep" if OPEN.load(Ordering::SeqCst) => {
-            let name = action["item"]["id"].as_str().unwrap_or("new").to_string();
+            let name = action["name"].as_str().unwrap_or("new").to_string();
             let mut all = DRAFTS.lock().unwrap();
             all.retain(|(n, _)| *n != name);
             all.push((name, action["item"].clone()));
             Ok(Value::Null)
         }
-        "draftRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "items": DRAFTS.lock().unwrap().iter().rev().map(|(_, v)| v.clone()).collect::<Vec<_>>() })),
+        // a draft that was there before (the walk's older one): not typed in this window
+        "seedDraft" => {
+            DRAFTS.lock().unwrap().push((action["name"].as_str().unwrap_or("seed").to_string(), action["item"].clone()));
+            Ok(Value::Null)
+        }
+        "draftRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "drafts": DRAFTS.lock().unwrap().iter().rev().map(|(n, v)| json!({ "name": n, "item": v })).collect::<Vec<_>>() })),
         "draftDrop" if OPEN.load(Ordering::SeqCst) => {
-            let name = action["id"].as_str().unwrap_or("new");
+            let name = action["name"].as_str().unwrap_or("");
             DRAFTS.lock().unwrap().retain(|(n, _)| n != name);
             Ok(Value::Null)
         }
