@@ -826,7 +826,8 @@ function rowEl(b, mirror, index, focusAt) {
       el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => {
         const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
         if (to) { e.preventDefault(); const next = mirror.blocks[index + to]; if (next) focusAt(next.id, to < 0 ? "end" : 0); }
-        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeLine(b, mirror); }
+        // a key held down from the line below stops here
+        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (!e.repeat) removeLine(b, mirror); }
       } }, pageIcon(b, 18), el("span", { text: b.title || "Untitled" })),
       el("button", { type: "button", className: "dbx", ariaLabel: `Delete ${b.title || "Untitled"}`, onclick: () => removeLine(b, mirror) }, icon("x", 12)));
   }
@@ -978,6 +979,13 @@ function onKey(e, b, text, mirror, focusAt) {
       mirror.blocks.splice(i, 1);
       send({ do: "merge", block: b.id, into: prev.id });
       redrawBlocks(mirror, prev.id, at);
+    } else if (i > 0 && !b.text) {
+      // an empty line under a card goes; the cursor to the page's line, or on
+      e.preventDefault();
+      mirror.blocks.splice(i, 1);
+      send({ do: "delete_block", block: b.id });
+      const prev = mirror.blocks[i - 1];
+      redrawBlocks(mirror, prev.type === "page" ? prev.id : mirror.blocks[i]?.id ?? null, 0);
     }
   } else if (e.key === "ArrowUp" && i > 0 && !text.previousSibling && caretOnFirstLine(text)) {
     e.preventDefault();

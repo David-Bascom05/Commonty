@@ -274,8 +274,8 @@
 
 /* a page inside a page: its line, and the way up */
 .pages-screen .pline { align-items: center; gap: 6px; }
-.pages-screen .pinside { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 34px; margin-left: -6px; padding: 4px 6px; border: 0; border-radius: var(--r-sm); background: none; font: 500 16px/1.5 var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
-.pages-screen .pinside:hover { background: var(--panel); }
+.pages-screen .pinside { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 34px; padding: 4px 0; border: 0; border-radius: var(--r-sm); background: none; font: 500 16px/1.5 var(--sans); color: var(--ink); text-align: left; cursor: pointer; }
+.pages-screen .pinside:hover { background: var(--panel); box-shadow: 0 0 0 4px var(--panel); }
 .pages-screen .pinside .emoji { width: 18px; font-size: 17px; text-align: center; }
 .pages-screen .pinside span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-screen .ppath { display: flex; align-items: center; min-width: 0; height: 36px; padding: 12px 0 0 24px; box-sizing: content-box; color: var(--ink-4); font-size: 14px; }
