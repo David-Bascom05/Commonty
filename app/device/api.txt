@@ -224,7 +224,7 @@ crate::crash::native: pub fn capture(out: &mut[usize]) -> usize
 crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
-crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
+crate::device: #[derive(Clone)] pub struct Device(pub(crate) Arc<Parts>)
 crate::device: impl By<'_>
 crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
@@ -587,6 +587,7 @@ crate::reads: #[derive(Default)] pub struct Views
 crate::reads: impl Views
 crate::reads: impl Views :: pub fn any_written(&self) -> bool
 crate::reads: impl Views :: pub fn changed(&self, c: &Client, epoch: u64)
+crate::reads: impl Views :: pub fn changed_still(&self, c: &Client, epoch: u64)
 crate::reads: impl Views :: pub fn forget(&self)
 crate::reads: impl Views :: pub fn take(&self, epoch: u64) -> Option<Arc<Client>>
 crate::reads: impl Views :: pub fn taken_in(&self)

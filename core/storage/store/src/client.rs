@@ -414,6 +414,9 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Gives storage what is kept outside it for one path (`Client::kept_elsewhere`)
+pub type KeptElsewhere = Arc<dyn Fn(&mut Client, &str) + Send + Sync>;
+
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
@@ -538,6 +541,11 @@ pub struct Client {
     // saves of the inbox that could not be taken in: when each is tried
     // again, and how often it was (take_inbox)
     held_saves: BTreeMap<String, (u64, u32)>,
+    // the file each save in the inbox is of, for those opened so far
+    inbox_paths: BTreeMap<String, String>,
+    /// What else keeps saves of a file until storage takes them, asked for
+    /// those of one path before it is saved or deleted here (`earlier_first`)
+    pub kept_elsewhere: Option<KeptElsewhere>,
     // sealed bundles go up by `take_upload` and its steps (the app's
     // uploader), never inside a flush, so a sync holds the client briefly
     pub upload_elsewhere: bool,
@@ -1105,6 +1113,8 @@ impl Client {
             account_service: None,
             flush_budget: None,
             held_saves: BTreeMap::new(),
+            inbox_paths: BTreeMap::new(),
+            kept_elsewhere: None,
             upload_elsewhere: false,
             keeps_elsewhere: false,
             take_in_first: false,
@@ -1167,10 +1177,52 @@ impl Client {
     // later; those after it are still taken. Only the device's own trouble (a
     // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
+        self.take_items(None)
+    }
+
+    /// A file saved or deleted now goes over what was kept earlier for it,
+    /// whoever does it: that is given to storage first, so storage numbers
+    /// the saves of a path in the order they were made, by no clock
+    pub(crate) fn earlier_first(&mut self, path: &str) -> Result<(), Error> {
+        if self.copy {
+            return Ok(());
+        }
+        self.take_items(Some(path))?;
+        if let Some(give) = self.kept_elsewhere.clone() {
+            give(self, path);
+        }
+        Ok(())
+    }
+
+    // whether the save in the inbox is of `path`. One that does not open is
+    // of no known file, and left to `take_inbox`; one the disk does not give
+    // may be of this one: `take_items` holds it, so it never goes on top later
+    fn item_is_of(&mut self, name: &str, path: &str) -> bool {
+        if !self.inbox_paths.contains_key(name) {
+            let sealed = match crate::kept::read(&inbox::at(&self.dir, name)) {
+                Ok(Some(b)) => b,
+                Ok(None) => return false,
+                Err(_) => return true,
+            };
+            let Some(of) = inbox::open_item(&self.ring, &sealed).ok().and_then(|(p, _)| clean_path(&p).ok()) else { return false };
+            self.inbox_paths.insert(name.to_string(), of);
+        }
+        self.inbox_paths.get(name).is_some_and(|p| p == path)
+    }
+
+    // those of one path, or all
+    pub(super) fn take_items(&mut self, only: Option<&str>) -> Result<usize, Error> {
         let mut n = 0;
         inbox::set_apart(&self.dir)?;
-        for name in inbox::items(&self.dir)? {
+        let names = inbox::items(&self.dir)?;
+        if !self.inbox_paths.is_empty() {
+            self.inbox_paths.retain(|known, _| names.binary_search(known).is_ok());
+        }
+        for name in names {
             if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
+                continue;
+            }
+            if only.is_some_and(|path| !self.item_is_of(&name, path)) {
                 continue;
             }
             let at = inbox::at(&self.dir, &name);
@@ -2716,6 +2768,8 @@ impl Client {
             account_service: self.account_service.clone(),
             flush_budget: self.flush_budget,
             held_saves: BTreeMap::new(),
+            inbox_paths: BTreeMap::new(),
+            kept_elsewhere: None,
             upload_elsewhere: true,
             keeps_elsewhere: true,
             take_in_first: false,
@@ -3881,7 +3935,9 @@ impl Client {
     // Saving
 
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
-        self.put_at(clean_path(path)?, data, Base::Head)
+        let path = clean_path(path)?;
+        self.earlier_first(&path)?;
+        self.put_at(path, data, Base::Head)
     }
 
     fn put_at(&mut self, path: String, data: &[u8], base: Base) -> Result<VersionId, Error> {
@@ -3909,6 +3965,9 @@ impl Client {
     }
 
     fn put_all_pinned(&mut self, changes: &[(&str, Option<&[u8]>)], pinned: &mut Vec<Hash>) -> Result<(), Error> {
+        for (path, _) in changes {
+            self.earlier_first(&clean_path(path)?)?;
+        }
         self.settle()?;
         // the contents first: closing a bundle saves the catalog
         let mut ready = Vec::new();
@@ -3951,7 +4010,9 @@ impl Client {
 
     // a reader is taken in segments, so a file larger than memory can be saved
     pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
-        self.put_reader_at(clean_path(path)?, reader, Base::Head)
+        let path = clean_path(path)?;
+        self.earlier_first(&path)?;
+        self.put_reader_at(path, reader, Base::Head)
     }
 
     fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
@@ -4237,6 +4298,7 @@ impl Client {
         size: u64,
         deleted: bool,
     ) -> Result<VersionId, Error> {
+        self.earlier_first(path)?;
         self.commit_on(path, refs, size, deleted, Base::Head)
     }
 
@@ -4309,6 +4371,7 @@ impl Client {
     /// `merged` knows later what the save was made from
     pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error> {
         let path = clean_path(path)?;
+        self.take_items(Some(&path))?;
         let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
         if live.first().copied() != base || over.iter().any(|o| !live.contains(o) || Some(*o) == base) {
             return Err(Error::Refused(format!("{path} changed while it was being merged")));
@@ -4402,6 +4465,9 @@ impl Client {
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {
         self.settle()?;
+        // a listed name, a conflict copy's among them, or a path
+        let path = self.resolve(name).ok().and_then(|v| String::from_utf8(v.path.clone()).ok()).map_or_else(|| clean_path(name), Ok)?;
+        self.earlier_first(&path)?;
         let v = self.resolve(name)?.clone();
         self.delete_this(v)
     }

@@ -1088,6 +1088,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        self.saves_first(&mut client, inner.lock.epoch());
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.sync_ended(true);

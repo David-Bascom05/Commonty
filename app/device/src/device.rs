@@ -165,7 +165,7 @@ struct Telling {
 /// The device: a handle, so what runs beside it (a service's own thread,
 /// hooks.rs) keeps it while it needs it
 #[derive(Clone)]
-pub struct Device(Arc<Parts>);
+pub struct Device(pub(crate) Arc<Parts>);
 
 impl std::ops::Deref for Device {
     type Target = Parts;
@@ -727,6 +727,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        self.saves_first(&mut client, inner.lock.epoch());
         inner.client = Some(client);
         inner.heard = 0;
         // a sync is due at once, behind Home

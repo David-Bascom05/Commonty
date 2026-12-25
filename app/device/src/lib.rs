@@ -69,3 +69,5 @@ mod e2e_homes;
 mod e2e_unlock;
 #[cfg(all(test, unix))]
 mod e2e_upgrade;
+#[cfg(all(test, unix))]
+mod later_save;

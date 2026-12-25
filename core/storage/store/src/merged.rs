@@ -162,6 +162,8 @@ pub type Change<'a> = dyn FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>, String
 /// it. Folded copies are written even when `change` leaves the record. The
 /// record as it now is; one that cannot be read is an error, left as it is
 pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
+    // what was kept earlier is a part of what is changed
+    c.earlier_first(path).map_err(|e| e.to_string())?;
     let r = read_by(c, path, &Rules::joined(join)).map_err(|e| e.to_string())?;
     let new = change(r.value.as_deref())?;
     let changed = new.is_some() && new != r.value;
