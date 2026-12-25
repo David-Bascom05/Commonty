@@ -46,6 +46,8 @@ pub enum Action {
     Pick { to: String, folders: bool },
     /// what the person dropped on the window, into `to`
     Dropped { to: String },
+    /// a copy given to a shared space
+    Share { names: Vec<String>, space: String },
     /// a file pasted into `to`, its bytes in base64: they come from the
     /// clipboard, which gives no path
     Paste { to: String, name: String, data: String },
@@ -391,6 +393,7 @@ impl Device {
         match action {
             Action::Uploads {} => return self.uploads(),
             Action::Dropped { to } => return self.upload_take_dropped(to),
+            Action::Share { names, space } => return self.share(names, space),
             Action::Paste { to, name, data } => return self.upload_pasted(name, data, to),
             Action::Answer { id, how } => return self.upload_answer(*id, *how),
             Action::Retry { id } => return self.upload_retry(*id),

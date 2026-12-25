@@ -333,8 +333,11 @@ impl Device {
     fn shared_file_namespace(&self, record: &str, name: &str) -> Result<Namespace, String> {
         let folder = name.split('/').next().ok_or("missing shared filename")?;
         let files = self.shared_things(record)?;
-        let scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
+        let mut scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
             .filter_map(|file| file.namespace.clone()).collect();
+        // none there yet: with what this device is sending into that folder,
+        // whose first file may be a long one
+        if scopes.is_empty() { scopes.extend(self.shared_going_to(record, folder)?); }
         if scopes.len() > 1 { return Err("this folder name conflicts; choose its shared namespace".into()); }
         let thing = match scopes.into_iter().next() {
             Some(thing) => thing,
@@ -342,8 +345,49 @@ impl Device {
         };
         Ok(Namespace { record: record.into(), service: "files".into(), thing })
     }
+    // where the files kept for `folder` of a space go, if one has its place.
+    // Those kept are read once a sitting, then `save_stream_intent` tells
+    fn shared_going_to(&self, record: &str, folder: &str) -> Result<Option<String>, String> {
+        let sitting = self.this_sitting().ok_or("locked")?;
+        if sitting.memory(|g: &mut Going| g.read) != Some(true) {
+            let kept = match std::fs::read_dir(self.dir.join("shared/outbox")) {
+                Ok(d) => d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "stream")).collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(e.to_string()),
+            };
+            for path in kept {
+                // one that does not read is told of when its turn comes
+                let Ok(sealed) = read_limited(&path, 16 * 1024 * 1024 + 4096) else { continue };
+                let intent = self.with_client(|c| Ok(c.device_key().unseal(&sealed).ok().and_then(|b| serde_json::from_slice::<StreamIntent>(&Zeroizing::new(b)).ok())))?;
+                if let (Some(i), Some(name)) = (intent, path.file_name().and_then(|n| n.to_str())) { sitting.memory(|g: &mut Going| g.goes(name, &i)); }
+            }
+            sitting.memory(|g: &mut Going| g.read = true);
+        }
+        let of = (record.to_string(), folder.to_string());
+        let found = sitting.memory(|g: &mut Going| g.to.get(&of).cloned()).flatten();
+        // sent, or given up, it counts no more: the space itself says
+        Ok(found.filter(|(kept, _)| self.dir.join("shared/outbox").join(kept).exists()).map(|(_, thing)| thing))
+    }
     pub fn shared_save_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
         self.shared_save_reader(record,name,&mut std::io::Cursor::new(bytes))
+    }
+    /// Kept on this device for a shared space, sealed, until `shared_give`
+    /// or a round of its own sends it. Never over another: a name taken there
+    /// by then is kept beside it
+    pub(crate) fn shared_queue(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
+        self.queue_shared_reader(record,name,input,None).map(|_|())
+    }
+    /// One turn of sending what is kept; true: there is more
+    pub(crate) fn shared_give(&self)->Result<bool,String>{
+        self.shared_outbox()?;
+        self.shared_left()
+    }
+    pub(crate) fn shared_left(&self)->Result<bool,String>{
+        match std::fs::read_dir(self.dir.join("shared/outbox")){
+            Ok(mut left)=>Ok(left.any(|e|e.is_ok_and(|e|e.file_name().to_string_lossy().ends_with(".stream")))),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
+            Err(e)=>Err(e.to_string()),
+        }
     }
     pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
         let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
@@ -562,6 +606,23 @@ struct StreamIntent {
     progress:Option<commonty_accounts_keys::content::StreamingEdit>,
     chain:Key,
 }
+/// Where the files being sent into shared spaces go: (space, top folder) to
+/// (the kept file, its namespace)
+#[derive(Default)]
+struct Going {
+    to: std::collections::BTreeMap<(String, String), (String, String)>,
+    read: bool,
+}
+impl crate::sitting::OfSitting for Going {
+    const APP: &'static str = "files";
+}
+impl Going {
+    fn goes(&mut self, kept: &str, intent: &StreamIntent) {
+        let Some(edit) = &intent.edit else { return };
+        let folder = intent.name.split('/').next().unwrap_or_default();
+        self.to.insert((intent.record.clone(), folder.into()), (kept.into(), edit.namespace.thing.clone()));
+    }
+}
 impl Drop for PendingFile {
     fn drop(&mut self) {
         use zeroize::Zeroize;
@@ -583,7 +644,9 @@ impl Device {
         impl std::io::Write for Bounded {fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{if bytes.len()>(16*1024*1024usize).saturating_sub(self.0.len()){return Err(std::io::Error::other("shared intent metadata exceeds capacity"));}self.0.extend(bytes);Ok(bytes.len())}fn flush(&mut self)->std::io::Result<()>{Ok(())}}
         let mut writer=Bounded(Vec::new());serde_json::to_writer(&mut writer,intent).map_err(|e|e.to_string())?;let plain=Zeroizing::new(writer.0);
         let sealed=seal_to(&public,&plain).map_err(|e|e.to_string())?;
-        atomic_write(&self.dir.join("shared/outbox"),name,&sealed,None).map_err(|e|e.to_string())
+        atomic_write(&self.dir.join("shared/outbox"),name,&sealed,None).map_err(|e|e.to_string())?;
+        if let Some(s)=self.this_sitting(){s.memory(|g:&mut Going|g.goes(name,intent));}
+        Ok(())
     }
     pub fn queue_shared_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
         self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None).map(|_|())

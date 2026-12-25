@@ -3,7 +3,7 @@ title: Put files in order
 description: Make folders, rename, move and delete files, and put back what was deleted.
 ---
 
-You keep your own files in folders, and nothing you delete is gone at once. A shared space's files are shown here, not changed.
+You keep your own files in folders, and nothing you delete is gone at once. A shared space's files can be added to, not yet moved or deleted here.
 
 ## Make a folder
 
