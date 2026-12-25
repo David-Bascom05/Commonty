@@ -140,47 +140,31 @@ pub(crate) fn list_fetch<'a>(store:&'a DirStore,prefix:&'a str)->impl Fn(&crate:
 
 fn certificate_path(name: &str) -> String { format!("{DIRECTORY}/certificates/{}", blake3::hash(name.as_bytes()).to_hex()) }
 
-/// authority -> (place, the group of those it has shared a home with)
-pub(crate) type Together = std::collections::BTreeMap<String, (u64, String)>;
+/// authority -> the place a final protected certificate counted it at
+pub(crate) type Places = std::collections::BTreeMap<String, u64>;
 
 /// What a later assignment may not do (docs/design/storage-retention-protocol.md,
 /// The home assignment): an authority a final protected certificate counted
-/// keeps its place, and those it held in one home stay in one. Names of homes,
-/// regions and merges are free. `count` adds these bindings to what is held
-pub(crate) fn hold_together(held: &mut Together, bindings: &[crate::recovery_certificate::Binding], count: bool) -> io::Result<()> {
-    let refused = |why: &str| io::Error::new(io::ErrorKind::PermissionDenied, why.to_string());
-    let mut homes = std::collections::BTreeMap::new();
-    for b in bindings {
-        if let Some((place, group)) = held.get(&hex::encode(b.authority)) {
-            if *place != b.place { return Err(refused("an enrolled authority cannot move to another place")); }
-            if *homes.entry(group.clone()).or_insert(b.home) != b.home {
-                return Err(refused("boxes a protected save held in one home cannot be split into two"));
-            }
-        }
+/// keeps its place. Homes are what is observed now, so a box checks nothing
+/// about them. `count` adds these bindings to what is held
+pub(crate) fn keep_places(held: &mut Places, bindings: &[crate::recovery_certificate::Binding], count: bool) -> io::Result<()> {
+    if bindings.iter().any(|b| held.get(&hex::encode(b.authority)).is_some_and(|place| *place != b.place)) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "an enrolled authority cannot move to another place"));
     }
-    if !count { return Ok(()); }
-    let mut now = std::collections::BTreeMap::new();
-    for b in bindings {
-        let key = hex::encode(b.authority);
-        let mine = held.entry(key.clone()).or_insert((b.place, key)).1.clone();
-        let group: &mut String = now.entry(b.home).or_insert_with(|| mine.clone());
-        let (keep, drop) = if *group < mine { (group.clone(), mine) } else { (mine, group.clone()) };
-        if keep != drop {
-            for (_, g) in held.values_mut() { if *g == drop { *g = keep.clone(); } }
-        }
-        *group = keep;
+    if count {
+        for b in bindings { held.entry(hex::encode(b.authority)).or_insert(b.place); }
     }
     Ok(())
 }
 
-/// `hold_together` over the record at `path`: the record to write, when it grew
-fn keep_together(root: &Path, path: &str, bindings: &[crate::recovery_certificate::Binding], count: bool) -> io::Result<Option<Vec<u8>>> {
-    let mut held: Together = match read_bounded(checked(root, path)?) {
+/// `keep_places` over the record at `path`: the record to write, when it grew
+fn kept_places(root: &Path, path: &str, bindings: &[crate::recovery_certificate::Binding], count: bool) -> io::Result<Option<Vec<u8>>> {
+    let mut held: Places = match read_bounded(checked(root, path)?) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(e),
     };
-    hold_together(&mut held, bindings, count)?;
+    keep_places(&mut held, bindings, count)?;
     if !count { return Ok(None); }
     serde_json::to_vec(&held).map(Some).map_err(io::Error::other)
 }
@@ -236,8 +220,8 @@ pub(crate) fn admit_certificate(store: &DirStore, name: &str, bytes: &[u8]) -> i
         Err(e) if e.kind() == io::ErrorKind::NotFound => {},
         Err(e) => return Err(e),
     }
-    let held_path = format!("{DIRECTORY}/assignments/{}/together", hex::encode(certificate.owner));
-    let held = keep_together(store.root(), &held_path, &certificate.assignment.bindings, certificate.protected && !certificate.upgrade)?;
+    let held_path = format!("{DIRECTORY}/assignments/{}/places", hex::encode(certificate.owner));
+    let held = kept_places(store.root(), &held_path, &certificate.assignment.bindings, certificate.protected && !certificate.upgrade)?;
     match read_bounded(checked(store.root(), &assignment_path)?) {
         Ok(existing) if existing != assignment => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "home assignment epoch already has a different immutable value")),
         Ok(_) => {},
@@ -992,8 +976,8 @@ fn admit_shared_certificate(store:&DirStore,name:&str,bytes:&[u8])->io::Result<(
         Ok(bytes)=>{let previous:u64=serde_json::from_slice(&bytes).map_err(io::Error::other)?;if certificate.assignment_epoch<previous {return Err(bad("shared home assignment cannot roll back"));}},
         Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
     }
-    let held_path=format!("{base}/together");
-    let held=keep_together(store.root(),&held_path,&certificate.bindings,certificate.protected && !certificate.upgrade)?;
+    let held_path=format!("{base}/places");
+    let held=kept_places(store.root(),&held_path,&certificate.bindings,certificate.protected && !certificate.upgrade)?;
     let assignment_path=format!("{base}/{}",certificate.assignment_epoch);
     let assignment=serde_json::to_vec(&certificate.bindings).map_err(io::Error::other)?;
     match read_bounded(checked(store.root(),&assignment_path)?) {

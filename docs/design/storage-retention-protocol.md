@@ -296,16 +296,16 @@ What a later assignment may change:
   counted it, and a device under protection refuses another key at its place.
 - Region, and the name of a home, may change.
 - Boxes may newly share a home. Counting less independence is always safe.
-- Boxes that shared a home in a final protected certificate share one in every
-  later one. No statement, pin or device splits them: this is what keeps a box
-  from lying itself into a home of its own after something was promised on it.
-- Before the first final protected certificate nothing was promised, and the
-  assignment follows the homes as they are now learned, splits included.
+- Boxes that shared a home may be seen apart, and count as two again.
 
-A client keeps to the same rule when it places pieces: boxes a protected
-assignment holds together are one home to it, whatever is observed since. The
-cost: a box that moves out of a house after protection still counts with that
-house. It loses redundancy, never safety. Saying that it moved is not built.
+Homes are what is observed now (addresses.md, Homes), before and after
+protection. No statement says two boxes are apart: boxes count as one home
+while anything that says they share one is at most 14 days old, so a passing
+merge (a carrier's shared address, a box carried to the other house for a day)
+ends by itself. A box cannot make a home of its own by what it says. A holder
+checks nothing about homes. The cost: two boxes of one house that nothing has
+seen together for 14 days count as two until something does, and the next
+commit after that spreads for one.
 
 Homes are learned after the first saves as the normal case: a new fleet is
 used before its boxes have seen each other. A box signs what it sees as soon

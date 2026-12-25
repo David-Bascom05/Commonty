@@ -1,6 +1,6 @@
 use super::*;
 use crate::recovery::{self, Envelope, Snapshot};
-use crate::recovery_certificate::{keep_together, ASSIGNMENT_NAME, Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
+use crate::recovery_certificate::{ASSIGNMENT_NAME, Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
 use serde::{Deserialize, Serialize};
 
 const JOURNAL: &str = "recovery-journal";
@@ -660,7 +660,7 @@ impl Client {
         }
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
-        let mut places:Vec<Place> = all.map(|(id,base)| {
+        Ok(all.map(|(id,base)| {
             let mut p=Place{id,box_id:base,region:0,home:0,free:0,up:true};
             match pins.homes.get(&base) {
                 Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
@@ -671,15 +671,7 @@ impl Client {
                 _ => p.up = false,
             }
             p
-        }).collect();
-        // a save that counted them as one home goes on counting them so
-        let kept:Option<Assignment>=fs::read(self.dir.join("recovery-assignment")).ok().and_then(|b|serde_json::from_slice(&b).ok());
-        if let Some(old)=kept.filter(|a|a.verify(self.owner()).is_ok() && Account::decode(&a.account).is_ok_and(|a|a.protected())) {
-            let mut homes:Vec<(u64,u64)>=places.iter().map(|p|(p.id,p.home)).collect();
-            keep_together(&old.bindings,&mut homes);
-            for (p,(_,home)) in places.iter_mut().zip(homes) {p.home=home;}
-        }
-        Ok(places)
+        }).collect())
     }
 
     pub fn pinned_recovery_locations(&self)->Result<BTreeMap<u64,(u64,u64)>,Error> {

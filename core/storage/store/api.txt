@@ -1753,7 +1753,6 @@ crate::recovery_certificate: impl Receipt :: pub fn issue_streamed(owner:[u8;32]
 crate::recovery_certificate: impl Receipt :: pub fn verify(&self) -> bool
 crate::recovery_certificate: impl<'a> Pinned<'a>
 crate::recovery_certificate: pub const ASSIGNMENT_NAME: &str
-crate::recovery_certificate: pub fn keep_together(old:&[Binding], homes:&mut[(u64, u64)])
 crate::recovery_certificate: pub fn manifest(dependencies:&[(String, [u8;32])]) -> [u8;32]
 crate::recovery_certificate: pub fn requirements_subset(prior:&crate::recovery::Envelope, current:&[RequiredGroup], current_list:Option<&ListRef>, fetch:Fetch) -> Result<bool, Error>
 crate::recovery_certificate: pub type ReplayPins<'a>=&'a mut dyn FnMut(&mut dyn FnMut((String, [u8;32])) -> Result<(), Error>) -> Result<(), Error>

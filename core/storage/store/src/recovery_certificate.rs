@@ -168,22 +168,6 @@ impl Binding {
 /// Where an authority keeps the newest assignment it admitted
 pub const ASSIGNMENT_NAME: &str = "recovery/assignment";
 
-/// The homes `old` held together stay one home (docs/design/storage-retention-protocol.md,
-/// The home assignment): `homes` are (place, home) as learned now, 0 unknown
-pub fn keep_together(old:&[Binding],homes:&mut [(u64,u64)]) {
-    let now:BTreeMap<u64,u64>=homes.iter().copied().filter(|h|h.1!=0).collect();
-    let mut one:BTreeMap<u64,u64>=BTreeMap::new();
-    fn root(one:&BTreeMap<u64,u64>,mut h:u64)->u64 {while let Some(&up)=one.get(&h){h=up;}h}
-    let mut first:BTreeMap<u64,u64>=BTreeMap::new();
-    for b in old {
-        let Some(&home)=now.get(&b.place) else {continue};
-        let mine=*first.entry(b.home).or_insert(home);
-        let (a,c)=(root(&one,mine),root(&one,home));
-        if a!=c {one.insert(a.max(c),a.min(c));}
-    }
-    for h in homes.iter_mut() {if h.1!=0 {h.1=root(&one,h.1);}}
-}
-
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assignment {

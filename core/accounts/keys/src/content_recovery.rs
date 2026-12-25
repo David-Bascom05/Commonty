@@ -504,14 +504,7 @@ impl Content<'_> {
     }
     fn admit_recovery_snapshot(&mut self,manifest:&Manifest,protected:bool,stage_only:bool,sequence:u64,predecessors:Vec<String>,known:&History) ->Result<String,String>{
         let prefix=prefix(&self.namespace);
-        let mut bindings=self.recovery_bindings();
-        let mut held:Option<(u64,Vec<Binding>)>=None;
-        for item in known.iter(){let (_,_,e)=item?;if e.protected && held.as_ref().is_none_or(|h|e.assignment_epoch>h.0){held=Some((e.assignment_epoch,e.bindings.clone()));}}
-        if let Some((_,old))=&held {
-            let mut homes:Vec<(u64,u64)>=bindings.iter().map(|b|(b.place,b.home)).collect();
-            commonty_storage::recovery_certificate::keep_together(old,&mut homes);
-            for (b,(_,home)) in bindings.iter_mut().zip(homes) {b.home=home;}
-        }
+        let bindings=self.recovery_bindings();
         let previous_assignment=known.entries.values().map(|entry|entry.assignment).max().unwrap_or(0);
         let mut same_assignment=false;
         for item in known.iter(){let (_,_,e)=item?;if e.assignment_epoch==previous_assignment && e.bindings==bindings{same_assignment=true;break;}}

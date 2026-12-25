@@ -1281,8 +1281,8 @@ impl Drop for MemStore {
     }
 }
 
-// one owner's assignments by epoch, and what protection held together
-type Assigned = (BTreeMap<u64, Vec<u8>>, crate::retention::Together);
+// one owner's assignments by epoch, and the places protection counted
+type Assigned = (BTreeMap<u64, Vec<u8>>, crate::retention::Places);
 
 #[derive(Default)]
 struct MemoryRetention {
@@ -1293,8 +1293,8 @@ struct MemoryRetention {
     commits: BTreeMap<String, Vec<(String, [u8; 32])>>,
     key: Option<[u8; 32]>,
     grants: BTreeMap<String, u64>,
-    // per owner: each epoch's assignment as first admitted, and what protected
-    // certificates held together (retention.rs, admit_certificate)
+    // per owner: each epoch's assignment as first admitted, and the places
+    // protected certificates counted (retention.rs, admit_certificate)
     assignments: BTreeMap<[u8; 32], Assigned>,
     anchors: BTreeMap<[u8; 32], Vec<crate::recovery_certificate::Binding>>,
     // the newest account chain seen, never rolled back (retention.rs,
@@ -1304,7 +1304,7 @@ struct MemoryRetention {
     shared_challenges:BTreeMap<String,BTreeSet<[u8;32]>>,
     shared_pending:BTreeMap<[u8;32],(String,[u8;32],Vec<u8>)>,
     shared_epochs:BTreeMap<String,crate::shared_recovery::Envelope>,
-    shared_bindings:BTreeMap<String,(u64,crate::retention::Together)>,
+    shared_bindings:BTreeMap<String,(u64,crate::retention::Places)>,
 }
 
 impl MemoryRetention {
@@ -1741,7 +1741,7 @@ impl PieceStore for MemStore {
             if state.protected.contains(namespace) && !certificate.protected{return Err(io::Error::other("shared policy cannot downgrade"));}
             let (epoch,bindings)=state.shared_bindings.entry(namespace.into()).or_default();
             if certificate.assignment_epoch<*epoch{return Err(io::Error::other("shared assignment rollback"));}
-            crate::retention::hold_together(bindings,&certificate.bindings,certificate.protected && !certificate.upgrade)?;
+            crate::retention::keep_places(bindings,&certificate.bindings,certificate.protected && !certificate.upgrade)?;
             *epoch=certificate.assignment_epoch;
             state.versions.insert((name.into(),blake3::hash(bytes).to_hex().to_string()),bytes.to_vec());
             self.blobs.lock().unwrap_or_else(|e|e.into_inner()).insert(name.into(),bytes.to_vec());return Ok(());
@@ -1766,12 +1766,12 @@ impl PieceStore for MemStore {
         if epochs.last_key_value().is_some_and(|(newest, _)| certificate.assignment.epoch < *newest) {
             return denied("home assignment epoch cannot roll back");
         }
-        let mut together = held.clone();
-        crate::retention::hold_together(&mut together, &certificate.assignment.bindings, certificate.protected && !certificate.upgrade)?;
+        let mut places = held.clone();
+        crate::retention::keep_places(&mut places, &certificate.assignment.bindings, certificate.protected && !certificate.upgrade)?;
         if epochs.get(&certificate.assignment.epoch).is_some_and(|old| *old != assignment) {
             return denied("home assignment epoch already has a different immutable value");
         }
-        *held = together;
+        *held = places;
         epochs.insert(certificate.assignment.epoch, assignment);
         let newest = epochs.last_key_value().map(|(_, a)| a.clone()).unwrap_or_default();
         self.blobs.lock().unwrap_or_else(|e| e.into_inner()).insert(format!("{prefix}{}", crate::recovery_certificate::ASSIGNMENT_NAME), newest);

@@ -545,12 +545,11 @@ fn homes_renamed_or_split_after_protection_never_stop_saves() {
     // the same homes under new names (a box joining a home renames it)
     boxes.homes(&mut c,&["obs:a2","obs:b2","obs:c2","obs:c2"]);
     saved(&mut c,"renamed");
-    // two boxes that shared a home at protection are seen apart: still one
+    // two boxes that shared a home at protection are seen apart: two homes
+    let counted=|c:&Client|c.pinned_recovery_locations().unwrap().values().map(|v|v.0).collect::<std::collections::BTreeSet<_>>().len();
     boxes.homes(&mut c,&["obs:aa","obs:bb","obs:cc","obs:dd"]);
     saved(&mut c,"split");
-    let places=c.pinned_recovery_locations().unwrap();
-    let homes:std::collections::BTreeSet<_>=places.values().map(|v|v.0).collect();
-    assert_eq!(homes.len(),3,"a box cannot gain a home of its own: {places:?}");
+    assert_eq!(counted(&c),4);
     // and merged: less independence, still saving
     boxes.homes(&mut c,&["obs:aa","obs:aa","obs:cc","obs:cc"]);
     let _=c.put("merged",b"fewer homes");let _=c.flush();
