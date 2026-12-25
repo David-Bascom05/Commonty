@@ -168,11 +168,14 @@ export const screens = {
 // `saved`: a change still being saved, which the page's answer waits for (the
 // page itself is drawn now)
 function moveTo(p, saved = null) {
+  const was = place;
   opened?.close();
   place = p;
   selected = new Set();
   cursor = 0;
   draw();
+  // back from an issue: at its row, not at the top
+  if (was.kind === "issue" && shownRows.includes(was.id)) { cursor = shownRows.indexOf(was.id); markCursor(); }
   if (saved) behindPage(saved); else refresh();
 }
 
@@ -848,8 +851,10 @@ function onKey(e) {
     if (to) { e.preventDefault(); moveTo(to); }
     return;
   }
+  const reading = place.kind === "issue";
+  if (reading && ["ArrowDown", "ArrowUp", "Enter", "x", "X"].includes(k)) return; // the list's: here they scroll and press
   const act = {
-    c: () => createIssue(), j: () => step(1), k: () => step(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
+    c: () => createIssue(), j: () => (reading ? nextIssue(1) : step(1)), k: () => (reading ? nextIssue(-1) : step(-1)), ArrowDown: () => step(1), ArrowUp: () => step(-1),
     x: () => shownRows[cursor] && toggle(shownRows[cursor], false), X: () => shownRows[cursor] && toggle(shownRows[cursor], true),
     Enter: () => shownRows[cursor] && openIssue(shownRows[cursor]), Escape: () => back(),
     a: () => pickAssignee(targets()), i: () => setField(targets(), "assignee", home?.me), s: () => pickStatus(targets()),
@@ -897,7 +902,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["J / K", "Down / up, or the next / last issue"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["Shift P", "Project"], ["Shift C", "Cycle"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
@@ -1406,7 +1411,23 @@ function openIssue(id) {
   // made a moment ago: it has its own id when the app answers
   if (id.startsWith("new-")) return;
   const from = place.kind === "issue" ? place.from : place;
-  moveTo({ kind: "issue", id, from });
+  // the list it was opened from, to go on through it from the issue's page
+  const list = place.kind === "issue" ? place.list : [...shownRows];
+  moveTo({ kind: "issue", id, from, list: list?.includes(id) ? list : null });
+}
+
+// the issue before or after the open one, in the list it was opened from
+function nextIssue(d) {
+  const id = place.list?.[place.list.indexOf(place.id) + d];
+  if (id) moveTo({ ...place, id });
+}
+
+// all that can be done to the open issue
+function openIssueMenu(e, r) {
+  menuUnder(e, "Issue", [...issueActions([r.id]).map(([label, onpick, hint]) => ({ label, onpick, hint })),
+    { label: "Assign to me", hint: "I", onpick: () => setField([r.id], "assignee", home?.me) },
+    { label: "Copy branch name", hint: "Ctrl B", onpick: () => copyBranch(r.id) }, ...links.issueMenu(r.id),
+    { label: "Delete", danger: true, onpick: () => deleteIssues([r.id]) }]);
 }
 
 // one property in the issue's side column: its name, and its value as a
@@ -1444,13 +1465,18 @@ function drawIssue() {
     prop("Due date", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
     ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
+  const at = place.list?.indexOf(r.id) ?? -1;
   const head = el("div", { className: "pj-issue-head" },
     backTo(),
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
     starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
     act(v.branch, () => copyBranch(), { ic: "branch", cls: "pj-branch", title: "Copy branch name (Ctrl B)" }),
-    ...links.issueButtons(r.id));
+    ...links.issueButtons(r.id),
+    r.deleted ? null : el("c-iconbutton", { className: "pj-issue-more", icon: "more", label: "More for this issue", size: "small", onclick: (e) => openIssueMenu(e, r) }),
+    at >= 0 && place.list.length > 1 ? el("span", { className: "pj-walk" }, el("span", { className: "n", text: `${at + 1} of ${place.list.length}` }),
+      el("c-iconbutton", { className: "before", icon: "down", label: "Issue before (K)", size: "small", disabled: !at, onclick: () => nextIssue(-1) }),
+      el("c-iconbutton", { icon: "down", label: "Issue after (J)", size: "small", disabled: at === place.list.length - 1, onclick: () => nextIssue(1) })) : null);
   const notes = [];
   if (r.deleted) notes.push(el("div", { className: "pj-gone" }, el("c-notice", { text: "This issue is deleted" }), act("Restore", () => restoreIssues(ids))));
   if (r.triage) notes.push(el("c-notice", { text: "In triage: someone with Write accepts it before it is planned." }));

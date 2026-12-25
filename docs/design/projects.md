@@ -344,7 +344,9 @@ links         Git links, page links, attachments (Integrations)
   screen a row is one button and opens the issue.
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
-  column on the right, as Linear has them (David, 2026-12-20).
+  column on the right, as Linear has them (David, 2026-12-20); on a phone
+  under the title and description. `J`/`K` and two arrows go to the next and
+  the last issue of the list it was opened from; going back is to its row.
 - Projects: every team's projects with progress, lead and target, as a
   list, a roadmap or by initiative;
   a project page with its issues, milestones, updates and linked pages.

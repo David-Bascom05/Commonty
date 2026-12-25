@@ -113,12 +113,24 @@ export function toggleSubscribe(issue) {
 }
 
 // in the issue's head: follow and mute, the person's own
+function mute(issue, v) {
+  v.muted = !v.muted;
+  ctx.draw();
+  ctx.ask({ do: "mute", scope: { on: "issue", id: issue }, on: v.muted }).catch(ctx.fail);
+}
+
+// the same two in the issue's menu, all there is of them on a phone
+export function issueMenu(issue) {
+  const v = issueLinks.get(issue);
+  return v ? [{ label: v.subscribed ? "Unsubscribe" : "Subscribe", onpick: () => toggleSubscribe(issue) }, { label: v.muted ? "Unmute" : "Mute", onpick: () => mute(issue, v) }] : [];
+}
+
 export function issueButtons(issue) {
   const v = issueLinks.get(issue);
   if (!v) return [];
   return [
     act(v.subscribed ? "Subscribed" : "Subscribe", () => toggleSubscribe(issue), { ic: "bell", cls: "pj-follow", title: "Notifications for this issue" }),
-    act(v.muted ? "Muted" : "Mute", () => { v.muted = !v.muted; ctx.draw(); ctx.ask({ do: "mute", scope: { on: "issue", id: issue }, on: v.muted }).catch(ctx.fail); }, { ic: "mute", cls: "pj-follow" }),
+    act(v.muted ? "Muted" : "Mute", () => mute(issue, v), { ic: "mute", cls: "pj-follow" }),
   ];
 }
 
