@@ -38,14 +38,14 @@ is named with a slash after it.
 
 - New folder, rename, move, delete and put back are each one change in
   storage: all of it or none.
-- A change waits while a sync has the storage, as long as that takes, and is
-  never refused for it. Reading never waits.
+- A change goes before the rest of a sync and is never refused for one.
+  Reading never waits.
 - Nothing is written over. A name that is taken becomes "name (2)".
 - A file and a folder may have the same name, when two devices made one each:
   both show, and each is renamed, moved and deleted by itself.
 - A folder whose last file is moved out or deleted stays.
 - Delete answers with what brings it all back, folders too: Undo hands it in
-  again as it is. Trash is storage's own history: a file whose newest version
+  again as it is; a move does too. Trash is storage's own history: a file whose newest version
   is a deletion, until the history rules let it go.
 - Only the person's own files, for now; not those in a shared space.
 
@@ -56,4 +56,29 @@ is named with a slash after it.
 | half of a change is done | one log record | `a_folder_is_made_renamed_moved_and_keeps_its_files`; `exactly_the_files_named_move_and_go` (storage) |
 | a name that climbs out of a folder | storage refuses it | the same |
 | a file and a folder of one name meet, from two devices | both are kept, each whole, under that name; a picked one is told apart by its slash | `a_file_and_a_folder_of_one_name_from_two_devices_are_both_kept_whole` |
-| a change is lost to a sync under way | it waits for it | `a_change_asked_during_a_sync_is_made` |
+| a change is lost to a sync under way, or waits for a box | the sync gives way | `a_change_asked_during_a_sync_is_made`, `a_change_goes_before_the_rest_of_a_sync` |
+| a change the device has not answered is lost when the app closes, quits or is locked | the window says what it holds (`leaving.js`), waits, then asks | `files-test.js` |
+| what is done next meets another file than the one shown | the page names a file as the device does, and follows what it answers | `files-test.js` |
+| a file too large to show is read whole | its size is looked at first | `a_file_too_large_to_show_is_not_read` |
+
+## Screen
+
+`app/web/screens/files/`: `files.js` draws, `store.js` holds what is shown and
+sends the changes, `kinds.js` says which viewer opens what, `view.js` opens one
+file. A new viewer is one line in `kinds.js`.
+
+- A change shows as done at once. The device is asked one change at a time, in
+  the order made; what is read meanwhile is shown with the changes still
+  waiting. One that is refused is taken back and said.
+- Undo works before the device has answered the delete.
+- The apps' own files are a place of their own in the sidebar, shown by a
+  switch in Files' settings (`filesApps`, kept on this device). They can be
+  looked through, not changed.
+- Names and lists are dropped at a lock.
+- Nothing is drawn over a name being typed or things being carried.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a list read during a change shows the old names again | changes not answered yet are laid over each read | the walk's `FilesNewFolder` to `FilesSynced`, under a sync that does not end |
+| a change is made to an app's file | it is not offered, and the device refuses it | `the_apps_files_are_listed_on_the_switch_alone_and_never_changed` |
+| a locked app answers | every action is refused | `doortest.rs`, rows `files` |

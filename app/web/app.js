@@ -34,6 +34,7 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
 import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
+import * as filesStore from "./screens/files/store.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
@@ -427,27 +428,30 @@ function renderBanner() {
 
 // locking, closing or quitting while something typed is not saved. An entry or a Send
 // in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
-// no page took goes only on the person's yes (the app asks the same way, leaving.rs)
+// no page took, or a change in Files not made yet, goes only on the person's yes (the
+// app asks the same way, leaving.rs)
 async function askLeaving(what, go) {
   if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
     // Keep editing: the question is over and nothing goes ahead
     invoke("leave", { holds: holdsAny() }).catch(fail);
     return;
   }
-  if (!pagesScreens.holds()) {
+  const inPages = pagesScreens.holds();
+  if (!inPages && !filesStore.holds()) {
     try { await go(); } catch (e) { fail(e); }
     return;
   }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
-  confirmPopup({ title: "Something you typed is not saved",
-    text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
+  confirmPopup({ title: inPages ? "Something you typed is not saved" : "Files is not done",
+    text: inPages ? `Pages could not save it on this device. If you ${word} now, it is gone.` : `If you ${word} now, what is not done is left.`,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
     onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
-// what was typed is with the app, or 2 s have passed: a lock never hangs on it
-const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
+// what was typed and what was changed in Files is with the app, or 2 s have
+// passed: a lock never hangs on it
+const sent = () => within(Promise.all([pagesScreens.sendNow(), filesStore.settled()]), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();

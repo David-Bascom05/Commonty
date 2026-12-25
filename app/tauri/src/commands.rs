@@ -1097,3 +1097,12 @@ mod sitting_tests {
         }
     }
 }
+
+/// Files' screen (docs/design/files.md): its lists, and a change to the
+/// person's own files. A change that waited for a sync past a lock is refused
+/// by the lock itself
+#[tauri::command(async)]
+pub fn files(device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    device.activity();
+    device.files(&action)
+})}
