@@ -46,6 +46,14 @@ RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"]
 # what Windows and the Macs test
 DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-loopback", "commonty-passwords"))
+# the two-devices stories (tests/devices) have a job of their own, with root
+# and a network of their own, so the linux job leaves them to it
+DEVICES = "commonty-two-devices"
+# what the job reads: the apps' crates the stories drive, the programs they
+# start, and the Workers they run under node
+DEVICES_READ = RUST + [p for p in closure([DEVICES, "commonty", "commonty-storage-net", "commonty-mail-box"])
+                       if p not in units.PAGES] + SETUP \
+    + ["workers/storage", "workers/mail", "workers/unlock", "fleet/fleet.json", ".github/workflows/app.yml"]
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
@@ -53,7 +61,7 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 
 # what each job that runs whole or not at all reads, by workflow and job name
 JOBS = {
-    "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"]},
+    "app": {"android": RUST + closure(["commonty-app"]) + SETUP + [".github/workflows/app.yml"], "two-devices": DEVICES_READ},
     "os": {
         "builds": RUST + ["Cargo.nix", "flake.nix", "flake.lock", "core/rust.nix", "tests/default.nix", "tests/storage",
                           "core/storage", "core/control", "core/accounts", "core/buckets", ".github/workflows/os.yml"]
@@ -242,12 +250,12 @@ def desktop_units(plan):
 
 def app(base, head, mode, event):
     out = {}
-    linux = sorted(set(NAMES.values()) - set(STORAGE))
+    linux = sorted(set(NAMES.values()) - set(STORAGE) - {DEVICES})
     systems = ["windows-latest", "macos-latest", "macos-15-intel"]
     if mode == "cache":
         # after a merge no Mac, the scarce machines: the daily run builds theirs
         systems = systems[1:] if event == "schedule" else systems[:1]
-        return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True,
+        return {"linux": " ".join(linux), "app_build": True, "walk": "[]", "lint": "", "android": True, "two_devices": False,
                 "platforms": json.dumps([{"os": s, "units": " ".join(DESKTOP)} for s in systems])}
     past = History("app", head)
     files, plan = asked(base, head), units_of(base, head)
@@ -277,6 +285,8 @@ def app(base, head, mode, event):
     out["lint"] = " ".join(left("platforms-lint", some)) if systems else ""
     reads = JOBS["app"]["android"]
     out["android"] = (files is None or needs([f for f in files if not needs([f], NOTES)], reads)) and not past.passed("android", reads)
+    reads = JOBS["app"]["two-devices"]
+    out["two_devices"] = (files is None or needs([f for f in files if not needs([f], NOTES)], reads)) and not past.passed("two-devices", reads)
     return out
 
 

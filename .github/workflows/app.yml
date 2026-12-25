@@ -55,6 +55,7 @@ jobs:
       platforms: ${{ steps.plan.outputs.platforms }}
       lint: ${{ steps.plan.outputs.lint }}
       android: ${{ steps.plan.outputs.android }}
+      two_devices: ${{ steps.plan.outputs.two_devices }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,7 +82,7 @@ jobs:
 
   app-required:
     if: ${{ !cancelled() }}
-    needs: [changes, linux, walk, platforms, platforms-lint, android]
+    needs: [changes, linux, walk, platforms, platforms-lint, android, two-devices]
     runs-on: ubuntu-24.04
     steps:
       # a job the plan left out is skipped; anything else but a pass fails
@@ -89,7 +90,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, linux, walk, platforms, platforms-lint, android: $RESULTS"
+          echo "changes, linux, walk, platforms, platforms-lint, android, two-devices: $RESULTS"
           [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
   # main's caches after a build of them: the newest of each kept (GitHub keeps 10 GB)
@@ -109,6 +110,62 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/actions/cargo-cache/cache.py tidy
+
+  # two people, each with two devices, on the real services (tests/devices,
+  # docs/design/ci.md). It needs root and a network of its own, so it is not
+  # among the units the linux job tests
+  two-devices:
+    needs: changes
+    if: needs.changes.outputs.two_devices == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: ./.github/actions/cargo-unify
+      # read only: the linux job writes it, and builds most of this
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: linux-test
+      - name: Linux libraries
+        if: env.CARGO_CACHE_FRESH != 'true'
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }}
+      - name: The programs and the stories
+        if: env.CARGO_CACHE_FRESH != 'true'
+        timeout-minutes: 45
+        run: |
+          cargo clippy -p commonty-two-devices --all-targets -- -D warnings
+          cargo build -p commonty -p commonty-storage-net -p commonty-mail-box
+          cargo test -p commonty-two-devices --no-run
+      # every story at once: each is mostly waiting, as a person does
+      - name: Two people, two devices
+        if: env.CARGO_CACHE_FRESH != 'true'
+        timeout-minutes: 10
+        run: |
+          sudo env "PATH=$PATH" "HOME=$HOME" TWO_DEVICES_LOGS="$RUNNER_TEMP/two-devices" \
+            unshare --net sh -c 'ip link set lo up && exec "$0" "$@"' \
+            cargo test --offline -p commonty-two-devices -- --test-threads=16 --nocapture
+      - name: The logs of every part
+        if: failure() || cancelled()
+        run: sudo chmod -R a+rX "$RUNNER_TEMP/two-devices" || true
+      - name: Keep them
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: two-devices-logs
+          path: ${{ runner.temp }}/two-devices
+          if-no-files-found: ignore
 
   # the units' cargo tests; storage's own are storage.yml's, in both its builds
   linux:

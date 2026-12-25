@@ -90,8 +90,8 @@ THREADS = {
     "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
     "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared, at `revoked` or a day after the lock"),
     # the device's own work, begun by the window
-    "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
-    "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
+    "app/tauri/src/commands.rs": (1, "no: a sync, which has no client while locked"),
+    "app/tauri/src/lib.rs": (4, "a picture's answer may finish; public CI's pass gets nothing while locked"),
 }
 # Statics that can hold something, of an app's crates and the window's. What an
 # app holds of a sitting is in the device's memory (app/device/src/sitting.rs),

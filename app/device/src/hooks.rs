@@ -63,6 +63,13 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
+    /// Every few minutes (run.rs), for what the service does unasked
+    /// (Photos: its watched folders, imports cut short)
+    fn periodic(&self, _device: &Device) {}
+    /// Mail signalled: what waits for this device taken in (Mail's part)
+    fn take_in_mail(&self, _device: &Device) -> Result<(), String> {
+        Ok(())
+    }
     /// Files of these services (by name) came from another device, or were
     /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
     /// window is told
@@ -602,6 +609,14 @@ pub fn take_staged(device: &Device) {
 pub fn revoked(device: &Device) {
     let instead = [HOLDS_KEYS, &["revoked"]].concat();
     tell(SITTING, &device.dir, "revoked", &instead, WAIT, |s| s.revoked());
+}
+
+pub fn periodic(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.periodic(device));
+}
+
+pub fn take_in_mail(device: &Device) -> Result<(), String> {
+    services().into_iter().try_for_each(|(_, s)| s.take_in_mail(device))
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {

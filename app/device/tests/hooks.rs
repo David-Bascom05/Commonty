@@ -58,6 +58,13 @@ impl Service for Ear {
         heard("shared_changed");
         Some(Err("not this time".into()))
     }
+    fn periodic(&self, _: &Device) {
+        heard("periodic");
+    }
+    fn take_in_mail(&self, _: &Device) -> Result<(), String> {
+        heard("take_in_mail");
+        Ok(())
+    }
     fn synced(&self, _: &Device, _: &BTreeSet<&'static str>) {
         heard("synced");
     }
@@ -158,6 +165,8 @@ fn every_call_reaches_a_registered_service() {
     hooks::after_unlock(&device);
     assert_eq!(hooks::shared_changed(&device, &ns), Err("not this time".into()), "a service's failure is the device's to hear");
     hooks::synced(&device, &BTreeSet::new());
+    hooks::periodic(&device);
+    assert_eq!(hooks::take_in_mail(&device), Ok(()));
     hooks::records_changed(&device);
     hooks::boxes_changed();
     hooks::boxes_known(&device, &[]);

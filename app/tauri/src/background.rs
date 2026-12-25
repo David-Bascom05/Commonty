@@ -52,9 +52,7 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
 /// What waits to be sent goes first, within BEFORE_CLOSE
 #[cfg(desktop)]
 pub fn quit(app: &AppHandle) {
-    let d = app.state::<Device>();
-    d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
-    d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    commonty_app_device::run::quit(app.state::<Device>().inner());
     app.exit(0)
 }
 

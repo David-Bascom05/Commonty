@@ -1,0 +1,28 @@
+[package]
+name = "commonty-two-devices"
+description = "Commonty used as two people with two devices would, on the real services: stories of what a person sees (docs/design/ci.md, Two devices)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+publish = false
+
+[dependencies]
+commonty-app-device = { path = "../../app/device", features = ["testing"] }
+commonty-app-core = { path = "../../app/core" }
+commonty-app-keystore = { path = "../../app/keystore" }
+commonty-app-photos = { path = "../../app/photos" }
+commonty-app-mail = { path = "../../app/mail" }
+commonty-app-org = { path = "../../app/org" }
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-storage-net = { path = "../../core/storage/net" }
+blake3 = "1"
+ed25519-dalek = "2"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde_json = "1"
+tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zeroize = "1"

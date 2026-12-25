@@ -3,6 +3,7 @@
 # counts only for the same inputs, in a run of this repository.
 # Run: python3 -B .github/tests/test_changes.py
 import json
+import re
 import os
 import sys
 import unittest
@@ -57,9 +58,25 @@ class Desktop(unittest.TestCase):
 
 
 class Asked(Case):
+    def test_the_two_devices_stories_run_for_anything_they_use(self):
+        for f in ("app/device/src/run.rs", "app/mail/src/lib.rs", "core/storage/net/src/lib.rs",
+                  "core/mail/box/src/main.rs", "workers/storage/worker.js", "workers/mail/worker.js",
+                  "workers/unlock/worker.js", "tests/devices/src/world.rs", "fleet/fleet.json", "Cargo.lock"):
+            self.assertEqual(self.plan("app", files=[f])["two_devices"], "true", f)
+        for f in ("app/web/app.css", "docs/design/ci.md", "core/storage/net/NOTES.md", "workers/site/index.js"):
+            self.assertEqual(self.plan("app", files=[f])["two_devices"], "false", f)
+
+    def test_the_two_devices_job_is_there_to_be_waited_for(self):
+        with open(os.path.join(changes.ROOT, ".github", "workflows", "app.yml")) as f:
+            text = f.read()
+        needed = re.search(r"^  app-required:\n(?:.*\n)*?    needs: \[([^\]]*)\]", text, re.M).group(1).split(", ")
+        self.assertIn("two-devices", needed)
+        self.assertLessEqual(set(needed), set(re.findall(r"^  ([a-z0-9-]+):$", text, re.M)))
+
     def test_a_complete_run_asks_for_everything(self):
         app = self.plan("app")
-        self.assertEqual(set(app["linux"].split()) | set(changes.STORAGE), set(changes.NAMES.values()))
+        self.assertEqual(set(app["linux"].split()) | set(changes.STORAGE) | {changes.DEVICES}, set(changes.NAMES.values()))
+        self.assertEqual(app["two_devices"], "true")
         self.assertEqual(sorted(s for m in json.loads(app["walk"]) for s in m["sections"].split(",")), sorted(units.SECONDS))
         self.assertEqual([p["os"] for p in json.loads(app["platforms"])], ["windows-latest", "macos-latest", "macos-15-intel"])
         for p in json.loads(app["platforms"]):
