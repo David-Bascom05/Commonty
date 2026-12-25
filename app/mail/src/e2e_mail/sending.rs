@@ -1,0 +1,155 @@
+//! A send cut off at each step: nothing is lost and nothing arrives twice
+//! (docs/design/email.md, Sending). A proxy before the mail service loses the
+//! request, or its answer, as the app stopping there would.
+use super::*;
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+const PASS: u8 = 0;
+const LOSE_REQUEST: u8 = 1;
+const LOSE_ANSWER: u8 = 2;
+
+// one request a connection; `lose` is used up by the next delivery
+fn lossy(mail: String) -> (String, Arc<AtomicU8>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let lose = Arc::new(AtomicU8::new(PASS));
+    let (to, told) = (mail.trim_start_matches("http://").to_string(), lose.clone());
+    std::thread::spawn(move || {
+        for from in listener.incoming().flatten() {
+            let (to, lose) = (to.clone(), told.clone());
+            std::thread::spawn(move || pass_on(from, &to, &lose));
+        }
+    });
+    (url, lose)
+}
+
+fn pass_on(from: TcpStream, to: &str, lose: &AtomicU8) -> Option<()> {
+    let mut reader = BufReader::new(from.try_clone().ok()?);
+    let (mut head, mut length) = (String::new(), 0);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let lower = line.to_lowercase();
+        if let Some(n) = lower.strip_prefix("content-length:") {
+            length = n.trim().parse().ok()?;
+        }
+        if line == "\r\n" {
+            break;
+        }
+        if !lower.starts_with("connection:") {
+            head += &line;
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    let delivery = head.lines().next()?.contains("/mail/deliver");
+    let lost = if delivery { lose.swap(PASS, Ordering::SeqCst) } else { PASS };
+    if lost == LOSE_REQUEST {
+        return None;
+    }
+    let mut server = TcpStream::connect(to).ok()?;
+    server.write_all(format!("{head}connection: close\r\n\r\n").as_bytes()).ok()?;
+    server.write_all(&body).ok()?;
+    let mut answer = Vec::new();
+    server.read_to_end(&mut answer).ok()?;
+    if lost != LOSE_ANSWER {
+        let mut from = from;
+        from.write_all(&answer).ok()?;
+    }
+    Some(())
+}
+
+struct Send {
+    id: String,
+    body: String,
+    stamp: String,
+}
+
+// a draft as the window saves it before sending
+fn draft(ann: &Device, id: char, body: &str, on: Option<&str>) -> Send {
+    let id = id.to_string().repeat(32);
+    let text = DraftText { to: "bob".into(), subject: body.into(), body: body.into(), files: vec![] };
+    let saved = ann.mail(&Mail::DraftSave { id: id.clone(), text, on: on.map(str::to_string) }).unwrap();
+    Send { id, body: body.into(), stamp: saved["stamp"].as_str().unwrap().into() }
+}
+
+fn send(ann: &Device, s: &Send) -> Result<Value, String> {
+    let draft = DraftRef { id: s.id.clone(), stamp: s.stamp.clone() };
+    ann.mail(&Mail::Send { to: "bob".into(), subject: s.body.clone(), body: s.body.clone(), confirm: None, files: vec![], draft: Some(draft) })
+}
+
+// how many of this subject a list holds
+fn count(d: &Device, sent: bool, subject: &str) -> usize {
+    let l = list(d, MailFilter { sent, ..MailFilter::default() });
+    l["entries"].as_array().unwrap().iter().filter(|e| e["subject"] == subject).count()
+}
+
+#[test]
+fn a_send_cut_off_anywhere_arrives_once_and_keeps_its_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = world(tmp.path());
+    let real = w.mail.clone();
+    let (proxy, lose) = lossy(real.clone());
+    w.mail = proxy;
+    let (ann, _) = &w.member("ann");
+    w.mail = real;
+    let (bob, bob_box) = &w.member("bob");
+    pump(&w.svc, &w.mail, now());
+    // what waits at the service reaches bob's box, and bob takes it in
+    let receive = || {
+        bob.test_box_fetch(bob_box);
+        bob.mail(&Mail::TakeIn).unwrap();
+    };
+    let once = |subject: &str| {
+        receive();
+        assert_eq!(count(bob, false, subject), 1, "{subject}: received");
+        assert_eq!(count(ann, true, subject), 1, "{subject}: in Sent");
+        assert_eq!(ann.mail(&Mail::Drafts).unwrap(), json!([]), "{subject}: the draft is let go");
+    };
+    let cut = |s: &Send, how: u8| {
+        lose.store(how, Ordering::SeqCst);
+        send(ann, s).unwrap_err();
+        let kept = ann.mail(&Mail::Drafts).unwrap();
+        assert_eq!((kept[0]["id"].as_str(), kept[0]["maybeSent"].as_bool()), (Some(s.id.as_str()), Some(true)), "kept, and said to be perhaps sent");
+    };
+
+    // stopped before the service had it
+    let s = draft(ann, '1', "never reached the service", None);
+    cut(&s, LOSE_REQUEST);
+    send(ann, &s).unwrap();
+    once(&s.body);
+
+    // the service has it, the answer is lost, and it is sent again
+    let s = draft(ann, '2', "still at the service", None);
+    cut(&s, LOSE_ANSWER);
+    send(ann, &s).unwrap();
+    once(&s.body);
+
+    // the same when the recipient took it in meanwhile: the service let it
+    // go and takes it again, and the recipient drops it
+    let s = draft(ann, '3', "already received", None);
+    cut(&s, LOSE_ANSWER);
+    receive();
+    send(ann, &s).unwrap();
+    once(&s.body);
+
+    // stopped after the copy was kept, before the draft was let go: the same
+    // send once more adds nothing
+    let s = draft(ann, '4', "sent twice over", None);
+    send(ann, &s).unwrap();
+    receive();
+    send(ann, &s).unwrap();
+    once(&s.body);
+
+    // words changed after an unheard answer: another message, and both arrive
+    let s = draft(ann, '5', "first words", None);
+    cut(&s, LOSE_ANSWER);
+    let changed = draft(ann, '5', "second words", Some(&s.stamp));
+    send(ann, &changed).unwrap();
+    receive();
+    assert_eq!((count(bob, false, "first words"), count(bob, false, "second words")), (1, 1));
+}

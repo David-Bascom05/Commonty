@@ -581,6 +581,8 @@ pub struct DraftText {
 /// its bytes would tell whoever has the disk which file it is
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DraftFile {
+    /// none in a draft of the version before: its files are kept by hash
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub mime: String,
