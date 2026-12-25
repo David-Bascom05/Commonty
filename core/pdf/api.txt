@@ -318,14 +318,22 @@ crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule :: EvenOdd
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Rule :: NonZero
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Color
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: ColorBurn
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: ColorDodge
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Darken
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Difference
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Exclusion
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: HardLight
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Hue
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Lighten
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Luminosity
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Multiply
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Normal
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Overlay
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Saturation
 crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: Screen
+crate::raster: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub enum Blend :: SoftLight
 crate::raster: #[derive(Clone, Debug)] pub struct Stroke
 crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub cap: Cap
 crate::raster: #[derive(Clone, Debug)] pub struct Stroke :: pub dash: Vec<f64>
@@ -352,6 +360,7 @@ crate::raster: impl Bitmap :: pub fn pixel(&self, x: usize, y: usize) -> [u8; 4]
 crate::raster: impl Bitmap :: pub fn put(&mut self, o: usize, rgb: [f64; 3], k: f64)
 crate::raster: impl Bitmap :: pub fn to_png(&self) -> Result<Vec<u8>>
 crate::raster: impl Blend
+crate::raster: impl Blend :: pub fn blend_rgb(self, b: [f64; 3], s: [f64; 3]) -> [f64; 3]
 crate::raster: impl Blend :: pub fn named(n: &str) -> Blend
 crate::raster: impl Mask
 crate::raster: impl Mask :: pub fn all(width: usize, height: usize) -> Mask

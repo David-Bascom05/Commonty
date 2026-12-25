@@ -15,6 +15,14 @@ pub enum Blend {
     Lighten,
     Difference,
     Exclusion,
+    HardLight,
+    SoftLight,
+    ColorDodge,
+    ColorBurn,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 
 impl Blend {
@@ -27,6 +35,14 @@ impl Blend {
             "Lighten" => Blend::Lighten,
             "Difference" => Blend::Difference,
             "Exclusion" => Blend::Exclusion,
+            "HardLight" => Blend::HardLight,
+            "SoftLight" => Blend::SoftLight,
+            "ColorDodge" => Blend::ColorDodge,
+            "ColorBurn" => Blend::ColorBurn,
+            "Hue" => Blend::Hue,
+            "Saturation" => Blend::Saturation,
+            "Color" => Blend::Color,
+            "Luminosity" => Blend::Luminosity,
             _ => Blend::Normal,
         }
     }
@@ -41,8 +57,70 @@ impl Blend {
             Blend::Lighten => b.max(s),
             Blend::Difference => (b - s).abs(),
             Blend::Exclusion => b + s - 2.0 * b * s,
+            Blend::HardLight => if s <= 0.5 { 2.0 * b * s } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - s) },
+            Blend::SoftLight => {
+                if s <= 0.5 {
+                    b - (1.0 - 2.0 * s) * b * (1.0 - b)
+                } else {
+                    let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() };
+                    b + (2.0 * s - 1.0) * (d - b)
+                }
+            }
+            Blend::ColorDodge => if b == 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { (b / (1.0 - s)).min(1.0) },
+            Blend::ColorBurn => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - b) / s).min(1.0) },
+            // the non-separable modes mix all three channels together (`blend_rgb`)
+            Blend::Hue | Blend::Saturation | Blend::Color | Blend::Luminosity => s,
         }
     }
+
+    /// The mix of a backdrop and a source colour, each of three channels (0..=1)
+    pub fn blend_rgb(self, b: [f64; 3], s: [f64; 3]) -> [f64; 3] {
+        match self {
+            Blend::Hue => set_lum(set_sat(s, sat(b)), lum(b)),
+            Blend::Saturation => set_lum(set_sat(b, sat(s)), lum(b)),
+            Blend::Color => set_lum(s, lum(b)),
+            Blend::Luminosity => set_lum(b, lum(s)),
+            _ => [self.mix(b[0], s[0]), self.mix(b[1], s[1]), self.mix(b[2], s[2])],
+        }
+    }
+}
+
+fn lum(c: [f64; 3]) -> f64 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+fn sat(c: [f64; 3]) -> f64 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+fn clip_color(c: [f64; 3]) -> [f64; 3] {
+    let l = lum(c);
+    let (n, x) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    let mut c = c;
+    if n < 0.0 {
+        for v in &mut c { *v = l + (*v - l) * l / (l - n) }
+    }
+    if x > 1.0 {
+        for v in &mut c { *v = l + (*v - l) * (1.0 - l) / (x - l) }
+    }
+    c
+}
+
+fn set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
+    let d = l - lum(c);
+    clip_color([c[0] + d, c[1] + d, c[2] + d])
+}
+
+fn set_sat(c: [f64; 3], s: f64) -> [f64; 3] {
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|a, b| c[*b].partial_cmp(&c[*a]).unwrap_or(std::cmp::Ordering::Equal));
+    let (hi, mid, lo) = (idx[0], idx[1], idx[2]);
+    let mut out = [0.0; 3];
+    if c[hi] > c[lo] {
+        out[mid] = (c[mid] - c[lo]) * s / (c[hi] - c[lo]);
+        out[hi] = s;
+    }
+    out
 }
 
 /// A bitmap of RGBA bytes (not premultiplied), made white and opaque
@@ -76,10 +154,11 @@ impl Bitmap {
     }
     /// Mixes `rgb` (0..=255 each) into pixel byte offset `o` with coverage-and-alpha `k`, in the current mode
     pub fn put(&mut self, o: usize, rgb: [f64; 3], k: f64) {
-        for (px, c) in self.data[o..o + 3].iter_mut().zip(rgb) {
-            let b = *px as f64 / 255.0;
-            let src = self.blend.mix(b, c / 255.0) * 255.0;
-            *px = (b * 255.0 * (1.0 - k) + src * k + 0.5) as u8;
+        let b = [self.data[o] as f64 / 255.0, self.data[o + 1] as f64 / 255.0, self.data[o + 2] as f64 / 255.0];
+        let mixed = self.blend.blend_rgb(b, [rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0]);
+        for i in 0..3 {
+            let src = mixed[i].clamp(0.0, 1.0) * 255.0;
+            self.data[o + i] = (b[i] * 255.0 * (1.0 - k) + src * k + 0.5) as u8;
         }
     }
 

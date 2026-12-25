@@ -825,3 +825,49 @@ fn an_ext_g_state_sets_the_line_cap_join_miter_and_dash() {
     assert_eq!(page("/LC 0").pixel(93, 50), WHITE);
     assert_eq!(page("/LC 2").pixel(93, 50), [0, 0, 0, 255]);
 }
+
+#[test]
+fn the_rest_of_the_blend_modes_mix_with_what_is_under() {
+    let page = |bm: &str| {
+        let c = "1 1 0 rg 0 0 100 100 re f /G2 gs 0 1 1 rg 0 0 100 100 re f";
+        let ext = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /G2 << /BM /{bm} >> >> >> >>");
+        let cc = format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, ext),
+            (4, cc),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs)).pixel(50, 50)
+    };
+    // backdrop yellow (1 1 0), source cyan (0 1 1), channel by channel (11.3.5)
+    assert_eq!(page("HardLight"), [0, 255, 255, 255]);
+    assert_eq!(page("SoftLight"), [255, 255, 0, 255]);
+    assert_eq!(page("ColorDodge"), [255, 255, 0, 255]);
+    assert_eq!(page("ColorBurn"), [255, 255, 0, 255]);
+    // the non-separable ones: luminosity of the source on the colour of the backdrop (0.89 to 0.7, clipped back into range)
+    let l = page("Luminosity");
+    assert!((l[0] as i32 - 201).abs() <= 1 && l[0] == l[1] && l[2] == 0, "{l:?}");
+    // a gray source changes the saturation and keeps the hue's luminosity: no colour left of the yellow
+    let page_gray = |bm: &str| {
+        let c = "1 1 0 rg 0 0 100 100 re f /G2 gs 0.5 g 0 0 100 100 re f";
+        let ext = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /G2 << /BM /{bm} >> >> >> >>");
+        let cc = format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, ext),
+            (4, cc),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs)).pixel(50, 50)
+    };
+    let s = page_gray("Saturation");
+    assert!(s[0] == s[1] && s[1] == s[2], "{s:?}");
+    let c = page_gray("Color");
+    assert!(c[0] == c[1] && c[1] == c[2], "{c:?}");
+    // Hue of a gray source over yellow: no hue to take, so the backdrop's luminosity stands as a gray
+    let h = page_gray("Hue");
+    assert!(h[0] == h[1] && h[1] == h[2], "{h:?}");
+}
