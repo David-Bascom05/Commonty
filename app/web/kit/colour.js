@@ -7,6 +7,7 @@
 "use strict";
 
 import { el, icon } from "./dom.js";
+import "./tabs.js";
 import { two, hex, fromHex, toHsv, fromHsv, toHsl, fromHsl } from "./colours.js";
 
 const lies = (color, alpha) => `linear-gradient(${color}${two(alpha * 255)}, ${color}${two(alpha * 255)}), var(--checks)`;
@@ -89,8 +90,8 @@ export function colourMenu({ color, alpha = 1, recent = [], saved = [], oninput,
       numbers.replaceChildren(input("H °", h.h, 360, put("h")), input("S %", h.s, 100, put("s")), input("L %", h.l, 100, put("l")), opacity);
     }
   }
-  const kinds = el("div", { className: "c-col-kinds", role: "radiogroup", ariaLabel: "Numbers" }, ...["HEX", "RGB", "HSL"].map((k) =>
-    el("button", { type: "button", role: "radio", text: k, ariaChecked: String(k === kind), onclick: (e) => { kind = k; for (const b of kinds.children) b.ariaChecked = String(b === e.currentTarget); fields(); } })));
+  const kinds = el("c-tabs", { tabs: ["HEX", "RGB", "HSL"].map((k) => ({ key: k, label: k })), active: kind, ariaLabel: "Numbers" });
+  kinds.addEventListener("change", (e) => { kind = e.detail; fields(); });
 
   // the colours named by the person
   const names = el("div", { className: "c-col-saved" });

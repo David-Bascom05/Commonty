@@ -68,6 +68,8 @@ export function dropper(ed, done) {
     move: show,
     // exactly this pixel, once its square is here
     async pick(e) { const p = pixel(e); if (!p) return; try { stop(await pixels.get(p.x, p.y)); } catch (err) { stop(null); ed.wrong(err); } },
+    // a finger that turned out to pinch, or was taken away
+    hide() { last = null; lens.hidden = true; },
     stop: () => stop(null),
   };
 }

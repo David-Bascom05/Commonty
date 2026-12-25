@@ -62,6 +62,8 @@ export const photoEdit = {
       marking: () => part === "Markup" && !space && Boolean(src),
       // a step done: it can be undone from here
       done() { history.push(recipe); buttons(); },
+      // words being typed: a change, a step once they are written
+      typing() { buttons(); },
       waits(text) { waits.textContent = text; },
       wrong: (e) => fail(e),
     };
@@ -195,11 +197,11 @@ export const photoEdit = {
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
     const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); } });
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
-    const unsaved = () => Boolean(src) && !same(recipe, saved);
+    const unsaved = () => Boolean(src) && (marks.typed() || !same(recipe, saved));
     function buttons() {
-      undo.disabled = !history.canUndo;
+      undo.disabled = !history.canUndo && !marks.typed();
       redo.disabled = !history.canRedo;
-      revert.disabled = !src || same(recipe, plain());
+      revert.disabled = !src || (!marks.typed() && same(recipe, plain()));
       save.disabled = !unsaved();
       tell(invoke, fail);
     }
@@ -237,7 +239,7 @@ export const photoEdit = {
         if (!unsaved()) return true;
         const answer = await question();
         if (answer === "save") return keep();
-        if (answer === "discard") { recipe = saved; paint(); controls(); ed.done(); }
+        if (answer === "discard") { marks.drop(); recipe = saved; paint(); controls(); ed.done(); }
         return answer === "discard";
       },
     };

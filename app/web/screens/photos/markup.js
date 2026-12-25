@@ -8,8 +8,8 @@ import { invoke, fail } from "../../app.js";
 import { colourMenu } from "../../kit/colour.js";
 import { hex, two } from "../../kit/colours.js";
 import { iconButton } from "../../shared/photo/parts.js";
-import { wordsLayer } from "./words.js";
-import { bounds, hit, moved, handles, resized } from "./marks.js";
+import { wordsLayer, wordsOnly, letWordsGo } from "./words.js";
+import { bounds, hit, moved, handles, resized, evenly } from "./marks.js";
 import { dropper } from "./dropper.js";
 
 const TOOLS = [["select", "Select", "V"], ["pen", "Pen", "P"], ["highlighter", "Highlighter", "H"], ["arrow", "Arrow", "A"], ["rect", "Rectangle", "R"], ["ellipse", "Ellipse", "E"], ["text", "Text", "T"]];
@@ -20,6 +20,7 @@ let kept = { recent: [], saved: [] };
 
 export function markup(ed) {
   let tool = "pen", picked = -1, drawing = null, grip = null, words = null, drop = null, menu = null;
+  let aimed = false; // a finger down with the eyedropper: it picks where it is lifted
   const near = () => 8 / ed.box.w;
   const size = () => ed.box;
   const pen = document.createElement("canvas").getContext("2d");
@@ -144,7 +145,7 @@ export function markup(ed) {
   function type(i, at) {
     const mark = i >= 0 ? marks()[i] : { kind: "text", at, text: "", color: next.color, opacity: next.opacity, size: next.size };
     picked = i;
-    const input = el("input", { type: "text", className: "ph-words", maxLength: 250, value: mark.text, ariaLabel: "Text", spellcheck: false, oninput: () => style(),
+    const input = el("input", { type: "text", className: "ph-words", maxLength: 250, value: mark.text, ariaLabel: "Text", spellcheck: false, oninput: () => { style(); ed.typing(); },
       onkeydown: (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); write(); } } });
     words = { input, mark, i };
     ed.stage.append(input);
@@ -153,11 +154,16 @@ export function markup(ed) {
     ed.paint();
     input.focus();
   }
+  // words typed and not on the photo yet are a change like any other
+  const typed = () => Boolean(words) && words.input.value.trim() !== words.mark.text;
+  function unwrite() {
+    words?.input.remove();
+    words = null;
+  }
   function write() {
     if (!words) return;
     const { input, mark, i } = words, text = input.value.trim(), l = looks();
-    words = null;
-    input.remove();
+    unwrite();
     if (i >= 0 && !text) { picked = i; remove(); return; }
     if (text) {
       const m = { ...mark, text, color: l.color, opacity: l.opacity, size: l.size };
@@ -179,7 +185,11 @@ export function markup(ed) {
   };
   function down(e) {
     if (e.button || !ed.marking() || e.target.closest?.("button, input, .ph-menu")) return;
-    if (drop) { if (e.pointerType === "touch") drop.move(e); else drop.pick(e); return; }
+    if (drop) {
+      if (e.pointerType !== "touch") drop.pick(e);
+      else { aimed = e.isPrimary; if (aimed) drop.move(e); }
+      return;
+    }
     const p = ed.at(e);
     if (words) { write(); return; }
     if (tool === "select") {
@@ -201,7 +211,7 @@ export function markup(ed) {
     if (grip || drawing) try { ed.stage.setPointerCapture(e.pointerId); } catch { /* it is gone */ }
   }
   function move(e) {
-    if (drop) { drop.move(e); return; }
+    if (drop) { if (e.pointerType !== "touch" || aimed) drop.move(e); return; }
     if (grip) {
       const p = ed.at(e);
       replace(picked, grip.name ? resized(grip.from, grip.name, p, size(), wide, e.shiftKey) : moved(grip.from, p.x - grip.at.x, p.y - grip.at.y, size(), wide));
@@ -220,16 +230,18 @@ export function markup(ed) {
         if (Math.hypot((p.x - l.x) * b.w, (p.y - l.y) * b.h) >= 1.5) m.points.push(p);
       } else if (m.kind === "arrow") m.to = p;
       else {
-        let [dx, dy] = [p.x - s.x, p.y - s.y];
         // Shift: a square or a circle
-        if (e.shiftKey) { const d = Math.max(Math.abs(dx) * b.w, Math.abs(dy) * b.h); dx = Math.sign(dx || 1) * Math.min(d / b.w, dx < 0 ? s.x : 1 - s.x); dy = (Math.sign(dy || 1) * Math.abs(dx) * b.w) / b.h; }
-        m.rect = { x: Math.max(0, Math.min(s.x, s.x + dx)), y: Math.max(0, Math.min(s.y, s.y + dy)), w: Math.abs(dx), h: Math.abs(dy) };
+        m.rect = e.shiftKey ? evenly(s, p, b) : { x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) };
       }
     }
     ed.paint();
   }
   function up(e) {
-    if (drop && e.pointerType === "touch") { drop.pick(e); return; }
+    if (drop) {
+      if (aimed && e.type === "pointerup") drop.pick(e); else if (aimed) drop.hide();
+      aimed = false;
+      return;
+    }
     if (grip) { const did = grip.moved; grip = null; if (did) ed.done(); return; }
     if (!drawing) return;
     const m = drawing.mark, b = size();
@@ -244,7 +256,7 @@ export function markup(ed) {
   ed.stage.addEventListener("pointerup", up);
   ed.stage.addEventListener("pointercancel", up);
   // a second finger: the picture is moved, what the first began is dropped
-  ed.stage.addEventListener("two", () => { if (grip) { replace(picked, grip.from); grip = null; } drawing = null; ed.paint(); });
+  ed.stage.addEventListener("two", () => { aimed = false; drop?.hide(); if (grip) { replace(picked, grip.from); grip = null; } drawing = null; ed.paint(); });
   ed.stage.addEventListener("dblclick", (e) => {
     if (tool !== "select" || !ed.marking()) return;
     const i = hit(marks(), ed.at(e), size(), near(), wide);
@@ -252,7 +264,8 @@ export function markup(ed) {
   });
 
   // --- drawing
-  function one(g, m, W, H) {
+  // `who`: which of the photo's texts it is, `many` how many there are
+  function one(g, m, W, H, who, many) {
     g.strokeStyle = g.fillStyle = m.color;
     g.lineWidth = Math.max(1, (m.width ?? 0.01) * W);
     g.lineCap = g.lineJoin = "round";
@@ -270,9 +283,8 @@ export function markup(ed) {
     else if (m.kind === "ellipse") g.ellipse((m.rect.x + m.rect.w / 2) * W, (m.rect.y + m.rect.h / 2) * H, (m.rect.w * W) / 2, (m.rect.h * H) / 2, 0, 0, 2 * Math.PI);
     else {
       // drawn by this device as its export draws them, laid on when ready
-      const px = m.size * W;
-      const l = px <= 2000 ? wordsLayer(m.text, m.at.x * W, m.at.y * H, px, m.color, () => ed.paint()) : null;
-      if (l) g.drawImage(l.canvas, l.left, l.top);
+      const l = wordsLayer(who, { text: m.text, x: m.at.x * W, y: m.at.y * H, px: m.size * W, color: m.color, wide: wide(m) / m.size, many }, () => ed.paint());
+      if (l) g.drawImage(l.canvas, l.x, l.y, l.w, l.h);
       return;
     }
     g.stroke();
@@ -283,7 +295,11 @@ export function markup(ed) {
     g.beginPath();
     g.rect(0, 0, b.w, b.h);
     g.clip();
-    marks().forEach((m, i) => { if (words?.i !== i) one(g, m, b.w, b.h); });
+    // a text is told by its words, and by its order among those alike
+    const texts = marks().filter((m) => m.kind === "text"), whos = new Map();
+    for (const m of texts) whos.set(m, `${texts.filter((x) => x.text === m.text).indexOf(m)} ${m.text}`);
+    wordsOnly(new Set(whos.values()));
+    marks().forEach((m, i) => { if (words?.i !== i) one(g, m, b.w, b.h, whos.get(m), texts.length); });
     if (drawing) one(g, drawing.mark, b.w, b.h);
     g.restore();
     g.globalAlpha = 1;
@@ -321,11 +337,13 @@ export function markup(ed) {
   }
   show();
   return {
-    tools, draw, key,
+    tools, draw, key, typed,
+    // what is being typed is not wanted
+    drop() { unwrite(); show(); },
     // whether a press there is for moving the picture: nothing of ours is under it
     idle: (e) => tool === "select" && !drop && !words && !held(ed.at(e)) && hit(marks(), ed.at(e), size(), near(), wide) < 0,
     // put down whatever is in hand: another part, a step back, Save
     let() { shut(); drop?.stop(); write(); picked = -1; grip = drawing = null; show(); },
-    leave() { shut(); drop?.stop(); },
+    leave() { shut(); drop?.stop(); unwrite(); letWordsGo(); },
   };
 }
