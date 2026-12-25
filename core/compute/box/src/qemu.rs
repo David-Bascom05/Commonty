@@ -238,7 +238,11 @@ impl Installed {
             .arg(format!("--uid={uid}"))
             .arg(format!("--gid={uid}"))
             .arg(format!("--property=MemoryMax={}", Self::memory_max(c)))
-            .arg(format!("--property=CPUQuota={}%", c.cpu_millis / 10));
+            .arg(format!("--property=CPUQuota={}%", c.cpu_millis / 10))
+            // under pressure storage wins (os/services/compute): in the
+            // services' slice, below storage's weight, and shed before it
+            .arg("--slice=commonty-computers.slice")
+            .arg("--property=OOMScoreAdjust=600");
         for p in [
             "NoNewPrivileges=yes",
             "PrivateTmp=yes",
