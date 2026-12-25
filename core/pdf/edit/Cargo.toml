@@ -14,6 +14,8 @@ flate2 = "1"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 ring = "0.17"
 sha2 = "0.10"
+# a photo written again without what was under a box: as the library reads them
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]
 commonty-storage = { path = "../../storage/store" }

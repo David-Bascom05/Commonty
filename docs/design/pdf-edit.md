@@ -114,7 +114,30 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
   and at a lock. A signed version is sent on as a saved one is.
 - What is saved after signing is added after it, so the signature still matches what it was over.
 
-## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs`, `forms.rs` and `sign.rs`; the last two in `app/tauri/src/pdf.rs`)
+## Redaction (`anew.rs`, `cut.rs`, `redact.rs`)
+
+A new file beside the original ("lease (redacted).pdf", never over an existing one); the original stays as it is, and
+unless the person says to replace it. Then the redacted PDF is
+its next version, and the screen says that the version before is still kept, with everything in it. The new file is made from nothing with what the pages draw, so notes, form values, titles,
+bookmarks, tags, scripts, attached files and earlier versions do not come along.
+
+- Every page's content is run and written again. A letter whose middle is under a box goes; if one of a text object
+  goes, the whole object is written with each run at its own place, so that no step tells how wide the letter was.
+- Lines lose the points in a box (`cut`); a picture's samples there become zero, in its mask as well (`blacken`). A
+  photo is decoded and written again. CCITT, JBIG2 and JPEG 2000 pictures under a box are refused.
+- Words nobody sees go, but not those over a scan and outside the boxes. Layers that are off go.
+- Looks of annotations and form answers become part of the page; web links outside the boxes stay unless the address
+  holds a removed word. A black box is painted last.
+- Refused, never guessed: damaged or encrypted files, fonts whose letters cannot be placed for sure.
+- A photo that stays loses its place, date, comment and small picture, and whatever stands after its end.
+- Read back: pages and sizes the same, no letter left in a box, pages drawn and compared outside the boxes. Removed
+  words still found elsewhere are told to the person, with their pages, before anything is written.
+- The proof is not ours alone: `tests/redact.rs` puts a word in every place a PDF can hold it, and looks for it in the
+  new file with qpdf (every object and stream) and poppler (text, details, links, attached files, pictures). GitHub's
+  runs require both programs (`COMMONTY_PDF_TOOLS`); the app does not hold them.
+- Known limits: the gap's width shows; the letters used stay in the font.
+
+## Threats, each with its test (`tests/safe.rs`, `gone.rs`, `marks.rs`, `forms.rs`, `sign.rs` and `redact.rs`; the last two in `app/tauri/src/pdf.rs`)
 
 | What could go wrong | What holds |
 |---|---|
@@ -126,6 +149,10 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
 | A wrong file is handed on | read back: each object is what was asked, or where it was; the pages are right |
 | Words of a deleted page stay in the file | written anew from what is still used; a test looks for them in every place they can be |
 | Words of a deleted or changed note stay in the file | written anew as well; a test looks for them. A signed file keeps them, and the guide says so |
+| Something covered is only painted over | the new file is made from what stays, never from the old one with things taken out; qpdf and poppler look for it |
+| A covered word is still said on another page | told before saving, with the pages |
+| A box covers one letter here and another in other readers | letters are placed by the file's widths, or the standard fonts' own; else refused |
+| A redacted file takes the original's place unasked | written to a name no file ever had; replacing is a choice of its own, asked twice |
 | A note's words act as part of the window | set as text, never as markup; 20,000 letters at most, control characters dropped |
 | A remaining page loses something with the deleted one | refused when what it draws with is among what goes; files damaged at random are saved right or refused |
 | A mark takes something else off a page | only a mark that was read can be taken off, by its place; a list of annotations not read whole is refused |
@@ -141,7 +168,7 @@ half is `app/web/shared/pdf/fill.js`, opened with Fill in, which the bar has onl
 ## What it does not do
 
 - What a deleted page shared stays: a picture another page shows, the letters in a shared font, a tag over two
-  pages with its words, attached files, the title. This is no redaction, which will make a new file.
+  pages with its words, attached files, the title. Deleting is no redaction.
 - A highlight or a drawing taken off is no longer on the page, but its place stays in the file's earlier bytes.
 - Links to a deleted page stay and lead nowhere. Page labels are not counted anew.
 - After pages are turned or moved a signature still covers the bytes it covered. A reader may say that the file

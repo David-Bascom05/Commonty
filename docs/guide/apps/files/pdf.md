@@ -29,6 +29,21 @@ While reading, click a note, or a highlight with a comment, to see what it says 
 3. To turn or delete pages, click them, then **Turn** or **Delete**.
 4. Choose **Save**, then **Done**.
 
+## Redact a PDF
+
+Redacting takes words and pictures out of a PDF for good, so that you can hand it on.
+
+1. Open the PDF in Files, choose **More** (the three dots), then **Redact**.
+2. Drag over what is to go, or click a word. To take a cover off again, click it and choose **Uncover**.
+3. Choose **Save**. If a word you covered can still be read elsewhere in the PDF, Commonty names it and its pages. Choose **Back** to cover those too.
+4. Choose **Save** again. You get a new PDF beside the original, such as “lease (redacted).pdf”.
+
+What you covered is not in the new PDF, not even out of sight. Notes, form fields, bookmarks, attached files, hidden layers, the title and author, and earlier versions inside the file are gone too. What notes and answers looked like stays on the page, unless you covered it.
+
+The original stays as it is. To put the redacted PDF in its place, choose **Replace original**. Commonty then still keeps the PDF as it was as an earlier version, with everything in it.
+
+Check the new PDF before you send it. A black box shows how wide the words under it were, and the text around it can give them away.
+
 ## Print or save a copy
 
 1. Open the PDF and choose **More** (the three dots).
@@ -48,6 +63,7 @@ Commonty keeps the PDF as it was before the save as an earlier version, with eve
 
 - **The PDF is signed.** Deleting a page breaks the signature, and Commonty says so first. Marks, and pages moved or turned, leave the signed part as it is.
 - **A letter cannot be written.** Text on a page has the letters of Western Europe only, so far. A note takes any letter.
+- **A page cannot be redacted.** Some fonts, patterns and scans cannot be taken apart safely yet. Commonty then says which page, and saves nothing.
 - **The PDF cannot be changed.** Damaged and encrypted PDFs can be read but not changed. Nor can a PDF you open from a mail or a page.
 - **A mark from another program cannot be changed.** Stamps, shapes and styled text only show, so far.
 

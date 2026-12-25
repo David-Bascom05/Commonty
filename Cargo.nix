@@ -10609,6 +10609,12 @@ rec {
             packageId = "flate2";
           }
           {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
             name = "p256";
             packageId = "p256 0.13.2";
             usesDefaultFeatures = false;

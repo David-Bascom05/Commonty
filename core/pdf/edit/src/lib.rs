@@ -10,12 +10,15 @@
 //! repaired, whose page tree has holes, or that is encrypted is refused.
 #![forbid(unsafe_code)]
 
+mod anew;
 mod append;
 mod arrange;
+mod cut;
 mod der;
 mod forms;
 pub mod lines;
 mod marks;
+mod redact;
 mod rewrite;
 mod sign;
 mod write;
@@ -23,6 +26,7 @@ mod write;
 pub use arrange::{may_save, save, Arrangement, Placed};
 pub use forms::{fields, fill, has_form, has_sums, Field, Kind};
 pub use marks::{laid, mark, marks, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Word};
+pub use redact::{redact, Redacted};
 pub use rewrite::may_delete;
 pub use sign::{sign, signatures, Signatures, Signed, State};
 
@@ -45,6 +49,10 @@ pub enum Refused {
     OffPage,
     /// a letter that text put on a page cannot have yet
     Letter(char),
+    /// what is under a box cannot be taken out: why
+    Cannot(&'static str),
+    /// the same, on this page (from 0)
+    CannotOn(usize, &'static str),
     /// what was made did not read back as it should
     ReadBack(&'static str),
     Pdf(commonty_pdf::Error),
@@ -60,6 +68,8 @@ impl fmt::Display for Refused {
             Refused::TooMuch => write!(f, "more than one save takes"),
             Refused::OffPage => write!(f, "the mark is not on the page"),
             Refused::Letter(c) => write!(f, "the font has no {c:?}"),
+            Refused::Cannot(why) => write!(f, "{why}"),
+            Refused::CannotOn(page, why) => write!(f, "page {}: {why}", page + 1),
             Refused::ReadBack(what) => write!(f, "the saved file did not read back: {what}"),
             Refused::Pdf(e) => e.fmt(f),
         }

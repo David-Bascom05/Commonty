@@ -6,7 +6,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::sitting::OfSitting;
 use commonty_pdf::Cancel;
 use commonty_shared_pdf::{Failure, Sessions, Viewer};
-use commonty_storage::VersionId;
+use commonty_storage::{Client, VersionId};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +35,8 @@ struct Kept {
     own: bool,
     // the version that was read: a save goes on top of it, or beside what replaced it
     base: Option<VersionId>,
+    // the redacted PDF, made and not written yet
+    redacted: Option<Arc<Vec<u8>>>,
 }
 
 impl OfSitting for Open {
@@ -49,7 +51,9 @@ fn sessions<R>(device: &Device, f: impl FnOnce(&Sessions) -> R) -> Result<R, Str
 /// What the window asks of a PDF an app opened with `open`
 pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
     match action["do"].as_str() {
-        Some("save") => return put(device, action, |v| v.changed(action, &Cancel::new()).map_err(|e| e.to_string())),
+        Some("save") => return save(device, action, |v| v.changed(action, &Cancel::new()).map_err(|e| e.to_string())),
+        Some("redact") => return redact(device, action),
+        Some("redacted") => return redacted(device, action),
         Some("sign") => return sign(device, action),
         Some("signatures") => return working(device, action, "signatures", |v, stop| v.signatures(stop).map_err(|e| e.to_string())),
         Some("stop") => {
@@ -103,7 +107,7 @@ pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String> {
 /// A mail's attachment, which is only read; `name` is what a copy of it is called
 pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String> {
     let id = open(device, bytes)?;
-    keep(device, id, Kept { name, own: false, base: None })?;
+    keep(device, id, Kept { name, own: false, base: None, redacted: None })?;
     Ok(id)
 }
 
@@ -136,7 +140,7 @@ pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
     // another name; its save is a file of its own
     let base = device.read_copy()?.resolve(&name).ok().filter(|v| v.path == name.as_bytes()).map(|v| v.id);
     let id = open(device, device.get_file(&name)?)?;
-    keep(device, id, Kept { name, own: true, base })?;
+    keep(device, id, Kept { name, own: true, base, redacted: None })?;
     Ok(id)
 }
 
@@ -155,13 +159,23 @@ fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
 /// file: made and read back first, then given to storage, which keeps the
 /// version before. `beside`: another device had changed the file meanwhile,
 /// and both are kept
-fn put(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Viewer, String>) -> Result<Value, String> {
+fn save(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Viewer, String>) -> Result<Value, String> {
+    let (id, viewer, kept) = own(device, action)?;
+    let new = make(&viewer)?;
+    put(device, id, kept, new)
+}
+
+// an open PDF that is a file of the person's own
+fn own(device: &Device, action: &Value) -> Result<(u64, Arc<Viewer>, Kept), String> {
     let id = action["session"].as_u64().ok_or("no session")?;
     let s = device.this_sitting().ok_or("locked")?;
     let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
-    let viewer = viewer.ok_or("this PDF is not open")?;
-    let Kept { name, base, .. } = kept.filter(|k| k.own).ok_or("This PDF cannot be saved here.")?;
-    let new = make(&viewer)?;
+    Ok((id, viewer.ok_or("this PDF is not open")?, kept.filter(|k| k.own).ok_or("This PDF cannot be saved here.")?))
+}
+
+// `new` as the file's next version, and open in the place of `id`
+fn put(device: &Device, id: u64, Kept { name, base, .. }: Kept, new: Viewer) -> Result<Value, String> {
+    let s = device.this_sitting().ok_or("locked")?;
     let (version, beside) = device.by("pdf").with_client_mut(|c| {
         let beside = c.heads_of(&name).first().map(|v| v.id) != base;
         let v = c.put_on(&name, new.document().data(), base).map_err(|e| device.write_failed(e))?;
@@ -169,7 +183,7 @@ fn put(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Vie
     })?;
     let pages = new.info().sizes();
     let session = s.memory(|o: &mut Open| o.0.replace(id, new)).flatten().ok_or("locked")?;
-    keep(device, session, Kept { name, own: true, base: Some(version) })?;
+    keep(device, session, Kept { name, own: true, base: Some(version), redacted: None })?;
     Ok(json!({ "session": session, "pages": pages, "beside": beside }))
 }
 
@@ -178,7 +192,48 @@ fn sign(device: &Device, action: &Value) -> Result<Value, String> {
     let name = action["name"].as_str().unwrap_or_default();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
     let new = working(device, action, "sign", |v, stop| v.signed(name, now, stop).map_err(|e| e.to_string()))?;
-    put(device, action, |_| Ok(new))
+    save(device, action, |_| Ok(new))
+}
+
+/// A new PDF without what the window's boxes cover, made and read back and kept
+/// in memory: nothing is written before the person has seen what it still says
+fn redact(device: &Device, action: &Value) -> Result<Value, String> {
+    let (id, viewer, kept) = own(device, action)?;
+    let (bytes, left) = viewer.redacted(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let name = beside(&*device.read_copy()?, &kept.name);
+    keep(device, id, Kept { redacted: Some(Arc::new(bytes)), ..kept })?;
+    Ok(json!({ "left": left, "name": last(&name) }))
+}
+
+/// The PDF `redact` made, written: as a file of its own beside the original,
+/// or, only where the person says `replace`, as the original's next version
+fn redacted(device: &Device, action: &Value) -> Result<Value, String> {
+    let (id, _, mut kept) = own(device, action)?;
+    let bytes = kept.redacted.take().ok_or("Nothing is redacted yet.")?;
+    if action["replace"] == true {
+        let new = Viewer::open(bytes.to_vec(), &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+        return put(device, id, kept, new);
+    }
+    let name = device.by("pdf").with_client_mut(|c| {
+        let name = beside(c, &kept.name);
+        c.put_on(&name, &bytes, None).map_err(|e| device.write_failed(e))?;
+        Ok(name)
+    })?;
+    keep(device, id, kept)?;
+    Ok(json!({ "name": last(&name) }))
+}
+
+/// "Taxes/lease (redacted).pdf" for "Taxes/lease.pdf": a name no file has or ever had
+fn beside(c: &Client, name: &str) -> String {
+    let (stem, end) = match name.char_indices().rev().nth(3) {
+        Some((i, _)) if name[i..].eq_ignore_ascii_case(".pdf") => name.split_at(i),
+        _ => (name, ".pdf"),
+    };
+    (1u32..).map(|n| if n == 1 { format!("{stem} (redacted){end}") } else { format!("{stem} (redacted {n}){end}") }).find(|n| c.versions_of(n).is_empty()).unwrap_or_default()
+}
+
+fn last(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
 }
 
 // pages being drawn at once: the rest wait their turn, so that scrolling a long
@@ -338,6 +393,72 @@ mod tests {
             assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first));
             Ok(())
         }).unwrap();
+    }
+
+    fn covered(session: &Value) -> Value {
+        // the words "Page 1"
+        json!({ "do": "redact", "session": session, "boxes": [[0, [60, 80, 300, 135]]] })
+    }
+    const NEW: &str = "Taxes/lease (redacted).pdf";
+    fn says(f: &[u8], what: &str) -> bool {
+        let d = commonty_pdf::Document::open(f.to_vec(), commonty_pdf::Limits::default(), &commonty_pdf::Cancel::new()).unwrap();
+        let c = commonty_pdf::Cancel::new();
+        d.pages(&c).unwrap().iter().any(|p| d.page_text(p, &c).unwrap().plain().contains(what)) || f.windows(what.len()).any(|w| w == what.as_bytes())
+    }
+
+    #[test]
+    fn a_redacted_pdf_is_a_file_of_its_own_and_the_original_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = json!(open_file(&d, N.into()).unwrap());
+        let write = json!({ "do": "redacted", "session": id, "replace": false });
+        assert!(handle(&d, &write).is_err());
+        let made = handle(&d, &covered(&id)).unwrap();
+        // the word stands on the other two pages as well, which the person is told
+        assert_eq!(made, json!({ "left": [{ "text": "Page", "pages": [1, 2] }], "name": "lease (redacted).pdf" }));
+        // nothing is written before the person says where it goes
+        assert!(d.get_file(NEW).is_err());
+        assert_eq!(handle(&d, &write).unwrap(), json!({ "name": "lease (redacted).pdf" }));
+        let new = d.get_file(NEW).unwrap();
+        assert!(says(&file, "Page 1") && !says(&new, "Page 1") && says(&new, "Page 2") && says(&new, "Page 3"));
+        assert_eq!((d.get_file(N).unwrap(), heads(&d)), (file.clone(), 1));
+        d.with_client(|c| { assert_eq!(c.versions_of(NEW).len(), 1); Ok(()) }).unwrap();
+        // written once; the next is another file, and the first stays
+        assert!(handle(&d, &write).is_err());
+        assert_eq!(handle(&d, &covered(&id)).unwrap()["name"], json!("lease (redacted 2).pdf"));
+        handle(&d, &write).unwrap();
+        assert_eq!(d.get_file(NEW).unwrap(), new);
+        assert!(d.get_file("Taxes/lease (redacted 2).pdf").is_ok());
+        // a window that names a place is not listened to, nor one for a mail's
+        let mail = json!(open_attached(&d, "x.pdf".into(), file.clone()).unwrap());
+        assert_eq!(handle(&d, &covered(&mail)), Err("This PDF cannot be saved here.".into()));
+        for boxes in [json!([]), json!(null), json!([[9, [0, 0, 9, 9]]]), json!([[0, [0, 0, "x", 9]]])] {
+            assert!(handle(&d, &json!({ "do": "redact", "session": id, "boxes": boxes })).is_err());
+        }
+        // what was made is let go with a lock
+        handle(&d, &covered(&id)).unwrap();
+        d.lock(Why::Asked);
+        assert_eq!(handle(&d, &write), Err("locked".into()));
+        d.unlock(Some(PIN)).unwrap();
+        assert!(handle(&d, &write).is_err());
+        assert_eq!(d.get_file(N).unwrap(), file);
+    }
+
+    #[test]
+    fn a_redacted_pdf_replaces_the_original_only_when_the_person_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let first = d.with_client(|c| Ok(c.heads_of(N)[0].id)).unwrap();
+        let id = json!(open_file(&d, N.into()).unwrap());
+        handle(&d, &covered(&id)).unwrap();
+        let out = handle(&d, &json!({ "do": "redacted", "session": id, "replace": true })).unwrap();
+        assert_eq!((&out["beside"], out["pages"].as_array().map(Vec::len)), (&json!(false), Some(3)));
+        assert!(!says(&d.get_file(N).unwrap(), "Page 1") && d.get_file(NEW).is_err() && heads(&d) == 1);
+        // the version before is still kept, as the screen says
+        d.with_client(|c| { assert!(c.versions_of(N).iter().any(|v| v.id == first) && !c.is_forgotten(first)); Ok(()) }).unwrap();
+        // and the new one is open in its place
+        assert_eq!(handle(&d, &json!({ "do": "text", "session": out["session"], "page": 0 })).unwrap()["lines"], json!([]));
+        assert!(handle(&d, &json!({ "do": "info", "session": id })).is_err());
     }
 
     #[test]

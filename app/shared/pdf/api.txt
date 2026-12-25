@@ -20,6 +20,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Encrypted
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Fixed(&'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Letter(char)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: NotPdf
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Page(usize, &'static str)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Stopped
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooMany
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooSlow
@@ -50,6 +51,7 @@ crate: impl Viewer :: pub fn may_arrange(&self, cancel: &Cancel) -> Result<(), F
 crate: impl Viewer :: pub fn may_delete(&self, cancel: &Cancel) -> Result<bool, Failure>
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
 crate: impl Viewer :: pub fn outline(&self, cancel: &Cancel) -> Result<Value, Failure>
+crate: impl Viewer :: pub fn redacted(&self, action: &Value, cancel: &Cancel) -> Result<(Vec<u8>, Value), Failure>
 crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
 crate: impl Viewer :: pub fn signatures(&self, cancel: &Cancel) -> Result<Value, Failure>
 crate: impl Viewer :: pub fn signed(&self, who: &str, when: u64, cancel: &Cancel) -> Result<Viewer, Failure>

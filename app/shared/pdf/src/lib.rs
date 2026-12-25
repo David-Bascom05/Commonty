@@ -15,7 +15,7 @@
 
 use commonty_pdf::{Cancel, Document, Error, Goal, Limits, Link, Places};
 use commonty_pdf_edit::lines::{lines, width, PAD};
-use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, save, sign, signatures, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, State};
+use commonty_pdf_edit::{fields, fill, has_form, has_sums, laid, mark, marks, tall, may_delete, may_save, redact, save, sign, signatures, unmarked, words, Arrangement, Bounds, Change, Field, Kind, Mark, Placed, Refused, Shape, State};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -44,6 +44,8 @@ pub enum Failure {
     Crashed,
     /// it cannot be changed: why, for the person
     Fixed(&'static str),
+    /// a page (from 0) cannot be redacted: why
+    Page(usize, &'static str),
 }
 
 impl From<Refused> for Failure {
@@ -56,6 +58,8 @@ impl From<Refused> for Failure {
             Refused::TooMuch => Failure::Fixed("That is more than one save takes."),
             Refused::OffPage => Failure::Fixed("A mark is not on its page."),
             Refused::Letter(c) => Failure::Letter(c),
+            Refused::Cannot(_) => Failure::Fixed("This PDF cannot be redacted yet."),
+            Refused::CannotOn(page, why) => Failure::Page(page, why),
             Refused::ReadBack(_) => Failure::Fixed("The changed PDF did not read back right, so it was not saved."),
             Refused::Pdf(Error::Cancelled) => Failure::Stopped,
             Refused::Pdf(e) => Failure::Unreadable(e.to_string()),
@@ -75,6 +79,7 @@ impl std::fmt::Display for Failure {
             Failure::Letter(c) => write!(f, "“{c}” cannot be written on a page yet. Letters of Western Europe can."),
             Failure::Crashed => write!(f, "This PDF could not be shown."),
             Failure::Fixed(why) => write!(f, "{why}"),
+            Failure::Page(n, why) => write!(f, "Page {} cannot be redacted yet: {why}.", n + 1),
         }
     }
 }
@@ -290,6 +295,18 @@ impl Viewer {
             json!({ "name": s.name, "day": s.day, "state": state })
         }).collect();
         Ok(json!({ "signatures": list, "more": all.more }))
+    }
+
+    /// A new PDF without what is under `action["boxes"]` (`[[page, [left, top, right, bottom]]]`),
+    /// read back already: its bytes, and the removed words it still says elsewhere,
+    /// `[{ "text", "pages" }]`. This one stays as it is
+    pub fn redacted(&self, action: &Value, cancel: &Cancel) -> Result<(Vec<u8>, Value), Failure> {
+        let boxes: Vec<(usize, Bounds)> = serde_json::from_value(action["boxes"].clone()).map_err(|_| Refused::OtherFile)?;
+        let boxes: Vec<(usize, Vec<Bounds>)> = boxes.into_iter().map(|(page, b)| (page, vec![b])).collect();
+        let make = std::panic::AssertUnwindSafe(|| redact(&self.doc, &boxes, cancel));
+        let new = std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??;
+        let left = new.left.iter().map(|(text, pages)| json!({ "text": text, "pages": pages })).collect();
+        Ok((new.doc.data().to_vec(), left))
     }
 
     /// Where its form is filled in, page by page, and whether the form would
