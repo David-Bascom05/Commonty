@@ -279,6 +279,22 @@
 .pages-pop .fcard:disabled { color: var(--ink-4); cursor: default; }
 .pages-screen .fcard .fname,
 .pages-pop .fcard .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a picture, a film or a sound put into the page is seen or played there; its card is behind it */
+.pages-screen .filecard.seen { position: relative; width: fit-content; max-width: 100%; }
+.pages-screen .filecard.seen > .fcard,
+.pages-screen .filecard.seen > c-iconbutton:not(.dbx) { display: none; }
+.pages-screen .filecard > .fshow { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
+.pages-screen .fshow img,
+.pages-screen .filecard > video.fplay { display: block; max-width: 100%; max-height: 520px; border-radius: var(--r); background: var(--panel); }
+.pages-screen .filecard > .fplay { flex: 0 1 auto; min-width: 0; }
+.pages-screen .filecard > audio.fplay { width: 420px; }
+.pages-screen .filecard.pic.seen > .dbx,
+.pages-screen .filecard.pic.seen > .fsave { position: absolute; top: 8px; right: 8px; border-radius: var(--r-sm); background: var(--paper); }
+.pages-screen .filecard.pic.seen > .fsave { right: 48px; padding: 4px 10px; }
+@media (hover: hover) {
+  .pages-screen .filecard.pic.seen:not(:hover, :focus-within) > .dbx,
+  .pages-screen .filecard.pic.seen:not(:hover, :focus-within) > .fsave { opacity: 0; }
+}
 .pages-screen .fcard .fmore { flex: none; font-size: var(--t-xs); color: var(--ink-3); }
 .pages-screen .fpick,
 .pages-pop .fpick { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }

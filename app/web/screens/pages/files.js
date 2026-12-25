@@ -7,6 +7,10 @@ export const isOwn = (name) => NAME.test(name ?? "");
 export const ownName = (name) => name.slice(name.lastIndexOf("/") + 1);
 export const DROP_MOST = 100_000_000;
 
+// what a page shows of a file itself: a picture as it is, the others once they are played
+const LOOKS = { image: /\.(png|jpe?g|gif|webp)$/i, video: /\.(mp4|m4v|mov|webm)$/i, audio: /\.(mp3|m4a|ogg|oga|opus|wav|flac)$/i };
+export const lookOf = (name) => Object.keys(LOOKS).find((k) => LOOKS[k].test(name ?? "")) ?? "";
+
 // what a card says of a file that cannot be opened here now
 export const said = (f) => (f?.state === "coming" ? "Not on this device yet" : "");
 
@@ -29,7 +33,54 @@ const base64 = (file) => new Promise((done, not) => {
   r.readAsDataURL(file);
 });
 
+const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
 export function files({ ask, fail, el, icon, size, open, put, remove }) {
+  // what the open page shows, by the file's name: drawn again, a line has it at
+  // once, and what plays plays on
+  const seen = new Map();
+  const forget = () => {
+    for (const s of seen.values()) if (s.address) URL.revokeObjectURL(s.address);
+    seen.clear();
+  };
+  // (one that cannot be read now keeps its card: opening it says why)
+  function picture(b, mirror, row) {
+    const show = (src) => {
+      row.classList.add("seen");
+      row.prepend(el("button", { type: "button", className: "fshow", ariaLabel: `Open ${ownName(b.name)}`, onclick: () => open(b, mirror.id) }, el("img", { alt: "", decoding: "async", src }))); // the whole picture opens it
+    };
+    const had = seen.get(b.name);
+    if (had) { show(had.src); return; }
+    ask({ do: "file_show", name: b.name }).then((r) => {
+      const src = `data:${r.mime};base64,${r.base64}`;
+      seen.set(b.name, { src });
+      if (row.isConnected) show(src);
+    }, () => null);
+  }
+  function player(b, row, kind) {
+    const show = (media) => { row.classList.add("seen"); row.prepend(media); };
+    const had = seen.get(b.name);
+    if (had) { show(had.media); return null; }
+    const play = el("c-iconbutton", { icon: "play", size: "small", label: "Play", onclick: async () => {
+      play.disabled = true;
+      try {
+        const r = await ask({ do: "file_show", name: b.name });
+        const address = URL.createObjectURL(new Blob([bytes(r.base64)], { type: r.mime }));
+        const media = el(kind, { className: "fplay", controls: true, autoplay: true, playsInline: true, src: address, ariaLabel: ownName(b.name) });
+        media.addEventListener("error", () => {
+          row.classList.remove("seen");
+          media.remove();
+          seen.delete(b.name);
+          URL.revokeObjectURL(address);
+          fail(`${ownName(b.name)} cannot be played on this device. Save it to open it in another app`);
+        }, { once: true });
+        if (!row.isConnected) { URL.revokeObjectURL(address); return; }
+        seen.set(b.name, { media, address });
+        show(media);
+      } catch (e) { fail(e); } finally { play.disabled = false; }
+    } });
+    return play;
+  }
   async function add(mirror, b, action = { do: "file_add" }) {
     let r;
     try { r = await ask({ ...action, page: mirror.id }); } catch (e) { fail(e); return; }
@@ -44,6 +95,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
   }
   return {
     add,
+    forget,
     async paste(mirror, b, given) {
       const list = [];
       for (const f of given) {
@@ -53,13 +105,17 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
       if (list.length) await place(mirror, b, list);
     },
     card(b, mirror) {
-      const name = ownName(b.name);
-      return el("div", { className: "blk filecard", dataset: { id: b.id, own: b.name } },
+      const name = ownName(b.name), kind = lookOf(b.name);
+      const row = el("div", { className: `blk filecard${kind === "image" ? " pic" : ""}`, dataset: { id: b.id, own: b.name } },
         el("button", { type: "button", className: "fcard", ariaLabel: `Open ${name}`, onclick: () => open(b, mirror.id) }, // the whole card opens it
-          icon("file", 18), el("span", { className: "fname", text: name, title: name }),
+          icon({ video: "film", audio: "music" }[kind] ?? "file", 18), el("span", { className: "fname", text: name, title: name }),
           el("span", { className: "fmore", text: Number.isFinite(b.size) ? size(b.size) : "" })),
-        el("c-button", { variant: "quiet", label: "Save", onclick: () => ask({ do: "file_save", name: b.name }).catch(fail) }),
+        el("c-button", { className: "fsave", variant: "quiet", label: "Save", onclick: () => ask({ do: "file_save", name: b.name }).catch(fail) }),
         el("c-iconbutton", { className: "dbx", size: "small", icon: "x", label: "Remove", onclick: () => remove(b, mirror) }));
+      if (kind === "image") picture(b, mirror, row);
+      const play = kind && kind !== "image" ? player(b, row, kind) : null;
+      if (play) row.prepend(play);
+      return row;
     },
     // a file that is not to be had now is said on its card
     async look(page, body) {
@@ -70,7 +126,7 @@ export function files({ ask, fail, el, icon, size, open, put, remove }) {
         if (!why) continue;
         for (const card of body.querySelectorAll(`[data-own="${CSS.escape(f.name)}"]`)) {
           card.querySelector(".fmore").textContent = why;
-          for (const b of card.querySelectorAll(".fcard, c-button")) b.disabled = true;
+          for (const b of card.querySelectorAll(".fcard, c-button, c-iconbutton:not(.dbx)")) b.disabled = true;
         }
       }
     },

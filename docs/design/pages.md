@@ -666,13 +666,18 @@ the document model in JavaScript).
 
 ## Files of a page
 
-- A file put into a page from a device (`/file`, dropped or pasted) is the
+- A file put into a page from a device ("/", dropped or pasted) is the
   page's own: `.commonty/pages/<page>/f/<random>/<name>`, as it was, in no
   other app. A block of the kind `file` names it, with its size.
 - It is on this device's disk, whole and sealed, before the block is
   written, and goes to storage behind that: adding one waits for no sync and
   no connection. Where the disk is full nothing is added, and it is said.
   Another device shows a file it has not been sent yet as not here yet.
+- "/" offers a photo, a video, a sound, a PDF or any file from this device, each
+  with the system's own window showing that kind first. A picture (PNG, JPEG,
+  GIF, WebP, 20 MB at most) is seen in the page itself. A film or a sound has
+  Play on its card and plays there, 100 MB at most; one this device cannot play
+  says so. All are the same kind of block, so an older version shows the card.
 - One drop or paste holds 100 MB at most; picked files have no limit of
   their own.
 - Taking the block out, or deleting the page, takes no file: Undo, history
