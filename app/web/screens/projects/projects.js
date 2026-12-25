@@ -1797,7 +1797,11 @@ function drawProject() {
   if (!v) { box.append(el("div", { className: "pj-bar" }, backTo()), el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   const p = v.project, m = v.team;
   metas.set(m.id, m);
+  const more = el("c-iconbutton", { className: "pj-project-more", icon: "more", label: "More", size: "small", onclick: () => {
+    import("../../kit/menu.js").then(({ menu }) => menu(more, [{ label: "Delete project", danger: true, onpick: () => deleteProject(p, m.id) }], { label: "Project" }), fail);
+  } });
   const bar = el("div", { className: "pj-bar" }, backTo(), el("span", { className: "pj-crumb", text: m.name }), starButton("project", p.id, m.id, p.name), links.projectFollow(p.id),
+    more,
     el("c-button", { label: "New issue", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
   const syms = Object.entries(PROJECT_SYMBOLS).map(([name, x]) => symbol(name, m, p[x.key], { p: x, words: "always", onclick: () => pickForProject(name) }));
   const head = el("header", { className: "pj-doc-head" },
@@ -1868,6 +1872,16 @@ async function setProject(field_, value) {
   try { await ask({ do: "setProject", id: place.project, field: field_, value }); } catch (e) { fail(e); }
   roadmapAns = null;
   refresh();
+}
+
+// its issues stay, in no project; undone, it has them again
+function deleteProject(p, team) {
+  const m = metas.get(team);
+  if (m) m.projects = m.projects.filter((x) => x.id !== p.id);
+  const gone = ask({ do: "setProject", id: p.id, field: "deleted" });
+  roadmapAns = null;
+  moveTo(place.from ?? { kind: "projects", team }, gone);
+  gone.then(() => toast(`${p.name} deleted`, "", () => undoLast()), () => {}); // behindPage says what went wrong
 }
 
 // `was`: one to change, or what was typed when a new one could not be saved
@@ -1963,6 +1977,8 @@ function commandMenu() {
       [`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id })],
     ]),
   ];
+  const open = place.kind === "project" ? projectAns.get(place.project) : null;
+  if (open) cmds.unshift(["Delete project", () => deleteProject(open.project, open.team.id)]);
   if (ids.length) {
     cmds.unshift(...issueActions(ids).map(([label, run]) => [`Set ${label.toLowerCase()}`, run]), ["Assign to me", () => setField(ids, "assignee", home?.me)],
       ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
