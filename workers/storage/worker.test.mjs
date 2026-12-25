@@ -408,17 +408,19 @@ test('made-up senders can neither reset a real sender\'s count nor be counted', 
 });
 
 test('a box\'s mailbox counts a day of frames, kept across an eviction with a row per ten', async () => {
-  const { RELAY_BOX, RELAY_SAVE_EVERY } = await import('./worker.js');
+  const { RELAY_BOX, RELAY_RECORDS, RELAY_SAVE_EVERY } = await import('./worker.js');
   const { env } = await service();
   const mailbox = env.MAILBOX.get(boxA.pub);
   later(86400 - (now() % 86400));
-  // from many boxes of the fleet, so no one sender's share is reached
+  // from many boxes of the fleet, so no one sender's share is reached; the
+  // day's last frames are records
   let k = 0;
+  let sent = 0;
+  const cls = () => (sent < RELAY_BOX.day * (1 - RELAY_RECORDS) ? 'reserved' : 'record');
   const send = () => mailbox.fetch('https://mailbox/send', {
     method: 'POST', body: new Uint8Array(8),
-    headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': `box${(k += 1) % 8}`, 'x-commonty-relay-class': 'reserved' },
+    headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': `box${(k += 1) % 12}`, 'x-commonty-relay-class': cls() },
   });
-  let sent = 0;
   let rows = 0;
   const put = mailbox.kept.set.bind(mailbox.kept);
   mailbox.kept.set = (k, v) => {
@@ -513,6 +515,101 @@ test('members\' devices cannot fill a box\'s minute and lock out its reserve', a
   const full = await send('box-last', 'reserved');
   assert.equal(full.status, 429);
   assert.equal(full.headers.get('x-commonty-spent'), 'box', 'the whole box, only now');
+});
+
+// A mailbox's day, from its first minute: twelve boxes send it 144 pieces,
+// each with its receipt, the account and its record, while members' devices
+// use all they may; `others` send first in each minute (of the day), whatever
+// they like
+async function aDayOfPieces(others = async () => {}) {
+  const { RELAY_BOX } = await import('./worker.js');
+  const { env } = await service();
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  later(86400 - (now() % 86400));
+  const midnight = now() + 86400;
+  let through = 0;
+  const send = async (from, cls) => {
+    const r = await mailbox.fetch('https://mailbox/send', {
+      method: 'POST', body: new Uint8Array(8),
+      headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': from, 'x-commonty-relay-class': cls },
+    });
+    if (r.status !== 429) through += now() < midnight ? 1 : 0;
+    return r.status !== 429;
+  };
+  const boxes = Array.from({ length: 12 }, (_, i) => ({ name: `box${i}`, pieces: 12, left: 0, at: 0 }));
+  let [longest, ended] = [0, 0];
+  while (!ended) {
+    await others(send, Math.floor((now() % 86400) / 60));
+    for (let i = 0; i < 18; i += 1) await send(`member${i % 6}`, 'member');
+    // a frame each in turn, as boxes at work at once send them
+    for (let turn = 0; turn < 8; turn += 1) {
+      for (const b of boxes) {
+        if (b.left) {
+          if (await send(b.name, 'record')) b.left -= 1;
+          if (!b.left) longest = Math.max(longest, now() - b.at);
+        } else if (b.pieces && (await send(b.name, 'reserved'))) {
+          Object.assign(b, { pieces: b.pieces - 1, left: 3, at: now() });
+        }
+      }
+    }
+    if (boxes.every((b) => !b.pieces && !b.left)) ended = now();
+    later(60);
+    assert.ok(now() < midnight + 9 * 86400, 'it ends');
+  }
+  assert.ok(through <= RELAY_BOX.day, `${through}: the day's limit is the same`);
+  return { longest, over: ended >= midnight, through };
+}
+
+test('no record waits until midnight after its piece: 12 boxes, 144 pieces, a mailbox whose day is spent', async () => {
+  const { RELAY_BOX } = await import('./worker.js');
+  const { longest, over, through } = await aDayOfPieces();
+  assert.ok(over, 'the day was spent, or this shows nothing');
+  assert.ok(through > RELAY_BOX.day * 0.9);
+  assert.ok(longest <= 900, `a record came ${longest} s after its piece`);
+});
+
+test('a box that sends records or pieces without end leaves the others the frames for theirs', async () => {
+  for (const cls of ['record', 'reserved']) {
+    // from shortly before the day's ordinary frames are spent, so that no
+    // other limit of theirs is reached
+    const { longest, over } = await aDayOfPieces(async (send, minute) => {
+      if (minute >= 25) for (let i = 0; i < 8; i += 1) for (const from of ['old1', 'old2', 'old3']) await send(from, cls);
+    });
+    assert.ok(over);
+    assert.ok(longest <= 900, `${cls}: a record came ${longest} s after its piece`);
+  }
+});
+
+test('only what follows a piece, from a box of the fleet or the owner, has the last of a mailbox\'s day', async () => {
+  const { RELAY_BOX, RELAY_RECORDS, RELAY_RECORDS_EACH } = await import('./worker.js');
+  const { env } = await service();
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  later(86400 - (now() % 86400));
+  const kept = Math.floor(RELAY_BOX.day * RELAY_RECORDS);
+  for (let i = 0; i < RELAY_BOX.day - kept; i += 1) {
+    if (i % RELAY_BOX.minute === 0) later(60);
+    const r = await mailbox.fetch('https://mailbox/send', {
+      method: 'POST', body: new Uint8Array(8),
+      headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': `filler${i % 10}`, 'x-commonty-relay-class': 'reserved' },
+    });
+    assert.notEqual(r.status, 429);
+  }
+  later(60);
+  fakeBox(env, boxA, honest);
+  const own = `o/${owner.pub}/`;
+  const send = async (op, name) => {
+    const { frame } = await sealRequest({ op, name, to: unhex(boxA.pub) }, boxB.sign, unhex(boxB.pub));
+    return (await worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', body: frame }), env)).status;
+  };
+  const [piece, record] = [`${own}pieces/ab/ab.2-1.0`, `${own}stripes/ab.2-1`];
+  assert.equal(await send(OP.put, piece), 429);
+  assert.equal(await send(OP.get, record), 429, 'a record read is none sent');
+  assert.equal(await send(OP.put, `${own}pieces/stripes/ab`), 429);
+  for (let i = 0; i < RELAY_RECORDS_EACH; i += 3) {
+    for (const name of [`${own}receipts/ab.2-1.0`, `${own}account`, record]) assert.equal(await send(OP.put, name), 200, name);
+  }
+  later(60);
+  assert.equal(await send(OP.put, record), 429, 'one sender has no more of them');
 });
 
 test('while the fleet is quiet only urgent frames go, at the quiet caps, and every answer says so', async () => {

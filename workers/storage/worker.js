@@ -1116,8 +1116,8 @@ export class Mailbox {
       const counted = request.headers.get(RELAYED_HEADER);
       if (counted) {
         const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
-        const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
-        const [wait, whose] = await this.budget(now(), counted === 'quiet', from, reserved);
+        const cls = request.headers.get(RELAY_CLASS_HEADER);
+        const [wait, whose] = await this.budget(now(), counted === 'quiet', from, cls === 'reserved' || cls === 'record', cls === 'record');
         if (wait > 0) {
           const r = budgetRefusal(wait, whose === 'box' ? 'that box\'s relay budget is spent' : 'your share of that box\'s relay budget is spent');
           r.headers.set(SPENT_HEADER, whose);
@@ -1147,10 +1147,13 @@ export class Mailbox {
   // No one sender may starve the rest: each sender has at most
   // RELAY_SHARE of the box's day and minute, and RELAY_RESERVED of the day
   // is kept for the fleet's boxes (repair), this service and the fleet
-  // owner's devices, which other members' devices cannot spend.
+  // owner's devices, which other members' devices cannot spend. The day's
+  // last RELAY_RECORDS go only to what follows a piece (`record`), so none
+  // that arrived waits for its record until midnight; RELAY_RECORDS_EACH of
+  // them for each sender.
   // [seconds to wait, 'box' or 'sender'], or [0, ''] for a frame let through.
   // Seconds to wait, or 0 for a request let through.
-  async budget(t, quiet, from = '', reserved = false) {
+  async budget(t, quiet, from = '', reserved = false, record = false) {
     const fresh = (d) => ({ d, normal: { n: 0, open: 0, by: {} }, quiet: { n: 0, open: 0, by: {} } });
     this.relay ??= (await this.ctx.storage.get('relay')) ?? fresh(0);
     if (!this.relay.normal) this.relay = fresh(0);
@@ -1163,10 +1166,12 @@ export class Mailbox {
     const day = quiet ? this.relay.quiet : this.relay.normal;
     const toMidnight = (d + 1) * 86400 - t;
     const toMinute = (m + 1) * 60 - t;
-    if (day.n >= caps.day) return [toMidnight, 'box'];
-    if (this.minute.n >= caps.minute) return [toMinute, 'box'];
     // each sender's share; senders past MOST_SHARES share one count
     const who = from && (Object.hasOwn(day.by, from) || Object.keys(day.by).length < MOST_SHARES) ? from : 'others';
+    const last = day.n >= caps.day - Math.floor(caps.day * RELAY_RECORDS);
+    const records = day.records?.[who] ?? 0;
+    if (day.n >= caps.day || (last && !(record && records < RELAY_RECORDS_EACH))) return [toMidnight, 'box'];
+    if (this.minute.n >= caps.minute) return [toMinute, 'box'];
     if ((day.by[who] ?? 0) >= Math.max(1, Math.floor(caps.day * RELAY_SHARE))) return [toMidnight, 'sender'];
     if ((this.minute.by[who] ?? 0) >= Math.max(1, Math.ceil(caps.minute * RELAY_SHARE))) return [toMinute, 'sender'];
     // members' devices other than the owner's: never into the reserve, the
@@ -1179,6 +1184,7 @@ export class Mailbox {
     this.minute.by[who] = (this.minute.by[who] ?? 0) + 1;
     day.n += 1;
     day.by[who] = (day.by[who] ?? 0) + 1;
+    if (last) day.records = { ...day.records, [who]: records + 1 };
     if (!reserved) day.open += 1;
     if ((this.relay.normal.n + this.relay.quiet.n) % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay', this.relay);
     return [0, ''];
@@ -2578,6 +2584,11 @@ const RELAY_CLASS_HEADER = 'x-commonty-relay-class';
 // fleet's boxes, this service and the fleet owner's devices
 export const RELAY_SHARE = 0.25;
 export const RELAY_RESERVED = 0.4;
+// the last part of a mailbox's day, only for what a box sends after a piece,
+// and the most of it one sender has: two pieces' receipt, account and record
+export const RELAY_RECORDS = 0.06;
+export const RELAY_RECORDS_EACH = 6;
+export const followsPiece = ({ op, name }) => op === OP.put && /^(o\/[0-9a-f]{64}\/)?(stripes\/|receipts\/|account$)/.test(name);
 const MOST_SHARES = 256;
 // from a mailbox's refusal: the whole box is spent ('box'), or only that
 // sender's share ('sender'); only the first is held for everyone
@@ -3085,7 +3096,7 @@ export default {
         const headers = {
           [RELAYED_HEADER]: quiet ? 'quiet' : '1',
           [RELAY_FROM_HEADER]: peeked.from,
-          [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
+          [RELAY_CLASS_HEADER]: !reserved ? 'member' : followsPiece(peeked) ? 'record' : 'reserved',
         };
         const answer = await object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame });
         if (answer.status === 429 && answer.headers.get(SPENT_HEADER) === 'box') relayHold(relayCountsFor(env).holds, box, t + (Number(answer.headers.get('retry-after')) || 60), t);
