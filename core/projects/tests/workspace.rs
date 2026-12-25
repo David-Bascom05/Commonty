@@ -72,6 +72,131 @@ fn issues_numbered_listed_and_changed() {
 }
 
 #[test]
+fn an_issues_milestone_is_its_projects_and_goes_with_it() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let p = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "House move" })));
+    let q = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "Garden" })));
+    let late = id(ask(&mut w, json!({ "do": "milestone", "project": p, "name": "Moved in", "date": "2026-02-01" })));
+    let first = id(ask(&mut w, json!({ "do": "milestone", "project": p, "name": "Packed", "date": "2026-01-15" })));
+    let i = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Boxes", "project": p, "milestone": first })));
+    let j = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Hedge", "project": q })));
+    let of = |w: &mut Workspace, i: &str| ask(w, json!({ "do": "issue", "id": i }))["issue"]["milestone"].clone();
+    assert_eq!(of(&mut w, &i), json!(first));
+    // another project's is refused, set or dropped on, for all of them
+    for a in [json!({ "do": "set", "ids": [j], "field": "milestone", "value": first }), json!({ "do": "move", "id": j, "milestone": first })] {
+        assert!(w.handle(&a, NOW).is_err(), "{a}");
+    }
+    assert_eq!(of(&mut w, &j), Value::Null);
+    // grouped: milestones by their dates, then the issues of none
+    let groups = |w: &mut Workspace| {
+        let l = ask(w, json!({ "do": "list", "team": t, "group": "milestone" }));
+        l["groups"].as_array().unwrap().iter().map(|g| format!("{} {}", g["name"].as_str().unwrap(), g["count"])).collect::<Vec<_>>()
+    };
+    let k = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Keys", "project": p, "milestone": late })));
+    assert_eq!(groups(&mut w), ["Packed 1", "Moved in 1", "No milestone 1"]);
+    // renamed, its date taken off; a name is needed
+    ask(&mut w, json!({ "do": "milestone", "project": p, "id": late, "name": "Living there", "date": "" }));
+    let page = ask(&mut w, json!({ "do": "project", "id": p }));
+    let m = page["milestones"].as_array().unwrap().iter().find(|m| m["id"] == json!(late)).unwrap().clone();
+    assert_eq!((&m["name"], &m["date"], &m["issues"]), (&json!("Living there"), &Value::Null, &json!(1)));
+    assert!(w.handle(&json!({ "do": "milestone", "project": p, "id": late, "name": " " }), NOW).is_err());
+    // the issue to another project, or the milestone deleted: none; Undo
+    // brings both back
+    ask(&mut w, json!({ "do": "set", "ids": [i], "field": "project", "value": q }));
+    assert_eq!(of(&mut w, &i), Value::Null);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(of(&mut w, &i), json!(first));
+    ask(&mut w, json!({ "do": "milestone", "project": p, "id": late, "deleted": true }));
+    assert_eq!(of(&mut w, &k), Value::Null);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(of(&mut w, &k), json!(late));
+}
+
+#[test]
+fn a_teams_templates_are_kept_changed_and_deleted() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let held = |w: &mut Workspace| ask(w, json!({ "do": "team", "team": t }))["issueTemplates"].clone();
+    let bug = json!({ "title": "Broken: ", "description": "What happened?", "priority": 9, "labels": ["bug"], "estimate": 2, "status": "todo" });
+    let id = ask(&mut w, json!({ "do": "issueTemplate", "team": t, "name": " Bug ", "issue": bug }))["id"].clone();
+    ask(&mut w, json!({ "do": "issueTemplate", "team": t, "name": "Ask", "issue": {} }));
+    let l = held(&mut w);
+    assert_eq!((&l[0]["name"], &l[1]["name"]), (&json!("Ask"), &json!("Bug")));
+    assert_eq!((&l[1]["title"], &l[1]["priority"], &l[1]["labels"], &l[1]["estimate"]), (&json!("Broken:"), &json!(4), &json!(["bug"]), &json!(2)));
+    // never a view, nor a recurring issue
+    assert_eq!(ask(&mut w, json!({ "do": "home" }))["teams"][0]["views"], json!([]));
+    assert_eq!(ask(&mut w, json!({ "do": "team", "team": t }))["templates"], json!([]));
+    ask(&mut w, json!({ "do": "issueTemplate", "team": t, "id": id, "name": "Fault", "issue": {} }));
+    assert_eq!((held(&mut w)[1]["name"].clone(), held(&mut w)[1]["title"].clone()), (json!("Fault"), json!("")));
+    ask(&mut w, json!({ "do": "issueTemplate", "team": t, "id": id, "deleted": true }));
+    assert_eq!(held(&mut w).as_array().unwrap().len(), 1);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(held(&mut w).as_array().unwrap().len(), 2);
+    for bad in [json!({ "do": "issueTemplate", "team": t, "name": " ", "issue": {} }), json!({ "do": "issueTemplate", "team": t, "name": "x", "issue": 3 })] {
+        assert!(w.handle(&bad, NOW).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn favourites_are_the_persons_own_and_go_with_what_they_name() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let issue = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Boxes" })));
+    let project = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "House move" })));
+    let view = id(ask(&mut w, json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "", "group": "status", "order": "manual", "layout": "list" })));
+    let names = |w: &mut Workspace| ask(w, json!({ "do": "home" }))["favourites"].as_array().unwrap().iter().map(|f| format!("{} {}", f["kind"].as_str().unwrap(), f["name"].as_str().unwrap())).collect::<Vec<_>>();
+    for x in [&project, &issue, &view] {
+        ask(&mut w, json!({ "do": "favourite", "id": x, "on": true }));
+    }
+    assert_eq!(names(&mut w), ["issue HOME-1 Boxes", "project House move", "view Mine"]);
+    assert!(w.handle(&json!({ "do": "favourite", "id": "nothing", "on": true }), NOW).is_err());
+    // nobody is told more of the project for it
+    let page = ask(&mut w, json!({ "do": "projectLinks", "id": project }));
+    assert_eq!(page["subscribed"], json!(false), "{page}");
+    ask(&mut w, json!({ "do": "delete", "ids": [issue] }));
+    assert_eq!(names(&mut w), ["project House move", "view Mine"]);
+    ask(&mut w, json!({ "do": "favourite", "id": project, "on": false }));
+    assert_eq!(names(&mut w), ["view Mine"]);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(names(&mut w), ["project House move", "view Mine"]);
+}
+
+#[test]
+fn an_initiative_holds_projects_of_every_team() {
+    let mut w = ws();
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let home = team(&mut w);
+    let work = id(ask(&mut w, json!({ "do": "newTeam", "name": "Work", "prefix": "wk" })));
+    let goal = id(ask(&mut w, json!({ "do": "initiative", "team": home, "name": "Settle in", "description": "By summer", "target": "2026-06-01" })));
+    let (p, q) = (id(ask(&mut w, json!({ "do": "newProject", "team": home, "name": "Move" }))), id(ask(&mut w, json!({ "do": "newProject", "team": work, "name": "New desk" }))));
+    for x in [&p, &q] {
+        ask(&mut w, json!({ "do": "setProject", "id": x, "field": "initiative", "value": goal }));
+    }
+    let at = |w: &mut Workspace| {
+        let r = ask(w, json!({ "do": "roadmap" }));
+        let l = |k: &str, f: &str| r[k].as_array().unwrap().iter().map(|x| x[f].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        (l("initiatives", "name"), l("projects", "initiative"))
+    };
+    assert_eq!(at(&mut w), (vec!["Settle in".into()], vec![goal.clone(), goal.clone()]));
+    ask(&mut w, json!({ "do": "initiative", "team": home, "id": goal, "name": "At home" }));
+    ask(&mut w, json!({ "do": "setProject", "id": q, "field": "initiative", "value": "" }));
+    assert_eq!(at(&mut w), (vec!["At home".into()], vec![goal.clone(), String::new()]));
+    assert_eq!(ask(&mut w, json!({ "do": "home" }))["teams"][0]["views"], json!([]), "never a view");
+    // deleted: the project stays, and Undo brings it back with its projects
+    ask(&mut w, json!({ "do": "initiative", "team": home, "id": goal, "deleted": true }));
+    assert_eq!(at(&mut w).0.len(), 0);
+    assert_eq!(at(&mut w).1.len(), 2);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(at(&mut w), (vec!["At home".into()], vec![goal.clone(), String::new()]));
+    for bad in [json!({ "do": "initiative", "team": home, "name": " " }), json!({ "do": "setProject", "id": p, "field": "initiative", "value": "nothing" })] {
+        assert!(w.handle(&bad, NOW).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn triage_projects_cycles_and_views() {
     let mut w = ws();
     let t = team(&mut w);
