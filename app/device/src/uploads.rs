@@ -56,8 +56,8 @@ struct Item {
 #[derive(Default)]
 struct Queue {
     items: VecDeque<Item>,
-    /// folders and files picked and not looked into yet: (path, its name)
-    roots: Vec<(PathBuf, String)>,
+    /// folders and files picked and not looked into yet: (its number, path, its name)
+    roots: Vec<(u64, PathBuf, String)>,
     next: u64,
     running: bool,
     paused: bool,
@@ -174,22 +174,24 @@ impl Read for Counted<'_> {
 }
 
 // everything in the folder `at`, under `name`: a link in it is left out, and
-// a folder with nothing in it is a folder of its own
-fn look_into(s: &Sitting, at: &Path, name: &str) {
+// a folder with nothing in it is a folder of its own. Once `root` is stopped
+// nothing more of it is put in the queue
+fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
+    let put = |at: &Path, name: &str, size: u64, state: State| {
+        s.memory(|q: &mut Queue| {
+            if q.roots.iter().any(|r| r.0 == root) {
+                q.put(Source::Path(at.into()), name.into(), size);
+                q.items.back_mut().into_iter().for_each(|i| i.state = state);
+            }
+        });
+    };
     // the one picked may itself be a link
     let mut left = vec![(at.to_path_buf(), name.to_string(), true)];
     while let Some((at, name, picked)) = left.pop() {
-        if !s.now() {
+        if s.memory(|q: &mut Queue| q.roots.iter().any(|r| r.0 == root)) != Some(true) {
             return;
         }
-        let fail = |why: std::io::Error| {
-            s.memory(|q: &mut Queue| {
-                q.put(Source::Path(at.clone()), name.clone(), 0);
-                if let Some(i) = q.items.back_mut() {
-                    i.state = State::Failed(why.to_string());
-                }
-            });
-        };
+        let fail = |why: std::io::Error| put(&at, &name, 0, State::Failed(why.to_string()));
         let meta = match if picked { std::fs::metadata(&at) } else { std::fs::symlink_metadata(&at) } {
             Ok(m) => m,
             Err(e) => {
@@ -198,7 +200,7 @@ fn look_into(s: &Sitting, at: &Path, name: &str) {
             }
         };
         if meta.is_file() {
-            s.memory(|q: &mut Queue| q.put(Source::Path(at.clone()), name.clone(), meta.len()));
+            put(&at, &name, meta.len(), State::Waiting);
         } else if meta.is_dir() {
             let inside = match std::fs::read_dir(&at).and_then(|d| d.collect::<Result<Vec<_>, _>>()) {
                 Ok(i) => i,
@@ -265,9 +267,9 @@ fn run(s: &Sitting) {
     loop {
         // the first of what is left; none: the next `go` begins again
         let root = s.memory(|q: &mut Queue| q.roots.first().cloned()).flatten();
-        if let Some((at, name)) = root {
-            look_into(s, &at, &name);
-            s.memory(|q: &mut Queue| q.roots.retain(|r| r.0 != at || r.1 != name));
+        if let Some((n, at, name)) = root {
+            look_into(s, n, &at, &name);
+            s.memory(|q: &mut Queue| q.roots.retain(|r| r.0 != n));
             continue;
         }
         let next = s.memory(|q: &mut Queue| {
@@ -325,7 +327,8 @@ impl Device {
             for p in paths {
                 if let Some(name) = p.file_name() {
                     let name = join(to, &name.to_string_lossy());
-                    q.roots.push((p, name));
+                    q.next += 1;
+                    q.roots.push((q.next, p, name));
                 }
             }
         })?;
@@ -590,6 +593,35 @@ mod tests {
         d.unlock(PIN).unwrap();
         assert_eq!(d.uploads().unwrap()["items"], json!([]));
         assert!(text(&d, "b.txt").is_none());
+    }
+
+    // stopped while a folder is still being looked through: nothing more of it
+    // comes, and the same folder given again comes whole
+    #[test]
+    fn a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let from = tmp.path().join("many");
+        for i in 0..150 {
+            std::fs::create_dir_all(from.join(format!("{i:03}"))).unwrap();
+            for n in 0..60 { std::fs::write(from.join(format!("{i:03}/{n}")), "").unwrap(); }
+        }
+        let found = || queue(&d, |q| q.count).unwrap();
+        d.upload(vec![from.clone()], "").unwrap();
+        until("some of it is found", || found() > 0);
+        d.upload_stop(None).unwrap();
+        until("ended", || queue(&d, |q| !q.running).unwrap());
+        let u = d.uploads().unwrap();
+        assert_eq!((&u["count"], &u["items"]), (&json!(0), &json!([])), "more of it came after Stop");
+        // stopped and given again at once, before the first look has noticed
+        d.upload(vec![from.clone()], "").unwrap();
+        until("some of it is found", || found() > 0);
+        d.upload_stop(None).unwrap();
+        d.upload(vec![from], "").unwrap();
+        d.upload_pause(true).unwrap();
+        until("all of it is found", || queue(&d, |q| q.roots.is_empty()).unwrap());
+        assert_eq!(found(), 150 * 60);
+        d.upload_stop(None).unwrap();
     }
 
     #[test]

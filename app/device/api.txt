@@ -396,6 +396,7 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Delete { names: Vec<Stri
 crate::files: #[derive(Deserialize)] pub enum Action :: Dropped { to: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: List {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: MoveBack { names: Vec<(String, String)> }
 crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pause { on: bool }
 crate::files: #[derive(Deserialize)] pub enum Action :: Pick { to: String, folders: bool }
@@ -405,6 +406,8 @@ crate::files: #[derive(Deserialize)] pub enum Action :: Retry { id: u64 }
 crate::files: #[derive(Deserialize)] pub enum Action :: Stop { id: Option<u64> }
 crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
 crate::files: #[derive(Deserialize)] pub enum Action :: Uploads {}
+crate::files: impl Action
+crate::files: impl Action :: pub fn by_the_person(&self) -> bool
 crate::files: impl Device
 crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
 crate::guest_words: pub const LINK_GONE: &str

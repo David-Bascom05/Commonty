@@ -1015,7 +1015,7 @@ const PHONE_MOST: usize = 500 << 20;
 /// by the lock itself
 #[tauri::command(async)]
 pub fn files(app: tauri::AppHandle, device: State<'_, Device>, action: commonty_app_device::files::Action) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
-    device.activity();
+    if action.by_the_person() { device.activity(); }
     // the person picks in the system's dialog, here: the page names no file to read
     if let commonty_app_device::files::Action::Pick { to, folders } = &action {
         device.unlocked_here()?;

@@ -38,14 +38,14 @@ is named with a slash after it.
 
 - New folder, rename, move, delete and put back are each one change in
   storage: all of it or none.
-- A change waits while a sync has the storage, as long as that takes, and is
-  never refused for it. Reading never waits.
+- A change goes before the rest of a sync and is never refused for one.
+  Reading never waits.
 - Nothing is written over. A name that is taken becomes "name (2)".
 - A file and a folder may have the same name, when two devices made one each:
   both show, and each is renamed, moved and deleted by itself.
 - A folder whose last file is moved out or deleted stays.
 - Delete answers with what brings it all back, folders too: Undo hands it in
-  again as it is. Trash is storage's own history: a file whose newest version
+  again as it is; a move does too. Trash is storage's own history: a file whose newest version
   is a deletion, until the history rules let it go.
 - Only the person's own files, for now; not those in a shared space.
 
@@ -56,7 +56,10 @@ is named with a slash after it.
 | half of a change is done | one log record | `a_folder_is_made_renamed_moved_and_keeps_its_files`; `exactly_the_files_named_move_and_go` (storage) |
 | a name that climbs out of a folder | storage refuses it | the same |
 | a file and a folder of one name meet, from two devices | both are kept, each whole, under that name; a picked one is told apart by its slash | `a_file_and_a_folder_of_one_name_from_two_devices_are_both_kept_whole` |
-| a change is lost to a sync under way | it waits for it | `a_change_asked_during_a_sync_is_made` |
+| a change is lost to a sync under way, or waits for a box | the sync gives way | `a_change_asked_during_a_sync_is_made`, `a_change_goes_before_the_rest_of_a_sync` |
+| a change the device has not answered is lost when the app closes, quits or is locked | the window says what it holds (`leaving.js`), waits, then asks | `files-test.js` |
+| what is done next meets another file than the one shown | the page names a file as the device does, and follows what it answers | `files-test.js` |
+| a file too large to show is read whole | its size is looked at first | `a_file_too_large_to_show_is_not_read` |
 
 ## Screen
 
@@ -92,7 +95,11 @@ behind the window, each step by step (storage.md, Taking in a large file).
 - One that fails says why in its row, and can be tried again.
 - A sync holds nothing up: what is dropped shows at once, and goes in when the
   storage is free.
-- A lock ends the queue and forgets its names. What was in stays.
+- A lock ends the queue and forgets its names. What was in stays. Before a
+  person locks, closes or quits with files still to come in, they are asked;
+  the app locks by itself all the same.
+- The page looks at the queue by itself, and that counts as nobody's doing.
+  A look changes the uploads' own rows and the line below, no other.
 - A phone's picker gives whole files in memory: 500 MB at once.
 
 | What could go wrong | What holds it | Test (`uploads.rs`) |
@@ -101,4 +108,7 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | a link in a dropped folder brings in a file from elsewhere | links in it are left out | `a_folder_goes_in_whole_with_its_empty_ones_and_without_links` |
 | a dropped folder called `photos` lands among an app's files | it is kept at the person's place | the same |
 | a file is written over | it asks first; a new version keeps the one before | `a_name_that_is_taken_asks_and_holds_up_nothing` |
+| Stop is pressed while a folder is still being looked through | nothing more of it is queued | `a_folder_stopped_while_it_is_read_does_not_come_and_comes_whole_when_given_again` |
+| the app stays unlocked because uploads run | the page's own asking is not a person's | `what_the_page_asks_by_itself_is_not_the_persons_doing` (`files.rs`) |
+| a click is lost, or the page held, while many files are listed | rows stay as they are | `files-test.js` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
