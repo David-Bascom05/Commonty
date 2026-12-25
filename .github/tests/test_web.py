@@ -114,6 +114,9 @@ class Web(unittest.TestCase):
     def test_the_terminals_reader(self):
         self.run_node("tests/web/terminal.test.mjs")
 
+    def test_the_terminal_on_the_page(self):
+        self.run_node("tests/web/terminal_view.test.mjs")
+
     def test_projects_filters(self):
         self.run_node("tests/web/projects_filters.test.mjs")
 

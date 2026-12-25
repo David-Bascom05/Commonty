@@ -34,6 +34,9 @@ export const BOLD = 1 << 26, DIM = 1 << 27, ITALIC = 1 << 28, UNDERLINE = 1 << 2
 // beside the paper; a wide character's second cell is its TAIL
 export const HIDDEN = 1 << 26, WIDE = 1 << 27, TAIL = 1 << 28;
 
+// the terminal's own ink and paper
+export const INK = 0xd4d4d4, PAPER = 0x101214;
+
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 // One line. `rev` is a new number whenever what it shows changes, so who
@@ -324,10 +327,15 @@ export class Reader {
     else if (ch === ">") this.mode.keypad = false;
   }
 
-  // a window's name: 0 and 2. The rest (links, the clipboard, colours,
-  // folders) is not for a machine to say
+  // A window's name: 0 and 2. Asked whether it is dark, 10 and 11, the
+  // terminal says its own two colours, always the same. The rest (links, the
+  // clipboard, setting colours, folders) is not for a machine to say
   named() {
-    const m = /^[02];(.*)$/s.exec(this.said);
+    const m = /^[02];(.*)$/s.exec(this.said), ask = /^1([01]);\?$/.exec(this.said);
+    if (ask) {
+      const c = (ask[1] === "0" ? INK : PAPER).toString(16);
+      this.answer(`\x1b]1${ask[1]};rgb:${c.match(/../g).map((h) => h + h).join("/")}\x1b\\`);
+    }
     this.said = "";
     if (m) this.title = [...m[1]].filter((c) => width(c.codePointAt(0)) >= 0).slice(0, LIMITS.title).join("");
   }
