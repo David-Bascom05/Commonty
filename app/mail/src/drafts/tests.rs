@@ -261,6 +261,28 @@ mod files {
         assert!(s.stamp(&stored(&file).unwrap()).unwrap().is_none(), "nothing names it now");
     }
 
+    // The version before kept an attached file by the hash of its bytes, and
+    // its drafts name it by nothing else
+    #[test]
+    fn a_draft_of_the_version_before_keeps_its_text_and_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked(tmp.path());
+        let (id, hash) = ("3".repeat(32), blake3::hash(b"a note").to_hex().to_string());
+        d.with_client_mut(|c| c.put(&format!("mail/drafts-files/{hash}"), b"a note").map(drop).map_err(|e| e.to_string())).unwrap();
+        let old = format!(r#"{{"to":"bob","subject":"","body":"half written","files":[{{"name":"a.txt","mime":"text/plain","size":6,"hash":"{hash}"}}],"at":1}}"#);
+        saves(&d).save(&name_of(&id).unwrap(), old.as_bytes(), None).unwrap();
+        let shown = open(&d, &id).unwrap();
+        assert_eq!(shown["body"], "half written");
+        let files: Vec<DraftFile> = serde_json::from_value(shown["files"].clone()).unwrap();
+        assert_eq!(attached(&d, &files).unwrap()[0].bytes, b"a note");
+        // typed on here, then let go: the file goes with it
+        let on = shown["stamp"].as_str().unwrap();
+        let now = save(&d, &id, &DraftText { body: "written".into(), files: files.clone(), ..DraftText::default() }, Some(on)).unwrap();
+        assert_eq!(attached(&d, &files).unwrap()[0].bytes, b"a note");
+        remove(&d, &id, now["stamp"].as_str().unwrap()).unwrap();
+        assert!(saves(&d).stamp(&stored(&files[0]).unwrap()).unwrap().is_none(), "nothing names it now");
+    }
+
     // Whoever has the disk and a copy of a file cannot tell that it was
     // attached: neither its hash nor a name made from it is anywhere
     #[test]
