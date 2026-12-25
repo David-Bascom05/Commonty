@@ -5,7 +5,7 @@
 { pkgs, lib, ... }:
 let
   agent = self.packages.${pkgs.stdenv.hostPlatform.system}.control-agent;
-  # the agent of the released 0.46, which a box may boot back into
+  # the agent of the release before, which a box may boot back into
   older = pkgs.callPackage "${inputs.released}/core/control/package.nix" { };
 in
 {
