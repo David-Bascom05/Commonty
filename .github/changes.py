@@ -98,9 +98,14 @@ AREAS = {
     "tests/ci/queue.sh": [], "tests/ci/queue-github.py": [], "tests/ci/plan-repository.sh": [],
     "tests/docs-links.py": [], "tests/cookies.py": [], "tests/no-addresses.sh": [], "tests/firmware.sh": [],
 }
+# the full Ubuntu image, 50 minutes to build, and what it is made from: a
+# change to that starts its test, and nothing else does, a complete run
+# neither. A box may offer the image only once it passed by hand (os.yml, boxes)
+IMAGE = "ci-vm-ubuntu-full"
+IMAGE_READS = ["core/ci/images/ubuntu-full", "core/ci/images/ubuntu-fetch.nix", "tests/ci/ci-vm-ubuntu-full.nix"]
 # half an hour and more each: the queue starts one only when its own files
 # change, the complete run always. Longest first, as every run starts them
-LONG = ["ci-vm-ubuntu-full", "storage-mixed", "releases-restart", "releases-switch"]
+LONG = ["storage-mixed", "releases-restart", "releases-switch"]
 NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-root", "memory-vm", "watchdog-vm", "unlock", "alerts",
         "storage-boxes"]
 
@@ -299,12 +304,13 @@ def vm(base, head):
     if os.environ.get("ONLY"):
         return {"vm": json.dumps([{"check": os.environ["ONLY"], "base": ""}])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
-    names = [n for n in all_tests if not n.startswith("ci-vm-windows")]
+    names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         some = areas(files)
         own = {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
-    first = LONG + NEXT
+        names += [IMAGE] if needs(files, IMAGE_READS) else []
+    first = [IMAGE] + LONG + NEXT
     out = []
     for n in sorted(names, key=lambda n: first.index(n) if n in first else len(first)):
         run, said = past.last(f"vm ({n})", VM_JOB)

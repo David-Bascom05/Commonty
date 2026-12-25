@@ -847,7 +847,8 @@ Threats, and the test for each:
     hash, both from the reviewed commit;
   - a disk that no longer matches the recipe: not used (stale pin);
   - a stored disk reaching a box: the box's image never reads it;
-  - a box offered an image whose test never passed: os.yml's pin check (`gate.py check`)
+  - a box offered an image whose test never passed: os.yml's pin check
+    (`gate.py check`, and the image's own test, by hand on main at the pin)
     fails `os-required`.
 - The full image, tried with real workflows (`tests/ci/ubuntu-full-workflows.sh`,
   2026-12-08): sindresorhus/slugify (setup-node, Node 26 and 22), spf13/cobra
@@ -1067,14 +1068,17 @@ commits, and starts no job for one whose machines are the same.
 
 A run started by hand for one VM test (`check`) is titled `vm by hand
 <name>` and counts for nothing: not for the release gate, not as an earlier
-pass.
+pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
+50 minutes run only for a change to what the image is made from, never in a
+complete run, and a pass by hand on main at the images' pin is what lets a box
+offer it (os.yml, `boxes`).
 
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
 - Windows and the Macs for a change to files with no code for one system
   (`platform_change`);
-- the four VM tests of half an hour and more (`LONG`), unless their own files
+- the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`; a path not in it
   starts them all).

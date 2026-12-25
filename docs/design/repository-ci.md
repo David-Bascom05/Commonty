@@ -26,7 +26,8 @@ for the tools that sign by hand:
   succeeded. Pending, failed, cancelled or missing refuse, and so does a run on
   another branch, a tag, a push or a pull request.
 
-A complete run asks for every test and leaves out only what already passed on
+A complete run asks for every test but the full Ubuntu image's, which no box
+offers without a pass of its own, and leaves out only what already passed on
 the same inputs ([ci.md](ci.md), Pull request checks of this repository). So a
 commit that passed asks for nothing again, and one more commit on top asks
 only for what it touched.
