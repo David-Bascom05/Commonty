@@ -151,6 +151,7 @@ function startPolling() {
   stopPolling();
   poll = setInterval(() => {
     if (!page?.isConnected) return stopPolling();
+    const before = presses;
     ask({ do: "status" }).then(async (s) => {
       // casting: the bar shows the speaker's place, and the next song follows the one that ended
       if (castTo && s) {
@@ -162,7 +163,7 @@ function startPolling() {
           if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(fail); }
         }
       }
-      if (starting || jumpTo !== null) return;
+      if (starting || jumpTo !== null || before !== presses) return;
       const was = status;
       status = s;
       drawBar();
@@ -1083,26 +1084,28 @@ let outputError = "";
 let barFailure = null;
 const barError = (e) => (barFailure = barFailure?.text === String(e) ? barFailure : failure(e));
 
+// how often a control was pressed: an answer to a look begun before the last press is old
+let presses = 0;
 // what the controls ask of the app: the speaker when one is played to
 function control(op, more = {}) {
   if (op === "next" || op === "previous" || op === "jump") noJump(); // it was for the song before
-  if (castTo) {
-    const playingNow = Boolean(status?.playing);
-    const go = op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
+  const mine = ++presses;
+  const done = castTo
+    ? (op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
       : op === "seek" ? ask({ do: "castDo", op: "seek", ms: more.ms })
-      : op === "toggle" || op === "play" || op === "pause" ? ask({ do: "castDo", op: op === "toggle" ? (playingNow ? "pause" : "play") : op })
-      : ask({ do: "control", op, ...more });
-    return go.then(() => ask({ do: "status" })).then((n) => { status = n; drawBar(); }, fail);
-  }
-  return ask({ do: "control", op, ...more }).then((n) => { status = n; drawBar(); }, fail);
+      : op === "play" || op === "pause" ? ask({ do: "castDo", op })
+      : ask({ do: "control", op, ...more })).then(() => ask({ do: "status" }))
+    : ask({ do: "control", op, ...more });
+  const take = (n) => { if (mine === presses) { status = jumpTo === null ? n : { ...n, ms: jumpTo }; drawBar(); } }; // an arrow pressed since goes on from where it is
+  return done.then(take, (e) => { fail(e); return ask({ do: "status" }).then(take, () => {}); }); // the player is asked again within the second
 }
 // Play and Pause: shown at once, then asked; what the app says after stands
 function toggle() {
   if (!status) return;
-  const was = status;
+  const op = status.playing ? "pause" : "play";
   status = { ...status, playing: !status.playing };
   drawBar();
-  return control("toggle").then(() => {}, () => { status = was; drawBar(); });
+  return control(op);
 }
 
 // the bar is built when what it shows changes (the song, a panel, the speaker) and only
