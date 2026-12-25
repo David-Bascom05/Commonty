@@ -23,6 +23,8 @@ static ARCHIVE: Mutex<Option<(String, String, String, String)>> = Mutex::new(Non
 static EMPTY: AtomicBool = AtomicBool::new(false);
 // off the network with no row kept (`musicOffline`)
 static OFFLINE: AtomicBool = AtomicBool::new(false);
+// the searches made before, the newest first
+static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LOOKUPS: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
@@ -149,6 +151,37 @@ pub fn music(action: &Value) -> Result<Value, String> {
             let row = |key: &str, title: &str, from: usize| json!({ "source": "made", "key": key, "title": title, "items": (0..RECORDS.len()).map(|i| record((i + from) % RECORDS.len())).collect::<Vec<_>>() });
             let rows = if OFFLINE.load(Ordering::SeqCst) { vec![] } else { vec![row("popular", "Popular", 0), row("new", "New", 3), row("jazz", "Jazz", 5)] };
             Ok(json!({ "played": [], "rows": rows, "old": false, "asking": false }))
+        }
+        "catalogueSuggest" => {
+            let words = action["words"].as_str().unwrap_or_default().trim().to_lowercase();
+            if words.is_empty() { return Ok(json!({ "words": words, "recent": *RECENT.lock().unwrap_or_else(|e| e.into_inner()), "genres": [{ "source": "made", "key": "jazz", "title": "Jazz" }, { "source": "made", "key": "ambient", "title": "Ambient" }] })); }
+            // a wrong letter forgiven, as the app does for every name
+            let words = if words == "nigth" { "night".to_string() } else { words };
+            let l = library();
+            let name = |kind: &str, source: &str, v: &Value, by: &str| json!({ "kind": kind, "source": source, "id": v["id"], "title": v["title"], "by": v[by], "art": if source.is_empty() { &Value::Null } else { &v["art"] } });
+            let mut names: Vec<Value> = l["albums"].as_array().into_iter().flatten().map(|a| name("album", "", a, "artist")).collect();
+            names.extend(l["songs"].as_array().into_iter().flatten().map(|s| name("song", "", s, "artist")));
+            names.extend((0..RECORDS.len()).map(|i| name("album", "made", &record(i), "by")));
+            names.retain(|n| n["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&words)));
+            names.truncate(8);
+            Ok(json!({ "words": words, "names": names }))
+        }
+        "catalogueSearch" => {
+            let words = action["words"].as_str().unwrap_or_default().to_lowercase();
+            let off = OFFLINE.load(Ordering::SeqCst);
+            let items: Vec<Value> = (0..RECORDS.len()).map(record).filter(|r| !off && (r["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&words)) || r["by"].as_str().is_some_and(|t| t.to_lowercase().contains(&words)))).collect();
+            Ok(json!({ "source": "made", "words": action["words"], "turn": action["turn"], "items": items, "late": off }))
+        }
+        "catalogueRecent" => {
+            let mut r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+            let words = action["words"].as_str().unwrap_or_default().to_string();
+            match action["op"].as_str() {
+                Some("add") => { r.retain(|w| *w != words); r.insert(0, words); }
+                Some("remove") => r.retain(|w| *w != words),
+                Some("clear") => r.clear(),
+                _ => return Err("not something Music does".into()),
+            }
+            Ok(json!({ "recent": *r }))
         }
         "catalogueRow" | "catalogueArtist" => Ok(json!({ "items": (0..RECORDS.len()).map(record).collect::<Vec<_>>(), "old": false })),
         "catalogueAlbum" => { let i = at(&action["id"])?; Ok(json!({ "found": record(i), "songs": record_songs(i), "old": false })) }

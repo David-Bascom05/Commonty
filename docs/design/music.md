@@ -765,8 +765,18 @@ add songs. A record opens with its cover, its songs, each with a play
 button in its number's place (under the pointer, always without one; pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the
-newest press is the one that plays. Not yet: search and suggestions,
+newest press is the one that plays. Not yet:
 playlists and folders under `+`, Music's own settings.
+
+Search (`app/web/screens/music/search.js`) stands under the header's own
+field. At each letter the results behind it follow (the person's own at once,
+the catalogues' records under them, so nothing already there moves) and a
+list of names from this device stands over them: Enter takes the one lit, the
+arrows move it, Esc closes it, a play button plays without opening. Enter
+before the list for the last letter is here waits for that list. With nothing
+typed it holds the searches made before, forgotten one at a time or all, and
+the genres. What is chosen or searched for with Enter is remembered; what is
+only typed is not.
 
 ## Playlist import
 

@@ -10,6 +10,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail } from "../../app.js";
+import { suggestions } from "./search.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
@@ -27,7 +28,7 @@ let base = null;
 export function forgetSession() {
   itemFiles = null; warmed.clear(); haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; starting = 0;
   lib = null; base = null; status = null; panel = null; view = { kind: "home" }; query = ""; podcasts = []; servers = []; lookups = null;
-  shelves = null; queued = {}; settled = null;
+  shelves = null; queued = {}; settled = null; search.names = []; search.sources = null; sugs.close();
   stopPolling();
 }
 // a cover of the library by its name; a catalogue's comes with its own path ("mr/…")
@@ -168,8 +169,8 @@ export const music = {
     startPolling();
     return page;
   },
-  leave() { stopPolling(); },
-  onSearch(text) { query = text.trim(); view = query ? { kind: "search" } : { kind: "home" }; if (page?.isConnected && lib) drawMain(); },
+  leave() { stopPolling(); sugs.close(); },
+  onSearch(text) { if (text.trim()) searchFor(text.trim()); },
   // another device changed the library (the change feed)
   changed(services) {
     if (!services.includes("music") || !page?.isConnected) return;
@@ -342,7 +343,11 @@ function drawSide(l) {
 function show(v) {
   view = v;
   panel = null;
-  if (v.kind !== "search") query = "";
+  if (v.kind !== "search") {
+    query = "";
+    const f = document.querySelector("c-header")?.searchField;
+    if (f) f.value = "";
+  }
   if (lib) { drawSide(whole(lib)); drawMain(); }
 }
 
@@ -763,16 +768,108 @@ function artistView(l) {
 function songsView(l) {
   return listing({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), byline: [plural(l.songs.length, "song")] });
 }
+// What the words typed find: the person's own at once, then the catalogues'
+// records under them, as they answer. What stands stays until the new is here.
+const search = { turn: 0, sources: null, names: [] };
 function searchView(l) {
-  const q = query.toLowerCase();
-  const has = (s) => [s.title, s.artist, s.album].some((x) => (x || "").toLowerCase().includes(q));
-  const found = l.songs.filter(has);
-  const albums = l.albums.filter((a) => `${a.title} ${a.artist}`.toLowerCase().includes(q));
-  return [el("h1", { className: "mu-h1", text: `Results for “${query}”` }),
-    shelf("Albums", albums.map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id })))),
-    ...(found.length ? listing({ kind: "Songs", title: "Songs", ids: found.map((s) => s.id), byline: [plural(found.length, "match")] }).slice(2) : []),
-    found.length || albums.length ? null : el("p", { className: "mu-empty", text: "Nothing in your music matches that." })];
+  const body = el("div", { className: "mu-results" }, el("div", { className: "own" }), el("div", { className: "records", ariaLive: "polite" }));
+  fillSearch(body, l);
+  return body;
 }
+
+function fillSearch(body = page.querySelector(".mu-results"), l = whole(lib)) {
+  const own = fillOwn(body, l);
+  const words = query;
+  const mine = search.turn = Math.max(search.turn + 1, Date.now());
+  const here = () => mine === search.turn && view.kind === "search" && page?.isConnected;
+  const list = body.lastChild;
+  const got = new Map();
+  let drawn = "";
+  list.classList.add("old");
+  const draw = (last) => {
+    const items = [...got.values()].flatMap((r) => r.items);
+    const now = JSON.stringify(items);
+    if (items.length && now !== drawn) list.replaceChildren(el("h2", { className: "mu-h2", text: "Albums and records" }), el("div", { className: "mu-cards all" }, ...items.map(recordTile)));
+    else if (!items.length && last) list.replaceChildren([...got.values()].some((r) => r.late) ? el("p", { className: "mu-empty", text: "The free catalogue did not answer. Your own music is searched all the same." })
+      : own() ? "" : el("p", { className: "mu-empty", text: `Nothing found for “${words}”.` }));
+    if (items.length || last) { list.classList.remove("old"); drawn = now; }
+  };
+  const sources = search.sources ? Promise.resolve(search.sources)
+    : ask({ do: "catalogueSuggest", words: "" }).then((r) => (search.sources = [...new Set(r.genres.map((g) => g.source))]));
+  // what this device has of these words, then the source itself
+  sources.then((all) => Promise.all(all.map(async (source) => {
+    for (const kept of [true, false]) {
+      const r = await ask({ do: "catalogueSearch", source, words, turn: mine, kept }).catch(() => ({ items: [], late: true }));
+      if (!here()) return;
+      if (r.items.length || !kept) got.set(source, r.items.length ? r : { ...r, items: got.get(source)?.items ?? [] });
+      draw(false);
+    }
+  }))).then(() => { if (here()) draw(true); }, () => { if (here()) draw(true); });
+}
+
+// the person's own: the words as typed, else the names the suggestions found (a wrong letter)
+function fillOwn(body, l) {
+  const q = query.toLowerCase();
+  const has = (...x) => x.some((s) => (s || "").toLowerCase().includes(q));
+  const near = (kind, id) => search.names.some((n) => !n.source && n.kind === kind && n.id === id);
+  const some = (list, exact, kind) => { const e = list.filter(exact); return e.length ? e : list.filter((x) => near(kind, x.id)); };
+  const songs_ = some(l.songs, (s) => has(s.title, s.artist, s.album), "song");
+  const albums = some(l.albums, (a) => has(a.title, a.artist), "album");
+  const artists = some(l.artists, (a) => has(a.name), "artist");
+  const lists = some(l.playlists, (p) => has(p.name), "playlist");
+  const ids = songs_.map((s) => s.id);
+  const parts = [
+    songs_.length ? el("section", {}, el("h2", { className: "mu-h2", text: "Your songs" }), table(songs_.slice(0, 50).map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(ids, i) })))) : null,
+    shelf("Your albums", albums.map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0)))),
+    shelf("Your artists", artists.map((a) => tile({ name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
+    shelf("Your playlists", lists.map((p) => tile({ name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
+  ].filter(Boolean);
+  body.firstChild.replaceChildren(...parts);
+  markNow();
+  return () => parts.length > 0;
+}
+
+// at each letter: the results behind the suggestions follow the words
+function typed(text) {
+  query = text.trim();
+  search.names = [];
+  if (!lib) return;
+  if (query && view.kind === "search") return fillSearch();
+  if (!query && view.kind !== "search") return;
+  view = { kind: query ? "search" : "home" };
+  drawSide(whole(lib));
+  drawMain();
+}
+const remember = (words) => ask({ do: "catalogueRecent", op: "add", words }).catch(() => {}); // the search went on; under Recent errors
+function searchFor(words) {
+  const f = document.querySelector("c-header")?.searchField;
+  if (f) f.value = words;
+  if (words !== query || view.kind !== "search") typed(words);
+  remember(words);
+}
+
+// a suggestion's own play, and where it opens; a name of the library has no source
+function playName(n) {
+  if (n.kind === "album" && n.source) return () => { remember(n.title); playRecord(n); };
+  const from = n.kind === "album" ? lib?.albums.find((x) => x.id === n.id) : n.kind === "playlist" ? lib?.playlists.find((x) => x.id === n.id) : null;
+  return from?.tracks.length ? () => { remember(n.title); play(from.tracks, 0); } : null;
+}
+function chooseName(n) {
+  if (n.kind === "search") return searchFor(n.title);
+  remember(n.title);
+  if (n.kind === "song") return play(lib.songs.map((s) => s.id), lib.songs.findIndex((s) => s.id === n.id));
+  if (n.kind === "artist" && n.source) return show({ kind: "maker", source: n.source, name: n.title });
+  if (n.source) return show({ kind: "record", source: n.source, id: n.id, found: n });
+  return show({ kind: n.kind, id: n.id });
+}
+const sugs = suggestions({ here: () => Boolean(page?.isConnected && lib), ask, cover, typed, choose: chooseName, play: playName, search: searchFor,
+  names: (words, found) => {
+    if (words.trim() !== query) return;
+    search.names = found;
+    const body = page.querySelector(".mu-results");
+    if (body && !body.firstChild.childElementCount) fillOwn(body, whole(lib));
+  },
+  genre: (g) => show({ kind: "row", source: g.source, key: g.key, title: g.title }) });
 
 // ---- the bar
 

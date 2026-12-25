@@ -62,7 +62,8 @@
 .mu-qt b { padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mu-shelf { padding: 16px 20px 0; }
 .mu-shelfhead { display: flex; align-items: center; padding: 0 12px; }
-.mu-shelfhead h2 { flex: 1; min-width: 0; font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
+.mu-shelfhead h2 { flex: 1; min-width: 0; }
+.mu-shelfhead h2, .mu-h2 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
 .mu-link { border: 0; background: none; color: var(--mu-muted); font: 700 13px var(--sans); cursor: pointer; }
 .mu-link:hover { text-decoration: underline; color: var(--mu-ink); }
 .mu-cards { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 4px; scrollbar-width: none; }
@@ -205,4 +206,29 @@
 @media (hover: none) {
   .mu-pc { display: inline-flex; }
   .mu-table .num { visibility: hidden; }
+}
+
+/* what to play, while the words are typed */
+.mu-sugs { position: fixed; z-index: 30; box-sizing: border-box; max-height: min(560px, calc(100vh - 180px)); overflow-y: auto; padding: 8px; border-radius: 12px; background: var(--mu-pop); color: var(--mu-ink); box-shadow: var(--shadow-pop); }
+.mu-sug { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+.mu-sug:hover, .mu-sug.on { background: var(--mu-lift); }
+.mu-sug .mu-art { width: 40px; height: 40px; flex: none; }
+.mu-sug .mu-art.none { background: none; box-shadow: none; display: grid; place-items: center; color: var(--mu-muted); }
+.mu-sug .what { flex: 1; min-width: 0; display: grid; }
+.mu-sug .what b, .mu-sug .what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mu-sug .what b { font-size: var(--t); font-weight: 600; }
+.mu-sug .what small { font-size: var(--t-sm); color: var(--mu-muted); }
+.mu-sughead { display: flex; align-items: center; justify-content: space-between; padding: 8px; font-size: var(--t-sm); }
+.mu-sugs .mu-chips { padding: 0 8px 8px; flex-wrap: wrap; }
+.mu-results { padding: 8px 0 24px; }
+.mu-results .mu-shelf { padding-left: 20px; padding-right: 20px; }
+.mu-results .mu-cards.all { padding: 8px 20px 4px; }
+.mu-results .records { transition: opacity .15s; }
+.mu-results .records.old { opacity: .5; }
+.mu-h2 { margin: 16px 32px 8px; }
+.mu-cards.all { flex-wrap: wrap; overflow: visible; }
+@media (max-width: 720px) {
+  .mu-sugs { border-radius: 0 0 12px 12px; max-height: calc(100vh - 150px); }
+  .mu-h2 { margin: 16px 20px 8px; }
+  .mu-results .mu-shelf, .mu-results .mu-cards.all { padding-left: 8px; padding-right: 8px; }
 }

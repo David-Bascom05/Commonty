@@ -1359,6 +1359,20 @@ fn desktop() -> Vec<Step> {
         s("MusicArchiveSearch", "const i = document.querySelector('.mu-podcast input[type=search]'); i.value = 'ferry'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelectorAll('.mu-podcast .mu-card .mu-art img').length === 2"),
         s("MusicArchiveItem", "document.querySelector('.mu-podcast .mu-card').click()", "=document.querySelectorAll('.mu-table tbody tr').length === 3 && document.querySelectorAll('.mu-table .mu-art img').length === 3 && document.querySelector('.mu-hero .mu-art img')?.naturalWidth > 0"),
         s("MusicArchivePlay", "{ window.__row = null; const r = document.querySelectorAll('.mu-table tbody tr')[1]; r.dispatchEvent(new PointerEvent('pointerenter')); r.querySelector('.mu-pc').click(); window.__title = document.querySelector('.mu-now > span:last-child b').textContent; window.__row = r; }", "=window.__title === 'Fog at the pier' && window.__row.classList.contains('playing') && document.querySelector('.mu-now .mu-art img')"),
+        // search: names from this device at each letter, over the results; Enter takes the one lit, arrows move it, Esc closes
+        s("MusicSuggest", "window.__typed = (t) => { const f = document.querySelector('c-header').searchField; f.focus(); f.value = t; f.dispatchEvent(new Event('input', { bubbles: true })); }; window.__key = (k) => document.querySelector('c-header').searchField.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));  import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(() => window.__typed('night'), 400)", "=[...document.querySelectorAll('.mu-sug .what b')].map((b) => b.textContent)[0] === 'Night Ferry' && document.querySelector('.mu-sug.on .what b').textContent === 'Night Ferry' && document.querySelector('.mu-results .own .mu-open > b')?.textContent === 'Night Ferry' && document.querySelector('c-header').searchField.getAttribute('aria-expanded') === 'true'"),
+        s("MusicSuggestEsc", "window.__typed('night'); setTimeout(() => { window.__open = Boolean(document.querySelector('.mu-sugs')); window.__key('Escape'); }, 500)", "=window.__open === true && !document.querySelector('.mu-sugs') && document.querySelector('.mu-results') && document.querySelector('c-header').searchField.value === 'night'"),
+        s("MusicSuggestArrows", "window.__typed('la'); setTimeout(() => { window.__key('ArrowDown'); window.__lit = document.querySelector('.mu-sug.on')?.id; window.__key('ArrowUp'); }, 500)", "=window.__lit === 'mu-sug-1' && document.querySelector('.mu-sug.on')?.id === 'mu-sug-0'"),
+        // Enter at once after the last letter: the list for those letters is the one taken from
+        s("MusicSuggestEnter", "window.__typed('nigth'); window.__key('Enter')", "=document.querySelector('.mu-hero h1')?.textContent === 'Night Ferry' && !document.querySelector('.mu-sugs') && document.querySelector('c-header').searchField.value === ''"),
+        s("MusicSuggestPlay", "window.__typed('mango'); setTimeout(() => document.querySelector('.mu-sug .mu-ctl').click(), 500)", "=document.querySelector('.mu-now small')?.textContent === 'Tamarind Club' && !document.querySelector('.mu-sugs')"),
+        s("MusicSearchAll", "window.__typed('kite'); window.__key('Enter')", "=document.querySelector('.mu-results .records .mu-open > b')?.textContent === 'Rooftop Arithmetic' && !document.querySelector('.mu-results .records.old')"),
+        s("MusicSearchNothing", "window.__typed('zzzz'); window.__key('Enter')", "=document.querySelector('.mu-results .mu-empty')?.textContent === 'Nothing found for “zzzz”.'"),
+        // before a letter: what was searched for, forgotten one by one or all, and the genres
+        s("MusicRecent", "document.querySelector('c-header').searchField.blur(); window.__typed('')", "=[...document.querySelectorAll('.mu-sug .what b')].map((b) => b.textContent).join() === 'zzzz,kite,Mango Season,Night Ferry' && document.querySelectorAll('.mu-sugs .mu-chip').length === 2 && !document.querySelector('.mu-sug.on')"),
+        s("MusicRecentForget", "window.__typed(''); setTimeout(() => document.querySelector('.mu-sug .mu-ctl').click(), 500)", "=[...document.querySelectorAll('.mu-sug .what b')].map((b) => b.textContent).join() === 'kite,Mango Season,Night Ferry'"),
+        s("MusicRecentClear", "window.__typed(''); setTimeout(() => document.querySelector('.mu-sughead .mu-link').click(), 500)", "=!document.querySelector('.mu-sug') && document.querySelectorAll('.mu-sugs .mu-chip').length === 2"),
+        s("MusicGenre", "window.__typed(''); setTimeout(() => document.querySelector('.mu-sugs .mu-chip').click(), 500)", "=document.querySelector('.mu-h1')?.textContent === 'Jazz' && !document.querySelector('.mu-sugs')"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
         // a person's first look: nothing in the library, and Home full of records all the same
@@ -2101,6 +2115,10 @@ fn phone() -> Vec<Step> {
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
+        // Music's search on a phone: the field opens, its list as wide as the window under it
+        s("PhoneMusicSearch", "import('./app.js').then((m) => m.go('music', { view: { kind: 'home' } })); setTimeout(() => { document.querySelector('c-header .search-open').click(); const f = document.querySelector('c-header').searchField; f.value = 'mango'; f.dispatchEvent(new Event('input', { bubbles: true })); }, 500)", "=document.querySelector('.mu-sug .what b')?.textContent === 'Mango Season' && Math.round(document.querySelector('.mu-sugs').getBoundingClientRect().width) === innerWidth && document.querySelector('.mu-sugs').getBoundingClientRect().top >= 40"),
+        s("PhoneMusicSearched", "document.querySelector('.mu-sug').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Mango Season' && !document.querySelector('.mu-sugs') && !document.querySelector('c-header').classList.contains('searching')"),
+        s("PhoneMusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
@@ -2199,6 +2217,7 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneMail", "mail"),
     ("PhoneFiles", "files"),
     ("PhoneGit", "git"),
+    ("PhoneMusicSearch", "music"),
     ("PhoneSettings", "settings"),
     ("PhoneLocked", "shell"),
 ];
