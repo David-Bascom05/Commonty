@@ -8,6 +8,7 @@ use commonty_accounts_guests::access::Place;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -99,6 +100,16 @@ fn put(w: &mut World, path: &str, bytes: Vec<u8>) -> String {
 
 pub struct Stand;
 
+// the box says nothing when a game is to stop (`gamesSilent`)
+static SILENT: AtomicBool = AtomicBool::new(false);
+// or only after a while (`gamesSlow`)
+static SLOW: AtomicBool = AtomicBool::new(false);
+
+pub fn set(value: &Value) {
+    if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
+}
+
 fn shown(s: &Server) -> Value {
     json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Server password", "value": "walk-only-not-a-secret" }],
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
@@ -168,6 +179,9 @@ impl Source for Stand {
         if *carrier != HOME {
             return Err("not the walk's box".into());
         }
+        if ask["req"]["do"] == "stop" && SLOW.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
         let mut w = world();
         let node = ask["node"].as_str().unwrap_or_default().to_string();
         let s = w.boxes.get_mut(&node).ok_or("no game server by that node on this box")?;
@@ -190,6 +204,9 @@ impl Source for Stand {
         }
         let req = &ask["req"];
         Ok(match req["do"].as_str().unwrap_or_default() {
+            "stop" if SILENT.load(Ordering::SeqCst) => return Err("its box did not answer".into()),
+            "stop" => json!({ "status": { "status": "stopped" } }),
+            "start" => json!({ "status": { "status": "starting" } }),
             "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
             "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
             "players" => json!({ "players": s.players }),

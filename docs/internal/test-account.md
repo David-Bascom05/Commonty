@@ -17,20 +17,20 @@ of files), and sees nothing of anyone else's but what is shared with it.
   600): `pin` (the device PIN, six digits), `invite-code` (the code
   `declare` made; spent at sign-up), `recovery-key` and `password` (written
   by sign-up). They are never printed, logged or committed.
-- The account's app folders: `/home/david-bascom/data/test-account-home`
+- The account's app folders: `~/data/test-account-home`
   (`home/`, `data/org.commonty.app/`, `cache/`, `config/`, `state/`,
   `run/`; reports in `reports/`). The app is pointed there by
   `COMMONTY_LIVE_HOME`; it refuses a folder that holds or is the person's
   home or app data, so a run never touches David's
   `~/.local/share/org.commonty.app`.
 - The library: `tests/fixtures/test-library/recipe.json` says what it holds,
-  `make.sh` builds it in `/home/david-bascom/data/test-account-library`
+  `make.sh` builds it in `~/data/test-account-library`
   (nothing large is committed).
 
 ## The library
 
 - Movies: Sintel (Blender Foundation, CC BY 3.0), the 1080p Matroska,
-  taken from `/home/david-bascom/data/movies-test/` when its digest matches,
+  taken from `~/data/movies-test/` when its digest matches,
   else from Blender's download.
 - Photos: 312 pictures over six dates from 2019 to 2026, 124 of them placed
   in six cities: 270 JPEGs and 30 HEIC files drawn by ffmpeg, and 12 raw

@@ -17,8 +17,9 @@ export function popup({ title, body, foot = null, className = "", onclose = null
     document.removeEventListener("keydown", keys, true);
     const had = veil.contains(document.activeElement);
     veil.remove();
-    if (had && back?.isConnected) back.focus({ preventScroll: true });
+    // first: the page it was opened on may be inert until its opener is told
     onclose?.();
+    if (had && back?.isConnected && [null, document.body].includes(document.activeElement)) back.focus({ preventScroll: true });
   };
   const keys = (e) => {
     if (!veil.isConnected) { close(); return; }

@@ -488,12 +488,12 @@ export const recoveryCheck = {
 // one card. `unlock(pin)` gets the PIN taken from the field (emptied before
 // it is awaited, so nothing in the page keeps it) and throws to show why
 // not; `below` are links under the button
-export function lockCard({ id, state, unlock, below = [] }) {
+export function lockCard({ id, state, unlock, below = [], action = "Unlock" }) {
   const who = status?.username ?? "";
   const problem = el("c-notice", { tone: "warn", hidden: true });
   const f = el("form", { noValidate: true },
     needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
-    el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
+    el("c-button", { label: action, type: "submit", full: true, autofocus: !needsPin() }),
     problem,
     ...below);
   f.addEventListener("submit", async (e) => {
