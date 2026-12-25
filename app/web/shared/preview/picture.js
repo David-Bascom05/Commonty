@@ -137,7 +137,7 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
       const [x, y, w, h] = areas[i], left = (x + w / 2) * dpr - at.x * k, top = (y + h / 2) * dpr - at.y * k, as = [x, y, w, h, left, top, k].join();
       if (p.ink?.at === as) continue;
       still = false;
-      const c = await inked(p, Math.ceil(w * dpr), Math.ceil(h * dpr), k, left - x * dpr, top - y * dpr, () => !over && turn === mine).catch(() => null);
+      const c = await inked(p, Math.ceil(w * dpr), Math.ceil(h * dpr), k, left - x * dpr, top - y * dpr, () => !over && turn === mine).catch(() => null); // too long to draw sharp: the smaller one stays
       if (over || turn !== mine) return;
       if (c) { if (p.ink) p.ink.c.width = p.ink.c.height = 0; p.ink = { at: as, c }; some = true; }
     }
