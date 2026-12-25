@@ -11,6 +11,7 @@
 //!   start SOCKET MAC... the waiting VM's NICs, their links at 3, 4..., then
 //!                       the guest let run, as its user
 use commonty_compute_box::host::{lock, work_as, Config, Host, Job};
+use commonty_compute_box::later::Later;
 use commonty_games_box::{self as games, Games};
 use commonty_compute_box::now;
 use commonty_compute_box::order::Order;
@@ -50,7 +51,7 @@ fn work(host: &Mutex<Host>, begin: impl FnOnce(&mut Host) -> Result<Job, String>
 }
 
 /// One request: a signed order (an envelope), or `{"ask":"status"}`
-fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
+fn answer(host: &Arc<Mutex<Host>>, later: &Later, line: &str) -> serde_json::Value {
     let v: serde_json::Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return serde_json::json!({"error": format!("not JSON: {e}")}),
@@ -66,7 +67,11 @@ fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
                 if stale {
                     return serde_json::json!({"error": "an order already taken", "stale": true});
                 }
-                work(host, |h| h.take(&e))
+                // a server still waiting for its players stops now, first
+                if let Some(id) = named(&e.payload) {
+                    later.hurry(&id);
+                }
+                order_taken(host, later, &e)
             }
             Err(e) => Err(format!("not an envelope: {e}")),
         }
@@ -74,6 +79,49 @@ fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
     match r {
         Ok(v) => serde_json::json!({"ok": v}),
         Err(e) => serde_json::json!({"error": e}),
+    }
+}
+
+/// The computer an order names, before it is checked: only to end its wait
+fn named(payload: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+    v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).map(String::from)
+}
+
+/// An order taken and done; a stop of a game server with players on is
+/// answered at once and done once they have had their moment (the box's
+/// orders come one at a time, and none waits for this)
+fn order_taken(host: &Arc<Mutex<Host>>, later: &Later, e: &commonty_control_worker::wire::Envelope) -> Result<serde_json::Value, String> {
+    let job = lock(host).take(e)?;
+    let id = job.order.id().to_string();
+    let config = job.config.clone();
+    let what = commonty_compute_box::now::event_of(job.order.verb());
+    let warned = job.stopping_game().is_some_and(|r| games::warn(&config, r));
+    if warned && lock(host).stop_ordered(&id).is_ok() {
+        let (host, done_for) = (host.clone(), id.clone());
+        later.after(&id, games::WARN_TIME, move || {
+            let done = job.run();
+            if let Err(e) = lock(&host).finish(&done_for, what, done) {
+                eprintln!("computer {done_for}: {e}");
+            }
+        });
+        return Ok(serde_json::json!({"stopping": id}));
+    }
+    let done = job.run();
+    lock(host).finish(&id, what, done)
+}
+
+/// Computers ordered stopped that the service ended before it had stopped
+fn stop_left_on(host: &Mutex<Host>) {
+    let (on, c) = {
+        let h = lock(host);
+        let c = h.config.clone();
+        (h.left_on(|_| true), c)
+    };
+    for id in on.into_iter().filter(|id| commonty_compute_box::host::running(&c, id)) {
+        if let Err(e) = work(host, |h| h.begin(Order::Stop { id: id.clone() })) {
+            eprintln!("computer {id}: {e}");
+        }
     }
 }
 
@@ -150,7 +198,10 @@ fn serve(path: &str) -> Result<String, String> {
     let host = Arc::new(Mutex::new(Host::open(c)?.with_off(Arc::new(games::before_power_off))));
     // what the owners left running runs again, beside the orders
     let again = host.clone();
-    std::thread::spawn(move || restore(&again, RESTORE_TRIES, Duration::from_secs(5)));
+    std::thread::spawn(move || {
+        stop_left_on(&again);
+        restore(&again, RESTORE_TRIES, Duration::from_secs(5))
+    });
     // a running computer is told when its image has a newer version
     let telling = host.clone();
     std::thread::spawn(move || loop {
@@ -194,15 +245,16 @@ fn serve(path: &str) -> Result<String, String> {
     // each running game server's runner: its spec, and sleep when empty
     let (h, g) = (host.clone(), games.clone());
     std::thread::spawn(move || games::watch(h, g));
+    let later = Arc::new(Later::default());
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
-        let host = host.clone();
+        let (host, later) = (host.clone(), later.clone());
         std::thread::spawn(move || {
             let Ok(mut out) = conn.try_clone() else { return };
             let mut lines = BufReader::new(conn.take(LINE_MAX * 64));
             let mut line = String::new();
             while (&mut lines).take(LINE_MAX).read_line(&mut line).is_ok_and(|n| n > 0) {
-                if writeln!(out, "{}", answer(&host, &line)).is_err() {
+                if writeln!(out, "{}", answer(&host, &later, &line)).is_err() {
                     return;
                 }
                 line.clear();

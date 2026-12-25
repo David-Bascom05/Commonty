@@ -298,7 +298,12 @@ Allowance).
   own allowance: cores, memory, or metered time. A server with enough given
   can run a heavier game on other people's boxes.
 - They can take it back at any time. If the server then falls short, it
-  warns everyone on it, then backs up its world and stops.
+  warns everyone on it, then backs up its world and stops. The box does
+  the warning before a stop the controller orders with players on: it
+  says so in the game and stops 30 seconds later, holding up no other
+  order meanwhile, and at once if another order comes for that server (a
+  game with no way to list its players or say a thing stops at once). A
+  person's Stop on the page stops the game first, with no wait.
 - The owner sees who chipped in and how much; others see only the total.
 - Guests cannot chip in.
 
@@ -687,8 +692,7 @@ Not yet:
   record sent with the request, and placed on the organisation's own boxes
   or its pool on other people's, which waits on how members contribute to
   that pool (compute.md, Open).
-- The warning to players before a server stops for a chip-in taken back,
-  and an invite list carried with a chip-in held to the request's size
+- An invite list carried with a chip-in held to the request's size
   (about 200 accounts).
 - A custom server from an egg or a
   Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6

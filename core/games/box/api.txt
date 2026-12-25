@@ -23,6 +23,7 @@ crate: pub const AT_ONCE: usize
 crate: pub const COPY_MAX: u64
 crate: pub const LINE_MAX: u64
 crate: pub const PIECE: u64
+crate: pub const WARN_TIME: Duration
 crate: pub const WATCH_EVERY: Duration
 crate: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
 crate: pub fn before_power_off(c: &Config, r: &Record)
@@ -42,6 +43,7 @@ crate: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path
 crate: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
 crate: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
 crate: pub fn wakeable(r: &Record) -> Result<(), String>
+crate: pub fn warn(c: &Config, r: &Record) -> bool
 crate: pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>)
 crate: pub struct Counted<F: FnMut()>(F)
 crate: pub struct Games

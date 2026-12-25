@@ -499,6 +499,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "played");
     }
 
+    // the page's Stop stops the game first (app/games): the box then finds
+    // nobody to tell, and its order waits for no one
+    #[test]
+    fn a_stopped_game_has_nobody_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        c.handle(Request::Stop).unwrap();
+        assert_eq!(c.handle(Request::Players).unwrap()["players"], Value::Null);
+    }
+
     #[test]
     fn commands_go_over_rcon_when_the_game_has_it() {
         let addr = crate::rcon::fake::serve("pw", |c| if c == "list" { "There are 2 of a max of 5 players online: a, b".into() } else { format!("ran {c}") });
