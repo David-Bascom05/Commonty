@@ -35,7 +35,7 @@ ELSEWHERE = {
 
 # the same crates' `cargo test`, as app.yml's linux job runs it
 BY_CARGO = {"accounts", "app-audit", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
-            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "photos",
+            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "music", "network", "pages", "pages-monty", "people", "photos",
             "projects-monty", "provenance", "updates"}
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
