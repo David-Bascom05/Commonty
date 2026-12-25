@@ -109,6 +109,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
+        | Action::RunLog { .. }
         | Action::Site { change: None, .. }
         | Action::Secrets { .. }
         | Action::SecretSet { .. }

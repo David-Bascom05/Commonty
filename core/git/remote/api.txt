@@ -122,6 +122,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Revise { repo: String, number: u64 }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunLog { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSave { repo: String, run: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSummary { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Runs { repo: String }
