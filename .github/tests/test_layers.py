@@ -78,7 +78,7 @@ THREADS = {
     "core/voice/run/src/worker.rs": (2, "no: one reads the engine process's answers and ends when that process does, one starts it when a recording begins and ends when it is up (a lock drops the recorder, and the worker's drop ends the process)"),
     "core/voice/run/src/lib.rs": (1, "no: it loads the clean-up model inside the engine's process, and ends when it is in; the process is ended with the recorder"),
     "app/dictation/src/helper.rs": (1, "the transport's runtime ends it: a request of an own device is served on it, and the lock closes the transport (`stop_transport`)"),
-    "core/voice/net/src/lib.rs": (2, "the transport's runtime ends them: a connection and its recognition run on the transport, and a lock closes it; what was heard is zeroed after each answer"),
+    "core/voice/net/src/lib.rs": (3, "the transport's runtime ends them: a connection and its recognition run on the transport, and a lock closes it; what was heard is zeroed after each answer; the device is asked on its own thread and given three seconds"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
