@@ -134,13 +134,12 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Box owners can opt out of hosting for others (The box owner's view).
 - The half rule (David, 2026-12-23; it replaces 60%): with My hardware only
   a member may reserve at most half of the whole cores and memory of all the
-  boxes they added, in total (not of the three quarters a box gives
-  computers). The limit is on the total alone: no even spread and no share of
+  boxes they added, in total. The limit is on the total alone: no even spread and no share of
   each box. One computer may take all of it on one box that has the room, and
   the others are then the fleet's. Which box takes how much is bounded only by
-  its room (three quarters of its cores, so none is ever taken whole, and of
-  its memory with 6 GiB at least kept): with two 24-core boxes, 24 cores in
-  all and at most 18 on one. Asked more than any box could take, the answer
+  its room, and for My hardware only a quarter of its cores stays free, so
+  none is ever taken whole: with two 24-core boxes, 24 cores in all and at
+  most 18 on one. Asked more than any box could take, the answer
   says the most the largest can. What the controller
   puts on the owner's box by itself (Any box) does not count against it, only
   against the allowance. Past the half a new reservation is refused in words;
@@ -173,8 +172,8 @@ somewhere, for everything a member has added.)
   Any box without a further limit. An organisation's sum of its own boxes is
   not built, and a box whose owner opts out of hosting for others (not built)
   is not to count.
-- The fleet gives three quarters of each box and promises whole ones, so it
-  can be full: a new thing is then refused, and nothing running is stopped.
+- The fleet gives all of each box but what its system and storage need, and
+  promises whole ones, so it can be full: a new thing is then refused, and nothing running is stopped.
   Memory is never overbooked.
 - The two ways to use it on others' boxes (metered is not built):
   - Always on, best for web hosting: reserved cores and memory, and "we
@@ -708,11 +707,16 @@ Built:
 
 - Which boxes host computers (`os/services/compute/capability.nix`,
   decided by David 2026-12-12: from a box's facts, never by hand): an x86
-  box with 12 GiB or more. Computers get three quarters of its cores and of
-  its memory (David, 2026-12-23), less where that would leave under 6 GiB of
-  memory for storage and the system: of 12, 16, 32 and 64 GiB, 6, 10, 24 and
-  48. The release names it in the box's signed capabilities (`compute`,
-  `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
+  box with 12 GiB or more. A box offers itself whole, less 4 GiB of memory:
+  1.5 GiB for the base system and the kernel, 2 GiB for storage and its
+  repair (the least storage works in) and 0.5 GiB for the ZFS cache at its
+  floor; the same at every size. These are sums of the configured floors, not
+  yet measured on a box. Storage's 2 GiB are protected (`MemoryMin`). Each
+  core is promised at most twice, and computers weigh less than storage, so
+  the box's own work comes first. CI jobs take from the same room
+  (`compute-shared`): memory is never promised twice once the controller
+  counts both. The release names it in the box's signed capabilities
+  (`compute`, `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
   it has built the box reports as what it sees on itself
   (`Observed.compute_images`).
 - The OS images are built on the box, not shipped in releases (David,
