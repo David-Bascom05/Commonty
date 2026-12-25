@@ -1,0 +1,109 @@
+//! A large file taken in while the app is used: a save, a sync and a lock
+//! each wait for one step of it at most
+use crate::device::Device;
+use crate::testing::*;
+use commonty_app_core::lock::Why;
+use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// `len` bytes made up as they are read: one block over and over, so however
+/// long the stream is, little of it is stored
+struct Stream {
+    block: Vec<u8>,
+    at: u64,
+    len: u64,
+}
+
+impl Stream {
+    fn new(len: u64) -> Stream {
+        let mut block = vec![0u8; 1 << 20];
+        blake3::Hasher::new().finalize_xof().fill(&mut block);
+        Stream { block, at: 0, len }
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let from = (self.at % self.block.len() as u64) as usize;
+        let n = out.len().min(self.block.len() - from).min((self.len - self.at) as usize);
+        out[..n].copy_from_slice(&self.block[from..from + n]);
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+type Call = Box<dyn FnOnce(&Device) + Send>;
+
+/// Takes `len` bytes in, and at each step named in `calls` makes that call
+/// from another thread while the step holds the client. For each call: the
+/// steps that ran from its asking to its answer
+fn taken_in(d: &Device, len: u64, calls: Vec<(usize, Call)>) -> (Result<(), String>, Vec<usize>) {
+    let steps = Arc::new(AtomicUsize::new(0));
+    let after: Arc<std::sync::Mutex<Vec<usize>>> = Arc::default();
+    let threads: Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>> = Arc::default();
+    let mut calls = calls;
+    let (s, a, t, device) = (steps.clone(), after.clone(), threads.clone(), d.clone());
+    *d.in_step.lock().unwrap() = Some(Box::new(move || {
+        let step = s.fetch_add(1, Ordering::SeqCst);
+        let Some(i) = calls.iter().position(|c| c.0 == step) else { return };
+        let (_, call) = calls.remove(i);
+        let waiting = device.waiting_for_state();
+        let (s, a, d) = (s.clone(), a.clone(), device.clone());
+        t.lock().unwrap().push(std::thread::spawn(move || {
+            call(&d);
+            // the step it asked in is the first of those it waited for
+            a.lock().unwrap().push(s.load(Ordering::SeqCst) - step);
+        }));
+        while device.waiting_for_state() <= waiting {
+            std::thread::yield_now();
+        }
+    }));
+    let out = d.take_file("film.mkv", &mut Stream::new(len));
+    *d.in_step.lock().unwrap() = None;
+    for t in threads.lock().unwrap().drain(..) {
+        t.join().unwrap();
+    }
+    let after = after.lock().unwrap().clone();
+    (out, after)
+}
+
+#[test]
+fn a_save_a_sync_and_a_lock_wait_for_one_step_of_a_large_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = commonty_accounts_worker::local::serve(commonty_accounts_worker::service::Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let box_dir = tmp.path().join("box");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![], key: Arc::new(commonty_app_authn::Fake::new("securityKey", [9; 32])), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let d = w.device("laptop");
+    d.sign_in(&commonty_app_core::commands::SignIn::Hold { invite, name: "david".into() }).unwrap();
+    d.test_sign_up(pin()).unwrap();
+    d.test_add_box(&box_dir).unwrap();
+
+    let calls: Vec<(usize, Call)> = vec![
+        (3, Box::new(|d: &Device| d.save_file("during.txt", b"saved while the film comes in").unwrap())),
+        (20, Box::new(|d: &Device| d.with_client_away(|c| c.sync().map(|_| ())).expect("the client").unwrap())),
+        (60, Box::new(|d: &Device| d.save_file("later.txt", b"and after the sync").unwrap())),
+    ];
+    let (out, waited) = taken_in(&d, 4 << 30, calls);
+    out.unwrap();
+    assert_eq!(waited.len(), 3);
+    assert!(waited.iter().all(|n| *n <= 1), "steps waited for: {waited:?}");
+    let size = |name: &str| d.read_copy().unwrap().list().into_iter().find(|f| f.name == name).map(|f| f.size);
+    assert_eq!(size("film.mkv"), Some(4 << 30));
+    assert!(size("during.txt").is_some() && size("later.txt").is_some());
+
+    // a lock: the step under way ends, then no more, and no file
+    d.delete_for_test("film.mkv");
+    let (out, waited) = taken_in(&d, 1 << 30, vec![(5, Box::new(|d: &Device| d.lock(Why::Asked)))]);
+    assert!(out.unwrap_err().contains("locked"));
+    assert!(waited.iter().all(|n| *n <= 1), "steps waited for: {waited:?}");
+    d.unlock(Some(PIN)).unwrap();
+    assert!(d.read_copy().unwrap().list().into_iter().all(|f| f.name != "film.mkv"), "half a file");
+}
