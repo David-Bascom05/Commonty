@@ -572,7 +572,7 @@ mod tests {
         d.upload_dropped(vec![tmp.path().join("a.txt")]);
         d.upload_take_dropped("").unwrap();
         assert!(t.elapsed() < Duration::from_secs(1), "waited for the sync");
-        std::thread::sleep(crate::reads::WRITE_WAIT + Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(500));
         let u = d.uploads().unwrap();
         assert_eq!((&u["active"], &u["items"][0]["state"]), (&json!(true), &json!("sending")), "{u}");
         go.send(()).unwrap();
