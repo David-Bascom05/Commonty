@@ -159,7 +159,7 @@ crate::photos_zoom: impl<T> Zoomed<T>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn clear(&self)
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn held(&self, id: &Id) -> Option<Arc<T>>
 crate::photos_zoom: impl<T> Zoomed<T> :: pub fn leave(&self, id: &Id)
-crate::photos_zoom: impl<T> Zoomed<T> :: pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String>
+crate::photos_zoom: impl<T> Zoomed<T> :: pub fn of(&self, id: &Id, make: impl FnOnce() -> Result<T, String>, still: impl FnOnce() -> bool) -> Result<Arc<T>, String>
 crate::photos_zoom: pub struct Zoomed<T>(Mutex<At<T>>)
 crate::prelude: pub use crate::photos::PhotosExt
 crate::prelude: pub use crate::photos_agent::PhotosAgentExt

@@ -612,7 +612,8 @@ impl PhotosExt for Device {
             let i = id(action)?;
             let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
             let o = opened(self)?;
-            let deep = o.deep.of(&i, || commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?))?;
+            let deep = o.deep.of(&i, || commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?),
+                || p.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open()).is_ok())?;
             let (width, height) = deep.size();
             if what == "pixels" {
                 // the eyedropper's: a square of the photo's own pixels, in the

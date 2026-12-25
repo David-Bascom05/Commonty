@@ -56,7 +56,9 @@ export function viewer({ actions, step, again, original, letGo }) {
     s.asked = true;
     const late = setTimeout(() => { if (shown === s) waits.textContent = "Loading the original"; }, 150);
     original(s.id).then((o) => {
-      if (shown !== s) return;
+      // left meanwhile: said again now that it is there, for the device may
+      // have heard the first word before it began
+      if (shown !== s) { if (shown?.id !== s.id || !shown.asked) letGo(s.id); return; }
       s.sharp = deep(s.layer, o.url);
       eye.known({ w: o.w, h: o.h });
     }, () => { /* no original this device can draw: the screen's picture stays */ }).finally(() => { clearTimeout(late); if (shown === s) waits.textContent = ""; });
