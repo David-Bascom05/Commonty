@@ -620,6 +620,7 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_reports: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_seen: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub developer: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub files_apps: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords: bool

@@ -54,3 +54,25 @@ is named with a slash after it.
 | half of a change is done | one log record | `a_folder_is_made_renamed_moved_and_keeps_its_files`; `exactly_the_files_named_move_and_go` (storage) |
 | a name that climbs out of a folder | storage refuses it | the same |
 | a change is lost to a sync under way | it waits for it | `a_change_asked_during_a_sync_is_made` |
+
+## Screen
+
+`app/web/screens/files/`: `files.js` draws, `store.js` holds what is shown and
+sends the changes, `kinds.js` says which viewer opens what, `view.js` opens one
+file. A new viewer is one line in `kinds.js`.
+
+- A change shows as done at once. The device is asked one change at a time, in
+  the order made; what is read meanwhile is shown with the changes still
+  waiting. One that is refused is taken back and said.
+- Undo works before the device has answered the delete.
+- The apps' own files are a place of their own in the sidebar, shown by a
+  switch in Files' settings (`filesApps`, kept on this device). They can be
+  looked through, not changed.
+- Names and lists are dropped at a lock.
+- Nothing is drawn over a name being typed or things being carried.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| a list read during a change shows the old names again | changes not answered yet are laid over each read | the walk's `FilesNewFolder` to `FilesSynced`, under a sync that does not end |
+| a change is made to an app's file | it is not offered, and the device refuses it | `the_apps_files_are_listed_on_the_switch_alone_and_never_changed` |
+| a locked app answers | every action is refused | `doortest.rs`, rows `files` |

@@ -19,7 +19,8 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    /// the files, and the folders with no file in them
+    /// the files, and the folders with no file in them; the apps' own files
+    /// apart from them, if Files' switch shows them. In a shared space, its files
     List {},
     Trash {},
     NewFolder { name: String },
@@ -208,6 +209,11 @@ fn delete(c: &mut Client, names: &[String]) -> Result<Value, String> {
     Ok(json!({ "undo": { "do": "putBack", "items": items, "folders": folders } }))
 }
 
+// the apps' own files, each with its app: to look at, never to change
+fn apps(c: &Client) -> Vec<Value> {
+    c.list().into_iter().filter_map(|l| names::keeper(&l.path).map(|app| json!({ "app": app, "name": l.name, "size": l.size, "time": l.time }))).collect()
+}
+
 // the person's deleted files, newest first: name shown, version, size, time
 fn gone(c: &Client) -> Vec<(String, commonty_storage::client::Listed)> {
     c.deleted().into_iter().filter(|l| names::keeper(&l.path).is_none()).map(|l| (names::shown(&l.path, |_| false), l)).collect()
@@ -242,8 +248,12 @@ fn put_back(c: &mut Client, items: &[Gone], folders: &[String]) -> Result<Value,
 impl Device {
     /// What Files' screen asks for and changes, in the person's own files
     pub fn files(&self, action: &Action) -> Result<Value, String> {
-        if self.settings().space.is_some() {
-            return Err("Only in your own files".into());
+        let settings = self.settings();
+        if settings.space.is_some() {
+            return match action {
+                Action::List {} => Ok(json!({ "things": self.things()?, "folders": [] })),
+                _ => Err("Only in your own files".into()),
+            };
         }
         let change = |f: &dyn Fn(&mut Client) -> Result<Value, String>| self.by("files").with_client_mut_bg(f);
         match action {
@@ -252,7 +262,7 @@ impl Device {
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = entries(&c).into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders }))
+                Ok(json!({ "things": things, "folders": folders, "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;
@@ -417,6 +427,29 @@ mod tests {
         assert!(!trash(&d).to_string().contains("photos/state"));
         let version = d.with_client(|c| Ok(version_said(c.deleted().iter().find(|l| l.name == "photos/state").unwrap().version))).unwrap();
         assert!(ask(&d, json!({ "do": "putBack", "items": [{ "name": "x", "version": version }] })).is_err());
+    }
+
+    // the apps' files are listed apart, on Files' switch, which is remembered;
+    // naming one changes nothing
+    #[test]
+    fn the_apps_files_are_listed_on_the_switch_alone_and_never_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["photos/state", "~photos/cat.jpg"]);
+        let apps = |d: &Device| ask(d, json!({ "do": "list" })).unwrap()["apps"].clone();
+        assert_eq!(apps(&d), json!([]));
+        assert!(d.set_setting("filesApps", &json!("yes")).is_err());
+        d.set_setting("filesApps", &json!(true)).unwrap();
+        drop(d);
+        let d = device(tmp.path());
+        d.unlock(PIN).unwrap();
+        let shown = apps(&d);
+        assert!(shown.as_array().unwrap().iter().any(|t| t["name"] == "photos/state" && t["app"] == "photos"), "{shown}");
+        assert_eq!(all(&d), ["photos/cat.jpg"]);
+        for act in [json!({ "do": "delete", "names": ["photos/state"] }), json!({ "do": "rename", "name": "photos/state", "to": "x" }), json!({ "do": "move", "names": ["photos/state"], "to": "" })] {
+            assert!(ask(&d, act.clone()).is_err(), "{act}");
+        }
+        assert_eq!(d.get_file("photos/state").unwrap(), b"photos/state");
     }
 
     // a sync has the storage for longer than a save would wait: the change is

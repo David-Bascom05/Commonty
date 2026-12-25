@@ -1,0 +1,101 @@
+// What Files' screens show, by space: read from the device, and each change
+// shown as done at once. A change is asked of the device in the order made and
+// stands in what is read meanwhile, until the device has answered
+"use strict";
+
+import { invoke, fail } from "../../app.js";
+import { currentSpace } from "../../space.js";
+
+const seen = new Map(); // by space: { things, folders, apps }
+const asked = new Set(); // changes the device has not answered yet
+let gone = null; // Trash, read last
+let undone = null; // the last delete: { count, name, was, answer }
+let line = Promise.resolve();
+let reads = 0;
+const watchers = new Set();
+
+// nothing of the account's is kept over a lock
+addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = null; reads++; });
+
+export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
+export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+export const join = (folder, name) => (folder ? `${folder}/${name}` : name);
+export const within = (name, folder) => name === folder || name.startsWith(`${folder}/`);
+
+export const spaceKey = () => currentSpace()?.id ?? "";
+export const list = () => seen.get(spaceKey()) ?? null;
+export const trash = () => gone;
+export const undoable = () => undone;
+export function watch(f) { watchers.add(f); return () => watchers.delete(f); }
+const tell = () => { for (const f of watchers) f(); };
+const ask = (action) => invoke("files", { action });
+
+// `l` as it is once `a` is done
+function after(l, a) {
+  if (a.do === "newFolder") return { ...l, folders: [...l.folders, a.name] };
+  if (a.do === "putBack") return { ...l, things: [...l.things, ...a.was.things], folders: [...l.folders, ...a.was.folders] };
+  const hit = (n) => a.pairs.find(([from]) => within(n, from));
+  const to = (n) => { const p = hit(n); return p ? (a.do === "delete" ? null : p[1] + n.slice(p[0].length)) : n; };
+  const things = l.things.flatMap((t) => { const n = to(t.name); return n === null ? [] : [n === t.name ? t : { ...t, name: n }]; });
+  // a folder that was emptied stays
+  const kept = a.do === "rename" ? [] : a.pairs.map(([from]) => parent(from)).filter((f) => f && !hit(f));
+  return { ...l, things, folders: [...new Set([...l.folders.map(to).filter((f) => f !== null), ...kept])] };
+}
+
+export async function read() {
+  const key = spaceKey(), mine = ++reads;
+  try {
+    const r = await ask({ do: "list" });
+    // an older answer, or one of another space or sitting
+    if (mine !== reads || key !== spaceKey()) return;
+    let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), apps: r.apps ?? [] };
+    if (!key) for (const a of asked) l = after(l, a);
+    seen.set(key, l);
+    tell();
+  } catch (e) { if (mine === reads) fail(e); }
+}
+
+export async function readTrash() {
+  try { gone = await ask({ do: "trash" }); tell(); } catch (e) { fail(e); }
+}
+
+// shown at once; `wire` is what the device is asked, or a promise of it
+function change(a, wire) {
+  const l = seen.get("");
+  asked.add(a);
+  if (l) seen.set("", after(l, a));
+  const answer = line.then(() => wire).then(ask);
+  const end = () => { asked.delete(a); read(); };
+  line = answer.then(end, (e) => { fail(e); end(); });
+  tell();
+  return answer;
+}
+
+const wired = (t) => (t.folder ? `${t.name}/` : t.name);
+export function newFolder(name) { undone = null; change({ do: "newFolder", name }, { do: "newFolder", name }); }
+export function rename(t, to) { undone = null; change({ do: "rename", pairs: [[t.name, to]] }, { do: "rename", name: wired(t), to }); }
+export function move(list, to) {
+  undone = null;
+  change({ do: "move", pairs: list.map((t) => [t.name, join(to, base(t.name))]) }, { do: "move", names: list.map(wired), to });
+}
+export function remove(list) {
+  const l = seen.get("");
+  const of = (n) => list.some((t) => within(n, t.name));
+  const was = { things: l?.things.filter((t) => of(t.name)) ?? [], folders: l?.folders.filter(of) ?? [] };
+  undone = { count: list.length, name: base(list[0].name), was };
+  const mine = undone;
+  mine.answer = change({ do: "delete", pairs: list.map((t) => [t.name]) }, { do: "delete", names: list.map(wired) });
+  mine.answer.catch(() => { if (undone === mine) { undone = null; tell(); } });
+}
+export function undo() {
+  const u = undone;
+  if (!u) return;
+  undone = null;
+  change({ do: "putBack", was: u.was }, u.answer.then((r) => r.undo));
+}
+export function putBack(list) {
+  const back = new Set(list);
+  gone = gone.filter((t) => !back.has(t));
+  const items = list.map(({ name, version }) => ({ name, version }));
+  change({ do: "putBack", was: { things: list.map((t) => ({ name: t.name, size: t.size, time: t.time })), folders: [] } }, { do: "putBack", items }).then(readTrash, readTrash);
+}
