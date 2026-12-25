@@ -824,6 +824,8 @@ mod tests {
     use super::*;
 
     // a program reaches a person's own projects/ folder, and never Projects' files
+    // (the device stand-in is Unix-only: commonty_app_device::testing)
+    #[cfg(unix)]
     #[test]
     fn programs_reach_a_persons_own_folder_and_no_apps_files() {
         let tmp = tempfile::tempdir().unwrap();
