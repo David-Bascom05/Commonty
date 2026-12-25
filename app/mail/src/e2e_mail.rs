@@ -366,7 +366,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
 
     // a draft another device had not sent yet names the files the send took
     // with it: they are read back from what storage keeps, and put back
-    let stored = |f: &DraftFile| format!("mail/drafts-files/{}", f.hash);
+    let stored = |f: &DraftFile| format!("mail/drafts-files/{}", f.id);
     give();
     assert!(!ann.file_exists(&stored(&attached[0])).unwrap(), "gone with the draft");
     let late = "fedcba9876543210fedcba9876543210".to_string();
@@ -904,7 +904,7 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
         saves.give(c, true);
         assert_eq!(done(c), (2, true, vec!["shops".to_string()], Some(true)));
         assert_eq!(crate::lists::filter_of(c).unwrap().spam, 1, "trained once");
-        c.get(&format!("mail/drafts-files/{}", file.hash)).map(drop).map_err(|e| e.to_string())
+        c.get(&format!("mail/drafts-files/{}", file.id)).map(drop).map_err(|e| e.to_string())
     }).unwrap();
 }
 

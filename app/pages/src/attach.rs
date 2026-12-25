@@ -151,9 +151,10 @@ pub(crate) fn tidy(dir: &Path) {
     }
 }
 
-/// What is kept here goes to storage, then leaves the folder. One that does not go
-/// now stays, and is read from here meanwhile
-pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
+// What is kept here goes to storage: those that are there now, to be taken from the
+// folder once reads see them there. One that does not go now stays, and is read from here
+type Stored = (Vec<PathBuf>, Result<(), String>);
+fn store(client: &mut Client, dir: &Path) -> Result<Stored, String> {
     let mut given = vec![];
     let mut failed = Ok(());
     // not those still being written
@@ -170,20 +171,29 @@ pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
         });
         match one { Ok(()) => given.push(file), Err(e) => failed = Err(e) }
     }
-    if !given.is_empty() {
-        client.save().map_err(say)?;
-        for f in given { std::fs::remove_file(f).map_err(say)?; }
-    }
+    if !given.is_empty() { client.save().map_err(say)?; }
+    Ok((given, failed))
+}
+
+fn leave((given, failed): Stored) -> Result<(), String> {
+    for f in given { std::fs::remove_file(f).map_err(say)?; }
     failed
 }
 
+#[cfg(test)]
+pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> { leave(store(client, dir)?) }
+
 fn dir_of(d: &Device) -> PathBuf { d.dir.join("pages") }
 
+// takes the client only where a file waits
+pub(crate) fn give_now(d: &Device) {
+    if folder(&dir_of(d)).is_ok_and(|f| f.is_empty()) { return; }
+    // reads see what was stored once the client is back, so not before that
+    if let Some(Err(e)) = d.with_client_away(|c| store(c, &dir_of(d))).map(|r| r.and_then(leave)) { eprintln!("pages: a file is kept here, stored at the next sync: {e}"); }
+}
+
 fn give_soon(device: &Device) {
-    device.behind("pages", |s: &Sitting| {
-        let d = s.device();
-        if let Some(Err(e)) = d.with_client_away(|c| give(c, &dir_of(d))) { eprintln!("pages: a file is kept here, stored at the next sync: {e}"); }
-    });
+    device.behind("pages", |s: &Sitting| give_now(s.device()));
 }
 
 /// A page's files, for the window and the app's own dialogs
@@ -306,3 +316,30 @@ pub fn save_name(path: &str) -> String { safe_file_name(file_name(path)) }
 
 /// Whether a name is one of a page's files: read by `page_file`, not Files' own way
 pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(name).is_some() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_app_device::testing::{alone, PIN};
+
+    // stored, and the client not back yet: reads do not see it there, so it is read from here
+    #[test]
+    fn a_file_just_stored_can_be_read_at_every_moment() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let page = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        let path = file_path(&page, "a").unwrap();
+        let seal = d.read_copy().unwrap().device_key().seal_public();
+        keep(&dir_of(&d), &seal, &path, &mut &b"x"[..]).unwrap();
+        let stored = d.with_client_away(|c| {
+            let stored = store(c, &dir_of(&d)).unwrap();
+            assert_eq!(stored.0.len(), 1);
+            assert_eq!(d.page_file(&path).unwrap(), b"x");
+            stored
+        }).unwrap();
+        leave(stored).unwrap();
+        assert!(kept_at(&dir_of(&d), &path).is_none());
+        assert_eq!(d.page_file(&path).unwrap(), b"x");
+    }
+}

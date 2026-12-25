@@ -279,33 +279,13 @@ impl Store for DeviceStore {
         self.with(|d| d.with_client(|c| read_range(c, name, from, len)))
     }
 
-    // an import's every file at once: one save of the member's storage
+    // an import: one save of the member's storage, so all of it or, on an
+    // error, nothing, and a second try adds nothing twice. A sync that has the
+    // storage gives way for it
     fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
-        let mut todo = Vec::new();
-        for (name, bytes) in changes {
-            todo.push((path(name)?, bytes.as_deref()));
-        }
-        // while a sync has the client a large attachment waits for it, the
-        // rest is kept one record at a time
-        let large = changes.iter().any(|(_, b)| b.as_ref().is_some_and(|b| b.len() > MOST_BYTES));
-        if large || !self.with(|d| Ok(d.away()))? {
-            return self.with(|d| {
-                d.by("passwords").with_client_lent(|c| {
-                    let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
-                    c.put_all(&all).map_err(|e| e.to_string())
-                })
-            });
-        }
-        for (name, bytes) in changes {
-            match bytes {
-                Some(b) => self.put(name, b)?,
-                None => {
-                    let p = path(name)?;
-                    self.saves(|s| s.delete(&p))?;
-                }
-            }
-        }
-        Ok(())
+        let todo = changes.iter().map(|(name, bytes)| Ok((path(name)?, bytes.as_deref()))).collect::<Result<Vec<_>, String>>()?;
+        let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+        self.with(|d| d.by("passwords").with_client_lent(|c| c.put_all(&all).map_err(|e| e.to_string())))
     }
 
     fn delete(&self, name: &str) -> Result<(), String> {
@@ -668,15 +648,20 @@ mod tests {
         let store = DeviceStore(Arc::new(OneDevice(d.clone())));
         store.put("items/old", b"old").unwrap();
 
-        let sync = commonty_app_device::testing::hold_client(&d);
+        // each waits the sync out, and is not refused
+        let ends_soon = || {
+            let sync = commonty_app_device::testing::hold_client(&d);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                drop(sync);
+            })
+        };
+        let let_go = ends_soon();
         store.apply(&[("items/new".into(), Some(b"imported".to_vec())), ("items/old".into(), None)]).unwrap();
+        let_go.join().unwrap();
         assert_eq!(store.get("items/new").unwrap(), b"imported");
         assert!(store.get("items/old").is_err(), "let go at once");
-        // one too large to keep waits the sync out
-        let let_go = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            drop(sync);
-        });
+        let let_go = ends_soon();
         let large = vec![7u8; MOST_BYTES + 1];
         store.put("files/large", &large).unwrap();
         let_go.join().unwrap();
@@ -869,13 +854,15 @@ mod tests {
     }
 
     // An import's changes are one: whichever write finds no room, all of them
-    // are made or none, then and after the next save.
+    // are made or none, then and after the next save, also when a sync has the
+    // storage as it is asked.
     // Otherwise: an import that says it failed leaves some logins, or takes some
     #[cfg(unix)]
     #[test]
     fn several_changes_are_made_together_or_not_at_all() {
-        use commonty_app_device::testing::{alone, disk, PIN};
-        for at in 0..12 {
+        use commonty_app_device::testing::{alone, disk, hold_client, PIN};
+        crate::register();
+        for (at, synced) in (0..12).flat_map(|at| [(at, false), (at, true)]) {
             let tmp = tempfile::tempdir().unwrap();
             let d = alone(tmp.path());
             d.unlock(Some(PIN)).unwrap();
@@ -884,8 +871,14 @@ mod tests {
             let held = |s: &super::DeviceStore| ["items/old", "items/a", "items/b", "items/c"].map(|n| s.get(n).is_ok());
             let full = Arc::new(commonty_storage::boxes::Faults::default());
             disk(&d, &full);
+            let sync = synced.then(|| hold_client(&d));
+            let ends = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                drop(sync);
+            });
             full.full_after(at);
             let done = s.apply(&[("items/a".into(), Some(b"a".to_vec())), ("items/b".into(), Some(b"b".to_vec())), ("items/old".into(), None), ("items/c".into(), Some(b"c".to_vec()))]);
+            ends.join().unwrap();
             full.disarm();
             let want = if done.is_ok() { [false, true, true, true] } else { [true, false, false, false] };
             assert_eq!(held(&s), want, "at once ({at}): {done:?}");
