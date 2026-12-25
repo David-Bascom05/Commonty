@@ -289,6 +289,17 @@ pub fn start(device: &Device, shell: Arc<dyn Shell>) {
     }
 }
 
+// Trash is looked through behind the window, which waits for none of it: what
+// is new there is noted, what was there for its 30 days goes
+fn look_through_trash(device: &Device) {
+    let dir = device.dir.clone();
+    device.behind("passwords", move |_| {
+        if let Some(api) = server(&dir).api() {
+            api.empty_trash();
+        }
+    });
+}
+
 /// What Passwords adds to the device: its settings and screen actions, its unlock
 pub trait PasswordsExt {
     /// Settings, Passwords (docs/design/passwords.md): what this device's
@@ -320,13 +331,7 @@ impl PasswordsExt for Device {
             || self.passwords_check(pin),
             |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
         )?;
-        // Trash is emptied behind the window: the opening waits for none of it
-        let dir = self.dir.clone();
-        self.behind("passwords", move |_| {
-            if let Some(api) = server(&dir).api() {
-                api.empty_trash();
-            }
-        });
+        look_through_trash(self);
         Ok(())
     }
 
@@ -453,6 +458,11 @@ impl PasswordsExt for Device {
             // the screen's own reads and writes (items, folders, import, export, ...): the server
             // answers them while it is open, and refuses any it does not know
             Some("draftKeep" | "draftRead" | "draftDrop") => p.api().ok_or("the app is still starting")?.draft(&self.dir, action),
+            Some("trash") => {
+                let done = p.api().ok_or("the app is still starting")?.screen(action)?;
+                look_through_trash(self);
+                Ok(done)
+            }
             _ => p.api().ok_or("the app is still starting")?.screen(action),
         }
     }
@@ -815,10 +825,12 @@ mod tests {
         assert_eq!(shown(&a), ["laptop", "phone two"]);
     }
 
-    // Passwords opened by the person empties Trash of what is there too long
+    // Passwords opened by the person looks through Trash: what is there for 100
+    // days stays, and goes 30 days after that first look; so does what is moved
+    // there now, noted at once
     #[cfg(unix)]
     #[test]
-    fn opening_passwords_empties_trash_of_what_is_old() {
+    fn opening_passwords_looks_through_trash() {
         use super::PasswordsExt;
         use commonty_app_device::testing::{alone, PIN};
         let tmp = tempfile::tempdir().unwrap();
@@ -828,18 +840,121 @@ mod tests {
         super::server(&d.dir).attach(Arc::new(super::PwHost(shell.clone())));
         super::unlocked(&d.dir); // what the device's hook does
         let s = super::DeviceStore(shell);
-        for (id, days) in [("00000001-0000-4000-8000-000000000000", 31), ("00000002-0000-4000-8000-000000000000", 29)] {
-            let when = commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * 86_400_000);
-            s.put(&format!("items/{id}.json"), json!({ "id": id, "type": 1, "name": days.to_string(), "revisionDate": when, "deletedDate": when }).to_string().as_bytes()).unwrap();
-        }
+        let ago = |days: i64| commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - days * DAY);
+        let id = "00000001-0000-4000-8000-000000000000";
+        s.put(&format!("items/{id}.json"), json!({ "id": id, "type": 1, "name": "old", "revisionDate": ago(100), "deletedDate": ago(100) }).to_string().as_bytes()).unwrap();
+        let wait = |what: &str, is: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !is() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(10), "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
         d.passwords_unlock(Some(PIN)).unwrap();
-        let left = || Vault::load(&s).unwrap().items.values().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        let t = std::time::Instant::now();
-        while left().len() > 1 {
-            assert!(t.elapsed() < std::time::Duration::from_secs(10), "still there: {:?}", left());
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        wait("noted", &|| notes(&s) == 1);
+        assert_eq!(Vault::load(&s).unwrap().items.len(), 1);
+        let new = d.passwords(&json!({ "do": "save", "item": { "type": 1, "name": "new" } })).unwrap()["id"].clone();
+        d.passwords(&json!({ "do": "trash", "id": new })).unwrap();
+        wait("the new one noted", &|| notes(&s) == 2);
+        notes_age(&s, 31);
+        super::synced(&d.dir);
+        d.passwords_unlock(Some(PIN)).unwrap();
+        wait("the old one gone", &|| Vault::load(&s).unwrap().items.len() == 1);
+        assert_eq!(Vault::load(&s).unwrap().items.values().next().unwrap()["name"], "new", "its own date counts");
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    fn notes(s: &dyn Store) -> usize {
+        s.load().unwrap().iter().filter(|s| s.name.starts_with("trash/")).count()
+    }
+
+    // as if `days` had passed since what is in Trash was first seen
+    fn notes_age(s: &dyn Store, days: i64) {
+        for f in s.load().unwrap().iter().filter(|f| f.name.starts_with("trash/")) {
+            let mut v: Value = serde_json::from_slice(&f.bytes).unwrap();
+            for n in v["seen"].as_array_mut().unwrap() {
+                n["at"] = (n["at"].as_i64().unwrap() - days * DAY).into();
+            }
+            s.put(&f.name, v.to_string().as_bytes()).unwrap();
         }
-        assert_eq!(left(), ["29"]);
+    }
+
+    // Two devices look at once: no conflict, and both name the same day. A
+    // device with an older version, which writes the entry but no note, does
+    // not make it go sooner
+    #[test]
+    fn two_devices_name_one_day_and_an_older_one_never_hurries_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        let name = format!("items/{id}.json");
+        let mut r: Value = serde_json::from_slice(&a.get(&name).unwrap()).unwrap();
+        for f in ["revisionDate", "deletedDate"] {
+            r[f] = commonty_passwords::vault::iso(commonty_passwords::vault::now_ms() - 100 * DAY).into();
+        }
+        a.put(&name, r.to_string().as_bytes()).unwrap();
+        let both = || for d in [&a, &b, &a, &b] { d.sync(); };
+        both();
+        for d in [&a, &b] {
+            let mut v = Vault::load(d).unwrap();
+            v.note_trash(d).unwrap();
+            assert!(v.long_in_trash().is_empty());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        both();
+        let day = |d: &Mine| Vault::load(d).unwrap().goes_at(&id).unwrap();
+        assert_eq!(day(&a), day(&b));
+        assert!(a.load().unwrap().iter().chain(&b.load().unwrap()).all(|s| s.conflict.is_none()));
+        notes_age(&a, 29);
+        both();
+        assert!(Vault::load(&a).unwrap().long_in_trash().is_empty());
+        notes_age(&a, 2);
+        both();
+        assert_eq!(Vault::load(&b).unwrap().long_in_trash(), [id.clone()]);
+        // the older version takes it out and in again on the phone: new days
+        for on in [false, true] {
+            Vault::load(&b).unwrap().trash(&b, &id, on).unwrap();
+        }
+        both();
+        assert!(Vault::load(&a).unwrap().long_in_trash().is_empty());
+        assert!(day(&a) > commonty_passwords::vault::now_ms() + 29 * DAY);
+    }
+
+    // Two versions of one entry, both long in Trash: neither goes by itself.
+    // The person deletes one; the days of the other begin then
+    #[test]
+    fn a_conflict_copy_goes_only_by_a_persons_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = two_devices(tmp.path());
+        let id = Vault::load(&a).unwrap().create(&a, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+        Vault::load(&a).unwrap().trash(&a, &id, true).unwrap();
+        a.sync();
+        b.sync();
+        // noted by both before the two changes meet
+        for (d, password) in [(&a, "laptop"), (&b, "phone")] {
+            let mut v = Vault::load(d).unwrap();
+            let mut r = v.items[&id].clone();
+            r["login"]["password"] = password.into();
+            v.update(d, &id, r, None).unwrap();
+            v.note_trash(d).unwrap();
+        }
+        for d in [&a, &b, &a, &b] { d.sync(); }
+        notes_age(&a, 40);
+        let v = Vault::load(&a).unwrap();
+        assert_eq!((v.items.len(), v.copies.len()), (1, 1));
+        assert!(v.goes_at(&id).is_none() && v.long_in_trash().is_empty());
+        Vault::load(&a).unwrap().note_trash(&a).unwrap();
+        for mine in [true, false] {
+            let mut v = Vault::load(&a).unwrap();
+            let which = if mine { v.copies.keys().next().unwrap().clone() } else { id.clone() };
+            v.purge(&a, &which).unwrap();
+            let mut left = Vault::load(&a).unwrap();
+            assert_eq!(left.all_items().len(), usize::from(mine));
+            left.note_trash(&a).unwrap();
+            assert!(left.long_in_trash().is_empty(), "noted anew, its own date is of today");
+        }
     }
 
     // An entry long in Trash that the phone took out again, while this device

@@ -211,7 +211,7 @@ function listRows(page, add) {
   }
   const open = (d) => el("c-listitem", { className: "pw-unfinished", title: d.item.name || "New item", meta: "Not saved yet", badge: "Unfinished", tone: "amber",
     onpick: async () => { if (!(await settleEdits())) return; openDraft(d); redraw(page); } });
-  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || ""].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: picked === r.id && !editing,
+  return [...unfinished.map(open), ...rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || "", r.goes ? `Goes ${day(r.goes)}` : null].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: picked === r.id && !editing,
     onpick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } }))];
 }
 
@@ -464,8 +464,11 @@ function detail(page, r) {
     leaving(page, r));
 }
 
-// an entry in Trash: back out of it, or gone for good (by itself 30 days after). A second version of an entry, which
-// another device wrote meanwhile: deleted once what is wanted of it is taken over
+const day = (ms) => new Date(ms).toLocaleDateString();
+
+// an entry in Trash: back out of it, or gone for good (by itself on the day it says; not while another device's version
+// of it is there too). A second version of an entry, which another device wrote meanwhile: deleted by a person only,
+// once what is wanted of it is taken over
 function leaving(page, r) {
   if (r._shared || (r.editable && !r.deletedDate)) return null;
   const does = (action, said) => async () => {
@@ -475,7 +478,7 @@ function leaving(page, r) {
   };
   const gone = (title, meta, action, confirm) => { const row = el("c-row", { icon: "trash", title, meta, action, danger: true, confirm }); row.onaction = does({ do: "purge", id: r.id }, "Deleted"); return row; };
   if (!r.editable) return el("div", { className: "rows" }, gone("Two devices changed this entry", "Copy what you need into the other one first", "Delete this version", "Delete this version? The other one stays."));
-  const back = el("c-row", { icon: "clock", title: "In Trash", meta: `Deleted for good on ${new Date(Date.parse(r.deletedDate) + 30 * 86_400_000).toLocaleDateString()}`, action: "Restore" });
+  const back = el("c-row", { icon: "clock", title: "In Trash", meta: r.goes ? `Deleted for good on ${day(r.goes)}` : "Stays until you delete it", action: "Restore" });
   back.onaction = does({ do: "trash", id: r.id, on: false }, "Restored");
   return el("div", { className: "rows" }, back, gone("Delete now", "", "Delete forever", "It cannot be brought back."));
 }
