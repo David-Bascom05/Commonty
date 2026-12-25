@@ -402,7 +402,8 @@ function drawReader() {
   // a display name dressed as another address: the real one, first
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
   const tags = e.labels.filter((l) => l !== "filtered");
-  if (tags.length) parts.push(el("div", { className: "tags" }, ...tags.map((t) => el("c-badge", { text: t, tone: "blue" }))));
+  if (tags.length) parts.push(el("div", { className: "tags" }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
+    el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
   if (m.attachments.length) {
     parts.push(el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
       icon("clip"),
@@ -458,14 +459,25 @@ async function mark(change) {
 async function addLabel() {
   const label = screen.labelField.value.trim();
   if (!label || !screen.message) return;
+  if (await setLabel(label, true)) screen.labelField.value = "";
+}
+
+async function setLabel(label, on) {
+  const mine = screen, e = mine.message.entry;
   try {
-    await invoke("mail", { action: { do: "label", id: screen.message.entry.id, label, on: true } });
-    screen.message.entry.labels.push(label);
-    view.labels.add(label);
-    screen.labelField.value = "";
-    drawReader();
-    drawFolders();
-  } catch (e) { fail(e); }
+    await invoke("mail", { action: { do: "label", id: e.id, label, on } });
+  } catch (err) { fail(err); return false; }
+  e.labels = [...e.labels.filter((l) => l !== label), ...(on ? [label] : [])];
+  // another message may have been opened, or the screen left, meanwhile
+  if (screen !== mine) return false;
+  if (mine.open === e.id) drawReader();
+  if (on) view.labels.add(label);
+  // the last message with it, as far as the list shows: a look that finds
+  // another names it again
+  else if (!mine.entries.some((x) => x.id !== e.id && x.labels.includes(label))) view.labels.delete(label);
+  drawFolders();
+  load();
+  return true;
 }
 
 function reply() {

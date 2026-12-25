@@ -61,6 +61,11 @@ await look({
       await row("3");
       await see(shows("What Ann wrote", "3"), "a sent message does not open");
       if (await p.run(`[...document.querySelectorAll(".cmdbar .cmd, .phone-acts button")].some((b) => b.textContent.trim() === "Spam" && !b.disabled)`)) found.push("Spam is offered for a message the person sent");
+      await mail();
+      await row("2");
+      await see(shows("A subject that", "2"), "the message does not open");
+      await p.run(`document.querySelector('.tags button[aria-label="Remove label house"]')?.click()`);
+      await see(`[...document.querySelectorAll(".tags > *")].map((t) => t.textContent.trim()).join() === "a-label-with-a-long-name"`, "a label does not come off");
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
       await mail();
       if (!await expect(list, "the list is not there")) return found;

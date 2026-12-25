@@ -91,8 +91,9 @@
 .compose-form textarea { flex: 1; min-height: 200px; margin-top: 16px; border: 0; outline: 0; resize: none; font: 16px/1.65 var(--sans); color: var(--ink); }
 .compose-form .attached { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
 .compose-form .attached:empty { display: none; }
-.chip { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 12px; border-radius: 15px; background: var(--picked); color: var(--navy); font-size: 14px; font-weight: 600; }
-.chip button { width: 22px; height: 22px; border: 0; border-radius: 11px; background: transparent; color: var(--navy); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.chip { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 12px; border-radius: 15px; background: var(--picked); color: var(--navy); font-size: 14px; font-weight: 600; max-width: 100%; }
+.chip .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip button { flex-shrink: 0; width: 22px; height: 22px; border: 0; border-radius: 11px; background: transparent; color: var(--navy); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .chip button .icon { width: 10px; height: 10px; }
 .compose-form c-notice { margin-top: 12px; }
 .compose-form .confirm { display: flex; gap: 8px; margin-top: 8px; }
