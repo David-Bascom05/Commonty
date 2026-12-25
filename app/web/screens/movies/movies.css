@@ -247,7 +247,7 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 .mv-num { width: 64px; height: 40px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r); font: var(--t) var(--sans); color: var(--ink); background: var(--paper); }
-.c-popup-body > .mv-spec { margin: 0; text-align: left; }
+p.mv-spec { margin: 0; text-align: left; }
 
 /* the TVs found, to pick one */
 .mv-cast { display: inline-flex; gap: 8px; flex-wrap: wrap; }
