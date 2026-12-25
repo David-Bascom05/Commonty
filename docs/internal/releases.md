@@ -100,10 +100,10 @@ workflow, checks its SHA-256 and that its commit passed the gate, runs the
 test account's check on it (`tests/test-account/live.sh check`,
 [test-account.md](test-account.md)), and only if that passes: copies
 `~/.local/share/org.commonty.app` to
-`/home/david-bascom/data/appdata-before-<date>`, puts the AppImage at
-`/home/david-bascom/Applications/Commonty.AppImage` (the one before as
+`~/data/appdata-before-<date>`, puts the AppImage at
+`~/Applications/Commonty.AppImage` (the one before as
 `.bak`) and restarts the running app by its exact PID. A commit without the
-check installs nothing. Logs in `/home/david-bascom/data/release-train/`;
+check installs nothing. Logs in `~/data/release-train/`;
 one desktop notification for an install or a failure. `commonty-nightly
 --dry-run` stops before installing.
 
@@ -485,16 +485,16 @@ than what is installed.
 
 ## The move away from "latest"
 
-Boxes on an agent from before the index (home1 today) read
+Boxes on an agent from before the index read
 `releases/latest/download` from the fleet.json they were built with. A release
 with the new agent reaches them that way and brings the new fleet.json with it.
-Until home1 has kept such a release:
+Until every such box has kept such a release:
 
 - every OS release is marked latest (`commonty release` does this);
 - app releases and the `index` release never are.
 
 The new agent also falls back to `latest/download` when it cannot download
-`os.json`. Once home1 has kept a release with the index, remove that fallback
+`os.json`. Once every box has kept a release with the index, remove that fallback
 (`release::latest` in `core/cli/src/shared/release.rs`, its use in `locate`, and in
 `previous` in `core/cli/src/releases/publish.rs`). After that, OS releases no longer
 need to be marked latest.

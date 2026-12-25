@@ -259,9 +259,9 @@ anything else here, and the controller must not learn where copies are:
   stops keeping addresses, and its sweep deletes `addrs:`, `relay:`,
   `where:` and `named:` rows. The fleet's owner's devices sign their homes
   again as statements.
-- Mixed releases (2026-12-20: the first box on 0.46 asked 0.45 boxes for
-  the book, which they do not know, and sent all its repair through the
-  Cloudflare relay; docs/internal/cloudflare-budget.md). For the release
+- Mixed releases: a box that asks older boxes for the book, which they do
+  not know, would send all its repair through the Cloudflare relay
+  (docs/internal/cloudflare-budget.md). For the release
   after the reach book's and the one after, a box or app still reads the
   addresses an old Worker's list carries, as each box signed them
   (`arbiter::legacy_reach`), takes them into its book (they are the box's
