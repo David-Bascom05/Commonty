@@ -1,26 +1,26 @@
 // Reads a picture away from the page (open.js): decoded here, and a smaller
-// one made of a large one for while it moves. An SVG is only made ready here:
-// no worker can draw one.
+// one made of a large one for while it moves. An SVG is made anew here, but no
+// worker can draw one: the page does, a slice at a time (picture.js).
 "use strict";
 
 import { Bad, Budget } from "./read/bytes.js";
 import { serve } from "./read/given.js";
 import { MOST_PIXELS, pictureOf } from "./read/image.js";
-import { svg } from "./read/svg.js";
+import { address, svg } from "./read/svg.js";
 
 const SMALL = 3_000_000; // pixels drawn for every picture of a move
 
 async function read(kind, b, budget) {
   if (kind === "svg") {
-    const { w, h, svg: ready } = svg(b);
-    let s = "";
-    for (let i = 0; i < ready.length; i += 0x8000) s += String.fromCharCode(...ready.subarray(i, i + 0x8000));
-    return { w, h, svg: `data:image/svg+xml;base64,${btoa(s)}` };
+    const { w, h, slices } = svg(b);
+    return { w, h, slices: slices.map(address) };
   }
-  const { type, w, h } = pictureOf(b);
+  const { type, w, h, bytes } = pictureOf(b);
   budget.take(w * h);
   let whole;
-  try { whole = await createImageBitmap(new Blob([b], { type })); } catch (e) { console.warn("preview:", e.message); throw new Bad("This picture can't be shown on this device, or is damaged."); }
+  try { whole = await createImageBitmap(new Blob([bytes], { type })); } catch (e) { console.warn("preview:", e.message); throw new Bad("This picture can't be shown on this device, or is damaged."); }
+  // the size that was counted, or on its side as a camera held it
+  if (!(whole.width === w && whole.height === h) && !(type === "image/jpeg" && whole.width === h && whole.height === w)) { whole.close(); throw new Bad("This picture is damaged, or can't be shown safely."); }
   const by = Math.sqrt(SMALL / (whole.width * whole.height));
   const small = by < 0.7 ? await createImageBitmap(whole, { resizeWidth: Math.max(1, Math.round(whole.width * by)), resizeHeight: Math.max(1, Math.round(whole.height * by)), resizeQuality: "medium" }) : null;
   return { w: whole.width, h: whole.height, whole, small };

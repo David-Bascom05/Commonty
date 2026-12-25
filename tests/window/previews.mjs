@@ -7,7 +7,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browser, page, pixels, serve } from "./corner.mjs";
-import { png, svgOf, wrapped } from "../web/preview/pictures.mjs";
+import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -21,7 +21,9 @@ const made = {
   "board.png": board(110), "board2.png": board(170, true),
   "flower.svg": flower("#b3401f"), "flower2.svg": flower("#1d4470", '<rect x="150" y="80" width="40" height="30" fill="#1d5c42"/>'),
   // would write to the page, fetch and run, were it ever put into one
-  "script.svg": svgOf(`<script>window.ran = 1; parent.ran = 1</script><image href="/fetched.png" width="9" height="9"/><foreignObject width="50" height="50"><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="parent.ran = 1"/></foreignObject><rect width="200" height="100" fill="#d2281e" onload="parent.ran = 1"/>`),
+  "script.svg": svgOf(`<script>window.ran = 1; parent.ran = 1</script><image href="/fetched.png" width="9" height="9"/><rect width="200" height="100" fill="#d2281e" onload="parent.ran = 1"/>`),
+  "page.svg": svgOf('<foreignObject width="50" height="50"><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="parent.ran = 1"/></foreignObject>'),
+  "rich.svg": rich, "long.svg": svgOf(`<g transform="translate(1 1)">${many.slice(1).map((i) => `<rect x="${(i % 100) * 2}" y="${Math.floor(i / 100) * 2}" width="1.5" height="1.5" fill="hsl(${i % 360}, 60%, 45%)"/>`).join("").repeat(3)}</g>`),
   "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
   "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
   "stock.csv": list(many, (i) => line(i)),
@@ -124,7 +126,7 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.keep(`drawing-${width}`);
   await p.show("script.svg");
   hold(share(await p.keep(`script-${width}`), RED) > 0.05 && await p.run("window.ran === undefined && !p.querySelector('svg, script, image') && !performance.getEntriesByType('resource').some((r) => r.name.includes('fetched'))"), `an SVG runs and fetches nothing ${at}`);
-  for (const [name, why] of [["bomb.svg", "This drawing is too complex to be shown here."], ["bomb.png", "This picture is too large to be shown here."], ["cut.png", "This picture can't be shown on this device, or is damaged."], ["empty.csv", "This table is empty."]]) {
+  for (const [name, why] of [["bomb.svg", "This drawing is too complex to be shown here."], ["page.svg", "This drawing holds parts that can't be shown safely."], ["bomb.png", "This picture is too large to be shown here."], ["cut.png", "This picture is damaged, or can't be shown safely."], ["empty.csv", "This table is empty."]]) {
     await p.show(name);
     hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   }
@@ -199,6 +201,30 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold(await held() === NONE, `nothing is held of a file locked while it is read: ${await held()}`);
   await new Promise((r) => setTimeout(r, 500));
   hold(await held() === NONE, `nor does any of it come after the lock: ${await held()}`);
+  await p.close();
+}
+{
+  // made anew, an SVG looks as the file does: both drawn by the browser
+  const p = await open({ width: 1000, height: 700 });
+  for (const name of ["rich.svg", "flower.svg", "long.svg"]) {
+    const off = await p.run(`(async () => {
+      const { svg, address } = await import("/shared/preview/read/svg.js"), file = made[${JSON.stringify(name)}], b = Uint8Array.from(atob(file), (c) => c.charCodeAt(0)), { w, h, slices } = svg(b), k = 4;
+      const drawn = async (list) => { const c = Object.assign(document.createElement("canvas"), { width: w * k, height: h * k }), q = c.getContext("2d"); for (const src of list) { const i = new Image(); i.src = src; await i.decode(); q.drawImage(i, 0, 0, w * k, h * k); } return q.getImageData(0, 0, w * k, h * k).data; };
+      const text = new TextDecoder().decode(b).replace("<svg ", '<svg width="' + w + '" height="' + h + '" '), a = await drawn([address(text)]), z = await drawn(slices.map(address));
+      let off = 0, ink = 0; for (let i = 0; i < a.length; i += 4) { if (a[i + 3]) ink++; if (Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a[i + c] - z[i + c]))) > 24) off++; }
+      return JSON.stringify({ slices: slices.length, ink: ink / (a.length / 4), off: off / (a.length / 4) });
+    })()`).then(JSON.parse);
+    hold(off.ink > 0.1 && off.off < 0.001 && (name !== "long.svg" || off.slices > 3), `${name} is drawn as the file is: ${JSON.stringify(off)}`);
+  }
+  await p.show("rich.svg");
+  await p.keep("rich");
+  await p.close();
+}
+{
+  // one that takes for ever is stopped, and its text shown
+  const p = await open({ width: 1000, height: 700 }, "CanvasRenderingContext2D.prototype.getImageData = ((real) => function (...a) { const t = performance.now(); while (performance.now() - t < 1500); return real.apply(this, a); })(CanvasRenderingContext2D.prototype.getImageData);");
+  await p.show("long.svg");
+  hold(await p.run("p.innerText") === "This drawing takes too long to be shown here.\nthe text of long.svg", `a drawing that takes too long gives way: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.close();
 }
 {

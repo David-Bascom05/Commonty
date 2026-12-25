@@ -6,34 +6,58 @@ import { Bad } from "../../app/web/shared/preview/read/bytes.js";
 import { pictureOf } from "../../app/web/shared/preview/read/image.js";
 import { svg } from "../../app/web/shared/preview/read/svg.js";
 import { Sheet, compared, same, shape } from "../../app/web/shared/preview/read/csv.js";
-import { png, svgOf, wrapped } from "./preview/pictures.mjs";
+import { png, rich, svgOf, wrapped } from "./preview/pictures.mjs";
 
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
-const refused = (f, why) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; });
+const refused = (f, why, what) => assert.throws(f, (e) => { assert.ok(e instanceof Bad, e.stack); if (why) assert.match(e.message, why); return true; }, what);
 const bytes = (...a) => Uint8Array.from(a.flat());
 const chars = (s) => [...Buffer.from(s, "latin1")];
 
-test("a picture's size is read from its own first bytes", () => {
+const seg = (m, ...b) => [0xff, m, (b.length + 2) >> 8, (b.length + 2) & 255, ...b], sof = (w, h, m = 0xc0) => seg(m, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 17, 0);
+const scan = [...seg(0xda, 1, 1, 0, 0, 63, 0), 1, 0xff, 0, 0xff, 0xd0, 2];
+const jpeg = (...parts) => bytes(0xff, 0xd8, ...parts, scan, 0xff, 0xd9);
+const gif = (w, h, fw, fh) => bytes(chars("GIF89a"), w & 255, w >> 8, h & 255, h >> 8, 0x80, 0, 0, Array(6).fill(9), 0x21, 0xf9, 4, 0, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, fw & 255, fw >> 8, fh & 255, fh >> 8, 0, 2, 2, 0x4c, 1, 0, 0x2c, 9, 9);
+const webp = (w, h, iw, ih) => { const u24 = (v) => [v & 255, (v >> 8) & 255, v >> 16], v = ((iw - 1) | ((ih - 1) << 14)) >>> 0, l = bytes(0x2f, v & 255, (v >> 8) & 255, (v >> 16) & 255, v >>> 24, 0), x = [chars("VP8X"), 10, 0, 0, 0, 0, 0, 0, 0, u24(w - 1), u24(h - 1)].flat(); const body = [chars("WEBP"), x, chars("VP8L"), l.length, 0, 0, 0, ...l].flat(); return bytes(chars("RIFF"), body.length & 255, body.length >> 8, 0, 0, body); };
+const bmp = (w, h, size) => { const b = Buffer.alloc(size); b.write("BM"); b.writeUInt32LE(54, 10); b.writeUInt32LE(40, 14); b.writeInt32LE(w, 18); b.writeInt32LE(h, 22); b.writeUInt16LE(24, 28); return new Uint8Array(b); };
+const icon = (w, h, inner) => bytes(0, 0, 1, 0, 1, 0, w, h, 0, 0, 1, 0, 32, 0, inner.length & 255, inner.length >> 8, 0, 0, 22, 0, 0, 0, [...inner]);
+
+test("a picture is walked whole: its size, and what of it is decoded", () => {
   const cases = [
     [png(7, 5, () => [0, 0, 0, 255]), "image/png", 7, 5],
-    [bytes(chars("GIF89a"), 0x40, 1, 0xf0, 0, 0, 0, 0), "image/gif", 320, 240],
-    // a JPEG with a thumbnail's marker inside its first part: the part is passed over whole
-    [bytes(0xff, 0xd8, 0xff, 0xe1, 0, 12, 0xff, 0xc0, 0, 9, 8, 0, 1, 0, 1, 3, 0xff, 0xc2, 0, 17, 8, 0, 200, 1, 44, 3, 0, 0), "image/jpeg", 300, 200],
-    [bytes(chars("RIFF"), 0, 0, 0, 0, chars("WEBPVP8X"), 10, 0, 0, 0, 0, 0, 0, 0, 99, 0, 0, 49, 0, 0), "image/webp", 100, 50],
-    [bytes(chars("BM"), Array(12).fill(0), 40, 0, 0, 0, 16, 0, 0, 0, 0xf8, 0xff, 0xff, 0xff), "image/bmp", 16, 8],
-    [bytes(0, 0, 0, 24, chars("ftypavif"), Array(12).fill(0), 0, 0, 0, 20, chars("ispe"), 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0), "image/avif", 512, 256],
-    [bytes(0, 0, 1, 0, 1, 0, 32, 32, Array(14).fill(0)), "image/x-icon", 32, 32],
+    [jpeg(seg(0xe1, 0xff, 0xc0, 0, 9, 8, 0, 1, 0, 1), [0xff], sof(300, 200, 0xc2)), "image/jpeg", 300, 200], // a thumbnail's marker inside another part
+    [gif(320, 240, 320, 240), "image/gif", 320, 240],
+    [webp(100, 50, 100, 50), "image/webp", 100, 50],
+    [bmp(16, -8, 54 + 48 * 8), "image/bmp", 16, 8],
+    [icon(16, 16, png(16, 16, () => [1, 2, 3, 255])), "image/png", 16, 16],
   ];
-  for (const [b, type, w, h] of cases) assert.deepEqual(pictureOf(b), { type, w, h });
-  // a small icon that holds a huge picture says so
-  const inside = wrapped(60000, 60000, Buffer.alloc(0));
-  assert.equal(pictureOf(bytes(0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 0, 0, 0, 0, inside.length, 0, 0, 0, 22, 0, 0, 0, [...inside])).w, 60000);
+  for (const [b, type, w, h] of cases) { const p = pictureOf(b); assert.deepEqual([p.type, p.w, p.h], [type, w, h]); assert.ok(p.bytes.length <= b.length + 1); }
+  // what comes after the picture, or beside it, is not handed on
+  const good = png(7, 5, () => [0, 0, 0, 255]), extra = Buffer.concat([good.subarray(0, 33), Buffer.from([0, 0, 0, 3]), Buffer.from("iCCPabc1234"), good.subarray(33), Buffer.from("more")]);
+  assert.deepEqual(Buffer.from(pictureOf(extra).bytes), good);
+  assert.equal(pictureOf(bytes([...jpeg(sof(8, 8))], [...jpeg(sof(9000, 9000))])).bytes.length, jpeg(sof(8, 8)).length);
+  assert.equal(pictureOf(gif(9, 9, 9, 9)).bytes.at(-1), 0x3b);
+});
+
+test("a picture that could be read in two ways is refused", () => {
+  const inside = wrapped(30000, 30000, Buffer.from("x"));
+  for (const [what, b] of Object.entries({
+    "bytes between two parts": jpeg(seg(0xe0, 1), [0xff, 0], sof(8, 8)), "bytes that are no marker": jpeg([0, 0], sof(8, 8)),
+    "two sizes": jpeg(sof(8, 8), sof(30000, 30000)), "a size after the first scan": jpeg(sof(8, 8), scan, sof(30000, 30000)), "a height said later": jpeg(sof(8, 8), scan, seg(0xdc, 99, 99)),
+    "scans without end": jpeg(sof(9000, 9000), ...Array(60).fill(scan)), "no end": jpeg(sof(8, 8)).subarray(0, -2), "no size": jpeg(),
+    "two heads": Buffer.concat([wrapped(8, 8, Buffer.from("x")).subarray(0, 33), inside.subarray(8)]), "no data": wrapped(8, 8, Buffer.alloc(0)).subarray(0, 33), "cut": png(9, 9, () => [0, 0, 0, 0]).subarray(0, 60),
+    "a first picture larger than the whole": gif(8, 8, 30000, 30000), "a canvas and a picture that differ": webp(8, 8, 9000, 9000), "points that are not there": bmp(20000, 20000, 400),
+    "an icon with another inside": icon(16, 16, bmp(9000, 9000, 400).subarray(14)),
+  })) refused(() => pictureOf(b), /damaged|safely/, what);
+  // a small icon that holds a huge picture says so, and one past every screen is refused
+  assert.equal(pictureOf(icon(16, 16, inside)).w, 30000);
+  refused(() => pictureOf(wrapped(60000, 60000, Buffer.from("x"))), /too large/);
+  // AVIF hides a second size in its own stream: not shown at all
+  refused(() => pictureOf(bytes(0, 0, 0, 24, chars("ftypavif"), Array(40).fill(0))), /kind of picture/);
   refused(() => pictureOf(Buffer.from("not a picture at all")), /kind of picture/);
-  refused(() => pictureOf(wrapped(0, 5, Buffer.alloc(0))), /damaged/);
 });
 
 test("an SVG gets the size it says, or its drawing's", () => {
-  const size = (attrs) => { const r = svg(svgOf("<rect width='9' height='9'/>", attrs)), s = Buffer.from(r.svg).toString(); assert.equal(s.match(/<svg[^>]*\swidth="/g).length, 1); assert.equal(s.match(/<svg[^>]*\sheight="/g).length, 1); assert.match(s, /<rect width='9' height='9'\/><\/svg>$/); return [r.w, r.h].map((v) => Math.round(v * 100) / 100); };
+  const size = (attrs) => { const { w, h, slices: [s] } = svg(svgOf("<rect width='9' height='9'/>", attrs)); assert.equal(s.match(/<svg[^>]*\swidth="/g).length, 1); assert.match(s, /<rect width="9" height="9"><\/rect><\/svg>$/); return [w, h].map((v) => Math.round(v * 100) / 100); };
   assert.deepEqual(size('viewBox="0 0 200 100"'), [200, 100]);
   assert.deepEqual(size('width="25.4mm" height="1in" viewBox="0 0 9 9"'), [96, 96]);
   assert.deepEqual(size("height='50px' viewBox='0,0,200,100'"), [100, 50]);
@@ -42,43 +66,57 @@ test("an SVG gets the size it says, or its drawing's", () => {
   assert.equal(svg(Buffer.from('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg width="3" height="4"/>')).h, 4);
 });
 
-test("a drawing that repeats itself into billions is refused, one that only uses parts is not", () => {
-  const twice = (n, use) => `<defs><g id="a0"><path d="M0 0h1"/></g>${Array.from({ length: n }, (_, i) => `<g id="a${i + 1}">${use(i)}${use(i)}</g>`).join("")}</defs>`;
-  const hostile = [
-    twice(40, (i) => `<use href="#a${i}"/>`) + '<use href="#a40"/>',
-    twice(40, (i) => `<use xlink:href="&#35;a${i}"/>`) + '<use xlink:href="#a40"/>',
-    // by what paints it, in an attribute, a style and a rule
-    twice(40, (i) => `<rect fill="url(#a${i})"/>`),
-    twice(40, (i) => `<rect style="fill:u\\72l( '#a${i}' )"/>`),
-    `<style><![CDATA[ rect { filter: url("#f") } ]]></style><filter id="f">${"<feGaussianBlur stdDeviation='90'/>".repeat(20)}</filter>${"<rect/>".repeat(200)}`,
-    // by an animation that puts it there
-    twice(40, (i) => `<use><set attributeName="href" to="#a${i}"/></use>`),
-    twice(40, (i) => `<use><animate attributeName="href" values="#x; #a${i}"/></use>`),
-    // a long line drawn again and again
-    `<path id="p" d="${"M0 0h9".repeat(20000)}"/>${'<use href="#p"/>'.repeat(400)}`,
-    // a drawing in a drawing
-    `<image href="data:image/svg+xml;base64,${svgOf(twice(40, (i) => `<use href="#a${i}"/>`)).toString("base64")}"/>`,
-    `<image href="data:image/svg+xml,${encodeURIComponent(svgOf(twice(40, (i) => `<use href="#a${i}"/>`)).toString())}"/>`,
-    "<g>".repeat(5000) + "</g>".repeat(5000),
-    "<rect/>".repeat(400_000),
-  ];
-  for (const s of hostile) { const at = performance.now(); refused(() => svg(svgOf(s)), /too complex/); assert.ok(performance.now() - at < 5000); }
-  // a picture inside that unpacks to more than there is, once or together
-  const huge = `<image href="data:image/png;base64,${wrapped(60000, 60000, Buffer.alloc(0)).toString("base64")}"/>`, large = `<image href="data:image/png;base64,${wrapped(6000, 6000, Buffer.alloc(0)).toString("base64")}"/>`;
-  refused(() => svg(svgOf(huge)), /too large/);
-  refused(() => svg(svgOf(large + large)), /too large/);
-  // styles that would not be counted, entities that grow
-  refused(() => svg(Buffer.from('<?xml-stylesheet href="data:text/css,rect{}"?><svg/>')));
-  refused(() => svg(svgOf('<style>@import "data:text/css,rect{}"</style>')));
-  refused(() => svg(Buffer.from('<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><svg>&b;</svg>')));
-  refused(() => svg(svgOf(`<rect ${Array.from({ length: 80 }, (_, i) => `a${i}="1"`).join(" ")} fill="url(#a)"/>`)));
+test("the browser is given a drawing made anew, with nothing in it that was not read", () => {
+  const { slices } = svg(svgOf(`<script>1</script><metadata><rect/></metadata><animate/><title>t</title><text onclick="x()" data-a="1">a &amp; &lt;b&gt;</text><a href="javascript:1"><rect id="r"/></a><image href="https://a.org/x.png"/><use href="b.svg#c"/><rect fill="url(https://a.org/#g) red"/><x:rect xmlns:x="urn:x"/>`));
+  const s = slices.join("");
+  assert.ok(!/script|metadata|animate|title|onclick|data-a|javascript|a\.org|b\.svg|x:rect/.test(s), s);
+  assert.match(s, /<text>a &#38; &#60;b&#62;<\/text>/);
+  assert.match(s, /<rect fill="red">/);
+  // every name in it is our own, and there
+  for (const one of svg(rich).slices) { const ids = [...one.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]); assert.ok(ids.every((id) => /^n\d+$/.test(id))); assert.equal(new Set(ids).size, ids.length); for (const [, to] of one.matchAll(/(?:url\(|href=")#(\w+)/g)) assert.ok(ids.includes(to), to); }
+  // a long one comes in slices, each whole in itself
+  const long = svg(svgOf(`<g fill="red" transform="scale(2)"><g stroke="blue">${"<rect/>".repeat(9000)}</g><circle/></g>`));
+  assert.ok(long.slices.length >= 3);
+  for (const one of long.slices) { assert.match(one, /<g fill="red" transform="scale\(2\)">(<g stroke="blue">)?</); assert.equal(one.match(/<g[ >]/g).length, one.match(/<\/g>/g).length); }
+  assert.equal(long.slices.join("").match(/<rect/g).length, 9000);
+});
+
+const chain = (n, ref = (i) => `#a${i}`, id = (i) => `id="a${i}"`) => `<g ${id(0)}><path d="M0 0h1"/></g>${Array.from({ length: n }, (_, i) => `<g ${id(i + 1)}><use href="${ref(i)}"/><use href="${ref(i)}"/></g>`).join("")}<use href="${ref(n)}"/>`;
+const wide = (b) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(b.toString(), "utf16le")]);
+const inside = (b) => `<image href="data:image/svg+xml;base64,${b.toString("base64")}"/>`;
+
+test("a drawing that repeats itself into billions is refused, however it says so", () => {
+  const blur = `<filter id="f">${"<feGaussianBlur stdDeviation='90'/>".repeat(20)}</filter>${"<rect/>".repeat(200)}`, others = Array.from({ length: 41 }, (_, i) => `<g x:id="a${i}"/>`).join("");
+  const painted = (how) => `<g id="a0"><path d="M0 0h1"/></g>${Array.from({ length: 40 }, (_, i) => `<pattern id="a${i + 1}">${how(i)}${how(i)}</pattern>`).join("")}${how(40)}`;
+  const hostile = {
+    use: svgOf(chain(40)), "a use by its old name": svgOf(chain(40).replaceAll(" href", " xlink:href")), "a use by another prefix": svgOf(`<g xmlns:q="http://www.w3.org/1999/xlink">${chain(40).replaceAll(" href", " q:href")}</g>`),
+    "an entity in a name": svgOf(chain(40, (i) => `&#35;a${i}`)), "percent in a name": svgOf(chain(40, (i) => `#%61${i}`)), "a line end in a name": svgOf(chain(40, (i) => `\n#a\t${i}`)),
+    "another's id after": svgOf(`<g xmlns:x="urn:x">${chain(40)}${others}</g>`), "another's id before": svgOf(`<g xmlns:x="urn:x">${others}${chain(40)}</g>`),
+    paint: svgOf(painted((i) => `<rect fill="url(#a${i})"/>`)), "paint by style": svgOf(painted((i) => `<rect style="fill:url( '#a${i}' )"/>`)), "paint, escaped": svgOf(painted((i) => `<rect style="fill:u\\72l(#a${i})"/>`)), "paint, percent": svgOf(painted((i) => `<rect fill="url(#%61${i})"/>`)),
+    "paint for a whole group": svgOf(`<pattern id="p">${"<rect/>".repeat(1000)}</pattern><g fill="url(#p)">${"<rect/>".repeat(1000)}</g>`),
+    "a rule for all": svgOf(`<style><![CDATA[ rect { filter: url("#f") } ]]></style>${blur}`), "a rule after a child": svgOf(`<style><title/>rect{filter:url(#f)}</style>${blur}`), "an effect without a name": svgOf(`<style>rect{filter:blur(9px) blur(9px)}</style>${"<rect/>".repeat(400)}`),
+    "a marker on a long line": svgOf(`<marker id="m">${"<path d='M0 0h1'/>".repeat(100)}</marker><g marker-mid="url(#m)"><path d="${"M0 0h9".repeat(9000)}"/></g>`),
+    "a long line again and again": svgOf(`<path id="p" d="${"M0 0h9".repeat(20000)}"/>${'<use href="#p"/>'.repeat(400)}`),
+    "UTF-16": wide(svgOf(chain(40))), "UTF-7": Buffer.from('<?xml version="1.0" encoding="UTF-7"?><svg>+ADw-g/+AD4-</svg>'), "not UTF-8": Buffer.concat([Buffer.from("<svg><g id='"), Buffer.from([0xff]), Buffer.from("'/></svg>")]),
+    inside: svgOf(inside(svgOf(chain(40)))), "inside, UTF-16": svgOf(inside(wide(svgOf(chain(40))))), "inside, as text": svgOf(`<image href="data:image/svg+xml,${encodeURIComponent(svgOf(chain(40)).toString())}"/>`),
+    "inside itself without end": Array.from({ length: 6 }).reduce((b) => svgOf(inside(b)), svgOf("<rect/>")),
+    deep: svgOf("<g>".repeat(5000) + "</g>".repeat(5000)), many: svgOf("<rect/>".repeat(400_000)), "one group that can't be cut": svgOf(`<g opacity=".5">${"<rect/>".repeat(40_000)}</g>`),
+    "rules without end": svgOf(`<style>${Array.from({ length: 5000 }, () => "g g g g *{fill:red}").join("")}</style>${"<g>".repeat(50)}${"<rect/>".repeat(5000)}${"</g>".repeat(50)}`),
+    "a huge picture inside": svgOf(`<image href="data:image/png;base64,${wrapped(30000, 30000, Buffer.from("x")).toString("base64")}"/>`), "large ones together": svgOf(`<image href="data:image/png;base64,${wrapped(3000, 3000, Buffer.from("x")).toString("base64")}"/>`.repeat(2)),
+    "growing entities": Buffer.from('<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><svg>&b;</svg>'), "an unknown entity": svgOf("<text>&b;</text>"),
+    "an attribute twice": svgOf('<use href="#a" href="#b"/>'), "a picture of an element": svgOf('<filter id="f"><feImage href="#f"/></filter>'), "a page inside": svgOf("<foreignObject/>"),
+  };
+  for (const [what, b] of Object.entries(hostile)) { const from = performance.now(); assert.throws(() => svg(b), (e) => e instanceof Bad || assert.fail(`${what}: ${e.stack}`), what); assert.ok(performance.now() - from < 5000, what); }
+  // an animation could put a name there; none is in the new drawing
+  assert.ok(!/animate|<set/.test(svg(svgOf('<g id="b"/><use><set attributeName="href" to="#b"/><animate values="#b"/></use>')).slices.join("")));
   // what real drawings do
   svg(svgOf(`<style>.a{fill:url(#g)} .b{clip-path:url(#c)}</style><linearGradient id="g"><stop offset="0"/><stop offset="1"/></linearGradient><clipPath id="c"><rect/></clipPath><symbol id="s"><path d="M0 0h5"/></symbol>${'<g class="a"><path d="M1 2l3 4"/><use href="#s"/></g>'.repeat(5000)}`));
-  svg(svgOf('<g id="r"><use href="#r"/></g><pattern id="q"><rect fill="url(#q)"/></pattern>')); // itself in itself: the browser draws it once
+  // itself in itself is cut there
+  assert.ok(!svg(svgOf('<g id="r"><rect/><use href="#r"/></g>')).slices[0].includes("href"));
 });
 
 test("spoiled drawings and pictures are read or refused, nothing else", () => {
-  const roll = dice(4), good = svgOf('<style>.a{fill:url(#g)}</style><g id="g"><path class="a" d="M0 0h5"/><use href="#g"/></g><image href="data:image/png;base64,iVBORw0KGgo="/>');
+  const roll = dice(4), good = rich;
   for (const [from, read, n] of [[good, svg, 4000], [png(9, 9, (x, y) => [x, y, 0, 255]), pictureOf, 2000]]) {
     for (let i = 0; i < n; i++) {
       let b = Buffer.from(from);

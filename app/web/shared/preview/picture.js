@@ -10,7 +10,8 @@ import "../../kit/slider.js";
 
 const REST = 90; // ms without a move, then the whole picture and not the small one
 const SMALL = 3_000_000;
-const SLOW = 40, LARGE = 12_000_000; // an SVG that takes longer than this many ms is kept as this many pixels
+const LONGEST = 4000; // ms of drawing an SVG may take in all, then its text
+const TURN = 12; // ms of it at once
 
 adopt("preview-picture", `
 .pv-pic { position: relative; height: min(66vh, 600px); min-height: 220px; overflow: hidden; background: var(--ground); }
@@ -31,7 +32,7 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
   const stage = el("div", { className: "pv-pic" }, canvas, names, divider);
   const fade = el("c-slider", { className: "pv-fade", hidden: true, bare: true, label: "How much of the picture after is seen", min: 0, max: 100, value: 50 });
   fade.addEventListener("input", () => stir());
-  let pics = {}, done = null, way = "now", over = false, asked = 0, resting = 0, still = false, moving = false, at = null, fitted = true, share = 0.5;
+  let pics = {}, done = null, turn = 0, way = "now", over = false, asked = 0, resting = 0, still = false, moving = false, at = null, fitted = true, share = 0.5;
 
   const both = () => [pics.old, pics.now].filter(Boolean);
   const high = () => Math.max(...both().map((p) => p.h)), wide = () => Math.max(...both().map((p) => p.w));
@@ -48,7 +49,7 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
     if (!w || !h) return;
     const k = Math.min((w - 32) / wide(), (h - (way === "beside" ? 88 : 32)) / high());
     // a small picture as it is, a drawing as large as there is room
-    at = { x: wide() / 2, y: high() / 2, k: Math.max(1e-4, pics.now?.svg || pics.old?.svg ? k : Math.min(k, 1)) };
+    at = { x: wide() / 2, y: high() / 2, k: Math.max(1e-4, pics.now?.slices || pics.old?.slices ? k : Math.min(k, 1)) };
     fitted = true;
     stir();
   }
@@ -77,11 +78,11 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
     // only what is in the pane is taken from the picture
     const sx = Math.max(0, (x * dpr - left) / k), sy = Math.max(0, (y * dpr - top) / k), ex = Math.min(p.w, ((x + w) * dpr - left) / k), ey = Math.min(p.h, ((y + h) * dpr - top) / k);
     if (ex > sx && ey > sy) {
-      const small = p.small && (moving || k * p.w <= p.small.width);
-      if (p.svg && !small && !p.whole) pen.drawImage(p.image, left, top, p.w * k, p.h * k);
+      const ink = p.ink && p.ink.at === [x, y, w, h, left, top, k].join() ? p.ink.c : null;
+      if (ink) pen.drawImage(ink, x * dpr, y * dpr);
       else {
-        const from = small ? p.small : p.whole, s = from.width / p.w, t = from.height / p.h;
-        pen.imageSmoothingEnabled = k < 3 || Boolean(p.svg);
+        const from = p.small && (p.slices || moving || k * p.w <= p.small.width) ? p.small : p.whole, s = from.width / p.w, t = from.height / p.h;
+        pen.imageSmoothingEnabled = k < 3 || Boolean(p.slices);
         pen.imageSmoothingQuality = moving ? "low" : "high";
         pen.drawImage(from, sx * s, sy * t, (ex - sx) * s, (ey - sy) * t, left + sx * k, top + sy * k, (ex - sx) * k, (ey - sy) * k);
       }
@@ -124,10 +125,29 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
     } else if (way === "over") { const f = (fade.value ?? 50) / 100; back(pics.old, areas[0]); back(pics.now, areas[0]); paint(pics.old, areas[0], 1); if (f > 0) paint(pics.now, areas[0], f); }
     else { const p = pics.now ?? pics.old; back(p, areas[0]); paint(p, areas[0]); }
     still = !moving;
+    if (still && both().some((p) => p.slices)) sharpen();
+  }
+  // An SVG at the scale it is looked at, drawn a slice at a time while the
+  // smaller one is shown; a move ends it
+  async function sharpen() {
+    const mine = turn, dpr = canvas.width / place().w, k = at.k * dpr, areas = panes();
+    let some = false;
+    for (const [i, p] of (way === "beside" ? [[0, pics.old], [1, pics.now]] : [[0, pics.old], [0, pics.now]])) {
+      if (!p?.slices || k * p.w <= p.small.width) continue;
+      const [x, y, w, h] = areas[i], left = (x + w / 2) * dpr - at.x * k, top = (y + h / 2) * dpr - at.y * k, as = [x, y, w, h, left, top, k].join();
+      if (p.ink?.at === as) continue;
+      still = false;
+      const c = await inked(p, Math.ceil(w * dpr), Math.ceil(h * dpr), k, left - x * dpr, top - y * dpr, () => !over && turn === mine).catch(() => null);
+      if (over || turn !== mine) return;
+      if (c) { if (p.ink) p.ink.c.width = p.ink.c.height = 0; p.ink = { at: as, c }; some = true; }
+    }
+    still = true;
+    if (some) asked ||= requestAnimationFrame(draw);
   }
   function stir() {
     if (over) return;
     still = false;
+    turn++;
     moving = both().some((p) => p.small);
     clearTimeout(resting);
     if (moving) resting = setTimeout(() => { moving = false; asked ||= requestAnimationFrame(draw); }, REST);
@@ -165,25 +185,38 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
   const looks = new ResizeObserver(() => { if (at && fitted) fit(); else if (at) stir(); });
   looks.observe(stage);
 
-  // An SVG is drawn by the browser as an image, where it runs nothing and
-  // fetches nothing; never into the page
-  async function drawing(p) {
-    if (!p?.svg) return;
-    p.image = new Image();
-    p.image.src = p.svg;
-    await p.image.decode();
-    const once = (pixels) => {
-      const by = Math.sqrt(pixels / (p.w * p.h)), c = document.createElement("canvas"), q = c.getContext("2d");
-      c.width = Math.max(1, Math.min(8192, Math.round(p.w * by)));
-      c.height = Math.max(1, Math.min(8192, Math.round(p.h * by)));
-      q.drawImage(p.image, 0, 0, c.width, c.height);
+  // An SVG is drawn by the browser as images, where it runs nothing and fetches
+  // nothing: never into the page, and never the file itself (read/svg.js). Null
+  // where `go` says to stop
+  async function inked(p, w, h, k, x, y, go) {
+    const c = Object.assign(document.createElement("canvas"), { width: w, height: h }), q = c.getContext("2d", { willReadFrequently: true });
+    let spent = 0, began = performance.now();
+    for (const image of p.images) {
+      if (!go()) { c.width = c.height = 0; return null; }
+      const was = performance.now();
+      q.drawImage(image, x, y, p.w * k, p.h * k);
       q.getImageData(0, 0, 1, 1); // drawn by now, and not when it is next asked for
-      return c;
-    };
-    const began = performance.now();
-    p.small = once(SMALL / 2);
-    // a slow one is drawn large once more, and no more at each scale
-    if (performance.now() - began > SLOW) { await new Promise((r) => setTimeout(r, 0)); if (!over) p.whole = once(LARGE); }
+      const now = performance.now();
+      spent += now - was;
+      if (spent > LONGEST) { c.width = c.height = 0; throw Object.assign(new Error("too long"), { said: "This drawing takes too long to be shown here." }); }
+      if (now - began > TURN) { await new Promise((r) => setTimeout(r, 0)); began = performance.now(); }
+    }
+    return c;
+  }
+  async function drawing(p) {
+    if (!p?.slices) return;
+    p.images = [];
+    for (const src of p.slices) {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      await new Promise((r) => setTimeout(r, 0)); // each is read by the browser in one go: the page has its turn between
+      if (over) return;
+      p.images.push(image);
+    }
+    p.slices.length = 0;
+    const k = Math.min(Math.sqrt(SMALL / 2 / (p.w * p.h)), 4096 / p.w, 4096 / p.h);
+    p.small = await inked(p, Math.max(1, Math.round(p.w * k)), Math.max(1, Math.round(p.h * k)), k, 0, 0, () => !over);
   }
   const said = (p) => `${Math.round(p.w).toLocaleString("en")} × ${Math.round(p.h).toLocaleString("en")}`;
   function ready() {
@@ -202,8 +235,8 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
     heard(data) {
       pics = { old: data.old, now: data.now };
       if (!of.now && of.old) pics = { old: data.now };
-      if (both().some((p) => p.svg)) {
-        Promise.all(both().map(drawing)).then(() => { if (!over) { ready(); done?.(); } }, (e) => { console.warn("preview:", e); plainly("This drawing can't be shown on this device, or is damaged."); });
+      if (both().some((p) => p.slices)) {
+        Promise.all(both().map(drawing)).then(() => { if (!over) { ready(); done?.(); } }, (e) => { console.warn("preview:", e); plainly(e.said ?? "This drawing can't be shown on this device, or is damaged."); });
         return new Promise((r) => { done = () => r("done"); });
       }
       ready();
@@ -224,7 +257,9 @@ export function make({ of, root, body, size, tools, offer, plainly }) {
       looks.disconnect();
       for (const p of both()) {
         for (const b of [p.whole, p.small]) if (b?.close) b.close(); else if (b) b.width = b.height = 0;
-        p.image?.removeAttribute("src");
+        for (const image of p.images ?? []) image.removeAttribute("src");
+        p.images = p.slices = null;
+        if (p.ink) p.ink.c.width = p.ink.c.height = 0;
       }
       pics = {};
       squares = null;

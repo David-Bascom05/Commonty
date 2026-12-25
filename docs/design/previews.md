@@ -59,7 +59,7 @@ Pictures and tables on the same machine, the page held as they open:
 | CSV 58 MB, 1.4 million rows | 0.44 s | 6 ms |
 | CSV 12.3 MB before and after, 300 000 rows | 0.43 s | 10 ms |
 | PNG 23.8 MB, 4 000 x 3 000 | 0.28 s | 7 ms |
-| SVG 2.1 MB, 40 000 shapes | 0.5 s | twice 0.2 s |
+| SVG 2.1 MB, 40 000 shapes | 0.7 s | 39 ms |
 
 All of them scroll, move and grow at 60 pictures a second.
 
@@ -71,12 +71,25 @@ A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 |---|---|---|
 | STL, binary and text | parts by solid; no units in the file, taken as mm | before and after with one camera; one picture with what came and what went |
 | 3MF | parts, names, colours, places, units | the same |
-| PNG, JPEG, GIF, WebP, BMP, ICO, AVIF | the picture, a moving one its first | side by side, a divider between them, one faded over the other; all moved as one |
+| PNG, JPEG, GIF, WebP, BMP, ICO | the picture, a moving one its first, an icon its largest | side by side, a divider between them, one faded over the other; all moved as one |
 | SVG | the same, sharp at every scale | the same |
 | CSV, TSV | rows and columns; the first row names them | by cell, and rows and columns added or removed; the changed rows alone, or all |
 
 An overlay compares surfaces, not triangles: the same shape cut into other
 triangles is no change.
+
+## One way to read a file
+
+A file must not be read in one way by our check and in another by what draws
+it. So nothing that was only checked is drawn: a reader builds its own picture
+of the file and that is drawn, and where the browser decodes something itself
+(a PNG, an SVG) it is given bytes written or walked by the reader. A file that
+could be read in two ways is refused, and its text is shown. This holds for
+every type here.
+
+An SVG is still drawn by the browser on the page's own thread, as no worker
+can draw one: a stop comes between two slices, of at most 25 000 elements, not
+inside one.
 
 ## Threats
 
@@ -90,9 +103,9 @@ and `tests/window/previews.mjs` (a real browser).
 | limits got round by spreading or repeating | one budget for the whole file: over all files of a package, and a part counts each time it is placed; checked again where every reader's parts meet (`gathered`) | a part placed again and again; objects spread over many files |
 | parts made of parts without end | depth 32, places counted | an object made of itself; ten to the thirtieth parts |
 | XML that grows or fetches | no document type, no entities of a file's own, nothing is fetched | entities of a file's own mean nothing |
-| a picture that unpacks to more than there is | its size is read from its first bytes before it is decoded: 64 million pixels for a file or a change | sizes of every kind; a small file that says 60 000 x 60 000 |
-| an SVG that runs, fetches or writes to the page | drawn only as an image on a canvas, from an address that holds the file itself; never put into the page | script, handlers and a fetch in one that does none (window) |
-| an SVG of a few elements that stand for billions | what it draws is counted before it is drawn, with every use, paint, filter, animation, rule and drawing inside it: 150 000 elements, 200 deep, 10 MiB. The browser draws it on the page's own thread and no worker can, so a large one holds the page once as it opens (40 000 shapes: twice 0.2 s); one that is slow is drawn that once only, and not again at each scale | repeats by each of these ways |
+| a picture that unpacks to more than there is, or says two sizes | the whole of its structure is walked before it is decoded and what doesn't fit is refused; only what was walked is handed on; 64 million pixels for a file or a change; the size it came out as is checked again. AVIF hides a second size in its own stream and is not shown | parts between parts, two sizes, sizes later on, frames larger than the whole, icons in icons, for each format |
+| an SVG that runs, fetches or writes to the page | never put into the page, nor given to the browser: a new drawing is written from what was read, of known elements and attributes, and drawn as an image on a canvas | nothing of a script, handler, address or foreign name in what is written; none runs or fetches (window) |
+| an SVG of a few elements that stand for billions, or that the browser reads otherwise than we do | the new drawing has names of our own, no rules and no text encoding to guess, so there is one way to read it; what isn't plain is refused. What it draws is counted, repeats and all: 150 000 elements, 200 deep, 10 MiB. It is drawn in slices, and stopped after 4 s of drawing | thirty ways to repeat, name, encode and nest; real drawings look the same made anew, to the pixel (window); one that takes for ever is stopped (window) |
 | a table made to fill the page | 8 million cells, 2 000 columns, the first 500 000 rows; only the cells in view are on the page | limits; at most 1 300 cells on the page (window) |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
 | numbers that are none, or without measure | such triangles are left out | what is not a number is left out |
