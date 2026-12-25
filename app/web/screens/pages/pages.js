@@ -11,6 +11,7 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, here, fail, size, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
+import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { files, isOwn } from "./files.js";
@@ -40,12 +41,12 @@ const edits = sender(async (command) => {
 }, (now) => {
   if (standing.waiting && !now.waiting) held = null;
   standing = now;
-  if (told !== holds()) invoke("leave", { holds: told = holds() }).catch(fail);
+  tell(invoke, fail);
   drawHeld();
 });
 // what the app asks about before it locks, closes or quits
-let told = false;
 export const holds = () => edits.holds() || cells.under > 0 || cells.refused;
+hold("pages", holds);
 const flush = () => edits.flush();
 // before a lock or the end: everything typed goes to the app now, not in a frame
 // (a window that is hidden gets none), the cell still open too
