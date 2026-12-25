@@ -130,8 +130,30 @@ pub enum Action {
         branches: Vec<String>,
         #[serde(default)]
         workflows: Vec<String>,
+        /// an environment's secret: its rules are the environment's
+        #[serde(default)]
+        environment: Option<String>,
     },
-    SecretDelete { repo: String, name: String },
+    SecretDelete {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        environment: Option<String>,
+    },
+    // the repository's environments (git.md, Environments), and the queued
+    // runs waiting for the owner to approve them
+    Environments { repo: String },
+    EnvironmentSet {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        approve: bool,
+    },
+    EnvironmentDelete { repo: String, name: String },
+    EnvironmentWaiting { repo: String },
+    EnvironmentApprove { repo: String, run: String, environment: String },
     OnFailure {
         repo: String,
         #[serde(default)]
@@ -1168,7 +1190,15 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
+                // filed under its id, which no later repository of the name has.
+                // Not inside `delete`: a rename deletes the old name too
+                let rid = repo::locate(c, &repo).0.and_then(|(_, m)| m.rid);
                 let deleted = repo::delete(c, &repo)?;
+                if let Some(rid) = rid {
+                    if let Err(e) = crate::environments::forget(c, &rid) {
+                        eprintln!("git {repo}: its environments are not removed: {e}");
+                    }
+                }
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
@@ -1404,13 +1434,41 @@ impl Local {
                 Ok(serde_json::json!({ "text": text? }))
             }
             Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
-            Action::SecretSet { repo, name, value, branches, workflows } => {
+            Action::SecretSet { repo, name, value, branches, workflows, environment } => {
                 let value = zeroize::Zeroizing::new(value);
-                crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?;
+                match environment {
+                    None => crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?,
+                    Some(e) => crate::secrets::set_in(c, &repo, &e, &name, &value, repo::now())?,
+                }
                 Ok(Value::Null)
             }
-            Action::SecretDelete { repo, name } => {
-                crate::secrets::delete(c, &repo, &name)?;
+            Action::SecretDelete { repo, name, environment } => {
+                match environment {
+                    None => crate::secrets::delete(c, &repo, &name)?,
+                    Some(e) => crate::secrets::delete_in(c, &repo, &e, &name)?,
+                }
+                Ok(Value::Null)
+            }
+            Action::Environments { repo } => {
+                let mut all = Vec::new();
+                for e in crate::environments::list(c, &repo)? {
+                    let secrets: Vec<String> = crate::secrets::list_in(c, &repo, &e.name)?.into_iter().map(|s| s.name).collect();
+                    all.push(json!({ "name": e.name, "branches": e.branches, "approve": e.approve, "secrets": secrets }));
+                }
+                Ok(Value::Array(all))
+            }
+            Action::EnvironmentSet { repo, name, branches, approve } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
+                crate::environments::set(c, &repo, crate::environments::Environment { name, branches, approve }, &fresh)?;
+                Ok(Value::Null)
+            }
+            Action::EnvironmentDelete { repo, name } => {
+                crate::environments::delete(c, &repo, &name)?;
+                Ok(Value::Null)
+            }
+            Action::EnvironmentWaiting { repo } => to_json(crate::environments::waiting(c, &crate::dispatch::Queue::at(&self.dir), &repo)?),
+            Action::EnvironmentApprove { repo, run, environment } => {
+                crate::environments::approve(c, &crate::dispatch::Queue::at(&self.dir), &repo, &run, &environment)?;
                 Ok(Value::Null)
             }
             Action::OnFailure { repo, choice } => {

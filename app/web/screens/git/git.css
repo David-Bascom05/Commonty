@@ -535,3 +535,4 @@ c-repohead .forked a { color: var(--link); }
 .git .key-switch b { font-weight: 600; font-size: var(--t-sm); }
 .git .key-switch small { color: var(--ink-3); font-size: var(--t-xs); }
 .git .key-form .buttons { display: flex; }
+.git .ci-secrets .rrows .ci-of { padding-left: 16px; }

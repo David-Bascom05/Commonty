@@ -320,3 +320,105 @@ fn rules_the_owner_saves_are_the_rules_a_push_meets() {
     let why = refused(&w, json!({ "do": "rulesetDelete", "repo": "garden", "name": "names" }));
     assert!(why.contains("no rule set"), "{why}");
 }
+
+#[test]
+fn a_job_of_an_environment_is_sent_only_as_its_rules_say() {
+    use commonty_git::environments::sift;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", ".commonty/workflows/ship.yml", "on: push\njobs:\n  ship:\n    runs-on: nixos\n    environment: Release\n    steps: [{run: 'echo ${{ secrets.TOKEN }} ${{ secrets.WHERE }}'}]\n").unwrap();
+    w.push_branch("garden", "beans").unwrap();
+    let queue = commonty_git::dispatch::Queue::at(&tmp.path().join("git"));
+    let pushes = std::cell::Cell::new(0);
+    // a push to the branch, and only the job that names an environment
+    let start = |at: &str| {
+        pushes.set(pushes.get() + 1);
+        w.push_file("garden", at, "row.txt", &format!("{}\n", pushes.get())).unwrap();
+        ask(&w, json!({ "do": "refresh", "repo": "garden" }));
+        let tip = ask(&w, json!({ "do": "commits", "repo": "garden", "ref": at }))["commits"][0]["id"].as_str().unwrap().to_string();
+        let mut c = Client::open(&w.storage()).unwrap();
+        let local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+        commonty_git::queue::raise(&mut c, &local, "garden", &[(format!("refs/heads/{at}"), "0".repeat(40), tip)], &[]).unwrap();
+    };
+    let sifted = || {
+        let mut c = Client::open(&w.storage()).unwrap();
+        sift(&mut c, &queue, queue.list().into_iter().filter(|s| s.environment.is_some()).collect()).unwrap()
+    };
+    let take_all = || queue.list().iter().for_each(|s| {
+        queue.take(&s.job).unwrap();
+    });
+    take_all();
+
+    // no such environment: refused, never run as if it were guarded
+    start("main");
+    let (go, refused) = sifted();
+    assert!(go.is_empty());
+    assert!(refused[0].1.contains("there is no environment Release"), "{}", refused[0].1);
+    take_all();
+
+    ask(&w, json!({ "do": "environmentSet", "repo": "garden", "name": "release", "approve": true }));
+    ask(&w, json!({ "do": "secretSet", "repo": "garden", "name": "WHERE", "value": "repository-wide" }));
+    ask(&w, json!({ "do": "secretSet", "repo": "garden", "name": "TOKEN", "value": "repository-token" }));
+    ask(&w, json!({ "do": "secretSet", "repo": "garden", "name": "TOKEN", "value": "release-token", "environment": "release" }));
+    // a branch the environment does not name
+    start("beans");
+    let (go, refused) = sifted();
+    assert!(go.is_empty());
+    assert!(refused[0].1.contains("refs/heads/beans may not deploy"), "{}", refused[0].1);
+    assert!(ask(&w, json!({ "do": "environmentWaiting", "repo": "garden" })).as_array().unwrap().is_empty());
+    take_all();
+
+    // the default branch waits for the owner, then goes
+    start("main");
+    let (go, refused) = sifted();
+    assert!(go.is_empty() && refused.is_empty());
+    let asked = ask(&w, json!({ "do": "environmentWaiting", "repo": "garden" }));
+    assert_eq!((asked[0]["environment"].as_str(), asked[0]["branch"].as_str()), (Some("Release"), Some("main")), "{asked}");
+    ask(&w, json!({ "do": "environmentApprove", "repo": "garden", "run": asked[0]["run"], "environment": "release" }));
+    let (go, refused) = sifted();
+    assert_eq!((go.len(), refused.len()), (1, 0));
+    assert!(ask(&w, json!({ "do": "environmentWaiting", "repo": "garden" })).as_array().unwrap().is_empty());
+
+    // the environment's secret replaces the repository's of the same name,
+    // and only for a job that is given the environment
+    let names: std::collections::BTreeSet<String> = ["TOKEN", "WHERE"].map(String::from).into();
+    let given = |environment: Option<&str>| -> Vec<String> {
+        let mut c = Client::open(&w.storage()).unwrap();
+        let given = commonty_git::secrets::for_job(&mut c, "garden", &names, "refs/heads/main", ".commonty/workflows/ship.yml", false, environment).unwrap();
+        given.iter().map(|g| g.value.to_string()).collect()
+    };
+    assert_eq!(given(None), ["repository-token", "repository-wide"]);
+    assert_eq!(given(go[0].environment.as_deref()), ["release-token", "repository-wide"]);
+    // results are masked with both
+    let mut c = Client::open(&w.storage()).unwrap();
+    let masked = commonty_git::secrets::values(&mut c, "garden", &names, Some("release")).unwrap();
+    assert_eq!(masked.len(), 3);
+    drop(c);
+
+    // a pull request's run never passes, even approved
+    let mut as_pull = go[0].clone();
+    as_pull.pull = Some(1);
+    let mut c = Client::open(&w.storage()).unwrap();
+    assert!(matches!(commonty_git::environments::gate(&mut c, &as_pull, true).unwrap(), commonty_git::environments::Gate::Refuse(_)));
+    drop(c);
+
+    // renamed with its environments and their secrets
+    ask(&w, json!({ "do": "rename", "repo": "garden", "to": "orchard" }));
+    let kept = ask(&w, json!({ "do": "environments", "repo": "orchard" }));
+    assert_eq!((kept[0]["name"].as_str(), kept[0]["approve"].as_bool()), (Some("release"), Some(true)), "{kept}");
+    assert_eq!(kept[0]["secrets"], json!(["TOKEN"]));
+    // and made public, where they stay the owner's alone
+    ask(&w, json!({ "do": "visibility", "repo": "orchard", "public": true }));
+    assert_eq!(ask(&w, json!({ "do": "environments", "repo": "orchard" })), kept);
+    let mut c = Client::open(&w.storage()).unwrap();
+    let given = commonty_git::secrets::for_job(&mut c, "orchard", &names, "refs/heads/main", ".commonty/workflows/ship.yml", false, Some("release")).unwrap();
+    assert!(given.iter().any(|g| g.value.as_str() == "release-token"));
+    drop(c);
+    // and deleted with them: a new one of the name has none
+    ask(&w, json!({ "do": "delete", "repo": "orchard" }));
+    ask(&w, json!({ "do": "create", "repo": "orchard", "public": false }));
+    assert_eq!(ask(&w, json!({ "do": "environments", "repo": "orchard" })), json!([]));
+    ask(&w, json!({ "do": "environmentSet", "repo": "orchard", "name": "release" }));
+    assert_eq!(ask(&w, json!({ "do": "environments", "repo": "orchard" }))[0]["secrets"], json!([]));
+}

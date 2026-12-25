@@ -34,6 +34,7 @@ pub mod rulesets;
 pub mod repo;
 pub mod runs;
 pub mod secrets;
+pub mod environments;
 pub mod signed;
 pub mod serve;
 pub mod talk;
