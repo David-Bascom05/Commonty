@@ -391,3 +391,43 @@ fn a_piece_just_written_is_not_counted_silent() {
     // nothing is written again, and no round even sets out to
     assert_eq!((again, later.load(SeqCst)), (0, 0));
 }
+
+// A box that answers, and may not be asked about a piece now, is not counted
+// as lacking it for the time it once was away: it is asked before the piece is
+// sent again
+#[test]
+fn a_returned_box_is_asked_before_its_piece_is_sent_again() {
+    // none for looking; the rebuild itself would be paid
+    struct Later(Arc<Mutex<Allowance>>);
+    impl Frames for Later {
+        fn look(&self) {
+            *self.0.lock().unwrap() = Allowance { now: T0, minute: (T0 / 60, 0), day: (T0 / 86_400, 200) };
+        }
+        fn rebuild(&self, _: u32) -> bool {
+            *self.0.lock().unwrap() = Allowance { now: T0, minute: (T0 / 60, 0), day: (T0 / 86_400, 0) };
+            true
+        }
+    }
+    let w = world(&[1, 2, 3, 4], 1, (2, 1));
+    let (st, owner) = (&w.stripes[0], w.c.signers());
+    let dir = TempDir::new().unwrap();
+    let hex: String = owner.owner.iter().map(|b| format!("{b:02x}")).collect();
+    // the third box once left its piece unserved for a day, and is back
+    let key = format!("{hex}/3/{}/2", stripe_name(&st.bundle, st.k, st.m));
+    std::fs::write(dir.path().join("quiet"), format!("{{\"{key}\":[0,90000]}}")).unwrap();
+    let (arbiter, throttle, quiet) = (LocalArbiter::from_seed([5; 32]), Throttle::new(1 << 30), Quiet::open(dir.path(), "quiet", 1));
+    let rebuilt: usize = (0..2).map(|me| {
+        let left = Arc::new(Mutex::new(Allowance::default()));
+        let known = w.c.fleet().places;
+        let (places, stores) = std::iter::once(me).chain((0..4).filter(|i| *i != me)).map(|i| {
+            let mut p = known.iter().find(|p| p.id == i as u64 + 1).copied().unwrap();
+            (p.up, p.free) = (true, 1 << 40);
+            let s: Arc<dyn PieceStore> = if i == me { w.boxes[i].clone() } else { Arc::new(Relayed(w.boxes[i].clone(), left.clone())) };
+            (p, Some(s))
+        }).unzip();
+        let frames = Later(left);
+        let h = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: T0, full: FullCheck { since: T0, every: WEEK }, quiet: &quiet, frames: &frames };
+        run_box_batch(&Fleet { places, stores }, 0, &owner, &|_| 0, &h, "", 32, u64::MAX).unwrap().0.rebuilt
+    }).sum();
+    assert_eq!(rebuilt, 0);
+}

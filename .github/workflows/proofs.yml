@@ -56,7 +56,7 @@ jobs:
         run: python3 -B .github/changes.py proofs
 
   proofs-required:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04
     steps:
@@ -103,13 +103,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - id: elan
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: elan-v4.5.0-${{ hashFiles('proofs/model/lean-toolchain') }}
       - name: elan
-        if: steps.elan.outputs.cache-hit != 'true'
         run: |
           curl -sSfL "$ELAN_URL" -o "$RUNNER_TEMP/elan.tar.gz"
           echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
@@ -133,11 +127,6 @@ jobs:
         run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
-      - if: needs.changes.outputs.mode == 'cache' && steps.elan.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: ${{ steps.elan.outputs.cache-primary-key }}
       - if: needs.changes.outputs.mode == 'cache' && steps.build.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -170,13 +159,7 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - id: elan
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: elan-v4.5.0-${{ hashFiles('proofs/code/lean/lean-toolchain') }}
       - name: elan
-        if: steps.elan.outputs.cache-hit != 'true'
         run: |
           curl -sSfL "$ELAN_URL" -o "$RUNNER_TEMP/elan.tar.gz"
           echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
@@ -204,11 +187,6 @@ jobs:
         run: lake build
       # saved from main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
-      - if: needs.changes.outputs.mode == 'cache' && steps.elan.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.elan
-          key: ${{ steps.elan.outputs.cache-primary-key }}
       - if: needs.changes.outputs.mode == 'cache' && steps.build.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

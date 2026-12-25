@@ -183,6 +183,23 @@ fn a_candidate_that_is_not_the_merge_of_its_parents_never_lands() {
     assert_eq!(main_tip(&w), before);
 }
 
+// the pass over pull requests finds them and queues their workflows
+#[test]
+fn an_open_pull_requests_workflows_are_queued() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", WORKFLOW, "on: pull_request\njobs:\n  test:\n    runs-on: nixos\n    steps: [{run: make}]\n").unwrap();
+    let n = pull(&w, "beans");
+    // a pull request's revision is recorded as it is looked at
+    ask(&w, json!({ "do": "issue", "repo": "garden", "number": n }));
+    let head = ask(&w, json!({ "do": "commits", "repo": "garden", "ref": "beans" }))["commits"][0]["id"].as_str().unwrap().to_string();
+    let mut local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+    local.names_key = Some(w.names_key());
+    commonty_git::pulls::queue(&mut Client::open(&w.storage()).unwrap(), &local, "garden", &|_| None, true, commonty_git::repo::now()).unwrap();
+    assert_eq!(jobs(tmp.path(), &head), ["pull_request"]);
+}
+
 #[test]
 fn a_pull_requests_diff_and_line_conversations() {
     let tmp = tempfile::tempdir().unwrap();

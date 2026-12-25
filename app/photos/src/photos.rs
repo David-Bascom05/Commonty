@@ -16,6 +16,7 @@ use commonty_photos_store::{joined, Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
+use crate::photos_zoom::Zoomed;
 use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
@@ -40,14 +41,7 @@ struct Opened {
     token: String,
     fitted: Arc<Fitted>,
     // the one photo zoomed into, its original decoded (render's Deep)
-    deep: Arc<Mutex<Zoomed>>,
-}
-// which photo the window is zoomed into, and its pixels once they are here;
-// never held while they are read, so leaving it never waits for a box
-#[derive(Default)]
-struct Zoomed { id: Option<[u8; 32]>, deep: Option<Arc<commonty_photos_render::Deep>> }
-impl Opened {
-    fn zoomed(&self) -> std::sync::MutexGuard<'_, Zoomed> { self.deep.lock().unwrap_or_else(|e| e.into_inner()) }
+    deep: Arc<Zoomed<commonty_photos_render::Deep>>,
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -478,7 +472,7 @@ impl PhotosExt for Device {
     fn photos_close_hidden(&self) -> Result<Value, String> {
         if let Some(s) = self.this_sitting() {
             s.memory(|h: &mut HiddenUntil| h.0 = 0);
-            if let Some(o) = open(&s) { *o.zoomed() = Zoomed::default(); }
+            if let Some(o) = open(&s) { o.deep.clear(); }
         }
         Ok(json!({ "ok": true }))
     }
@@ -650,38 +644,30 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
-        if what == "deep" {
+        if what == "deep" || what == "pixels" {
             // the person zoomed in: the original, from this device or read
             // from the boxes, decoded for its pieces ("/<token>/d/...")
             let i = id(action)?;
             let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
             let o = opened(self)?;
-            let had = {
-                let mut z = o.zoomed();
-                // the last one's memory goes before this one's is taken
-                if z.id != Some(i) { *z = Zoomed { id: Some(i), deep: None }; }
-                z.deep.clone()
-            };
-            let deep = match had {
-                Some(d) => d,
-                None => {
-                    let made = Arc::new(commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?)?);
-                    let mut z = o.zoomed();
-                    // left meanwhile, or Hidden closed: nothing is kept
-                    if z.id != Some(i) { return Err("no longer shown".into()); }
-                    z.deep = Some(made.clone());
-                    made
-                }
-            };
+            let deep = o.deep.of(&i, || commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?))?;
             let (width, height) = deep.size();
+            if what == "pixels" {
+                // the eyedropper's: a square of the photo's own pixels, in the
+                // colours the editor's adjustments give them
+                use base64::Engine;
+                let n = |k: &str| action[k].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("say which pixels");
+                let look: commonty_photos_core::recipe::Recipe = action.get("look").map_or(Ok(Default::default()), |l| serde_json::from_value(l.clone())).map_err(|_| "an edit with a bad adjustment")?;
+                look.check()?;
+                let (w, h, rgb) = deep.pixels(n("x")?, n("y")?, &look)?;
+                return Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }));
+            }
             return Ok(json!({ "width": width, "height": height }));
         }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
-            let o = opened(self)?;
-            let mut z = o.zoomed();
-            if z.id == Some(i) { *z = Zoomed::default(); }
+            opened(self)?.deep.leave(&i);
             return Ok(json!({ "ok": true }));
         }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
@@ -785,7 +771,7 @@ impl PhotosExt for Device {
             let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
             let i = at.next().and_then(commonty_photos_core::fingerprint::parse).ok_or("no such picture")?;
             o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open())?;
-            let held = { let z = o.zoomed(); z.deep.clone().filter(|_| z.id == Some(i)) }.ok_or("no such picture")?;
+            let held = o.deep.held(&i).ok_or("no such picture")?;
             return Ok((held.piece(level, c, r)?, "image/jpeg", false));
         }
         let (size, fitted, id) = match kind {

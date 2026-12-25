@@ -211,3 +211,88 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     ann.unlock(Some(PIN)).unwrap();
     assert_eq!(reads(&ann), Ok(true));
 }
+
+// What members see is never said to have failed: whichever write on this
+// device finds no room, a shared change either fails with nothing changed, or
+// succeeds and says when this device could not keep its copy
+#[test]
+fn a_shared_change_members_see_is_never_said_to_have_failed() {
+    crate::register();
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let owner_key = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let users = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&users, &admin, Speaker::public(&first));
+    users.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+    let dir = tmp.path().join("ann");
+    let ann = Device::with_parts(&dir, Box::new(FileStore::new(dir.join("keys"))), Config {
+        transport: Arc::new(Http::new(&url)), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: vec![],
+        mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
+        transport_relays: Vec::new(), domain: "commonty.org".into(),
+    }, None, None);
+    let secret = new_secret().unwrap();
+    users.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+    ann.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
+    ann.test_sign_up(pin()).unwrap();
+    let boxes: Vec<BoxRec> = (1..=2u8).map(|n| {
+        let key = SigningKey::from_bytes(&[20 + n; 32]);
+        let public = key.verifying_key().to_bytes();
+        let gate = box_gate(public, owner_key, names_key, &url);
+        let path = serve_box(&rt, &tmp.path().join(format!("box{n}")), Kind::Plain, ann.test_storage_root(), gate, key);
+        BoxRec { place: place_id(&public), path, region: format!("r{n}"), home: format!("h{n}"), name: format!("box {n}") }
+    }).collect();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ann.with_client_mut(|c| {
+        for b in &boxes { c.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?; }
+        ann.net.connect(c);
+        Ok(())
+    }).unwrap();
+    let img = image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8, y as u8, 3]));
+    let mut photo = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut photo).encode_image(&img).unwrap();
+    let id = ann.photos_add(vec![("lake.jpg".into(), photo, 1_700_000_000)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    let org = |v: Value| ann.org(&serde_json::from_value::<Org>(v).unwrap()).unwrap();
+    let family = org(json!({ "do": "found", "name": "family", "kind": "family" }))["id"].as_str().unwrap().to_string();
+    let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();
+    let count = || ann.photos(&json!({ "do": "sharedSync", "album": album })).unwrap()["entries"].as_array().unwrap().len();
+    let ask = |v: Value| ann.photos(&v);
+    // once with room, so what goes up once has gone up
+    ask(json!({ "do": "sharedAdd", "album": album, "ids": [id] })).unwrap();
+    ask(json!({ "do": "sharedRemove", "album": album, "ids": [id] })).unwrap();
+
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    let filled = |n: u64, v: Value| {
+        ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+        full.crash_after(n);
+        let r = ask(v);
+        full.disarm();
+        ann.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+        r
+    };
+    let mut told = 0;
+    for n in 0..200 {
+        let r = filled(n, json!({ "do": "sharedAdd", "album": album, "ids": [id] }));
+        let seen = count();
+        match &r {
+            Err(e) => assert_eq!(seen, 0, "members see it and it was said to have failed, write {n}: {e}"),
+            Ok(v) => assert_eq!(seen, 1, "write {n}: {v}"),
+        }
+        if seen == 1 { ask(json!({ "do": "sharedRemove", "album": album, "ids": [id] })).unwrap(); }
+        match r {
+            Ok(v) if v["unkept"].is_string() => told += 1,
+            Ok(_) => break,
+            Err(_) => {}
+        }
+    }
+    assert!(told > 0, "no write failed after the change was made");
+}
