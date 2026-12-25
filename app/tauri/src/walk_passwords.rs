@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// the unfinished entries (draft.rs), one for each entry and one for a new entry, kept across the walk's locks
+static DRAFTS: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
 // for the walk's saves: a slow one, the list failing once to be read, how many saves came, the id the last one carried
 static SLOW: AtomicBool = AtomicBool::new(false);
 static BREAK_ITEMS: AtomicBool = AtomicBool::new(false);
@@ -14,6 +16,10 @@ static SAVES: AtomicUsize = AtomicUsize::new(0);
 static LAST_ID: Mutex<String> = Mutex::new(String::new());
 static LAST_NAME: Mutex<String> = Mutex::new(String::new());
 static FAIL_SAVE: AtomicBool = AtomicBool::new(false);
+// whether a login was saved: a device's first use holds nothing
+static HAS: AtomicBool = AtomicBool::new(false);
+// a second login (Cafe), for the walk's arrow keys: the walk asks for it
+static MORE: AtomicBool = AtomicBool::new(false);
 
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
 pub fn on() -> bool {
@@ -34,7 +40,9 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             let on = action["on"].as_bool().ok_or("on or off")?;
             ON.store(on, Ordering::SeqCst);
             if !on {
+                DRAFTS.lock().unwrap().clear();
                 OPEN.store(false, Ordering::SeqCst);
+                HAS.store(false, Ordering::SeqCst);
             }
             Ok(view())
         }
@@ -73,11 +81,24 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
         }
         "counts" => Ok(json!({ "saves": SAVES.load(Ordering::SeqCst), "lastId": LAST_ID.lock().map(|g| g.clone()).unwrap_or_default(), "lastName": LAST_NAME.lock().map(|g| g.clone()).unwrap_or_default() })),
         "items" if OPEN.load(Ordering::SeqCst) && BREAK_ITEMS.swap(false, Ordering::SeqCst) => Err("the list could not be read".into()),
-        "items" if OPEN.load(Ordering::SeqCst) => Ok(json!({
-            "items": [{ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
+        "emergency" => Ok(json!({ "available": false })),
+        // the first use holds nothing; a login saved is the walk's one item, Bank
+        "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
+        "more" => {
+            MORE.store(true, Ordering::SeqCst);
+            Ok(json!({}))
+        }
+        "items" if OPEN.load(Ordering::SeqCst) => {
+            let mut items = vec![json!({ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
                 "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
-                "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } }],
-            "folders": [], "shared": [], "revision": 1 })),
+                "login": { "username": "ana", "password": "correct horse battery", "totp": "JBSWY3DPEHPK3PXP", "uris": [{ "uri": "https://bank.example", "match": null }] } })];
+            if MORE.load(Ordering::SeqCst) {
+                items.push(json!({ "id": "33333333-3333-4333-8333-333333333333", "type": 1, "name": "Cafe", "editable": true, "favorite": false, "folderId": null,
+                    "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
+                    "login": { "username": "ben", "password": "oat milk latte", "totp": null, "uris": [] } }));
+            }
+            Ok(json!({ "items": items, "folders": [{ "id": "f1", "name": "Family" }], "shared": [], "revision": 1 }))
+        }
         // a login saved (the walk keeps nothing: the list is the same Bank after it) and no Sends yet
         "save" if OPEN.load(Ordering::SeqCst) && FAIL_SAVE.load(Ordering::SeqCst) => Err("the save could not be made".into()),
         "save" if OPEN.load(Ordering::SeqCst) => {
@@ -92,12 +113,32 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             if SLOW.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(700));
             }
-            // an entry that had an id keeps it; a new one gets one
-            Ok(json!({ "id": if sent.is_empty() { "44444444-4444-4444-8444-444444444444".to_string() } else { sent }, "revisionDate": "2026-12-25T10:00:00.000Z" }))
+            // the first login saved is the walk's Bank; an entry that had an id keeps it; another new one gets one
+            let first = !HAS.swap(true, Ordering::SeqCst) && sent.is_empty();
+            let id = if first { "11111111-1111-4111-8111-111111111111".to_string() } else if sent.is_empty() { "44444444-4444-4444-8444-444444444444".to_string() } else { sent };
+            Ok(json!({ "id": id, "revisionDate": "2026-12-25T10:00:00.000Z" }))
         }
         "sendSave" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "id": "22222222-2222-4222-8222-222222222222" })),
         "sends" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "available": true, "sends": [] })),
         "items" => Err("Passwords is closed".into()),
+        "draftKeep" if OPEN.load(Ordering::SeqCst) => {
+            let name = action["name"].as_str().unwrap_or("new").to_string();
+            let mut all = DRAFTS.lock().unwrap();
+            all.retain(|(n, _)| *n != name);
+            all.push((name, action["item"].clone()));
+            Ok(Value::Null)
+        }
+        // a draft that was there before (the walk's older one): not typed in this window
+        "seedDraft" => {
+            DRAFTS.lock().unwrap().push((action["name"].as_str().unwrap_or("seed").to_string(), action["item"].clone()));
+            Ok(Value::Null)
+        }
+        "draftRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "drafts": DRAFTS.lock().unwrap().iter().rev().map(|(n, v)| json!({ "name": n, "item": v })).collect::<Vec<_>>() })),
+        "draftDrop" if OPEN.load(Ordering::SeqCst) => {
+            let name = action["name"].as_str().unwrap_or("");
+            DRAFTS.lock().unwrap().retain(|(n, _)| n != name);
+            Ok(Value::Null)
+        }
         _ => Err("no such Passwords action".into()),
     }
 }
