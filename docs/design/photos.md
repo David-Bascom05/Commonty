@@ -384,7 +384,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   photo. After a lock that came by itself, or a stop, the editor opens on
   them with Save waiting, and Undo takes them away. If the saved edits
   changed since, it opens on those, and Redo brings the draft. Save and
-  Discard end it; a photo deleted for good takes its draft along.
+  Discard end it; a photo deleted for good takes its draft along. A drafts
+  file that cannot be read is neither used nor written over; a damaged one
+  is put aside and a new one begins.
 - When another device saved edits to the photo while it was open here, Save
   asks first: Use mine or Keep theirs. The ones not chosen are not lost: the
   other device's are kept in the marks' record until the next save, on every
