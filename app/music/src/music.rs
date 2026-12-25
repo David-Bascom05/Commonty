@@ -1277,6 +1277,49 @@ mod tests {
     }
 
     #[test]
+    fn a_radio_is_given_more_songs_behind_and_a_queue_chosen_since_is_left_alone() {
+        use crate::catalogue::mix::{near, Dice, Pick, Pool};
+        let (tmp, src, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let sitting = d.this_sitting().unwrap();
+        for i in 0..8u32 { std::fs::write(src.path().join(format!("{i}.wav")), wav(8000, 1, 0.1 + f64::from(i) / 50.0)).unwrap(); }
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(db.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&lib, &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        assert_eq!(done.added.len(), 8, "{:?}", done.failed);
+        let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
+        let queue = |id: &str| LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: None }, &[TrackRef::new(ME, id)]).unwrap();
+        let (out, _clock) = NullOutput::new(OutFormat { rate: 8000, channels: 1 });
+        let p = Arc::new(Player::new(Box::new(out), 7).unwrap());
+        let first = done.added[0].clone();
+        p.set_queue(queue(&first), 0).unwrap();
+        // no names on them: nothing is near, and the pool is the rest of the music
+        assert!(near(&first, lib.read().unwrap().tracks(), &mut Dice(1)).0.is_empty());
+        let pool = Pool::new(done.added.iter().cloned().map(Pick::Own).collect(), Some((&Pick::Own(first.clone()), "")), Dice(2));
+        let radio = Arc::new(Radio { of: p.alive(), pool: Mutex::new(pool), down: Mutex::new(None) });
+        let more = || radio_on(&d, radio.clone(), shelf(&d, &sitting).unwrap(), lib.clone(), backend.clone(), p.clone());
+        let until = |n: usize| { let t = std::time::Instant::now(); while p.snapshot().queue.len() < n { assert!(t.elapsed().as_secs() < 20, "{} songs", p.snapshot().queue.len()); std::thread::sleep(std::time::Duration::from_millis(5)); } };
+        more();
+        until(1 + RADIO_MORE);
+        drop(radio.pool.lock().unwrap());
+        more();
+        until(8);
+        let ids: std::collections::HashSet<String> = p.snapshot().queue.into_iter().map(|r| r.id).collect();
+        assert_eq!((ids.len(), p.snapshot().at), (8, 0), "each once, and the first still plays");
+        // all played: it is not looked at every second any more
+        drop(radio.pool.lock().unwrap());
+        more();
+        let t = std::time::Instant::now();
+        while radio.down.lock().unwrap().is_none() { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(std::time::Duration::from_millis(5)); }
+        // something else was chosen: what the radio still finds is not put behind it
+        p.set_queue(queue(&first), 0).unwrap();
+        assert!(!radio.of.is());
+        assert_eq!(p.add(&radio.of, queue(&done.added[1])), Ok(false));
+        assert_eq!(p.snapshot().queue.len(), 1);
+    }
+
+    #[test]
     fn folders_are_walked_for_songs_only_and_a_picked_file_is_taken_as_it_is() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("a/b")).unwrap();
