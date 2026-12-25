@@ -628,6 +628,7 @@ crate::games: impl Computers :: pub fn games_of<'a>(&'a self, owner: &'a str) ->
 crate::games: impl Computers :: pub fn given(&self, account: &str) -> Res
 crate::games: impl Computers :: pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool
 crate::games: impl Computers :: pub fn settle_resizes(&mut self, now: u64) -> bool
+crate::games: impl Full
 crate::games: impl GameAsk
 crate::games: impl GameAsk :: pub fn check(&self) -> Result<(), String>
 crate::games: impl GameAsk :: pub fn res(&self) -> Res

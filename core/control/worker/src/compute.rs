@@ -508,6 +508,10 @@ impl Computers {
         let Some((cap, jobs)) = boxes.iter().find(|b| b.id == k.box_id && shares_room(&b.capabilities)).and_then(|b| Some((b.capacity()?, b.jobs))) else { return Ok(()) };
         let need = Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD };
         if !self.running_on(k.box_id).add(jobs).add(need).within(cap) {
+            // a game's page says the numbers (games.md, The Games screen)
+            if k.kind == KIND_GAME {
+                self.room_there(id, k, boxes)?;
+            }
             return Err(NO_ROOM.into());
         }
         Ok(())

@@ -319,9 +319,11 @@ stays instant.
   without Valve's written consent. For the games Steam has no cover for
   the app ships our own drawings (`screens/games/art/`), of no game's logo,
   character or texture.
-- A server no box has room for is refused in numbers, by the controller: what
-  it needs, the most a box that may run it has free, and whether something
-  running there holds it. The ribbon keeps the words by its button.
+- A server that cannot start is refused in numbers, by the controller: what
+  it needs, the most free on one of the member's boxes and on one of other
+  people's (or what is left of the half rule or of their allowance), and
+  what they can do now: stop something on the box named, choose Any box, or
+  add a larger one. The ribbon keeps the words by its button.
 - Opening a game opens the ribbon over the library (David, 2026-12-25: the
   old look, not a card): a 460 px ribbon the full width of the window, the
   450 px rounded cover standing proud of it on the left, the name, a
