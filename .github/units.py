@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -33,6 +33,7 @@ WALKED = {
     "commonty-app-games": ["games"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
+    "commonty-app-music": ["music"],
     "commonty-app-projects": ["projects"],
     "commonty-app-updater": ["shell"],
 }
@@ -49,11 +50,13 @@ SCREENS = {
     "app/web/screens/movies": ["movies"],
     "app/web/screens/pages": ["pages"],
     "app/web/screens/photos": ["photos"],
+    "app/web/screens/music": ["music"],
     "app/web/screens/projects": ["projects"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/movies.js": ["settings", "movies"],
     "app/web/screens/settings/pages.js": ["settings", "pages"],
+    "app/web/screens/settings/music.js": ["settings", "music"],
     "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
@@ -68,6 +71,7 @@ WALK_FILES = {
     "app/tauri/src/walk_movies.rs": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_pages.rs": ["pages"],
+    "app/tauri/src/walk_music.rs": ["music"],
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
@@ -246,7 +250,9 @@ def plan(files, names, deps):
 # in one whole walk, to share them out evenly; only the balance depends on these
 SHARDS = 3
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60}
+           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
+# projects and music: guesses from their steps (47 and 15, about 1.7 s each as
+# Passwords' were), not measured yet
 # organisations' steps start from Settings (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
 
