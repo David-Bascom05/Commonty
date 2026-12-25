@@ -528,6 +528,11 @@ function sizeForm(s, g, again) {
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
+  // no form of the game's own defaults in their place: Save would send those
+  if (!s.settings) {
+    return el("div", { dataset: { waits: "settings" } }, el("p", { className: "spec", text: "The server's settings show here once its box answers." }),
+      s.size ? sizeForm(s, g, again) : null);
+  }
   const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings));
   const auto = el("c-check", { label: "Stop when nobody has played for", checked: s.autoStop });
   const after = el("c-field", { bare: true, type: "number", min: 1, max: 1440, value: s.autoStopMins, className: "mins", label: "Minutes" });
@@ -583,7 +588,7 @@ function worldsSection(s, again) {
     s.rolling ? el("p", { className: "spec", text: "Putting the world back…" }) : null,
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
-    el("h3", { text: "Kept" }),
+    w.kept.length || !(s.unheard && s.owner) ? el("h3", { text: "Kept" }) : null,
     w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : s.unheard && s.owner ? null : el("p", { className: "spec", text: "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
@@ -735,7 +740,7 @@ function serverPage(s, again, tab, pick) {
     const busy = body.contains(a) && a.matches("input, select, textarea");
     // a guest link just made stays until the page is left
     const linkShown = body.querySelector(".invite-link .copy");
-    if (t === "console" || t === "settings" || busy || linkShown) return;
+    if (t === "console" || (t === "settings" && !(n.settings && body.querySelector("[data-waits]"))) || busy || linkShown) return;
     body.replaceChildren(bodies[t](n, again));
   };
   return page;
