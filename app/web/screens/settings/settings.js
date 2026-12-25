@@ -554,6 +554,7 @@ function developer() {
   // each service's switch (docs/design/cli.md): off to start with
   const switches = rows();
   const services = section("Services", switches);
+  services.hidden = true; // no heading over nothing: shown when the state says there are services to switch
   // drawn at once from what was read last, read again behind: never
   // Loading for good (2026-12-20: it waited on a sync holding the client)
   const draw = async () => {
@@ -570,7 +571,7 @@ function developer() {
   };
   const show = (st) => {
     programs.hidden = !st.on;
-    services.hidden = !st.on;
+    services.hidden = !st.on || !st.services?.length;
     switches.replaceChildren(...(st.services ?? []).map((sv) => {
       const t = el("c-toggle", { label: sv.label, checked: sv.on && sv.app, disabled: !sv.app });
       t.addEventListener("change", async (e) => {
