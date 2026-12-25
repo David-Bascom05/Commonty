@@ -1146,7 +1146,7 @@ crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
 crate::merged: impl<T> Merged<T> :: pub fn versions(&self) -> (Option<VersionId>, &[VersionId])
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>
-crate::merged: pub fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>) -> Result<Merged<T>, Error>
+crate::merged: pub fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>, gone: &[VersionId]) -> Result<Merged<T>, Error>
 crate::merged: pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error>
 crate::merged: pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::merged: pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: &T) -> Result<VersionId, Error>
