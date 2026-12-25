@@ -159,6 +159,10 @@ pub enum Field {
     // 1 starred, 2 starred and left out of the list on their own page. In a
     // batch of its own: a reader from before it drops the whole batch
     Star = 37,
+    // who may take part in a public repository, way by way (Ways). In a
+    // batch of its own, as stars are; Posting is set beside it for readers
+    // from before it, never looser
+    Ways = 38,
 }
 
 impl Field {
@@ -188,6 +192,7 @@ impl Field {
             35 => Field::Block,
             36 => Field::Ruleset,
             37 => Field::Star,
+            38 => Field::Ways,
             _ => return None,
         })
     }
@@ -572,6 +577,7 @@ fn value_ok(s: &Set) -> bool {
             !k.is_empty() && k.len() <= MOST_TITLE && line_ok(k) && (v.is_empty() || milestone(v).is_some())
         }
         Field::Star => k.is_empty() && one_byte(v, 2),
+        Field::Ways => k.is_empty() && Ways::decode(v).is_some(),
         Field::Posting => v.len() == 2 && v[0] <= 3 && v[1] <= 1 && k.is_empty(),
         Field::Ruleset => !k.is_empty() && k.len() <= 100 && line_ok(k) && (v.is_empty() || crate::protect::Ruleset::decode(v).is_some()),
     }
@@ -971,6 +977,90 @@ pub struct Milestone {
     pub description: Vec<u8>,
 }
 
+// A way to take part in a public repository, as an index into Ways
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    OpenIssue = 0,
+    SpeakIssue = 1,
+    OpenPull = 2,
+    SpeakPull = 3,
+    React = 4,
+}
+
+pub const WAYS: usize = 5;
+
+// who may use a way: nobody, the repository's people, any member, anyone.
+// Anyone counts as any member: what people without an account write is not a
+// record here
+pub const OFF: u8 = 0;
+pub const PEOPLE: u8 = 1;
+pub const MEMBERS: u8 = 2;
+pub const ANYONE: u8 = 3;
+
+// Who may take part, way by way, and what was here when it was said: a
+// narrower rule stops what comes after it and takes away nothing before it.
+// `last` is the highest number given by then; numbers are the counter's, so
+// no opening passes for an older one. `since` is when it was said: other
+// records have only the time their writer gave them, so a reader leaves out
+// what says it came later, and the box refuses what reaches it later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ways {
+    pub level: [u8; WAYS],
+    pub last: u64,
+    pub since: u64,
+}
+
+// clocks that run ahead by this much (seconds) lose nothing
+const AHEAD: u64 = 600;
+
+impl Ways {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = Out::default();
+        o.raw(&self.level);
+        o.var(self.last);
+        o.var(self.since);
+        o.buf
+    }
+
+    pub fn decode(v: &[u8]) -> Option<Ways> {
+        let mut i = In::new(v);
+        let mut level = [0u8; WAYS];
+        let mut n = 0;
+        while n < WAYS {
+            level[n] = i.u8()?;
+            // reacting needs an account
+            if level[n] > if n == Way::React as usize { MEMBERS } else { ANYONE } {
+                return None;
+            }
+            n += 1;
+        }
+        let last = i.var()?;
+        let since = i.var()?;
+        i.done().then_some(Ways { level, last, since })
+    }
+
+    // whether someone who is not of the repository may use it now
+    pub fn open(&self, w: Way) -> bool {
+        self.level[w as usize] >= MEMBERS
+    }
+
+    fn opened(&self, kind: Kind, number: u64) -> bool {
+        number <= self.last || self.open(if kind == Kind::Pull { Way::OpenPull } else { Way::OpenIssue })
+    }
+
+    fn at(&self, w: Way, time: u64) -> bool {
+        self.open(w) || time <= self.since.saturating_add(AHEAD)
+    }
+}
+
+pub fn speak(kind: Kind) -> Way {
+    if kind == Kind::Pull {
+        Way::SpeakPull
+    } else {
+        Way::SpeakIssue
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Star {
     pub who: Key,
@@ -989,6 +1079,8 @@ pub struct Fold {
     // 0 any member, 1 collaborators only, 2 members the owner follows, 3 closed
     pub posting: u8,
     pub guests: bool,
+    // who may take part, once the owner said it way by way
+    pub ways: Option<Ways>,
     pub blocked: Vec<Key>,
     // (name, encoded ruleset)
     pub rulesets: Vec<(Vec<u8>, Vec<u8>)>,
@@ -1025,7 +1117,7 @@ fn may_set(acc: &Access, r: Rung, who: &Key, f: Field, value: &[u8], thread_auth
         // whoever may read it
         Field::Star => r >= Rung::Read,
         Field::LabelDef | Field::MilestoneDef => r >= Rung::Comment,
-        Field::Posting | Field::Block | Field::Ruleset => r >= Rung::Manage,
+        Field::Posting | Field::Ways | Field::Block | Field::Ruleset => r >= Rung::Manage,
     }
 }
 
@@ -1042,6 +1134,8 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
     recs.sort_by_key(|a| a.at);
     recs.dedup_by(|a, b| a.at == b.at);
     let mut out = Fold::default();
+    let ways = ways_of(acc, &recs);
+    let people = |k: &Key| acc.rung(k) >= Rung::Comment;
     let mut made: std::collections::BTreeMap<u64, usize> = std::collections::BTreeMap::new();
 
     // the threads: each number's opening record, given once
@@ -1050,7 +1144,7 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             if o.number > out.last_number {
                 out.last_number = o.number;
             }
-            if !acc.posts(&r.author) {
+            if !acc.posts(&r.author) || ways.is_some_and(|w| !people(&r.author) && !w.opened(o.kind, o.number)) {
                 continue;
             }
             match made.get(&o.number).copied() {
@@ -1158,6 +1252,10 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
     for r in &recs {
         let Some(t) = find_thread(&out.threads, r.body.thread()) else { continue };
         let revs = out.threads[t].revisions.len() as u64;
+        let speaks = matches!(r.body, Body::Comment { .. } | Body::Line { .. } | Body::Review { .. });
+        if speaks && ways.is_some_and(|w| !people(&r.author) && !w.at(speak(out.threads[t].kind), r.time)) {
+            continue;
+        }
         match &r.body {
             Body::Comment { text, .. } if acc.posts(&r.author) => {
                 out.threads[t].comments.push(comment(r, text.clone(), None));
@@ -1233,23 +1331,11 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             .iter()
             .map(|(_, r, s)| {
                 let rung = acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest));
-                in_thread && may_set(acc, rung, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind)
+                let late = field == Field::Reaction && ways.is_some_and(|w| !people(&r.author) && !w.at(Way::React, r.time));
+                in_thread && !late && may_set(acc, rung, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind)
             })
             .collect();
-        // each author's lowest MOST_WRITES allowed writes only (by number,
-        // then record): counted among allowed writes alone, so writes that
-        // are not allowed never push anyone's past it
-        let mut mine: Vec<(Key, u64, Ref)> = group.iter().zip(&allowed).filter(|(_, ok)| **ok).map(|((_, r, s), _)| (r.author, s.seq, r.at)).collect();
-        mine.sort();
-        let mut over: std::collections::BTreeSet<Ref> = std::collections::BTreeSet::new();
-        let mut run = 0;
-        for x in 0..mine.len() {
-            run = if x > 0 && mine[x].0 == mine[x - 1].0 { run + 1 } else { 1 };
-            if run > MOST_WRITES {
-                over.insert(mine[x].2);
-            }
-        }
-        let writes: Vec<(u64, Ref, bool)> = group.iter().zip(&allowed).map(|((_, r, s), ok)| (s.seq, r.at, *ok && !over.contains(&r.at))).collect();
+        let writes = counted(group, &allowed);
         if field == Field::Queue {
             if let Some(t) = thread {
                 for ((_, _, s), (_, _, counted)) in group.iter().zip(&writes) {
@@ -1300,6 +1386,66 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
     out.blocked = blocked;
     out.stars.sort_by_key(|s| s.who);
     out
+}
+
+impl Fold {
+    // who may take part now: as the owner said way by way, else as Posting
+    // says for all of them
+    pub fn takes(&self) -> [u8; WAYS] {
+        match (self.ways, self.posting) {
+            (Some(w), _) => w.level,
+            (None, 0) => [MEMBERS; WAYS],
+            (None, 3) => [OFF; WAYS],
+            (None, _) => [PEOPLE; WAYS],
+        }
+    }
+
+    // `level` said now, at `since`, over what is held: the highest number is
+    // an issue's or a pull request's that is here, never one that a record
+    // merely mentions
+    pub fn say(&self, level: [u8; WAYS], since: u64) -> Ways {
+        let last = self.threads.last().map_or(0, |t| t.number).max(self.disputed.last().copied().unwrap_or(0));
+        Ways { level, last, since }
+    }
+}
+
+// A register's writes, each with whether it counts: each author's lowest
+// MOST_WRITES allowed writes only (by number, then record), counted among
+// allowed writes alone, so writes that are not allowed never push anyone's
+// past it
+fn counted(group: &[(Reg, &Rec, &Set)], allowed: &[bool]) -> Vec<(u64, Ref, bool)> {
+    let mut mine: Vec<(Key, u64, Ref)> = group.iter().zip(allowed).filter(|(_, ok)| **ok).map(|((_, r, s), _)| (r.author, s.seq, r.at)).collect();
+    mine.sort();
+    let mut over: std::collections::BTreeSet<Ref> = std::collections::BTreeSet::new();
+    let mut run = 0;
+    for x in 0..mine.len() {
+        run = if x > 0 && mine[x].0 == mine[x - 1].0 { run + 1 } else { 1 };
+        if run > MOST_WRITES {
+            over.insert(mine[x].2);
+        }
+    }
+    group.iter().zip(allowed).map(|((_, r, s), ok)| (s.seq, r.at, *ok && !over.contains(&r.at))).collect()
+}
+
+// who may take part, read before anything it decides on; a private
+// repository's people are its access record's, whatever this says. `recs`
+// are in record order
+fn ways_of(acc: &Access, recs: &[&Rec]) -> Option<Ways> {
+    if !acc.public {
+        return None;
+    }
+    let group: Vec<(Reg, &Rec, &Set)> = recs
+        .iter()
+        .filter_map(|r| match &r.body {
+            Body::Set(s) if s.field == Field::Ways => Some((reg_of(r, s), *r, s)),
+            _ => None,
+        })
+        .collect();
+    let allowed: Vec<bool> = group
+        .iter()
+        .map(|(_, r, s)| may_set(acc, acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest)), &r.author, Field::Ways, &s.value, None, None, None))
+        .collect();
+    register(&counted(&group, &allowed)).and_then(|w| Ways::decode(&group[w].2.value))
 }
 
 fn comment(r: &Rec, text: Vec<u8>, line: Option<(u64, Option<Place>, Option<Ref>)>) -> Comment {
@@ -1434,6 +1580,7 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
             out.posting = value[0];
             out.guests = value[1] == 1;
         }
+        Field::Ways => out.ways = Ways::decode(value),
         Field::Block => {
             if on(value) {
                 let mut k = [0u8; 32];

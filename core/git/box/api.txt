@@ -94,7 +94,7 @@ crate::public: pub async fn stars(State(app): State<App>, Path((o, r)): Path<(St
 crate::public: pub async fn user_stars(State(app): State<App>, Path(o): Path<String>) -> Response
 crate::public: pub fn blame_runs(out: &str) -> Vec<Value>
 crate::public: pub fn card(e: &Entry) -> Value
-crate::public: pub fn takes(e: &Entry) -> &'static str
+crate::public: pub fn takes(e: &Entry) -> Value
 crate::public: pub fn thread_of(e: &Entry, number: u64) -> Option<&Thread>
 crate::registry: pub fn routes(r: Router<App>) -> Router<App>
 crate::scan: #[derive(Clone)] pub struct Space(pub Arc<dyn PieceStore>)

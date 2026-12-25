@@ -138,6 +138,11 @@ a reader goes by the time in it, which its writer picks. So a writer who
 backdates a comment, **together with** a box that takes it, can still get it
 shown; the owner can delete it.
 
+A rule stops what comes later and takes away nothing that was here. Off holds
+for the owner too; closing or correcting one's own issue is always allowed.
+What a box turned away stays in its writer's space, so it comes in when the
+owner opens that way again. A clock ten minutes ahead loses nothing.
+
 An app or box from before this knows only "everyone" or "no one". When any
 way is narrower than Commonty members, the app also writes that old setting
 as "no one", so an older one is stricter, never looser.

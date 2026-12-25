@@ -21,10 +21,20 @@ crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Approve = 1
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Changes = 2
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Comment = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Way
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Way :: OpenIssue = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Way :: OpenPull = 2
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Way :: React = 4
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Way :: SpeakIssue = 1
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Way :: SpeakPull = 3
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star :: pub listed: bool
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star :: pub time: u64
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Star :: pub who: Key
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Ways
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Ways :: pub last: u64
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Ways :: pub level: [u8; WAYS]
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Ways :: pub since: u64
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Assignee = 8
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: AutoMerge = 16
@@ -50,6 +60,7 @@ crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Star = 37
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: State = 2
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Title = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Ways = 38
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Comment = 2
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Manage = 4
@@ -77,6 +88,7 @@ crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub rulesets: Vec<(Vec<u8>, Vec<u8>)>
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub stars: Vec<Star>
 crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub threads: Vec<Thread>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub ways: Option<Ways>
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Comment { thread: u64, text: Vec<u8> }
 crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Line { thread: u64, rev: u64, at: Option<Place>, reply: Option<Ref>, text: Vec<u8> }
@@ -212,12 +224,21 @@ crate::collab: impl Field
 crate::collab: impl Field :: pub fn from(b: u8) -> Option<Field>
 crate::collab: impl Field :: pub fn per_author(self) -> bool
 crate::collab: impl Field :: pub fn repo_wide(self) -> bool
+crate::collab: impl Fold
+crate::collab: impl Fold :: pub fn say(&self, level: [u8; WAYS], since: u64) -> Ways
+crate::collab: impl Fold :: pub fn takes(&self) -> [u8; WAYS]
 crate::collab: impl Method
 crate::collab: impl Method :: pub fn from(b: u64) -> Option<Method>
 crate::collab: impl Ref
 crate::collab: impl Ref :: pub fn read(i: &mut In) -> Option<Ref>
 crate::collab: impl Ref :: pub fn write(&self, o: &mut Out)
+crate::collab: impl Ways
+crate::collab: impl Ways :: pub fn decode(v: &[u8]) -> Option<Ways>
+crate::collab: impl Ways :: pub fn encode(&self) -> Vec<u8>
+crate::collab: impl Ways :: pub fn open(&self, w: Way) -> bool
+crate::collab: pub const ANYONE: u8
 crate::collab: pub const BATCH_CONTEXT: &[u8]
+crate::collab: pub const MEMBERS: u8
 crate::collab: pub const MOST_NAME: usize
 crate::collab: pub const MOST_OID: usize
 crate::collab: pub const MOST_PATH: usize
@@ -226,9 +247,12 @@ crate::collab: pub const MOST_RECORDS: usize
 crate::collab: pub const MOST_TEXT: usize
 crate::collab: pub const MOST_TITLE: usize
 crate::collab: pub const MOST_WRITES: usize
+crate::collab: pub const OFF: u8
+crate::collab: pub const PEOPLE: u8
 crate::collab: pub const SIG: usize
 crate::collab: pub const STAMP_CONTEXT: &[u8]
 crate::collab: pub const VERSION: u8
+crate::collab: pub const WAYS: usize
 crate::collab: pub fn decode_records(bytes: &[u8]) -> Option<Vec<Body>>
 crate::collab: pub fn encode_records(records: &[Body]) -> Vec<u8>
 crate::collab: pub fn fold(acc: &Access, records: &[Rec]) -> Fold
@@ -239,6 +263,7 @@ crate::collab: pub fn ref_key(k: &[u8]) -> Option<Ref>
 crate::collab: pub fn reg_of(r: &Rec, s: &Set) -> Reg
 crate::collab: pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize>
 crate::collab: pub fn signed_message(rid: &[u8; 16], author: &Key, signed: &[u8]) -> Vec<u8>
+crate::collab: pub fn speak(kind: Kind) -> Way
 crate::collab: pub fn split_batch(bytes: &[u8]) -> Option<(Header, &[u8], [u8; 64])>
 crate::collab: pub fn stamp_message(record: &Key, index: u64, subject_hash: &[u8; 32]) -> Vec<u8>
 crate::collab: pub fn stamp_subject(rid: &[u8; 16], author: &Key, h: &Header, stored: &[u8]) -> Vec<u8>

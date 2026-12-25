@@ -53,8 +53,9 @@ const need = (label, iconName, what, where, then, cls = "") => {
 
 // an action's address opened by itself says the same as its button
 function needs(what, then) {
-  return (p, host, root) => repoPage(p, host, root, p.view === "newPull" ? "pulls" : "issues", (main) => {
-    main.append(el("section", { className: "card pad" }, inApp(what, `${p.owner}/${p.repo}`, then)));
+  return (p, host, root) => repoPage(p, host, root, p.view === "newPull" ? "pulls" : "issues", (main, repo) => {
+    const open = anyMember(repo.takes?.[p.view === "newPull" ? "openPulls" : "openIssues"]);
+    main.append(el("section", { className: "card pad" }, open ? inApp(what, `${p.owner}/${p.repo}`, then) : el("p", { text: takesWords(repo.takes) })));
   });
 }
 
@@ -116,11 +117,17 @@ function star(p, repo) {
   return b;
 }
 
-const TAKES = {
-  members: "Any Commonty member may open issues and pull requests here.",
-  people: "Only this repository's own people may write here. You can fork it.",
-  none: "Its owner has not opened it to issues or pull requests yet. You can fork it.",
-};
+// who may take part, in words: `takes` says it way by way, null while the
+// repository has no place for issues yet
+const NOT_YET = "Its owner has not opened it to issues or pull requests yet. You can fork it.";
+const anyMember = (level) => level === "members" || level === "anyone";
+function takesWords(takes) {
+  if (!takes) return NOT_YET;
+  const ways = [["issues", takes.openIssues], ["pull requests", takes.openPulls]];
+  const open = ways.filter(([, l]) => anyMember(l)).map(([n]) => n);
+  if (open.length) return `Any Commonty member may open ${open.join(" and ")} here.`;
+  return ways.every(([, l]) => l === "off") ? "This repository takes no issues or pull requests here. You can fork it." : "Only this repository's own people may open issues and pull requests here. You can fork it.";
+}
 
 function archives(p, repo) {
   const ref = p.ref || repo.defaultBranch;
@@ -135,16 +142,15 @@ function cloneMore(p, repo) {
 function beside(p, main, repo) {
   if (p.view !== "code" || p.path) return;
   const name = `${p.owner}/${repo.name}`;
-  const open = repo.takes === "members";
   const old = [...main.children];
   const facts = [lang(repo.language), ...(repo.topics ?? []).map((t) => link(to.search(t), { className: "glabel", text: t }))].filter(Boolean);
   main.classList.add("with-about");
   main.replaceChildren(el("div", { className: "about-main" }, ...old), el("aside", { className: "card about" },
     el("section", {}, el("h2", { text: "Clone" }), command(`git clone ${httpsOf(p, repo)}`, "Copy the command"), repo.commits ? archives(p, repo) : null),
-    el("section", {}, el("h2", { text: "Take part" }), el("p", { text: TAKES[repo.takes] ?? TAKES.none }),
+    el("section", {}, el("h2", { text: "Take part" }), el("p", { text: takesWords(repo.takes) }),
       el("div", { className: "row" },
-        open ? need("New issue", "issue", "Open an issue", name, THEN.issue) : null,
-        open ? need("New pull request", "pull", "Open a pull request", name, THEN.pull) : null,
+        anyMember(repo.takes?.openIssues) ? need("New issue", "issue", "Open an issue", name, THEN.issue) : null,
+        anyMember(repo.takes?.openPulls) ? need("New pull request", "pull", "Open a pull request", name, THEN.pull) : null,
         need("Fork", "fork", "Fork this repository", name, THEN.fork),
         need("Watch", "bell", "Watch this repository", name, THEN.watch))),
     facts.length ? el("section", {}, el("h2", { text: "About" }), el("div", { className: "topics" }, facts)) : null));
@@ -155,7 +161,8 @@ function beside(p, main, repo) {
 function threadEnd(p, t) {
   const name = `${p.owner}/${p.repo}`;
   if (t.state === "merged") return [];
-  if (t.takes !== "members") return [el("div", { className: "card pad say" }, el("span", { text: TAKES[t.takes] ?? TAKES.none }))];
+  const may = t.takes?.[t.kind === "pull" ? "commentPulls" : "commentIssues"];
+  if (!anyMember(may)) return [el("div", { className: "card pad say" }, el("span", { text: may === "off" ? "This repository takes no comments here." : "Only this repository's own people may write here." }))];
   if (t.locked) return [el("div", { className: "card pad say" }, el("span", { text: "This conversation is locked." }))];
   const pull = t.kind === "pull";
   const what = pull ? "Comment or review" : "Comment";

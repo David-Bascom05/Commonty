@@ -286,6 +286,12 @@ pub enum Git {
         #[serde(default)]
         level: Option<String>,
     },
+    /// who may take part in the member's public repository, way by way
+    Takes {
+        repo: String,
+        #[serde(default)]
+        set: Option<BTreeMap<String, String>>,
+    },
     /// a repository's stars; `on` gives or takes back this member's
     Star {
         #[serde(default)]
@@ -578,6 +584,9 @@ impl Git {
                 None | Some("all" | "participating" | "ignore") => Ok(()),
                 _ => Err("watch all, participating or ignore".into()),
             }),
+            Git::Takes { repo: r, set } => repo(r).and(if set.iter().flatten().all(|(k, v)| {
+                matches!(k.as_str(), "openIssues" | "commentIssues" | "openPulls" | "commentPulls" | "react") && matches!(v.as_str(), "off" | "people" | "members" | "anyone")
+            }) { Ok(()) } else { Err("not who may take part".into()) }),
             Git::Star { owner, repo: r, .. } => owner_opt(owner).and(repo(r)),
             Git::Stars { .. } => Ok(()),
             Git::NewForkPull { repo: r, title, body, base, head, .. } => repo(r).and(title_ok(title)).and(text_ok(body)).and(at(&Some(base.clone()))).and(at(&Some(head.clone()))),

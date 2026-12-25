@@ -36,6 +36,7 @@ pub mod serve;
 pub mod talk;
 
 pub mod stars;
+pub mod ways;
 pub mod storage;
 pub mod shared;
 

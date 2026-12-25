@@ -41,6 +41,7 @@ try {
   await click("[role=tab]", "Issues");
   await click("a", "It says <b>nothing</b>");
   await see(".tcomment", "Here too");
+  await see(".say", "takes no comments here");
 
   await click("[role=tab]", "Releases");
   const file = await see(".asset a", "box.img");

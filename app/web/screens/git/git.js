@@ -1516,6 +1516,9 @@ function threads(p, host, root) {
     host.data.issues(p.owner, p.repo, p.kind, p.state).then((r) => {
       got = r;
       if (r.verified === false) { newOne?.remove(); tools.append(unverified()); }
+      // the owner's rule for it: off is off for them too
+      const who = r.takes?.[pull ? "openPulls" : "openIssues"];
+      if (who === "off" || (who === "people" && (host.web || p.owner !== host.me()))) newOne?.remove();
       draw();
       // the site answers a page at a time
       const next = (page) => more.replaceChildren(page <= (r.pages ?? 1) ? btn("Older", "", () => host.data.issues(p.owner, p.repo, p.kind, p.state, page).then((m) => {
@@ -1745,10 +1748,11 @@ function thread(p, host, root) {
       const ends = [];
       if (host.threadEnd) ends.push(...host.threadEnd(p, t));
       else if (t.state !== "merged" && t.verified !== false) {
-        const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
+        const mayTalk = canTalk && t.mayComment !== false;
+        const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: mayTalk ? "Leave a comment (Markdown)" : canTalk ? "This repository does not take comments from you" : "This conversation is locked", rows: 5, disabled: !mayTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
-        if (canTalk) buttons.append(el("button", { type: "submit", className: "gbtn primary", text: "Comment" }));
+        if (mayTalk) buttons.append(el("button", { type: "submit", className: "gbtn primary", text: "Comment" }));
         if (canEdit) {
           if (t.state === "open") {
             if (pull) buttons.append(btn("Close", "", () => set("state", "done", "", "Closed")));
@@ -1763,7 +1767,7 @@ function thread(p, host, root) {
           act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
         } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
       }
-      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
+      if (!host.threadEnd && pull && t.state === "open" && !t.mine && t.mayComment !== false && t.verified !== false && (t.revisions ?? []).length) {
         const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
         let verdict = "comment";
         const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>
@@ -2017,6 +2021,10 @@ export function appData(call, me, onChange) {
     }),
     userStars: (o) => pub.userStars(o),
     siteRepos: (o) => pub.userRepos(o),
+    // who may take part in one's own public repository: each of openIssues,
+    // commentIssues, openPulls, commentPulls and react as "off", "people" or
+    // "members"; `set` changes those it names
+    takes: (r, set) => (set ? wrote : (x) => x)(call({ do: "takes", repo: r, set: set ?? null })),
     // the person's star on a repository, given or taken back with `on`
     star: (o, r, on) => call({ do: "star", owner: whose(o), repo: r, on: on ?? null }),
     // what they starred, and the two settings about stars
