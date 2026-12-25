@@ -29,6 +29,8 @@ mod tests {
     // the running app's device is built from the fleet's settings, and what it
     // reads repositories with carries the names counter's key: without it no
     // pull request's opening counts
+    // the device stand-in is Unix-only (commonty_app_device::testing)
+    #[cfg(unix)]
     #[test]
     fn the_running_apps_repositories_are_read_with_the_names_key() {
         let tmp = tempfile::tempdir().unwrap();
