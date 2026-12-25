@@ -973,6 +973,46 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-records" = rec {
+      packageId = "commonty-records";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-records-rules" = rec {
+      packageId = "commonty-records-rules";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records-rules";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-records-sim" = rec {
+      packageId = "commonty-records-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-records-store" = rec {
+      packageId = "commonty-records-store";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-records-store";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -10911,6 +10951,84 @@ rec {
         ];
 
       };
+      "commonty-records" = rec {
+        crateName = "commonty-records";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/core; };
+        libName = "commonty_records";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-records-rules";
+            packageId = "commonty-records-rules";
+          }
+        ];
+
+      };
+      "commonty-records-rules" = rec {
+        crateName = "commonty-records-rules";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/rules; };
+        libName = "commonty_records_rules";
+
+      };
+      "commonty-records-sim" = rec {
+        crateName = "commonty-records-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/sim; };
+        libName = "commonty_records_sim";
+        dependencies = [
+          {
+            name = "commonty-records";
+            packageId = "commonty-records";
+          }
+        ];
+
+      };
+      "commonty-records-store" = rec {
+        crateName = "commonty-records-store";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/records/store; };
+        libName = "commonty_records_store";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-records";
+            packageId = "commonty-records";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (target."unix" or false);
+            features = [ "fs" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -11159,6 +11277,10 @@ rec {
             packageId = "commonty-network";
           }
           {
+            name = "commonty-records-store";
+            packageId = "commonty-records-store";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -11254,6 +11376,10 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-records";
+            packageId = "commonty-records";
+          }
           {
             name = "iroh-relay";
             packageId = "iroh-relay";

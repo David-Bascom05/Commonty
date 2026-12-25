@@ -43,13 +43,15 @@ def closure(names):
 
 RUST = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 # storage.yml tests these, in both builds, and app.yml's linux job leaves them to it
-STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"]
+STORAGE = ["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
+           "commonty-records", "commonty-records-rules", "commonty-records-store", "commonty-records-sim"]
 # what Windows and the Macs test
 DESKTOP = sorted(n for n, d in DIRS.items() if d.startswith("app/") or n in ("commonty-loopback", "commonty-passwords"))
 # core/ci's crates the Windows guest runs
 CI_WINDOWS = ["commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"]
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
-EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control", "core/updates/core", "core/ci/core"]
+EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control", "core/updates/core", "core/ci/core",
+             "core/records/rules"]
 
 # what each job that runs whole or not at all reads, by workflow and job name
 JOBS = {

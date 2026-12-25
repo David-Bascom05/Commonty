@@ -1,0 +1,806 @@
+//! A store on a device: its journal, its keys and its access chain, synced
+//! with boxes.
+use crate::chain::{Chain, Change};
+use crate::files::State;
+use crate::journal::Journal;
+use crate::seal::Keys;
+use commonty_records::codec::{Reader, Writer};
+use commonty_records::replica::head_pages;
+use commonty_records::{Access, Op, Refused, Replica, LogId};
+use commonty_storage::boxes::PieceStore;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    /// the write was not made
+    Refused(Refused),
+    /// a change of who may write that this version does not know, or one that
+    /// does not follow: nothing is written until the app is updated
+    Chain,
+    /// no box that holds records answered
+    NoBox,
+    /// the device cannot seal (no key)
+    Keys,
+    /// a file of the store's folder is not there, as after a copy that was not
+    /// whole: nothing was begun over; [`Store::recover`] goes on
+    Missing(&'static str),
+    /// the store's first box did not answer: what is here was sent to the
+    /// others, but this device waits there to join who may write
+    FirstBoxAway,
+    /// another window or program of this device has the store open
+    InUse,
+    /// a newer app has taken the table over: this one shows it read-only
+    NewerApp,
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Error {
+        Error::Io(e)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Refused(r) => write!(f, "not written: {r:?}"),
+            Error::Chain => write!(f, "who may write changed in a way this version does not know"),
+            Error::NoBox => write!(f, "no box for records answered"),
+            Error::Keys => write!(f, "this device cannot seal for the store"),
+            Error::Missing(what) => write!(f, "the store lacks its {what}: it was not started over"),
+            Error::FirstBoxAway => write!(f, "sent, but this device cannot join until the store's first box answers"),
+            Error::InUse => write!(f, "another window or program has this open"),
+            Error::NewerApp => write!(f, "a newer version of the app writes this: update to change it"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+/// Where a device stands in the owner's account (the space's members)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// listed now
+    Now,
+    /// listed once, removed since
+    Before,
+    Never,
+}
+
+pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
+
+// a sync offers a checkpoint once this much is above the settled one, so a
+// box's logs stay short and a device that opens has little to fold
+const CHECKPOINT_BATCHES: usize = 256;
+const CHECKPOINT_BYTES: usize = 1 << 20;
+
+pub struct Store {
+    pub(crate) state: State,
+    pub replica: Replica<Journal, Keys>,
+    pub(crate) keys: Keys,
+    pub(crate) chain: Chain,
+    pub(crate) dir: PathBuf,
+    /// the links held, so the chain survives a restart and a box that forgot
+    links: Vec<Vec<u8>>,
+    links_file: PathBuf,
+    /// where the signer of a change of who may write stands
+    pub(crate) accepts: Accepts,
+    /// the last checkpoint offered that was read, and how much was applied
+    /// then: it is the whole store, so it is read once
+    examined: Option<(String, u64)>,
+    /// where new logs' ids come from in place of randomness: tests set it so
+    /// that a history runs the same twice
+    #[doc(hidden)]
+    pub logs: Option<Box<dyn FnMut() -> LogId + Send>>,
+    /// held while the store is open: one program writes a journal
+    _lock: File,
+}
+
+/// The chain as the links held in `dir` give it, and the links
+fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>), Error> {
+        let held = commonty_storage::kept::read(&dir.join("access"))?.unwrap_or_default();
+        let mut r = Reader(&held);
+        let mut chain = Chain::default();
+        let mut links = Vec::new();
+        while !r.done() {
+            let plain = r.bytes().and_then(|sealed| commonty_records::Seal::open_local(keys, sealed)).ok_or(Error::Chain)?;
+            if !chain.take(&plain) {
+                return Err(Error::Chain);
+            }
+            links.push(plain);
+        }
+        Ok((chain, links))
+}
+
+/// A new store's files, the name of its log last: until it is there, nothing
+/// was begun
+fn begin(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
+    Journal::new(journal_path(dir, &log))?;
+    State::load(dir, keys)?.save()?;
+    commonty_storage::boxes::atomic_write(dir, "log", &log, None)?;
+    Ok(())
+}
+
+/// Takes the store in `dir` for this program, until the file is dropped
+pub(crate) fn lock(dir: &Path) -> Result<File, Error> {
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("lock"))?;
+    #[cfg(unix)]
+    {
+        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(e) if e == rustix::io::Errno::WOULDBLOCK => Err(Error::InUse),
+            Err(e) => Err(io::Error::from(e).into()),
+        }
+    }
+    // Windows fails at once on a lock another holds
+    #[cfg(windows)]
+    {
+        commonty_storage::boxes::exclusive_file_lock(file).map_err(|e| if e.raw_os_error() == Some(33) { Error::InUse } else { e.into() })
+    }
+}
+
+/// The writers as this device sees them: itself among them until the chain
+/// says otherwise
+pub(crate) fn own(chain: &Chain, log: LogId) -> Access {
+    let mut access = chain.access.clone();
+    access.expect(log);
+    access
+}
+
+fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
+    match b.get(name) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The number of the batch kept at `name`
+pub(crate) fn number(name: &str) -> Option<u64> {
+    name.rsplit('/').next()?.split('-').next()?.parse().ok()
+}
+
+/// Every name under `dir`, in order
+pub(crate) fn names(b: &dyn PieceStore, dir: &str) -> io::Result<Vec<String>> {
+    b.list(dir).map(|mut n| {
+        n.sort_unstable();
+        n
+    })
+}
+
+/// Each log has a journal of its own, so a device that joins again changes
+/// over at once
+pub(crate) fn journal_path(dir: &Path, log: &LogId) -> PathBuf {
+    dir.join(format!("journal-{}", commonty_storage::stripe::hex(log)))
+}
+
+impl Store {
+    /// Opens (or begins) the store kept in `dir`
+    pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error> {
+        let lock = lock(dir)?;
+        Store::open_locked(dir, keys, accepts, lock)
+    }
+
+    /// [`Store::open`] beginning, if the store is new, with a chosen log id:
+    /// for histories that must run the same each time
+    #[doc(hidden)]
+    pub fn open_as(dir: &Path, keys: Keys, accepts: Accepts, first: LogId) -> Result<Store, Error> {
+        let lock = lock(dir)?;
+        if crate::files::check(dir, &keys)?.is_none() {
+            begin(dir, &keys, first)?;
+        }
+        Store::open_locked(dir, keys, accepts, lock)
+    }
+
+    /// The keys told who signs each log, as the links held say, without
+    /// opening the journal
+    pub(crate) fn expect_writers(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
+        keys.expect(&read_links(dir, keys)?.0, log);
+        Ok(())
+    }
+
+    /// [`Store::open`] once the caller holds [`lock`]
+    pub(crate) fn open_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<Store, Error> {
+        let (chain, links) = read_links(dir, &keys)?;
+        let links_file = dir.join("access");
+        let log = match crate::files::check(dir, &keys)? {
+            Some(log) => log,
+            None => {
+                let log = commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?;
+                begin(dir, &keys, log)?;
+                log
+            }
+        };
+        let state = State::load(dir, &keys)?;
+        keys.expect(&chain, log);
+        let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, _lock: lock };
+        let after = store.after();
+        store.replica.raise(after);
+        store.finish_recovery()?;
+        Ok(store)
+    }
+
+    pub fn log(&self) -> LogId {
+        self.replica.log
+    }
+
+    pub fn chain(&self) -> &Chain {
+        &self.chain
+    }
+
+    /// Whether the chain names this device as a writer. It writes before that
+    /// too, and what it wrote counts from its first sync
+    pub fn admitted(&self) -> bool {
+        self.chain.access.upto(&self.replica.log) == u64::MAX
+    }
+
+    /// Writes one batch: on this device when it returns, on the boxes at the
+    /// next sync
+    pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error> {
+        self.replica.write(ops, time).map(|_| ()).map_err(Error::Refused)
+    }
+
+    fn save_links(&self) -> Result<(), Error> {
+        let mut w = Writer::default();
+        for plain in &self.links {
+            w.bytes(&commonty_records::Seal::seal_local(&self.keys, plain));
+        }
+        let dir = self.links_file.parent().ok_or(Error::Chain)?;
+        commonty_storage::boxes::atomic_write(dir, "access", &w.0, None)?;
+        if self.state.get(crate::files::LINKED).is_empty() {
+            self.state.put(crate::files::LINKED, &[1])?;
+        }
+        Ok(())
+    }
+
+    fn take_link(&mut self, plain: Vec<u8>) -> Result<(), Error> {
+        if !self.chain.take(&plain) {
+            return Err(Error::Chain);
+        }
+        self.links.push(plain);
+        self.save_links()?;
+        self.keys.expect(&self.chain, self.replica.log);
+        self.replica.set_access(own(&self.chain, self.replica.log));
+        Ok(())
+    }
+
+    /// The links a box has past those held. A link is taken once a device
+    /// listed now signed it or one after it (each names the one before), so a
+    /// removed device can add nothing of its own. A device that holds no link
+    /// yet also takes those of devices since removed, or an owner who lost
+    /// every old device could not read the store.
+    pub(crate) fn read_chain(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let first = self.chain.length == 0;
+        let mut ahead = self.chain.clone();
+        let mut pending = Vec::new();
+        loop {
+            let name = self.keys.link_name(ahead.length);
+            let Some(bytes) = get(b, &name)? else { break };
+            // one that does not check out is a box's doing, not the chain's
+            let Some((plain, signer)) = self.keys.open_as(&name, &bytes) else { break };
+            let standing = (self.accepts)(&signer);
+            if standing == Standing::Never {
+                break;
+            }
+            if !ahead.take(&plain) {
+                return Err(Error::Chain);
+            }
+            pending.push(plain);
+            if standing == Standing::Now || first {
+                for plain in pending.drain(..) {
+                    self.take_link(plain)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts the next link on the box, which takes each number once; false if
+    /// another change got there first
+    pub(crate) fn append(&mut self, b: &dyn PieceStore, change: Change) -> Result<bool, Error> {
+        let link = self.chain.next(change);
+        let name = self.keys.link_name(link.number);
+        let plain = link.encode();
+        let sealed = self.keys.seal_as(&name, &plain).ok_or(Error::Keys)?;
+        if let Err(e) = b.put(&name, &sealed) {
+            return match get(b, &name)? {
+                Some(there) if there != sealed => {
+                    self.read_chain(b)?;
+                    if self.chain.length == link.number {
+                        self.build_on_departed(b)?;
+                    }
+                    Ok(false)
+                }
+                _ => Err(e.into()),
+            };
+        }
+        self.take_link(plain)?;
+        Ok(true)
+    }
+
+    /// A writer since removed may have left a link nobody here had read: the
+    /// box takes each number once, so the next change has to follow it or
+    /// there is never another. Followed only if it can hurt no one: its own
+    /// joining, the removal of one no longer listed, or a setting aside,
+    /// which is undone by joining again
+    fn build_on_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        loop {
+            let name = self.keys.link_name(self.chain.length);
+            let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { break };
+            let harmless = match crate::chain::Link::decode(&plain).map(|l| l.change) {
+                Some(Change::Admit { signer: admitted, .. }) => admitted == signer,
+                Some(Change::Remove { log, .. }) => self.chain.signers.get(&log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
+                Some(Change::SetAside { .. }) => true,
+                None => false,
+            };
+            if (self.accepts)(&signer) != Standing::Before || !harmless || !self.chain.clone().take(&plain) {
+                break;
+            }
+            self.take_link(plain)?;
+        }
+        Ok(())
+    }
+
+    /// Admits this device's log, or a new one's: from what this device has
+    pub(crate) fn admit(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        for _ in 0..64 {
+            self.read_chain(b)?;
+            if self.chain.signers.contains_key(&self.replica.log) {
+                return Ok(());
+            }
+            // what others wrote that it has; never its own, which waits on nothing
+            let start = self.replica.applied().iter().filter(|(l, _)| **l != self.replica.log).map(|(l, h)| (*l, h.count)).collect();
+            let change = Change::Admit { log: self.replica.log, signer: self.keys.device.public(), start };
+            if self.append(b, change)? {
+                return Ok(());
+            }
+        }
+        Err(Error::Chain)
+    }
+
+    /// Cuts the logs of writers no longer listed (a member who left, a device
+    /// taken off the account), at what this device has of them
+    fn drop_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        if !self.admitted() || (self.accepts)(&self.keys.device.public()) != Standing::Now {
+            return Ok(());
+        }
+        let gone: Vec<LogId> = self
+            .chain
+            .access
+            .open()
+            .filter(|l| **l != self.replica.log && self.chain.signers.get(*l).is_some_and(|s| (self.accepts)(s) == Standing::Before))
+            .copied()
+            .collect();
+        for log in gone {
+            let head = self.replica.applied().get(&log).copied().unwrap_or_default();
+            // another change first: the next sync tries again
+            self.append(b, Change::Remove { log, count: head.count, last: head.last })?;
+        }
+        Ok(())
+    }
+
+    /// Removes `log`: what this device has seen of it stays. Syncs first.
+    pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error> {
+        self.sync(boxes)?;
+        let first = boxes.iter().find(|b| b.takes_records().unwrap_or(false)).ok_or(Error::NoBox)?;
+        for _ in 0..64 {
+            self.read_chain(*first)?;
+            if self.chain.access.cut(&log).is_some() {
+                return self.sync(boxes);
+            }
+            let head = self.replica.applied().get(&log).copied().unwrap_or_default();
+            if self.append(*first, Change::Remove { log, count: head.count, last: head.last })? {
+                return self.sync(boxes);
+            }
+        }
+        Err(Error::Chain)
+    }
+
+    /// Both ways with every box that holds records. The first of them orders
+    /// changes of who may write.
+    ///
+    /// `boxes` are all of the store's boxes, in the order every device of it
+    /// has them, those that do not answer too: who may write is added to on
+    /// the first alone ([`Error::FirstBoxAway`])
+    pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        self.sync_at(boxes, now)
+    }
+
+    /// [`Store::sync`] with the device's clock read by the caller, in
+    /// milliseconds: it decides only how long a writer has been silent
+    pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
+        // a box that fails is left out, and said at the end: the others go on
+        let mut failed = None;
+        let mut able: Vec<(usize, &dyn PieceStore)> = boxes.iter().copied().enumerate().filter(|(_, b)| b.takes_records().unwrap_or(false)).collect();
+        if able.is_empty() {
+            return Err(Error::NoBox);
+        }
+        let mut kept = Vec::new();
+        for (i, b) in able.drain(..) {
+            match self.read_chain(b).and_then(|()| self.heal_links(b)) {
+                Ok(()) => kept.push((i, b)),
+                Err(Error::Io(e)) => failed = failed.or(Some(Error::Io(e))),
+                Err(e) => return Err(e),
+            }
+        }
+        // who may write is one list: it is added to on the first box alone, so
+        // that no two boxes ever take different links under one number
+        let first = kept.first().filter(|(i, _)| *i == 0).map(|(_, b)| *b);
+        let able: Vec<&dyn PieceStore> = kept.into_iter().map(|(_, b)| b).collect();
+        if able.is_empty() {
+            return Err(failed.unwrap_or(Error::NoBox));
+        }
+        if let Some(from) = self.forked(&able)? {
+            self.note_fork(from)?;
+        }
+        let listed = (self.accepts)(&self.keys.device.public()) == Standing::Now;
+        let links;
+        let mut moved = false;
+        loop {
+            let moving = self.set_aside_itself() || (self.fork().is_some() && listed);
+            // a copy that cannot join yet goes on with a new log at once: what
+            // it wrote stays in sight, and it goes on writing
+            if first.is_none() && moving {
+                self.move_on(true)?;
+            }
+            if let Some(first) = first {
+                if moving {
+                    self.rejoin(&able)?;
+                }
+                if self.chain.access.cut(&self.replica.log).is_none() {
+                    self.admit(first)?;
+                }
+            }
+            let before = self.chain.length;
+            for b in &able {
+                self.pull(*b)?;
+            }
+            // a pull may find only now that a copy wrote on: dealt with at once
+            if moved || self.fork().is_none() || !listed {
+                links = before;
+                break;
+            }
+            moved = true;
+        }
+        // after the pull, so that all they did that is here stays
+        if let Some(first) = first {
+            self.close_left(first)?;
+            self.drop_departed(first)?;
+        }
+        // written before joining a store that has since cleaned up: written
+        // again on top, while no box holds any of it
+        if self.replica.stuck() {
+            let dir = self.keys.log_dir(&self.replica.log);
+            if able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty()))? {
+                self.replica.rewrite_own().map_err(Error::Refused)?;
+            }
+        }
+        if self.replica.batches().count() >= CHECKPOINT_BATCHES || self.replica.held_bytes() >= CHECKPOINT_BYTES {
+            self.offer(&able)?;
+        }
+        if self.replica.owes_ack() && self.admitted() {
+            self.write(Vec::new(), 0)?;
+        }
+        // one that is full or fails now does not keep the rest from the others
+        for b in &able {
+            if let Err(e) = self.push(*b) {
+                failed = failed.or(Some(e));
+            }
+        }
+        if let Some(first) = first {
+            self.set_aside(first, now)?;
+        }
+        // a link taken since the pull may name a writer whose batches others
+        // stand on: fetch them now, or this device could not write
+        if self.chain.length != links {
+            for b in &able {
+                self.pull(*b)?;
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        if first.is_none() && !self.chain.signers.contains_key(&self.replica.log) {
+            return Err(Error::FirstBoxAway);
+        }
+        Ok(())
+    }
+
+    /// A box that lost links gets them back
+    fn heal_links(&self, b: &dyn PieceStore) -> Result<(), Error> {
+        for (number, plain) in self.links.iter().enumerate() {
+            let name = self.keys.link_name(number as u64);
+            if get(b, &name)?.is_none() {
+                let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
+                b.put(&name, &sealed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes written here that no box has yet: they are on this device only
+    pub fn not_on_boxes(&self) -> usize {
+        let sent = self.sent();
+        self.replica.batches().filter(|x| x.0 == self.replica.log && x.1 >= sent).map(|x| x.1).collect::<BTreeSet<_>>().len()
+    }
+
+    /// Where this device's own log is two: a copy of its folder wrote on. The
+    /// first number that holds more than one batch, on the boxes and here
+    fn forked(&self, able: &[&dyn PieceStore]) -> Result<Option<u64>, Error> {
+        let log = self.replica.log;
+        let mut at: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+        for (_, n, bytes) in self.replica.batches().filter(|x| x.0 == log) {
+            at.entry(n).or_default().insert(self.object(&log, n, bytes));
+        }
+        for b in able {
+            for name in names(*b, &self.keys.log_dir(&log))? {
+                if let Some(n) = number(&name) {
+                    at.entry(n).or_default().insert(name);
+                }
+            }
+        }
+        Ok(at.into_iter().find(|(_, objects)| objects.len() > 1).map(|x| x.0))
+    }
+
+    pub(crate) fn object(&self, log: &LogId, n: u64, bytes: &[u8]) -> String {
+        crate::envelope::tagged(&self.keys.batch_name(log, n), bytes)
+    }
+
+    /// How many of this log's batches are known to have reached a box
+    pub(crate) fn sent(&self) -> u64 {
+        let plain = self.read_local("sent");
+        let mut r = Reader(&plain);
+        match r.array::<16>() {
+            Some(log) if log == self.replica.log => r.varint().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        // the settled checkpoint first: the batches under it may be gone. Only
+        // only those [`Store::settled`] believes
+        let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());
+        let mut settled = self.settled(b)?;
+        while let Some((total, log, name)) = settled.pop() {
+            if total <= have {
+                break;
+            }
+            let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { continue };
+            let keys = &self.keys;
+            let page = |hash: &commonty_records::Hash| {
+                let name = keys.page_name(hash);
+                get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
+            };
+            if self.chain.signers.get(&log) != Some(&signer) {
+                continue;
+            }
+            // one that counted other batches of this log than those here: a
+            // copy of this device wrote them. Not taken up, or what was written
+            // here would go with it
+            let sent = self.sent();
+            if self.replica.own_differs(&plain, sent) {
+                let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
+                // what of it was counted cannot be told: the person says for
+                // those that would add up twice
+                self.keep_local("uncounted", &[1])?;
+                self.note_fork(sent.min(agreed))?;
+                break;
+            }
+            if self.replica.start_from_head(&plain, page) {
+                break;
+            }
+        }
+        let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
+        let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
+        for log in logs {
+            // a second batch under a number already read is read too
+            let from = self.replica.settled().and_then(|c| c.frontier.get(&log).map(|h| h.count)).unwrap_or(0);
+            for name in names(b, &self.keys.log_dir(&log))? {
+                let Some(n) = number(&name) else { continue };
+                if n >= from && !held.contains(&name) {
+                    if let Some(bytes) = get(b, &name)? {
+                        self.replica.receive(log, n, &bytes);
+                    }
+                }
+            }
+        }
+        // the checkpoint being agreed, if this device has none yet to agree to
+        let name = self.candidate_name();
+        let applied: u64 = self.replica.applied().values().map(|h| h.count).sum();
+        let seen = self.examined.as_ref().is_some_and(|(n, at)| *n == name && (*at == applied || *at == u64::MAX));
+        if !seen && !self.replica.owes_ack() && self.admitted() {
+            if let Some((manifest, _)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) {
+                let agreed = self.replica.verify_manifest(&manifest);
+                self.examined = Some((name, if agreed { u64::MAX } else { applied }));
+            }
+        }
+        Ok(())
+    }
+
+    fn candidate_name(&self) -> String {
+        let after = self.replica.settled().map(|c| commonty_storage::stripe::hex(&c.id()[..16]));
+        format!("{}cp/{}-{}", self.keys.dir(), self.chain.access.version, after.as_deref().unwrap_or("none"))
+    }
+
+    fn push(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        // its own only once it has joined: until then it may have to write them
+        // again on top of what others did, which it can while none has left
+        let mut logs: BTreeSet<LogId> = self.replica.batches().map(|x| x.0).collect();
+        if !self.chain.signers.contains_key(&self.replica.log) {
+            logs.remove(&self.replica.log);
+        }
+        for log in logs {
+            let there: BTreeSet<String> = names(b, &self.keys.log_dir(&log))?.into_iter().collect();
+            let missing: Vec<(String, Vec<u8>)> = self
+                .replica
+                .batches()
+                .filter(|x| x.0 == log)
+                .map(|(l, n, bytes)| (self.object(&l, n, bytes), bytes))
+                .filter(|(name, _)| !there.contains(name))
+                .map(|(name, bytes)| (name, bytes.to_vec()))
+                .collect();
+            for (name, bytes) in missing {
+                b.put(&name, &bytes)?;
+            }
+        }
+        let sent = self.sent();
+        let joined = self.chain.signers.contains_key(&self.replica.log);
+        let own = self.replica.batches().filter(|x| joined && x.0 == self.replica.log && x.1 >= sent).map(|x| x.1 + 1).max();
+        if let Some(own) = own {
+            let mut w = Writer::default();
+            w.raw(&self.replica.log);
+            w.varint(own);
+            self.keep_local("sent", &w.0)?;
+            // the highest number that has left this device
+            self.keep_local("top", &self.replica.top().to_le_bytes())?;
+        }
+        self.publish(b)
+    }
+
+    /// The settled checkpoints on a box that can be believed, by how many
+    /// batches each covers: put there by a writer still open, or by a device
+    /// still listed (its earlier log, set aside since: the batches under its
+    /// copy are gone, so that copy must go on counting)
+    fn settled(&self, b: &dyn PieceStore) -> io::Result<Vec<(u64, LogId, String)>> {
+        let writers: Vec<(String, LogId)> = self
+            .chain
+            .signers
+            .iter()
+            .filter(|(l, signer)| self.chain.access.cut(l).is_none() || (self.accepts)(signer) == Standing::Now)
+            .map(|(l, _)| (self.keys.settled_name(0, l), *l))
+            .collect();
+        let mut out = Vec::new();
+        for name in names(b, &format!("{}settled/", self.keys.dir()))? {
+            let Some((total, who)) = name.rsplit('/').next().and_then(|n| n.split_once('-')) else { continue };
+            let Ok(total) = total.parse() else { continue };
+            if let Some((_, log)) = writers.iter().find(|(w, _)| w.ends_with(who)) {
+                out.push((total, *log, name));
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
+    }
+
+    /// Whether losing this device would lose nothing under the settled
+    /// checkpoint: two listed devices agreed to it, or the one that did is the
+    /// only one listed
+    fn held_elsewhere(&self) -> bool {
+        let listed = |log: &LogId| self.chain.signers.get(log).filter(|s| (self.accepts)(s) == Standing::Now);
+        let agreed: BTreeSet<&[u8; 32]> = self.replica.agreed_by().filter_map(listed).collect();
+        agreed.len() >= 2 || self.chain.signers.keys().filter_map(listed).all(|s| agreed.contains(s))
+    }
+
+    /// The settled checkpoint, and the batches under it dropped. Its pages go
+    /// each by itself, so only those that changed are sent
+    fn publish(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let (Some(cp), Some(head)) = (self.replica.settled(), self.replica.settled_head()) else { return Ok(()) };
+        let total: u64 = cp.frontier.values().map(|h| h.count).sum();
+        let under: Vec<(LogId, u64)> = cp.frontier.iter().map(|(l, h)| (*l, h.count)).collect();
+        let settled = self.settled(b)?;
+        let top = settled.last().map_or(0, |x| x.0);
+        // a later one is its holders' to look after
+        if top > total || (top < total && !self.admitted()) {
+            return Ok(());
+        }
+        // the pages first, and again if a box lost or dropped one
+        let there: BTreeSet<String> = names(b, &self.keys.page_dir())?.into_iter().collect();
+        for page in &cp.pages {
+            let name = self.keys.page_name(&commonty_records::hash(page));
+            if !there.contains(&name) {
+                let sealed = self.keys.seal_as(&name, page).ok_or(Error::Keys)?;
+                if let Err(e) = b.put(&name, &sealed) {
+                    // another device may have put it just now
+                    if !b.exists(&name)? {
+                        return Err(e.into());
+                    }
+                }
+            }
+        }
+        // one copy signed by a writer still open is enough
+        if top < total {
+            let name = self.keys.settled_name(total, &self.replica.log);
+            let sealed = self.keys.seal_as(&name, &head).ok_or(Error::Keys)?;
+            b.put(&name, &sealed)?;
+            // older ones, and pages only they name, are kept by the box for its 90 days
+            if self.held_elsewhere() {
+                let used: BTreeSet<commonty_records::Hash> = cp.pages.iter().map(|p| commonty_records::hash(p)).collect();
+                for (_, _, old) in settled {
+                    let pages = get(b, &old)?.and_then(|bytes| self.keys.open_as(&old, &bytes)).and_then(|(plain, _)| head_pages(&plain));
+                    b.delete(&old)?;
+                    for page in pages.into_iter().flatten().filter(|p| !used.contains(p)) {
+                        let name = self.keys.page_name(&page);
+                        if b.exists(&name)? {
+                            b.delete(&name)?;
+                        }
+                    }
+                }
+            }
+        }
+        // the batches go only once such a copy is there, and another listed
+        // device has what is under it
+        if !self.held_elsewhere() {
+            return Ok(());
+        }
+        if !self.settled(b)?.iter().any(|x| x.0 >= total) {
+            return Ok(());
+        }
+        for (log, count) in under {
+            for name in names(b, &self.keys.log_dir(&log))? {
+                if number(&name).is_some_and(|n| n < count) {
+                    b.delete(&name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Folds what is here into a checkpoint and offers it to the other
+    /// writers, unless one is already being agreed. A sync does this by
+    /// itself once enough batches have piled up
+    pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        self.sync(boxes)?;
+        let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
+        if self.offer(&able)? {
+            self.sync(boxes)?;
+        }
+        Ok(())
+    }
+
+    /// Puts a checkpoint of everything applied on the boxes, to be agreed;
+    /// false if one is there already or this device may not offer one
+    fn offer(&mut self, able: &[&dyn PieceStore]) -> Result<bool, Error> {
+        let name = self.candidate_name();
+        if !self.admitted() || self.replica.owes_ack() {
+            return Ok(false);
+        }
+        for b in able {
+            if b.exists(&name)? {
+                return Ok(false);
+            }
+        }
+        // one that has taken none of those a box holds would begin a history
+        // of its own, without what is under them
+        if self.replica.settled().is_none() {
+            let dir = format!("{}settled/", self.keys.dir());
+            for b in able {
+                if !names(*b, &dir)?.is_empty() {
+                    return Ok(false);
+                }
+            }
+        }
+        let manifest = self.replica.offer_checkpoint();
+        let sealed = self.keys.seal_as(&name, &manifest).ok_or(Error::Keys)?;
+        for b in able {
+            b.put(&name, &sealed)?;
+        }
+        // made here, so already agreed to
+        self.examined = Some((name, u64::MAX));
+        Ok(true)
+    }
+}

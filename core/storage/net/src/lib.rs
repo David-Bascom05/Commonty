@@ -34,6 +34,7 @@ pub mod front;
 pub mod removed;
 pub mod roots;
 pub mod remote;
+pub mod records;
 pub mod resource;
 pub mod server;
 pub mod shared;

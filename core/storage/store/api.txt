@@ -265,6 +265,7 @@ crate::boxes: impl std::fmt::Display for Absent
 crate::boxes: impl std::fmt::Display for GaveWay
 crate::boxes: impl std::fmt::Display for NotAsked
 crate::boxes: pub const FEATURE_CHECKPOINTS: u64
+crate::boxes: pub const FEATURE_RECORDS: u64
 crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
 crate::boxes: pub fn carried() -> Carried
@@ -316,6 +317,7 @@ crate::boxes: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _n
 crate::boxes: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_records(&self) -> io::Result<bool>
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub bundle: Hash
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub key: Option<Hash>

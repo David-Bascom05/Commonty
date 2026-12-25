@@ -96,9 +96,15 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # two words, or none
           python3 -B .github/test-run.py --locked $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
+      # release: the simulator's histories are quick there, and the budgets
+      # (docs/design/records.md) are held only in release builds
+      - name: Records tests and budgets
+        if: "!matrix.protection"
+        timeout-minutes: 30
+        run: cargo test --release --locked -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim
       - name: Clippy
         if: "!matrix.protection"
-        run: cargo clippy --locked --keep-going --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -- -D warnings
+        run: cargo clippy --locked --keep-going --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim -- -D warnings
       # Git's tests over this storage, stock git included; app.yml's linux job
       # runs them as released
       - name: Git over this storage, protected

@@ -192,6 +192,12 @@ pub trait PieceStore: Send + Sync {
     // too old to read them answers without saying; an error is neither (ask
     // again). A store that checks no chain takes any
     fn takes_checkpoints(&self) -> io::Result<bool>;
+    // whether the store keeps records (records.md, Boxes): each object written
+    // once, and a dropped one kept for 90 days. A box says so
+    // (`FEATURE_RECORDS`); one that does not is never written records
+    fn takes_records(&self) -> io::Result<bool> {
+        Ok(true)
+    }
     fn retention_capability(&self) -> io::Result<bool>;
     fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()>;
     /// The same commit with its pins as a chunk list (recovery_list::split of
@@ -286,6 +292,8 @@ pub(crate) fn read_blob(path:&Path,limit:u64)->io::Result<Vec<u8>> {
 // what a box's free-space answer says it can do, in a third word after free
 // and total bytes: it takes account chains from a checkpoint
 pub const FEATURE_CHECKPOINTS: u64 = 1;
+// and it keeps records by their rules
+pub const FEATURE_RECORDS: u64 = 2;
 
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
@@ -1693,6 +1701,9 @@ impl PieceStore for Scoped {
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
+    }
+    fn takes_records(&self) -> io::Result<bool> {
+        self.inner.takes_records()
     }
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()

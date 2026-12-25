@@ -1,0 +1,849 @@
+//! One device's copy of a store: the batches it holds above its last settled
+//! checkpoint, the cells they fold into, and its own log.
+use commonty_records_rules::{self as rules, Cut, Need};
+use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH};
+use crate::checkpoint::{count, pages, Checkpoint, Frontier, Head};
+use crate::codec::{Reader, Writer};
+use crate::disk::{entries, frame, salvage, Disk};
+use crate::state::{Cells, Key, DELETED};
+use crate::{hash, Access, Hash, LogId, Seal};
+use std::collections::BTreeMap;
+use std::ops::Bound;
+
+/// a batch of more changes than this is not kept decoded
+const SHED_OVER: usize = 16;
+const E_BATCH: u8 = 1;
+const E_BASE: u8 = 2;
+const E_CANDIDATE: u8 = 3;
+/// a batch written here, not one read back or another writer's
+const E_OWN: u8 = 4;
+
+/// Why a write was not made
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// this log is not admitted, or was removed
+    NotAWriter,
+    /// this device has not yet applied what it must see before writing: it
+    /// syncs first
+    Behind,
+    TooBig,
+    /// own batches are missing from the journal (a box holds more than we do)
+    Forked,
+    /// the journal could not be written: the write is not confirmed
+    Disk,
+}
+
+struct Held {
+    /// its changes were let go once applied; they are read from `sealed` again
+    shed: bool,
+    /// written by this copy of this device
+    own: bool,
+    hash: Hash,
+    sealed: Vec<u8>,
+    batch: Batch,
+}
+
+#[derive(Clone, Default)]
+struct Fold {
+    cells: Cells,
+    applied: Frontier,
+    /// what each log's last applied batch had seen
+    seen: BTreeMap<LogId, Vec<(LogId, u64)>>,
+    /// checkpoint id to the logs that agreed, each with its agreeing batch
+    acks: BTreeMap<Hash, BTreeMap<LogId, u64>>,
+}
+
+/// The settled checkpoint everything held stands on
+#[derive(Clone, Default)]
+struct Base {
+    checkpoint: Checkpoint,
+    id: Option<Hash>,
+    /// who agreed to it: each writer's batch saying so, kept as it was sealed
+    /// so that a device new to the store can check them
+    acks: BTreeMap<LogId, Agreed>,
+}
+
+#[derive(Clone, Default)]
+struct Agreed {
+    n: u64,
+    sealed: Vec<u8>,
+}
+
+pub struct Replica<D: Disk, S: Seal> {
+    /// see [`Replica::raise`]
+    after: u64,
+    pub log: LogId,
+    pub disk: D,
+    seal: S,
+    access: Access,
+    base: Base,
+    /// by log and number; more than one variant is a fork
+    held: BTreeMap<(LogId, u64), Vec<Held>>,
+    fold: Fold,
+    /// a checkpoint being agreed, and the one this device will agree to next
+    candidate: Option<(Hash, Checkpoint)>,
+    ack: Option<Hash>,
+    /// a journal write failed: nothing more is confirmed until reopened
+    broken: bool,
+}
+
+impl<D: Disk, S: Seal> Replica<D, S> {
+    /// Opens what the journal holds; a torn tail is cut off. An unreadable
+    /// journal is an error, never an empty store.
+    pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
+        let mut r = Replica { after: 0, log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
+        let journal = r.disk.read()?;
+        let read = entries(&journal);
+        // anything that does not open is said, never passed over: it may be
+        // the only copy of a confirmed write
+        let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
+        if read.damaged {
+            return Err(bad("the journal is damaged"));
+        }
+        for (kind, body) in read.found {
+            match kind {
+                E_BATCH | E_OWN => {
+                    let mut b = Reader(body);
+                    let (Some(log), Some(n)) = (b.array(), b.varint()) else { return Err(bad("a journal entry is not a batch")) };
+                    let under = n < count(&r.base.checkpoint.frontier, &log);
+                    let held = r.held.get(&(log, n)).is_some_and(|v| v.iter().any(|h| h.sealed == b.0));
+                    if !r.hold(log, n, b.0, kind == E_OWN) && !under && !held {
+                        return Err(bad("a batch in the journal does not open: a key is missing, or it is damaged"));
+                    }
+                }
+                E_BASE => {
+                    // what the batches stand on: without it, nothing is shown as if whole
+                    let base = r.seal.open_local(body).as_deref().and_then(read_base);
+                    r.base = base.ok_or_else(|| bad("the journal's checkpoint does not open"))?;
+                }
+                E_CANDIDATE => r.candidate = r.seal.open_local(body).as_deref().and_then(Checkpoint::decode).map(|c| (c.id(), c)),
+                _ => return Err(bad("the journal holds what a newer version wrote")),
+            }
+        }
+        if read.good < journal.len() {
+            r.disk.replace(&journal[..read.good])?;
+        }
+        r.refold();
+        Ok(r)
+    }
+
+    /// Whether the journal failed to take something: reopen before writing
+    pub fn broken(&self) -> bool {
+        self.broken
+    }
+
+    fn append(&mut self, entry: &[u8]) {
+        if !self.broken && self.disk.append(entry).is_err() {
+            self.broken = true;
+        }
+    }
+
+    /// A new device's start, or one left behind: a settled checkpoint taken
+    /// from the store, as [`Replica::settled_bytes`] gives it
+    pub fn start_from(&mut self, settled: &[u8]) -> bool {
+        let Some(base) = read_base(settled) else { return false };
+        if base.checkpoint.cells().is_none() || base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
+            return false;
+        }
+        self.adopt(base);
+        true
+    }
+
+    /// [`Replica::start_from`] for a settled checkpoint kept in parts: `head` as
+    /// [`Replica::settled_head`] gives it, and each page by its hash from
+    /// `page`. A page this device already holds is not asked for again.
+    pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool {
+        let Some((acks, manifest)) = read_acks(head) else { return false };
+        let Some((mut checkpoint, want)) = Checkpoint::decode_manifest(manifest) else { return false };
+        let id = hash(manifest);
+        let mut base = Base { id: Some(id), checkpoint: checkpoint.clone(), acks };
+        // checked first: nothing is fetched for one that would not be taken
+        if base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
+            return false;
+        }
+        let held: BTreeMap<Hash, &Vec<u8>> = self.base.checkpoint.pages.iter().map(|p| (hash(p), p)).collect();
+        for want in &want {
+            let Some(found) = held.get(want).map(|p| (*p).clone()).or_else(|| page(want).filter(|p| hash(p) == *want)) else { return false };
+            checkpoint.pages.push(found);
+        }
+        if checkpoint.id() != id || checkpoint.cells().is_none() {
+            return false;
+        }
+        base.checkpoint = checkpoint;
+        self.adopt(base);
+        true
+    }
+
+    fn adopt(&mut self, base: Base) {
+        self.base = base;
+        self.candidate = None;
+        self.ack = None;
+        self.rewrite_journal();
+        self.refold();
+    }
+
+    /// Whether a box's settled checkpoint counted other batches of this
+    /// device's own log than the ones held: the first `sent` of them are known
+    /// to be on a box, the rest were never sent
+    pub fn own_differs(&self, head: &[u8], sent: u64) -> bool {
+        let Some((cp, _)) = read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)) else { return false };
+        let Some(theirs) = cp.frontier.get(&self.log).filter(|h| h.count > 0) else { return false };
+        match self.held.get(&(self.log, theirs.count - 1)) {
+            Some(mine) => mine.iter().all(|h| h.hash != theirs.last),
+            // it counts past the end of what is here, over numbers not yet sent
+            None => sent < theirs.count && self.held.range((self.log, sent)..(self.log, theirs.count)).next().is_some(),
+        }
+    }
+
+    /// What this log had added to a counter before its batch `before`
+    fn own_total(&self, op: &Op, before: u64) -> u64 {
+        let same = |o: &&Op| o.kind == Kind::Counter && o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member;
+        let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|((_, n), v)| self.ops(&self.log, *n, v.first()?).iter().rev().find(|o| same(o))?.value.clone());
+        let folded = || {
+            let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
+            self.base.checkpoint.cells()?.shown(&key).map(|v| v.bytes.clone())
+        };
+        held.or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+    }
+
+    /// What this device settled under an earlier log of its own, when it joins
+    /// again: it agreed to that checkpoint and may be the only one left that
+    /// holds what is under it
+    pub fn take_over(&mut self, own: &Self) {
+        if own.base.id.is_some() && self.ahead_of_base(&own.base.checkpoint.frontier) {
+            self.base = own.base.clone();
+            self.rewrite_journal();
+            self.refold();
+        }
+    }
+
+    /// Whether every writer that had to agree to `base` did, by its own batch.
+    /// So no one writer can hand a newcomer a state of its own making.
+    fn agreed(&self, base: &Base) -> bool {
+        let version = base.checkpoint.access;
+        let was_writer = |log: &LogId| self.access.since(log).is_some_and(|since| since <= version);
+        // a writer removed since may have agreed past where it was cut
+        let said = |log: &LogId| {
+            base.acks.get(log).is_some_and(|a| self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id))
+        };
+        self.access.open().filter(|log| was_writer(log)).all(said) && base.acks.keys().any(|log| was_writer(log) && said(log))
+    }
+
+    /// The settled checkpoint and the agreements to it, to keep on the boxes
+    pub fn settled_bytes(&self) -> Option<Vec<u8>> {
+        self.base.id.map(|_| write_base(&self.base))
+    }
+
+    /// The same without the pages: the agreements and the manifest
+    pub fn settled_head(&self) -> Option<Vec<u8>> {
+        self.base.id.map(|_| {
+            let mut w = write_acks(&self.base);
+            w.raw(&self.base.checkpoint.manifest());
+            w.0
+        })
+    }
+
+    pub fn access(&self) -> &Access {
+        &self.access
+    }
+
+    pub fn set_access(&mut self, access: Access) {
+        if access.version > self.access.version {
+            self.access = access;
+            self.candidate = None;
+            self.ack = None;
+            self.refold();
+        }
+    }
+
+    pub fn cells(&self) -> &Cells {
+        &self.fold.cells
+    }
+
+    pub fn applied(&self) -> &Frontier {
+        &self.fold.applied
+    }
+
+    /// The records written by the batches applied since `before` (the applied
+    /// count of each log then). None when that cannot say what changed: a
+    /// batch of them is under a checkpoint now.
+    pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
+        let mut out = std::collections::BTreeSet::new();
+        for (log, head) in &self.fold.applied {
+            for n in count(before, log)..head.count {
+                // a fork holds several under one number: all they touch
+                for h in self.held.get(&(*log, n))? {
+                    out.extend(self.ops(log, n, h).iter().map(|o| (o.table.clone(), o.record)));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Lets go of this log's batches from `n` on, for one that reads a log
+    /// only to make its changes again
+    pub fn drop_own_from(&mut self, n: u64) {
+        let log = self.log;
+        self.held.retain(|(l, at), _| *l != log || *at < n);
+        self.refold();
+    }
+
+    /// The logs whose writers agreed to the settled checkpoint
+    pub fn agreed_by(&self) -> impl Iterator<Item = &LogId> {
+        self.base.acks.keys()
+    }
+
+    /// The settled checkpoint held, if any
+    pub fn settled(&self) -> Option<&Checkpoint> {
+        self.base.id.map(|_| &self.base.checkpoint)
+    }
+
+    /// The batches held above the settled checkpoint, for sending on
+    pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])> {
+        self.held.iter().flat_map(|((log, n), v)| v.iter().map(move |h| (*log, *n, h.sealed.as_slice())))
+    }
+
+    /// How much the journal's batches take
+    pub fn held_bytes(&self) -> usize {
+        self.held.values().flatten().map(|h| h.sealed.len()).sum()
+    }
+
+    fn hold(&mut self, log: LogId, n: u64, sealed: &[u8], own: bool) -> bool {
+        if n < count(&self.base.checkpoint.frontier, &log) || sealed.len() > MOST_BATCH + 1024 {
+            return false;
+        }
+        let Some(plain) = self.seal.open(&log, n, sealed) else { return false };
+        let Some(batch) = Batch::decode(&plain) else { return false };
+        if batch.log != log || batch.n != n {
+            return false;
+        }
+        let hash = hash(&plain);
+        let variants = self.held.entry((log, n)).or_default();
+        if let Some(v) = variants.iter_mut().find(|v| v.hash == hash) {
+            v.own |= own;
+            return false;
+        }
+        variants.push(Held { shed: false, own, hash, sealed: sealed.to_vec(), batch });
+        true
+    }
+
+    fn entry(log: &LogId, n: u64, sealed: &[u8], own: bool) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(log);
+        w.varint(n);
+        w.raw(sealed);
+        frame(if own { E_OWN } else { E_BATCH }, &w.0)
+    }
+
+    /// Takes a batch from elsewhere. Anything not a signed batch of that log
+    /// and number is dropped.
+    pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool {
+        if !self.hold(log, n, sealed, false) {
+            return false;
+        }
+        self.append(&Self::entry(&log, n, sealed, false));
+        // a second batch under an applied number undoes it
+        if n < count(&self.fold.applied, &log) {
+            self.refold();
+        } else {
+            let mut fold = std::mem::take(&mut self.fold);
+            self.advance(&mut fold, None);
+            self.fold = fold;
+        }
+        self.settle();
+        self.shed();
+        true
+    }
+
+    /// A held batch's changes
+    fn ops<'a>(&self, log: &LogId, n: u64, h: &'a Held) -> std::borrow::Cow<'a, [Op]> {
+        use std::borrow::Cow;
+        match h.shed {
+            false => Cow::Borrowed(&h.batch.ops),
+            // it opened when it was taken, under the same keys
+            true => Cow::Owned(self.seal.open(log, n, &h.sealed).as_deref().and_then(Batch::decode).map(|b| b.ops).unwrap_or_default()),
+        }
+    }
+
+    /// Lets go of the decoded changes of large batches that have been applied:
+    /// decoded, they are several times their sealed size
+    fn shed(&mut self) {
+        let applied = &self.fold.applied;
+        for ((log, n), variants) in &mut self.held {
+            if *n < count(applied, log) {
+                for h in variants.iter_mut().filter(|h| !h.shed && h.batch.ops.len() > SHED_OVER) {
+                    h.batch.ops = Vec::new();
+                    h.shed = true;
+                }
+            }
+        }
+    }
+
+    /// The batch of `(log, n)` that counts, if one does
+    fn chosen(&self, log: &LogId, n: u64) -> Option<&Held> {
+        if n >= self.access.upto(log) {
+            return None;
+        }
+        let variants = self.held.get(&(*log, n))?;
+        let Some((cut, last)) = self.access.cut(log) else {
+            return (variants.len() == 1).then(|| &variants[0]);
+        };
+        // the removal names the last batch: walk back from it
+        let mut want = last;
+        let mut at = cut;
+        while at > n + 1 {
+            let above = self.held.get(&(*log, at - 1)).and_then(|v| v.iter().find(|h| h.hash == want));
+            match above {
+                Some(h) => want = h.batch.prev,
+                // folded already, or not here yet: a single variant stands
+                None => return (variants.len() == 1).then(|| &variants[0]),
+            }
+            at -= 1;
+        }
+        variants.iter().find(|h| h.hash == want)
+    }
+
+    /// The highest number a batch may state: by how much history it has seen.
+    /// An honest writer's number is one past one it saw, so it is always under
+    /// this, whoever among those it saw stated a high one. What a batch claims
+    /// to have seen of a removed log counts only so far past its cut.
+    fn most_num(&self, b: &Batch) -> u64 {
+        let seen: Vec<Need> = b.seen.iter().map(|(log, c)| Need { seen: *c, need: 0, upto: self.access.upto(log) }).collect();
+        rules::most_num(b.n, &seen)
+    }
+
+    /// Whether `b`'s writer had seen all of `needs` that counts
+    fn saw_all(&self, b: &Batch, needs: impl Iterator<Item = (LogId, u64)>) -> bool {
+        let needs: Vec<Need> = needs.map(|(log, c)| Need { seen: b.saw(&log), need: c, upto: self.access.upto(&log) }).collect();
+        rules::saw_all(&needs)
+    }
+
+    fn ready(&self, fold: &Fold, held: &Held) -> bool {
+        let b = &held.batch;
+        let head = fold.applied.get(&b.log).copied().unwrap_or_default();
+        if b.prev != head.last || b.num <= head.num || b.num > self.most_num(b) {
+            return false;
+        }
+        // what a writer had seen never shrinks, and covers what its joining
+        // and the floor ask of it
+        let before = fold.seen.get(&b.log).into_iter().flatten();
+        let floor = self.base.checkpoint.floor.iter().map(|(log, c)| (*log, *c));
+        if !self.saw_all(b, before.copied()) || !self.saw_all(b, self.access.start(&b.log).iter().copied()) || !self.saw_all(b, floor) {
+            return false;
+        }
+        // everything it saw that counts is applied, so replaced values are gone
+        b.seen.iter().all(|(log, c)| count(&fold.applied, log) >= (*c).min(self.access.upto(log)))
+    }
+
+    /// Applies every batch that can be, up to `limit` for each log
+    fn advance(&self, fold: &mut Fold, limit: Option<&Frontier>) {
+        loop {
+            let mut moved = false;
+            let mut after = None;
+            loop {
+                let from = after.map_or(Bound::Unbounded, |l| Bound::Excluded((l, u64::MAX)));
+                let Some((&(log, _), _)) = self.held.range((from, Bound::Unbounded)).next() else { break };
+                after = Some(log);
+                loop {
+                    let n = count(&fold.applied, &log);
+                    if limit.is_some_and(|l| n >= count(l, &log)) {
+                        break;
+                    }
+                    let Some(held) = self.chosen(&log, n).filter(|h| self.ready(fold, h)) else { break };
+                    let b = &held.batch;
+                    for (index, op) in self.ops(&log, n, held).iter().enumerate() {
+                        fold.cells.apply(op, b.num, OpRef { log, n, index: index as u32 });
+                    }
+                    if let Some(ack) = b.ack {
+                        fold.acks.entry(ack).or_default().entry(log).or_insert(n);
+                    }
+                    fold.applied.insert(log, Head { count: n + 1, last: held.hash, num: b.num });
+                    fold.seen.insert(log, b.seen.clone());
+                    moved = true;
+                }
+            }
+            if !moved {
+                return;
+            }
+        }
+    }
+
+    fn base_fold(&self) -> Fold {
+        Fold { cells: self.base.checkpoint.cells().unwrap_or_default(), applied: self.base.checkpoint.frontier.clone(), ..Fold::default() }
+    }
+
+    fn refold(&mut self) {
+        let mut fold = self.base_fold();
+        self.advance(&mut fold, None);
+        self.fold = fold;
+        self.settle();
+        self.shed();
+    }
+
+    /// The highest number this device has seen on a batch
+    pub fn top(&self) -> u64 {
+        let held = self.held.values().flatten().map(|h| h.batch.num).max();
+        self.fold.applied.values().map(|h| h.num).max().max(held).unwrap_or(0)
+    }
+
+    /// Writes from here are numbered past `num`: for a device going on with a
+    /// new log, so that what it writes next counts as after what it wrote
+    /// before, though it has not read that back yet
+    pub fn raise(&mut self, num: u64) {
+        self.after = self.after.max(num);
+    }
+
+    /// Writes one batch: confirmed, on disk, when this returns
+    pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
+        let (n, plain, batch) = self.next(ops, time)?;
+        let sealed = self.seal.seal(&self.log, n, &plain);
+        self.append(&Self::entry(&self.log, n, &sealed, true));
+        if self.broken || self.disk.sync().is_err() {
+            self.broken = true;
+            return Err(Refused::Disk);
+        }
+        self.take_own(n, &plain, sealed, batch);
+        Ok(n)
+    }
+
+    /// Own batches held that do not count, though the log may still write
+    pub fn stuck(&self) -> bool {
+        let applied = count(&self.fold.applied, &self.log);
+        self.held.range((self.log, applied)..=(self.log, u64::MAX)).next().is_some() && applied < self.access.upto(&self.log)
+    }
+
+    /// Writes own batches again on top of what is here now. Only for a log
+    /// none of whose batches has left this device (a number sent twice with
+    /// two contents is a fork). The journal changes at once or not at all.
+    pub fn rewrite_own(&mut self) -> Result<(), Refused> {
+        let own: Vec<(u64, Vec<Op>)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, self.ops(&self.log, *n, v.first()?).into_owned()))).collect();
+        self.held.retain(|(log, _), _| *log != self.log);
+        self.refold();
+        for (_, ops) in own {
+            let time = ops.first().map_or(0, |o| o.time);
+            let (n, plain, batch) = self.next(ops, time)?;
+            let sealed = self.seal.seal(&self.log, n, &plain);
+            self.take_own(n, &plain, sealed, batch);
+        }
+        self.rewrite_journal();
+        if self.broken {
+            return Err(Refused::Disk);
+        }
+        Ok(())
+    }
+
+    /// The batch these changes make here and now
+    fn next(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(u64, Vec<u8>, Batch), Refused> {
+        let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();
+        let n = head.count;
+        if n >= self.access.upto(&self.log) {
+            return Err(Refused::NotAWriter);
+        }
+        if self.held.contains_key(&(self.log, n)) {
+            return Err(Refused::Forked);
+        }
+        let behind = |log: &LogId, c: u64| count(&self.fold.applied, log) < c.min(self.access.upto(log));
+        if self.base.checkpoint.floor.iter().any(|(log, c)| behind(log, *c)) || self.access.start(&self.log).iter().any(|(log, c)| behind(log, *c)) {
+            return Err(Refused::Behind);
+        }
+        for op in ops.iter_mut() {
+            op.time = time;
+            op.creates = self.fold.cells.record(&op.table, &op.record).next().is_none();
+            if op.kind.replaces() {
+                // what this writer sees: the cell now
+                let key = self.fold.cells.key(op);
+                op.replaces = self.fold.cells.map.get(&key).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).collect());
+            }
+        }
+        let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
+        // never less than a floor under a cut log, which is complete at its cut
+        for (log, c) in &self.base.checkpoint.floor {
+            if *log != self.log {
+                match seen.binary_search_by_key(log, |s| s.0) {
+                    Ok(i) => seen[i].1 = seen[i].1.max(*c),
+                    Err(i) => seen.insert(i, (*log, *c)),
+                }
+            }
+        }
+        let num = self.fold.applied.values().map(|h| h.num).max().unwrap_or(0).max(self.after).saturating_add(1);
+        let batch = Batch { log: self.log, n, num, prev: head.last, seen, ack: self.ack, ops };
+        let plain = batch.encode();
+        if plain.len() > MOST_BATCH {
+            return Err(Refused::TooBig);
+        }
+        Ok((n, plain, batch))
+    }
+
+    fn take_own(&mut self, n: u64, plain: &[u8], sealed: Vec<u8>, batch: Batch) {
+        self.ack = None;
+        self.held.insert((self.log, n), vec![Held { shed: false, own: true, hash: hash(plain), sealed, batch }]);
+        let mut fold = std::mem::take(&mut self.fold);
+        self.advance(&mut fold, None);
+        self.fold = fold;
+        self.settle();
+        self.shed();
+    }
+
+    fn ahead_of_base(&self, f: &Frontier) -> bool {
+        self.base.checkpoint.frontier.iter().all(|(log, h)| count(f, log) >= h.count)
+    }
+
+    /// Whether what was deleted under the base may be forgotten: every open
+    /// writer's agreement to it lies under `frontier`, and so does all that
+    /// counts of every removed log (it was written without seeing the base)
+    fn may_forget(&self, frontier: &Frontier) -> bool {
+        if self.base.id.is_none() || self.base.acks.is_empty() {
+            return false;
+        }
+        let removed: Vec<Cut> = self.access.removed().map(|(log, counted)| Cut { covered: count(frontier, log), counted }).collect();
+        let open: Vec<rules::Agreed> = self.access.open().map(|log| rules::Agreed { covered: count(frontier, log), ack: self.base.acks.get(log).map_or(u64::MAX, |a| a.n) }).collect();
+        rules::may_forget(&removed, &open)
+    }
+
+    fn checkpoint_of(&self, fold: &Fold) -> Checkpoint {
+        let under = &self.base.checkpoint.frontier;
+        let gone = |at: &OpRef| at.n < count(under, &at.log);
+        // copied only if there is something to forget
+        let mut cells = std::borrow::Cow::Borrowed(&fold.cells);
+        let forgot = self.may_forget(&fold.applied) && !fold.cells.deleted_under(gone).is_empty() && cells.to_mut().forget(gone);
+        let mut floor = self.base.checkpoint.floor.clone();
+        if forgot {
+            floor = under.iter().map(|(log, h)| (*log, h.count)).collect();
+        }
+        Checkpoint { access: self.access.version, after: self.base.id, frontier: fold.applied.clone(), floor, pages: pages(&cells) }
+    }
+
+    /// A checkpoint of everything applied, to be agreed by every writer
+    pub fn make_checkpoint(&mut self) -> Checkpoint {
+        let cp = self.checkpoint_of(&self.fold);
+        self.take_candidate(cp.clone());
+        cp
+    }
+
+    /// [`Replica::make_checkpoint`] where only what names it is wanted: its
+    /// pages are not copied
+    pub fn offer_checkpoint(&mut self) -> Vec<u8> {
+        let cp = self.checkpoint_of(&self.fold);
+        let manifest = cp.manifest();
+        self.take_candidate(cp);
+        manifest
+    }
+
+    fn take_candidate(&mut self, cp: Checkpoint) {
+        let entry = frame(E_CANDIDATE, &self.seal.seal_local(&cp.encode()));
+        self.append(&entry);
+        let id = cp.id();
+        self.ack = Some(id);
+        self.candidate = Some((id, cp));
+    }
+
+    /// Folds the same batches and compares; agrees, in the next batch, only
+    /// to what it finds equal
+    pub fn verify(&mut self, cp: &Checkpoint) -> bool {
+        self.verify_manifest(&cp.manifest())
+    }
+
+    /// The same from the manifest alone, which names every page by its hash
+    pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool {
+        let Some((cp, _)) = Checkpoint::decode_manifest(manifest) else { return false };
+        if cp.access != self.access.version || cp.after != self.base.id || !self.ahead_of_base(&cp.frontier) {
+            return false;
+        }
+        // what is applied here is what it names: no second fold is needed
+        let own = if self.fold.applied == cp.frontier {
+            self.checkpoint_of(&self.fold)
+        } else {
+            let mut fold = self.base_fold();
+            self.advance(&mut fold, Some(&cp.frontier));
+            if fold.applied != cp.frontier {
+                return false;
+            }
+            self.checkpoint_of(&fold)
+        };
+        if own.manifest() != manifest {
+            return false;
+        }
+        self.take_candidate(own);
+        true
+    }
+
+    /// Whether an agreement waits to be sent in a batch
+    pub fn owes_ack(&self) -> bool {
+        self.ack.is_some()
+    }
+
+    /// Once every open writer agreed to the candidate, it becomes the base and
+    /// the batches under it go
+    fn settle(&mut self) {
+        let Some((id, cp)) = &self.candidate else { return };
+        let id = *id;
+        let Some(acks) = self.fold.acks.get(&id) else { return };
+        if cp.access != self.access.version || cp.after != self.base.id || !self.access.open().all(|log| acks.contains_key(log)) {
+            return;
+        }
+        // the batch that said so, of the ones this log may have under that number
+        let said = |log: &LogId, n: u64| {
+            let held = self.held.get(&(*log, n))?.iter().find(|h| h.batch.ack == Some(id))?;
+            Some((*log, Agreed { n, sealed: held.sealed.clone() }))
+        };
+        let acks: BTreeMap<LogId, Agreed> = acks.iter().filter_map(|(log, n)| said(log, *n)).collect();
+        if !self.access.open().all(|log| acks.contains_key(log)) {
+            return;
+        }
+        let Some((_, checkpoint)) = self.candidate.take() else { return };
+        self.base = Base { id: Some(id), checkpoint, acks };
+        let under = self.base.checkpoint.frontier.clone();
+        self.held.retain(|(log, n), _| *n >= count(&under, log));
+        self.rewrite_journal();
+        self.refold();
+    }
+
+    fn rewrite_journal(&mut self) {
+        let mut journal = frame(E_BASE, &self.seal.seal_local(&write_base(&self.base)));
+        let under = self.base.checkpoint.frontier.clone();
+        self.held.retain(|(log, n), _| *n >= count(&under, log));
+        for ((log, n), variants) in &self.held {
+            for h in variants {
+                journal.extend_from_slice(&Self::entry(log, *n, &h.sealed, h.own));
+            }
+        }
+        if let Some((_, c)) = &self.candidate {
+            journal.extend_from_slice(&frame(E_CANDIDATE, &self.seal.seal_local(&c.encode())));
+        }
+        // a failure leaves the old journal, which says the same with more
+        if self.disk.replace(&journal).is_err() {
+            self.broken = true;
+        }
+    }
+
+    /// Own writes that do not count, for a device that must join again with a
+    /// new log: from batch `from` on, those that may be written again as they
+    /// are (`safe`), and the rest, for the person to choose (`unsure`).
+    /// `now` is the new log's store.
+    ///
+    /// Safe: nobody changed the cell since it was written over, and its record
+    /// still exists, or these writes are what creates it. A record that is
+    /// gone may have been deleted and forgotten: so these writes create it
+    /// only if they were made having seen all that has been forgotten since
+    /// (another device may have made the same id, and deleted it).
+    pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>) {
+        let floor = &now.base.checkpoint.floor;
+        let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
+        let now = now.cells();
+        let own = || self.held.range((self.log, from)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().filter(|h| h.own).map(move |h| (*n, h)));
+        let mut created = std::collections::BTreeSet::new();
+        for (n, h) in own().filter(|(_, h)| seen_floor(&h.batch)) {
+            created.extend(self.ops(&self.log, n, h).iter().filter(|o| o.creates).map(|o| (o.table.clone(), o.record)));
+        }
+        let (mut safe, mut unsure) = (Vec::new(), Vec::new());
+        for (n, h) in own() {
+            // everything there now was seen when this was written
+            // its own counts only before `from`, or as these changes made it:
+            // past there a copy of this device may have written
+            let seen = |v: &Vec<crate::state::Value>| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num))))));
+            for op in self.ops(&self.log, n, h).iter() {
+                let mut op = op.clone();
+                if op.kind == Kind::Counter {
+                    let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
+                    op.value = Some(total.saturating_sub(self.own_total(&op, from)).to_le_bytes().to_vec());
+                }
+                let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
+                let exists = now.record(&op.table, &op.record).next().is_some() || created.contains(&(op.table.clone(), op.record));
+                let deleted_unseen = now.record(&op.table, &op.record).any(|(k, v)| &*k.field == DELETED && !seen(v));
+                if exists && !deleted_unseen && now.map.get(&key).is_none_or(seen) {
+                    safe.push(op);
+                } else {
+                    unsure.push(op);
+                }
+            }
+        }
+        (safe, unsure)
+    }
+}
+
+/// A damaged journal made whole from what in it proves itself
+pub struct Cleaned {
+    pub journal: Vec<u8>,
+    /// the stretches no entry could be read from, as (from, length)
+    pub passed: Vec<(usize, usize)>,
+    /// whole entries whose batch does not open: each with its sealed bytes
+    pub unopened: Vec<(LogId, u64, Vec<u8>)>,
+    /// the settled checkpoint's entry was whole and did not open
+    pub base_unopened: Option<Vec<u8>>,
+    /// no settled checkpoint could be kept
+    pub no_base: bool,
+}
+
+pub fn clean<S: Seal>(journal: &[u8], seal: &S) -> Cleaned {
+    let (found, passed) = salvage(journal);
+    let mut out = Cleaned { journal: Vec::new(), passed, unopened: Vec::new(), base_unopened: None, no_base: true };
+    let (mut base, mut batches) = (Vec::new(), Vec::new());
+    for (kind, body) in found {
+        match kind {
+            E_BASE => match seal.open_local(body).as_deref().and_then(read_base) {
+                Some(_) => {
+                    out.no_base = false;
+                    base = frame(E_BASE, body);
+                }
+                None => out.base_unopened = Some(body.to_vec()),
+            },
+            E_BATCH | E_OWN => {
+                let mut r = Reader(body);
+                let (Some(log), Some(n)) = (r.array::<16>(), r.varint()) else { continue };
+                if seal.open(&log, n, r.0).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == log && b.n == n) {
+                    batches.extend_from_slice(&frame(kind, body));
+                } else {
+                    out.unopened.push((log, n, r.0.to_vec()));
+                }
+            }
+            // a checkpoint being agreed is on the boxes
+            _ => {}
+        }
+    }
+    out.journal = [base, batches].concat();
+    out
+}
+
+/// A plain write of one field
+pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op {
+    Op { table: table.into(), record, field: field.into(), member: member.to_vec(), kind, time: 0, creates: false, value: value.map(<[u8]>::to_vec), replaces: Vec::new() }
+}
+
+fn write_acks(base: &Base) -> Writer {
+    let mut w = Writer::default();
+    w.varint(base.acks.len() as u64);
+    for (log, a) in &base.acks {
+        w.raw(log);
+        w.varint(a.n);
+        w.bytes(&a.sealed);
+    }
+    w
+}
+
+/// The agreements, and what follows them
+fn read_acks(body: &[u8]) -> Option<(BTreeMap<LogId, Agreed>, &[u8])> {
+    let mut r = Reader(body);
+    let mut acks = BTreeMap::new();
+    for _ in 0..r.count(18)? {
+        let log = r.array()?;
+        acks.insert(log, Agreed { n: r.varint()?, sealed: r.bytes()?.to_vec() });
+    }
+    Some((acks, r.0))
+}
+
+fn write_base(base: &Base) -> Vec<u8> {
+    let mut w = write_acks(base);
+    w.raw(&base.checkpoint.encode());
+    w.0
+}
+
+fn read_base(body: &[u8]) -> Option<Base> {
+    let (acks, rest) = read_acks(body)?;
+    let checkpoint = Checkpoint::decode(rest)?;
+    Some(Base { id: Some(checkpoint.id()), checkpoint, acks })
+}
+
+/// The hashes of the pages a [`Replica::settled_head`] names
+pub fn head_pages(head: &[u8]) -> Option<Vec<Hash>> {
+    Some(Checkpoint::decode_manifest(read_acks(head)?.1)?.1)
+}

@@ -1,0 +1,604 @@
+//! What an app uses (docs/design/records.md, Using it). An app declares its
+//! tables and typed fields once; it then edits and reads through them. A field's
+//! type fixes how it merges, so an app cannot write one field two ways, and it
+//! never handles stamps, logs, keys or files.
+//!
+//! ```
+//! use commonty_records_store::app::{Set, Table, Text};
+//! const NOTES: Table = Table::new("notes", 1);
+//! const TITLE: Text = Text::new("title");
+//! const TAGS: Set = Set::new("tags");
+//! # fn run(db: &mut commonty_records_store::app::Db) -> Result<(), commonty_records_store::Error> {
+//! let note = db.edit(&NOTES, |e| {
+//!     let note = e.new_record();
+//!     e.put(note, TITLE, "Shopping");
+//!     e.add(note, TAGS, "home");
+//!     note
+//! })?;
+//! assert_eq!(db.text(&NOTES, note, TITLE).as_deref(), Some("Shopping"));
+//! # Ok(()) }
+//! ```
+use crate::rejoin::Recovered;
+use crate::seal::Keys;
+use crate::store::{Accepts, Error, Store};
+use commonty_records::codec::{Reader, Writer};
+use commonty_records::replica::set;
+use commonty_records::view::{self, Declared, Record, View};
+use commonty_records::{Cells, Kind, LogId, Op, RecordId, Seal};
+use commonty_storage::boxes::PieceStore;
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+/// The table that says which app version may write another
+const TABLES: &str = "_tables";
+const VERSION: &str = "version";
+const DELETED: &str = commonty_records::state::DELETED;
+// past this many changed records a sync builds the read copy again, and an
+// edit only past several times as many (a bulk import), so that no ordinary
+// edit waits for it
+const MOST_LAID: usize = 4096;
+const MOST_LAID_EDITING: usize = 8 * MOST_LAID;
+
+/// A table an app declares. `version` is the app's version of it: raise it when
+/// older apps must no longer write it, and they show it read-only.
+#[derive(Clone, Copy, Debug)]
+pub struct Table {
+    name: &'static str,
+    version: u64,
+}
+
+// a name an app may not take: the store's own
+const fn own_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    let d = DELETED.as_bytes();
+    if b.is_empty() || b[0] == b'_' {
+        return false;
+    }
+    if b.len() != d.len() {
+        return true;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != d[i] {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+impl Table {
+    /// `name` must not start with `_` (checked when the app is compiled)
+    pub const fn new(name: &'static str, version: u64) -> Table {
+        assert!(own_name(name), "a table name the store keeps for itself");
+        Table { name, version }
+    }
+}
+
+macro_rules! field {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug)]
+        pub struct $name(&'static str);
+        impl $name {
+            pub const fn new(name: &'static str) -> $name {
+                assert!(own_name(name), "a field name the store keeps for itself");
+                $name(name)
+            }
+        }
+    };
+}
+field!(
+    /// Text; the last write wins
+    Text
+);
+field!(
+    /// Bytes; the last write wins. For an ordered list, keep a
+    /// [`position`] here.
+    Bytes
+);
+field!(
+    /// Text every value of which is kept when two devices change it apart, for
+    /// the person to choose (a password)
+    Kept
+);
+field!(
+    /// Text where the latest by the writer's clock shows (where a film was
+    /// left)
+    Latest
+);
+field!(
+    /// A set of texts: adding beats a removal that had not seen the addition
+    Set
+);
+field!(
+    /// A number every device adds to; nothing is lost when two add apart
+    Counter
+);
+
+/// A field whose writes are one value
+pub trait Single: Copy {
+    #[doc(hidden)]
+    fn spec(self) -> (&'static str, Kind);
+}
+macro_rules! single {
+    ($($t:ident $kind:ident),*) => {$(
+        impl Single for $t {
+            fn spec(self) -> (&'static str, Kind) {
+                (self.0, Kind::$kind)
+            }
+        }
+    )*};
+}
+single!(Text Latest, Bytes Latest, Kept Both, Latest Newest);
+
+/// One change being made: all of it is written, or none
+pub struct Edit<'a> {
+    table: &'static str,
+    log: LogId,
+    cells: &'a Cells,
+    ops: Vec<Op>,
+    failed: bool,
+}
+
+impl Edit<'_> {
+    /// An id that sorts by when it was made: the milliseconds, then 10 random
+    /// bytes. Records made together stand together, so writing them changes
+    /// few pages.
+    pub fn new_record(&mut self) -> RecordId {
+        let mut id = commonty_storage::crypto::random_bytes::<16>().unwrap_or_else(|_| {
+            self.failed = true;
+            [0; 16]
+        });
+        let ms = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
+        id[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
+        id
+    }
+
+    fn push(&mut self, id: RecordId, field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) {
+        // the last of two writes to one cell in one change is the change
+        self.ops.retain(|o| !(o.record == id && o.field == field && o.member == member));
+        self.ops.push(set(self.table, id, field, kind, member, value));
+    }
+
+    pub fn put(&mut self, id: RecordId, field: impl Single, value: impl AsRef<[u8]>) {
+        let (name, kind) = field.spec();
+        // an empty value reads as none
+        let value = value.as_ref();
+        self.push(id, name, kind, b"", (!value.is_empty()).then_some(value));
+    }
+
+    pub fn add(&mut self, id: RecordId, set: Set, member: &str) {
+        self.push(id, set.0, Kind::Member, member.as_bytes(), Some(&[]));
+    }
+
+    pub fn remove(&mut self, id: RecordId, set: Set, member: &str) {
+        self.push(id, set.0, Kind::Member, member.as_bytes(), None);
+    }
+
+    pub fn count(&mut self, id: RecordId, counter: Counter, more: u64) {
+        // this device's own running total, as written or as being written
+        let held = self
+            .ops
+            .iter()
+            .find(|o| o.record == id && o.field == counter.0)
+            .and_then(|o| o.value.clone())
+            .or_else(|| {
+                let own = self.cells.record(self.table, &id).find(|(k, _)| &*k.field == counter.0 && k.member == self.log);
+                own.and_then(|(k, _)| self.cells.shown(k)).map(|v| v.bytes.clone())
+            });
+        let total = held.and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes).saturating_add(more);
+        let log = self.log;
+        self.push(id, counter.0, Kind::Counter, &log, Some(&total.to_le_bytes()));
+    }
+
+    /// Takes the record out of the lists. Edits made elsewhere without knowing
+    /// stay on it, and [`Edit::restore`] brings it back.
+    pub fn delete(&mut self, id: RecordId) {
+        self.push(id, DELETED, Kind::Latest, b"", Some(&[1]));
+    }
+
+    pub fn restore(&mut self, id: RecordId) {
+        self.push(id, DELETED, Kind::Latest, b"", Some(&[0]));
+    }
+}
+
+/// Seals the read copy's pages with the device's local key
+struct Local(Keys);
+
+impl Seal for Local {
+    fn seal(&self, _: &LogId, _: u64, plain: &[u8]) -> Vec<u8> {
+        self.0.seal_local(plain)
+    }
+    fn open(&self, _: &LogId, _: u64, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.0.open_local(sealed)
+    }
+    fn seal_local(&self, plain: &[u8]) -> Vec<u8> {
+        self.0.seal_local(plain)
+    }
+    fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.0.open_local(sealed)
+    }
+}
+
+/// What an app wants found quickly
+#[derive(Clone, Default)]
+pub struct Indexes(Declared);
+
+impl Indexes {
+    /// [`Db::find`] on this field costs what it finds, not the table
+    pub fn by_value(mut self, table: &Table, field: impl Single) -> Indexes {
+        self.0.by_value.push((table.name.into(), field.spec().0.into()));
+        self
+    }
+    /// [`Db::search`] looks in this field
+    pub fn words(mut self, table: &Table, field: impl Single) -> Indexes {
+        self.0.words.push((table.name.into(), field.spec().0.into()));
+        self
+    }
+}
+
+type Loading = std::thread::JoinHandle<Result<Store, Error>>;
+
+/// A store still loading holds its lock: closing waits for it, so that it may
+/// be opened again at once
+impl Drop for Db {
+    fn drop(&mut self) {
+        if let Some(loading) = self.loading.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = loading.join();
+        }
+    }
+}
+
+/// A store as an app uses it. Opening shows the read copy kept on the device
+/// at once; the store itself loads meanwhile, and the first change waits for it.
+pub struct Db {
+    store: OnceLock<Result<Store, String>>,
+    loading: Mutex<Option<Loading>>,
+    keys: Keys,
+    log: LogId,
+    declared: Declared,
+    view: View<Local>,
+    dir: PathBuf,
+}
+
+impl Db {
+    /// Opens (or begins) the store kept in `dir`
+    pub fn open(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<Db, Error> {
+        let declared = indexes.0;
+        // first: nothing is read that another program is writing
+        let lock = crate::store::lock(dir)?;
+        // a folder that lacks a file is said at once, not shown from a copy
+        crate::files::check(dir, &keys)?;
+        let kept = copy::read(dir, &keys, &declared);
+        let (at, open_keys) = (dir.to_path_buf(), keys.clone());
+        let open = move || Store::open_locked(&at, open_keys, accepts, lock);
+        let (store, loading, log, view) = match kept {
+            Some((log, view)) => (OnceLock::new(), Some(std::thread::spawn(open)), log, view),
+            None => {
+                let store = open()?;
+                let view = copy::save(dir, &keys, &declared, &store)?;
+                let log = store.log();
+                (OnceLock::from(Ok(store)), None, log, view)
+            }
+        };
+        Ok(Db { store, loading: Mutex::new(loading), keys, log, declared, view, dir: dir.to_path_buf() })
+    }
+
+    /// [`Store::recover`], as an app opens: the way back in after
+    /// [`Db::open`] failed on the journal. An app shows what
+    /// [`Recovered`] names, and then [`Db::unsent`]
+    pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error> {
+        let declared = indexes.0;
+        let lock = crate::store::lock(dir)?;
+        let (store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
+        let view = copy::save(dir, &keys, &declared, &store)?;
+        let log = store.log();
+        Ok((Db { store: OnceLock::from(Ok(store)), loading: Mutex::new(None), keys, log, declared, view, dir: dir.to_path_buf() }, recovered))
+    }
+
+    /// The store, waiting for it if it is still loading
+    pub fn store(&self) -> Result<&Store, Error> {
+        let store = self.store.get_or_init(|| {
+            let loading = self.loading.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match loading.map(Loading::join) {
+                Some(Ok(Ok(store))) => Ok(store),
+                Some(Ok(Err(e))) => Err(e.to_string()),
+                _ => Err("the store did not load".into()),
+            }
+        });
+        store.as_ref().map_err(|e| Error::Io(std::io::Error::other(e.clone())))
+    }
+
+    fn store_mut(&mut self) -> Result<&mut Store, Error> {
+        self.store()?;
+        self.store.get_mut().and_then(|s| s.as_mut().ok()).ok_or(Error::Keys)
+    }
+
+    fn table_id(table: &Table) -> RecordId {
+        let mut id = [0; 16];
+        id.copy_from_slice(&commonty_records::hash(table.name.as_bytes())[..16]);
+        id
+    }
+
+    fn needed(cells: &Cells, table: &Table) -> u64 {
+        let id = Self::table_id(table);
+        let mut versions = cells.record(TABLES, &id).flat_map(|(_, v)| v.iter());
+        versions.try_fold(0, |most, v| Some(most.max(u64::from_le_bytes(v.bytes.as_slice().try_into().ok()?)))).unwrap_or(u64::MAX)
+    }
+
+    /// Whether this app may write the table: not once a newer one has said so
+    pub fn writable(&self, table: &Table) -> bool {
+        self.store().is_ok_and(|s| Self::needed(s.replica.cells(), table) <= table.version)
+    }
+
+    /// Writes what `change` does as one batch: on this device when it returns,
+    /// on the boxes at the next sync
+    pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error> {
+        let log = self.log;
+        let store = self.store_mut()?;
+        let needed = Self::needed(store.replica.cells(), table);
+        if needed > table.version {
+            return Err(Error::NewerApp);
+        }
+        let mut edit = Edit { table: table.name, log, cells: store.replica.cells(), ops: Vec::new(), failed: false };
+        let out = change(&mut edit);
+        let (mut ops, failed) = (edit.ops, edit.failed);
+        if failed {
+            return Err(Error::Keys);
+        }
+        if ops.is_empty() {
+            return Ok(out);
+        }
+        let touched: BTreeSet<(String, RecordId)> = ops.iter().map(|o| (o.table.clone(), o.record)).collect();
+        if needed < table.version {
+            ops.push(set(TABLES, Self::table_id(table), VERSION, Kind::Both, b"", Some(&table.version.to_le_bytes())));
+        }
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        store.write(ops, time)?;
+        self.follow(Some(touched), MOST_LAID_EDITING)?;
+        Ok(out)
+    }
+
+    /// Lays what changed over the read copy, keeping both on the device; with
+    /// no list of what changed, or too long a one, the copy is built again
+    fn follow(&mut self, touched: Option<BTreeSet<(String, RecordId)>>, most: usize) -> Result<(), Error> {
+        self.store()?;
+        let Some(Ok(store)) = self.store.get() else { return Err(Error::Keys) };
+        match touched {
+            Some(touched) if self.view.laid() + touched.len() <= most && !self.view.damaged() => {
+                for (table, id) in &touched {
+                    self.view.changed(store.replica.cells(), table, *id);
+                }
+                copy::add(&self.dir, &self.keys, &self.declared, store, &touched);
+            }
+            _ => self.view = copy::save(&self.dir, &self.keys, &self.declared, store)?,
+        }
+        Ok(())
+    }
+
+    /// Both ways with the boxes; what arrived is read from here on
+    pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let store = self.store_mut()?;
+        let before = store.replica.applied().clone();
+        let version = store.replica.access().version;
+        let synced = store.sync(boxes);
+        let log = store.log();
+        let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
+        // a device that joined again writes under its new log
+        let touched = if log == self.log { touched } else { None };
+        self.log = log;
+        self.follow(touched, MOST_LAID)?;
+        synced
+    }
+
+    /// Folds what is here into a checkpoint and offers it to the other
+    /// writers: clean-up of the boxes starts here
+    pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let store = self.store_mut()?;
+        let before = store.replica.applied().clone();
+        let version = store.replica.access().version;
+        let done = store.checkpoint(boxes);
+        let log = store.log();
+        let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
+        let touched = if log == self.log { touched } else { None };
+        self.log = log;
+        self.follow(touched, MOST_LAID)?;
+        done
+    }
+
+    /// Changes this device made while away that it could not make by itself
+    /// on coming back: the person chooses, then [`Db::dismiss_unsent`]
+    pub fn unsent(&self) -> Vec<crate::rejoin::Unsent> {
+        self.store().map_or_else(|_| Vec::new(), Store::unsent)
+    }
+
+    pub fn dismiss_unsent(&mut self) -> Result<(), Error> {
+        self.store_mut()?.dismiss_unsent()
+    }
+
+    /// How many changes made here are on this device only, because no box has
+    /// them yet: an app says so wherever losing the device would matter
+    pub fn not_on_boxes(&self) -> usize {
+        self.store().map_or(0, Store::not_on_boxes)
+    }
+
+    /// Up to `limit` records: a screen's first list
+    pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId> {
+        self.view.list(table.name, limit)
+    }
+
+    pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>> {
+        self.view.get(table.name, &id, field.spec().0)
+    }
+
+    pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String> {
+        self.bytes(table, id, field).map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    /// Every value a [`Kept`] field holds; more than one when devices changed
+    /// it apart, until one is written over them
+    pub fn kept(&self, table: &Table, id: RecordId, field: Kept) -> Vec<String> {
+        let Ok(store) = self.store() else { return Vec::new() };
+        store
+            .replica
+            .cells()
+            .record(table.name, &id)
+            .filter(|(k, _)| &*k.field == field.0)
+            .flat_map(|(_, v)| v.iter().map(|v| String::from_utf8_lossy(&v.bytes).into_owned()))
+            .collect()
+    }
+
+    pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String> {
+        let held = self.view.get(table.name, &id, set.0).unwrap_or_default();
+        let mut r = Reader(&held);
+        std::iter::from_fn(|| r.bytes().map(|m| String::from_utf8_lossy(m).into_owned())).collect()
+    }
+
+    pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64 {
+        self.view.get(table.name, &id, counter.0).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
+    }
+
+    /// The records whose field is exactly `value`
+    pub fn find(&self, table: &Table, field: impl Single, value: impl AsRef<[u8]>) -> Vec<RecordId> {
+        self.view.find(table.name, field.spec().0, value.as_ref())
+    }
+
+    /// The records whose field passes `keep`; reads that column of the table
+    pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId> {
+        self.view.scan(table.name, field.spec().0, keep)
+    }
+
+    /// The records holding every word of `text` in an indexed field
+    pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId> {
+        self.view.search(table.name, text)
+    }
+}
+
+/// The read copy as the device keeps it: one file, the image and then what
+/// changed since, each entry saying what the journal was when it was written.
+/// Only a cache: when it is not whole and current, the store is loaded first.
+mod copy {
+    use super::*;
+
+    const FILE: &str = "view";
+
+    /// What the copy must match: the journal and the access chain as they are,
+    /// and the indexes the app declares
+    fn stamp(dir: &Path, declared: &Declared) -> Option<Vec<u8>> {
+        let mut w = Writer::default();
+        let log: LogId = crate::files::log_of(dir).ok()??;
+        w.raw(&log);
+        for file in [crate::store::journal_path(dir, &log), dir.join("access")] {
+            w.varint(std::fs::metadata(file).map_or(0, |m| m.len()));
+        }
+        for list in [&declared.by_value, &declared.words] {
+            w.varint(list.len() as u64);
+            for (table, field) in list {
+                w.bytes(table.as_bytes());
+                w.bytes(field.as_bytes());
+            }
+        }
+        Some(w.0)
+    }
+
+    fn entry(keys: &Keys, dir: &Path, declared: &Declared, log: LogId, records: &[(&str, RecordId, Option<Record>)]) -> Option<Vec<u8>> {
+        let mut w = Writer::default();
+        w.raw(&log);
+        w.bytes(&stamp(dir, declared)?);
+        w.varint(records.len() as u64);
+        for (table, id, state) in records {
+            w.bytes(table.as_bytes());
+            w.raw(id);
+            w.u8(u8::from(state.is_some()));
+            if let Some(state) = state {
+                w.varint(state.len() as u64);
+                for (name, value) in state {
+                    w.bytes(name.as_bytes());
+                    w.bytes(value);
+                }
+            }
+        }
+        let mut out = Writer::default();
+        out.bytes(&keys.seal_local(&w.0));
+        Some(out.0)
+    }
+
+    /// The copy kept in `dir`, if it says what the journal does
+    pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared) -> Option<(LogId, View<Local>)> {
+        let file = commonty_storage::kept::read(&dir.join(FILE)).ok()??;
+        let mut r = Reader(&file);
+        let mut view = View::open(r.bytes()?.to_vec(), declared.clone(), Local(keys.clone()))?;
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).ok();
+        let mut last = None;
+        while !r.done() {
+            let plain = keys.open_local(r.bytes()?)?;
+            let mut e = Reader(&plain);
+            let log: LogId = e.array()?;
+            let at = e.bytes()?.to_vec();
+            for _ in 0..e.count(18)? {
+                let table = text(e.bytes()?)?;
+                let id = e.array()?;
+                let state = match e.u8()? {
+                    0 => None,
+                    _ => {
+                        let mut state = Record::new();
+                        for _ in 0..e.count(2)? {
+                            state.insert(text(e.bytes()?)?, e.bytes()?.to_vec());
+                        }
+                        Some(state)
+                    }
+                };
+                view.lay(&table, id, state);
+            }
+            last = Some((log, at));
+        }
+        let (log, at) = last?;
+        (at == stamp(dir, declared)?).then_some((log, view))
+    }
+
+    /// Builds the copy from the store and keeps it
+    pub(super) fn save(dir: &Path, keys: &Keys, declared: &Declared, store: &Store) -> Result<View<Local>, Error> {
+        let image = view::build(store.replica.cells(), declared, &Local(keys.clone()));
+        let mut file = Writer::default();
+        file.bytes(&image);
+        if let Some(stamp) = entry(keys, dir, declared, store.log(), &[]) {
+            file.raw(&stamp);
+            // a copy not kept only makes the next open slower
+            let _ = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None);
+        }
+        View::open(image, declared.clone(), Local(keys.clone())).ok_or(Error::Keys)
+    }
+
+    /// Keeps the changed records after the image, not synced: a lost entry
+    /// only makes the next open slower
+    pub(super) fn add(dir: &Path, keys: &Keys, declared: &Declared, store: &Store, touched: &BTreeSet<(String, RecordId)>) {
+        let records: Vec<_> = touched.iter().map(|(t, id)| (t.as_str(), *id, view::record(store.replica.cells(), t, id))).collect();
+        let Some(entry) = entry(keys, dir, declared, store.log(), &records) else { return };
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(dir.join(FILE)) {
+            let _ = file.write_all(&entry);
+        }
+    }
+}
+
+/// A place in an ordered list between two others (empty: the start or the end),
+/// kept in a [`Bytes`] field and compared byte by byte
+pub fn position(after: &[u8], before: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut bounded = !before.is_empty();
+    for i in 0.. {
+        let low = u16::from(after.get(i).copied().unwrap_or(0));
+        let high = if bounded { u16::from(before.get(i).copied().unwrap_or(0)) } else { 256 };
+        if high > low + 1 {
+            // never ends in 0, so there is always room below it
+            out.push(((low + high) / 2) as u8);
+            return out;
+        }
+        out.push(low as u8);
+        // already below `before`: nothing above bounds what follows
+        bounded = bounded && low == high;
+    }
+    out
+}
