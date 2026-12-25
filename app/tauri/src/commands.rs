@@ -1035,6 +1035,32 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     }
 })}
 
+/// The live translator (app/translate), on a phone so far
+#[tauri::command(async)]
+pub fn translate(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    // the screen asking what is new is not the person doing something
+    if action["do"] != "state" {
+        device.activity();
+    }
+    // unlocked only
+    device.unlocked_here()?;
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("translate");
+        let translator = commonty_app_translate::phone(dir, &device)?;
+        if action["do"] == "save" {
+            return translator.save(action["when"].as_str().unwrap_or_default(), |name, bytes| device.save_file(name, bytes));
+        }
+        translator.handle(&action)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, action);
+        Err("Translation is on phones for now.".into())
+    }
+})}
+
 #[cfg(test)]
 mod registered {
     // a command in COMMANDS the handler list in lib.rs lacks fails in the window only
@@ -1104,7 +1130,9 @@ mod sitting_tests {
         for name in COMMANDS.iter().filter(|c| !WHILE_LOCKED.contains(c) && !NOTHING_TO_HOLD_BACK.contains(c)) {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("no command {name} in commands.rs"));
             let body = &source[at + 1..];
-            let body = &body[..body.find("\n#[tauri::command").unwrap_or(body.len())];
+            // (the last command ends where the tests begin, whose text names the guard)
+            let end = ["\n#[tauri::command", "\n#[cfg(test)]"].iter().filter_map(|m| body.find(m)).min();
+            let body = &body[..end.unwrap_or(body.len())];
             assert!(body.contains("device.in_one_sitting("), "the command {name} answers whatever locked while it ran: put its work in `device.in_one_sitting(|| ...)`");
         }
     }
