@@ -801,3 +801,27 @@ fn annotations_are_drawn_by_their_appearance_stream_fitted_into_their_rectangle(
     assert_eq!(page("<< /Type /Annot /Subtype /Stamp /F 2 /Rect [30 60 70 80] /AP << /N 5 0 R >> >>").pixel(50, 30), WHITE);
     assert_eq!(page("<< /Type /Annot /Subtype /Link /Rect [30 60 70 80] >>").pixel(50, 30), WHITE);
 }
+
+#[test]
+fn an_ext_g_state_sets_the_line_cap_join_miter_and_dash() {
+    let page = |gs: &str| {
+        let c = "/G gs 10 w 10 50 m 90 50 l S";
+        let cc = format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /G << {gs} >> >> >> >>")),
+            (4, cc),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs))
+    };
+    // zero-length dashes with round caps are dots, every 20 units
+    let dots = page("/LC 1 /D [[0 20] 0]");
+    assert_eq!(dots.pixel(30, 50), [0, 0, 0, 255]);
+    assert_eq!(dots.pixel(20, 50), WHITE);
+    assert_eq!(dots.pixel(50, 50), [0, 0, 0, 255]);
+    // a butt cap ends the line at its end point; a square one 5 units past it
+    assert_eq!(page("/LC 0").pixel(93, 50), WHITE);
+    assert_eq!(page("/LC 2").pixel(93, 50), [0, 0, 0, 255]);
+}
