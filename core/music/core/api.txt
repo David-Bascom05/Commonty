@@ -330,6 +330,7 @@ crate::source: pub trait RangeSource: Send + Sync
 crate::source: pub trait RangeSource: Send + Sync :: fn far(&self) -> bool
 crate::source: pub trait RangeSource: Send + Sync :: fn read_at(&self, at: u64, buf: &mut[u8]) -> io::Result<usize>
 crate::source: pub trait RangeSource: Send + Sync :: fn size(&self) -> u64
+crate::source: pub trait RangeSource: Send + Sync :: fn stop(&self) -> bool
 crate::tags: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Error
 crate::tags: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Error :: Broken
 crate::tags: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Error :: Unknown

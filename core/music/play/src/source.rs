@@ -41,6 +41,9 @@ impl RangeSource for Past {
     fn far(&self) -> bool {
         self.0.far()
     }
+    fn stop(&self) -> bool {
+        self.0.stop()
+    }
 }
 
 /// A range source as a reader with a cursor, for Symphonia.

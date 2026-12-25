@@ -940,12 +940,19 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).save_record(&Mine(&store), Record { at: now() as i64, removed: !on, ..r })?;
                 Ok(json!({ "ok": true }))
             }
-            // asked ahead, before a press: what the record holds, and unless `page` the start of the song
-            // that would play. Nothing is queued by it and nothing counts as played
+            // asked ahead, before a press: the start of the song that would play, or (`next`) of the one
+            // after the one that plays. Nothing is queued by it and nothing counts as played
             Some("catalogueWarm") => {
-                let (page, songs) = shelf(self, &sitting)?.streams(word(action, "source")?, word(action, "id")?)?;
-                if action["page"] != true { crate::catalogue::warm(&page, &songs, action["song"].as_str(), &sitting)?; }
-                Ok(json!({ "ok": true }))
+                use crate::music_podcast::Ready as _;
+                if action["next"] == true {
+                    let snap = player()?.snapshot();
+                    let next = snap.order.get(snap.at + 1).and_then(|&i| snap.queue.get(i)).and_then(|r| sitting.get(&r.id));
+                    let began = next.is_some_and(|(_, r)| { sitting.ahead(&r); self.behind("music", move |_| { let _ = r.warm(); }) }); // not there: the press asks
+                    return Ok(json!({ "ok": began }));
+                }
+                let (shelf, source, id, song) = (shelf(self, &sitting)?, word(action, "source")?.to_string(), word(action, "id")?.to_string(), action["song"].as_str().map(str::to_string));
+                let began = self.behind("music", move |s| { let _ = shelf.streams(&source, &id).and_then(|(page, songs)| crate::catalogue::warm(&page, &songs, song.as_deref(), s)); }); // the same
+                Ok(json!({ "ok": began }))
             }
             // the album from the song pressed, or from its first
             Some("cataloguePlay") => {

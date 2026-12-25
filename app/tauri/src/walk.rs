@@ -1451,6 +1451,9 @@ fn desktop() -> Vec<Step> {
         // the same for a song of one's own, its artist from the bar itself
         s("MusicPlayerOwn", "import('./app.js').then((m) => m.go('music', { view: { kind: 'songs' } })); setTimeout(() => { document.querySelector('.mu-table tbody tr').click(); setTimeout(() => window.__at('.mu-lead.by').click(), 300); }, 500)", "=document.querySelector('.mu-hero .kind')?.textContent === 'Artist' && document.querySelector('.mu-hero h1').textContent === 'The Low Tide Choir' && !document.querySelector('.mu-bar.open')"),
         s("MusicPlayerAlbum", "window.__at('.mu-now .mu-art').click(); window.__at('.mu-lead.of').click()", "=document.querySelector('.mu-hero .kind')?.textContent === 'Album' && document.querySelector('.mu-hero h1').textContent === 'Night Ferry'"),
+        // what is about to be pressed is asked for ahead: a card and a song pointed at, an opened record, the next song
+        s("MusicAhead", "import('./app.js').then((m) => m.go('music', { view: { kind: 'record', source: 'made', id: 'r2' } })); setTimeout(() => { document.querySelector('.mu-table tbody tr:nth-child(3)').dispatchEvent(new PointerEvent('pointerenter')); document.querySelector('.mu-table tbody tr').click(); }, 600); setTimeout(() => window.__TAURI__.core.invoke('music', { action: { do: 'catalogueWarm', tell: true } }).then((r) => { window.__ahead = r.asked; }), 2600)",
+          "=window.__ahead?.includes('next') && window.__ahead.some((a) => /^r2 1/.test(a)) && window.__ahead.some((a) => /^r2 3/.test(a))"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek

@@ -753,11 +753,19 @@ keyed hash, bounded in number. They are not synced. Forgetting a search also
 forgets what was answered to it and to its first letters.
 
 **Playing** a record queues all its songs from the one pressed. Their sizes
-are in the listing, so nothing is asked before the first is heard.
+are in the listing. The first sound waits for one request of 64 KB, sent to
+the server the Archive names for the item; a picture in the file's tag is
+passed over. The start of a song is asked for ahead when the pointer rests on
+it for 120 ms or a finger touches it, when its record is opened, and when the
+song before it plays: a press then waits for nothing. The last 40 such starts
+are kept in memory. A jump reads near its place by the file's own table
+(within a hundredth of the song), not all before it. A song or a jump let go
+of ends its wait: the next does not wait for an answer nobody needs.
 
 The commands: `catalogueHome`, `catalogueRow`, `catalogueSearch` (one source
 at a time, so a slow one holds up no other), `catalogueSuggest`,
-`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `cataloguePlay`. With
+`catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `catalogueWarm`,
+`cataloguePlay`. With
 `kept` a row, search, album or artist answers from the device alone. Covers
 are at `photo:` `/<token>/mr/<source>/<id>`.
 
@@ -1028,7 +1036,8 @@ T19 Lock-time playback widens what a stolen locked phone reveals.
 T20 A catalogue learns who listens.
     Met: asked from this device with the words or an item's id and the
     app's name alone; no cookie, account, box or name. Accepted: it sees
-    the device's address, the words searched and what is played.
+    the device's address, the words searched, what is played and what is
+    asked for ahead (opened, touched or pointed at).
     Test: every address asked in the catalogue's tests is the source's own
     and holds only the words or the id.
 T21 A lost device, or another program on it, shows what was searched for.

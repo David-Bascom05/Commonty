@@ -22,6 +22,8 @@ use std::time::Duration;
 pub(crate) trait Ready {
     fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>);
     fn get(&self, id: &str) -> Option<Pair>;
+    /// Its start is here before a press: those longest ago let theirs go
+    fn ahead(&self, _: &Arc<Remote>) {}
     /// An item of the Internet Archive as it last said its files (and when), and its pictures: also of the sitting
     fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)>;
     fn keep_files(&self, id: &str, l: ArchiveFiles);
@@ -36,7 +38,9 @@ pub(crate) type ArchiveFiles = (commonty_music_core::archive::Item, Vec<commonty
 pub(crate) type Pair = (Arc<Playing>, Arc<Remote>);
 
 #[derive(Default)]
-pub(crate) struct Readied(HashMap<String, Pair>, HashMap<String, (std::time::Instant, ArchiveFiles)>, HashMap<String, Arc<Vec<u8>>>);
+pub(crate) struct Readied(HashMap<String, Pair>, HashMap<String, (std::time::Instant, ArchiveFiles)>, HashMap<String, Arc<Vec<u8>>>, std::collections::VecDeque<std::sync::Weak<Remote>>);
+/// How many songs keep a start asked for ahead, some 128 KB each
+const AHEAD: usize = 40;
 impl commonty_app_device::sitting::OfSitting for Readied {
     const APP: &'static str = "music";
 }
@@ -45,6 +49,13 @@ impl Ready for commonty_app_device::sitting::Sitting {
         self.memory(|r: &mut Readied| r.0.insert(id.to_string(), (playing, source)));
     }
     fn get(&self, id: &str) -> Option<Pair> { self.memory(|r: &mut Readied| r.0.get(id).cloned()).flatten() }
+    fn ahead(&self, r: &Arc<Remote>) {
+        self.memory(|m: &mut Readied| {
+            m.3.retain(|x| x.upgrade().is_some_and(|x| !Arc::ptr_eq(&x, r)));
+            m.3.push_back(Arc::downgrade(r));
+            while m.3.len() > AHEAD { if let Some(old) = m.3.pop_front().and_then(|w| w.upgrade()) { old.forget(); } }
+        });
+    }
     fn files(&self, id: &str) -> Option<(std::time::Instant, ArchiveFiles)> { self.memory(|r: &mut Readied| r.1.get(id).cloned()).flatten() }
     fn keep_files(&self, id: &str, l: ArchiveFiles) {
         self.memory(|r: &mut Readied| { if r.1.len() >= 64 { r.1.clear(); } r.1.insert(id.to_string(), (std::time::Instant::now(), l)); });
@@ -159,7 +170,7 @@ pub(crate) fn register_stream(p: Playing, remote: Arc<Remote>, ready: &dyn Ready
 
 struct Web1(Arc<Remote>);
 impl FileHandle for Web1 {
-    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.for_playing()) }
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(Arc::new(crate::music_remote::Reading::new(self.0.for_playing()))) }
 }
 
 /// The player's item for an episode prepared: its look made up from the feed,

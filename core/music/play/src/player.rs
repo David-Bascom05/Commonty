@@ -9,6 +9,7 @@ use crate::queue::{self, Item, Library, LockedQueue, Repeat, State};
 use crate::resample::{self, Resampler};
 use crate::Error;
 use commonty_music_core::entry::TrackRef;
+use commonty_music_core::source::RangeSource;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
@@ -145,6 +146,9 @@ enum Msg {
     End(Option<String>),
 }
 
+/// The file a decoding thread has open.
+type Reads = Arc<Mutex<Option<Arc<dyn RangeSource>>>>;
+
 /// One track being decoded on its own thread.
 struct Stream {
     index: usize,
@@ -154,6 +158,8 @@ struct Stream {
     ended: bool,
     error: Option<String>,
     stop: Arc<AtomicBool>,
+    /// what it reads, told when the stream is let go
+    reads: Reads,
     /// the decoder has reached the file's end
     finishing: Arc<AtomicBool>,
     /// frames sent and not yet played
@@ -168,24 +174,26 @@ impl Stream {
         let stop = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
         let queued = Arc::new(AtomicU64::new(0));
-        let (s, f, q) = (stop.clone(), finishing.clone(), queued.clone());
+        let reads = Reads::default();
+        let (s, f, q, o) = (stop.clone(), finishing.clone(), queued.clone(), reads.clone());
         let thread = std::thread::Builder::new().name("music-decode".into()).spawn(move || {
             let txe = tx.clone();
             // a broken or hostile file ends its own track, never the app
-            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q)));
+            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q, &o)));
             let end = match r {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e.to_string()),
                 Err(_) => Some("the decoder failed".into()),
             };
             f.store(true, Ordering::Release);
+            *o.lock().unwrap_or_else(|e| e.into_inner()) = None;
             let _ = txe.send(Msg::End(end));
         });
         let (rx, thread, ended, error) = match thread {
             Ok(t) => (Some(rx), Some(t), false, None),
             Err(e) => (None, None, true, Some(e.to_string())),
         };
-        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, finishing, queued, thread }
+        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, reads, finishing, queued, thread }
     }
 
     /// Copy what is decoded into `out`; with `wait`, wait for the decoder
@@ -246,8 +254,11 @@ impl Drop for Stream {
         // the thread stops at its next step or send; joining it means its
         // file handle (and key) is gone when this returns
         self.stop.store(true, Ordering::Release);
+        let left = self.reads.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|r| r.stop());
         self.rx = None;
-        if let Some(t) = self.thread.take() {
+        // a stream of the web has neither: a jump does not wait for the
+        // answer the song before it was waiting for
+        if let Some(t) = self.thread.take().filter(|_| !left) {
             let _ = t.join();
         }
     }
@@ -264,6 +275,7 @@ fn decode(
     stop: &AtomicBool,
     finishing: &AtomicBool,
     queued: &AtomicU64,
+    reads: &Reads,
 ) -> Result<(), Error> {
     let (handle, delay, padding) = match (version, &item.small) {
         // the small copy is Opus: its pre-skip and end are in the file
@@ -271,6 +283,11 @@ fn decode(
         _ => (item.original.clone(), item.track.delay, item.track.padding),
     };
     let src = handle.open()?;
+    *reads.lock().unwrap_or_else(|e| e.into_inner()) = Some(src.clone());
+    // let go of while it was opened: nobody is left to stop its reads
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let mut dec = Decoder::open(src, delay, padding, None)?;
     let rate = dec.rate();
     if start_ms > 0 {

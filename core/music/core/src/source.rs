@@ -21,6 +21,12 @@ pub trait RangeSource: Send + Sync {
     fn far(&self) -> bool {
         false
     }
+    /// Its reader goes away: no other read is begun. Whether the one that
+    /// waits for an answer may be left to end by itself: only where it holds
+    /// no key and nothing of the person's.
+    fn stop(&self) -> bool {
+        false
+    }
 }
 
 impl RangeSource for [u8] {
@@ -54,6 +60,12 @@ impl<T: RangeSource + ?Sized> RangeSource for std::sync::Arc<T> {
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(at, buf)
     }
+    fn far(&self) -> bool {
+        (**self).far()
+    }
+    fn stop(&self) -> bool {
+        (**self).stop()
+    }
 }
 
 impl<T: RangeSource + ?Sized> RangeSource for Box<T> {
@@ -62,6 +74,12 @@ impl<T: RangeSource + ?Sized> RangeSource for Box<T> {
     }
     fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(at, buf)
+    }
+    fn far(&self) -> bool {
+        (**self).far()
+    }
+    fn stop(&self) -> bool {
+        (**self).stop()
     }
 }
 

@@ -175,6 +175,14 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(json!({ "item": { "id": action["id"], "title": "Ferry logbooks", "creator": "Harbour archive" }, "files": files }))
         }
         "archiveCover" => Ok(json!({ "name": format!("ia-{}", action["id"].as_str().unwrap_or_default()) })),
+        // what was asked ahead, kept for a step to read (`tell`)
+        "catalogueWarm" => {
+            static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+            let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+            if action["tell"] == true { return Ok(json!({ "asked": *asked })); }
+            asked.push(if action["next"] == true { "next".into() } else { format!("{} {}", action["id"].as_str().unwrap_or_default(), action["song"].as_str().unwrap_or("first")) });
+            Ok(json!({ "ok": true }))
+        }
         "archiveWarm" => Ok(json!({ "ok": true })),
         "archivePlay" => {
             let (id, file) = (action["id"].as_str().unwrap_or_default(), action["file"].as_str().unwrap_or_default());

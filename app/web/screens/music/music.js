@@ -27,7 +27,7 @@ const ask = (action) => {
 let lib = null;
 let base = null;
 export function forgetSession() {
-  itemFiles = null; warmed.clear(); haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; open = false; starting = 0;
+  itemFiles = null; warmed.clear(); nextAsked = ""; haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; open = false; starting = 0;
   lib = null; base = null; status = null; panel = null; view = { kind: "home" }; query = ""; podcasts = []; servers = []; lookups = null;
   shelves = null; queued = {}; settled = null; search.names = []; search.sources = null; sugs.close();
   stopPolling();
@@ -167,6 +167,7 @@ function startPolling() {
       status = s;
       drawBar();
       followOn(was, s);
+      warmNext(s);
       // where the person has got to in a podcast episode, kept every 15 seconds
       if (s?.podcast?.feed && s.playing && ++ticks % 15 === 0) ask({ do: "podcastPlace" }).catch(() => {}); // its place is kept again in a moment
     }, () => {}); // asked again within the second; under Recent errors
@@ -466,11 +467,16 @@ function startStream(info, action) {
   return press({ track: "pending", podcast: info, length: info.seconds ? info.seconds * 1000 : null, queue: [], order: [], at: 0 }, action);
 }
 
-function tile(item, onclick, round, onplay) {
+// a press about to come: what it would play is asked for ahead, so that it sounds at once
+function ahead(f) {
+  let timer = 0;
+  return { onpointerenter: () => { timer = setTimeout(f, 120); }, onpointerleave: () => clearTimeout(timer), onpointerdown: f };
+}
+function tile(item, onclick, round, onplay, soon) {
   const inside = [cover(item.name, item.art, round ? "round" : ""), el("b", { text: item.name }), el("small", { text: item.sub })];
   if (!onplay) return el("button", { type: "button", className: "mu-card", onclick }, ...inside);
-  return el("div", { className: "mu-card plays" }, el("button", { type: "button", className: "mu-open", onclick }, ...inside),
-    el("button", { type: "button", className: "mu-go", ariaLabel: `Play ${item.name}`, onclick: onplay }, icon("play")));
+  return el("div", { className: "mu-card plays", ...(soon ? ahead(soon) : {}) }, el("button", { type: "button", className: "mu-open", onclick }, ...inside),
+    el("button", { type: "button", className: "mu-go", ariaLabel: `Play ${item.name}`, onclick: onplay, onfocus: soon ?? null }, icon("play")));
 }
 
 // a card of a row, as `fill` takes it; `more`: what else its buttons go by
@@ -558,10 +564,23 @@ function drawHome() { page.querySelector(".mu-home")?.__again(whole(lib)); }
 
 // ---- records of the catalogues
 
-const recordTile = (r) => tile({ name: r.title, sub: r.by, art: r.art }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r));
+const recordTile = (r) => tile({ name: r.title, sub: r.by, art: r.art }, () => show({ kind: "record", source: r.source, id: r.id, found: r }), false, () => playRecord(r), () => warmRecord(r));
 
 const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.art], draw: () => recordTile(r) });
 
+function warmRecord(r, song) {
+  const key = `${r.source}\n${r.id}\n${song?.id ?? ""}`;
+  if (warmed.has(key)) return;
+  warmed.add(key);
+  ask({ do: "catalogueWarm", source: r.source, id: r.id, song: song?.id }).catch(() => warmed.delete(key));
+}
+// the song after the one that plays, for a press on Next
+let nextAsked = "";
+function warmNext(s) {
+  if (!s?.playing || !s.podcast?.record || nextAsked === `${s.track}\n${s.at}`) return;
+  nextAsked = `${s.track}\n${s.at}`;
+  ask({ do: "catalogueWarm", next: true }).catch(() => {}); // the press asks for it then
+}
 // from its first song, or from `song` of it
 function playRecord(r, song) {
   startStream({ title: song?.title ?? r.title, show: song?.by || r.by, feed: "", episode: "", key: "", art: r.art, seconds: song?.seconds, record: { source: r.source, id: r.id, song: song?.id, title: r.title, by: r.by } },
@@ -620,14 +639,14 @@ function recordView() {
         return head;
       }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
       { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r)) },
-      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x) }))),
+      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x) }))),
       songs && r.licence && { name: "from", of: [r.licence, r.link], draw: () => el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) },
       { name: "more", draw: () => more }]);
     markNow();
   };
   body.__again = () => body.querySelector(".mu-actions .mu-btn")?.__say();
   if (view.found) draw(view.found, null);
-  kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); others(a.found); return true; },
+  kept({ do: "catalogueAlbum", source, id }, (a) => { if (!a.found) return false; draw(a.found, a.songs); others(a.found); if (a.songs?.length) warmRecord(a.found, a.songs[0]); return true; },
     (e) => body.append(says(el("p", { className: "mu-empty" }), e)));
   return body;
 }
@@ -656,7 +675,7 @@ function fillRows(t, rows) {
     times.set(s.key, (times.get(s.key) ?? 0) + 1);
     return { name: `${s.key}\n${times.get(s.key)}`, of: [s.title, s.sub, s.ms, Boolean(s.more)], draw: () => {
       const does = (what, ...x) => tr.__song[what](...x);
-      const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
+      const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, ...ahead(() => tr.__song.soon?.()), onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
         numCell("", s.title, () => does("play")),
         el("td", {}, el("b", { text: s.title }), el("small", { text: s.sub || "Unknown artist" })),
         el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
