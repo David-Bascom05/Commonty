@@ -584,7 +584,7 @@ function homeParts(l) {
     ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, art: artOf(l, p.tracks), to: { kind: "playlist", id: p.id } }))].slice(0, 6);
   const { rows = [], played = [], songs: some = [], asking = true } = shelves ?? {};
   const makers = [...new Map(played.filter((r) => r.by).map((r) => [r.by, r])).values()].slice(0, 6);
-  const listen = !l.songs.length && !rows.length ? [] : [card("mix", { name: "Your mix", sub: "From what you played" }, playMix, false, playMix),
+  const listen = !l.songs.length && !played.length ? [] : [card("mix", { name: "Your mix", sub: "From what you played" }, playMix, false, playMix),
     ...makers.map((r) => card(`radio:${r.source}/${r.id}`, { name: `${r.by} radio`, sub: "Radio", art: r.art }, () => radioRecord(r), false, () => radioRecord(r))),
     ...l.artists.slice(0, 6).map((a) => card(`radio:${a.id}`, { name: `${a.name} radio`, sub: "Radio", art: artOf(l, a.tracks) }, () => radioOwn(oneOf(a.tracks)), false, () => radioOwn(oneOf(a.tracks)), a.tracks))];
   const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);
