@@ -50,8 +50,10 @@ pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String> {
 
 /// A file of the person's own, which may be saved with its pages changed
 pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
-    // the version first: should a newer one come between, the save goes beside it
-    let base = device.read_copy()?.heads_of(&name).first().map(|v| v.id);
+    // the version that is read, and first: one newer than it, come between or
+    // still on its way, is kept beside the save. A conflict copy is stored at
+    // another name; its save is a file of its own
+    let base = device.read_copy()?.resolve(&name).ok().filter(|v| v.path == name.as_bytes()).map(|v| v.id);
     let id = open(device, device.get_file(&name)?)?;
     keep(device, id, Kept { name, base })?;
     Ok(id)
@@ -151,7 +153,7 @@ pub fn scheme(device: Device, path: String, responder: tauri::UriSchemeResponder
 mod tests {
     use super::*;
     use commonty_app_core::lock::Why;
-    use commonty_app_device::testing::{alone, PIN};
+    use commonty_app_device::testing::{alone, second, until_whole, with_slow_box, PIN};
 
     const N: &str = "Taxes/lease.pdf";
 
@@ -202,6 +204,47 @@ mod tests {
         d.save_file(N, &crate::walk_pdf::file(5)).unwrap();
         let out = handle(&d, &without_the_first(&json!(id))).unwrap();
         assert_eq!(out["beside"], json!(true));
+        assert_eq!(heads(&d), 2);
+    }
+
+    // the other device tells of its version before the contents are up
+    #[test]
+    fn a_version_still_on_its_way_is_kept_beside_the_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(&tmp.path().join("a"));
+        d.unlock(Some(PIN)).unwrap();
+        d.save_file(N, &crate::walk_pdf::file(3)).unwrap();
+        until_whole(&d);
+        let mut other = second(&d, &tmp.path().join("b"), &slow);
+        let newer = crate::walk_pdf::file(5);
+        other.upload_elsewhere = true;
+        other.put(N, &newer).unwrap();
+        other.sync().unwrap();
+        d.sync_whole().unwrap();
+        assert!(d.with_client(|c| Ok(c.on_its_way(N))).unwrap());
+
+        let id = open_file(&d, N.into()).unwrap();
+        let out = handle(&d, &without_the_first(&json!(id))).unwrap();
+        let mine = d.get_file(N).unwrap();
+        other.upload_elsewhere = false;
+        other.sync().unwrap();
+        until_whole(&d);
+        let listed: Vec<Vec<u8>> = d.with_client(|c| Ok(c.list().iter().filter(|l| l.path == N).map(|l| c.get(&l.name).unwrap()).collect())).unwrap();
+        assert!(listed.len() == 2 && listed.contains(&mine) && listed.contains(&newer), "{} listed", listed.len());
+        assert_eq!(out["beside"], json!(true));
+    }
+
+    // it is stored at another name than it is shown under
+    #[test]
+    fn a_conflict_copy_says_nothing_of_another_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        d.save_file(N, &crate::walk_pdf::file(5)).unwrap();
+        handle(&d, &without_the_first(&json!(id))).unwrap();
+        let copy = d.with_client(|c| Ok(c.list().into_iter().find(|l| l.conflict).unwrap().name)).unwrap();
+        let id = open_file(&d, copy).unwrap();
+        assert_eq!(handle(&d, &without_the_first(&json!(id))).unwrap()["beside"], json!(false));
         assert_eq!(heads(&d), 2);
     }
 
