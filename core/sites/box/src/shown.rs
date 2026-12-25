@@ -11,6 +11,7 @@ use commonty_sites::bundle::starts;
 use commonty_sites::record::{site_ok, Live, Signed};
 use commonty_sites::serve::{router, Sites, Taken};
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
+use commonty_storage::public::suspended_at;
 use commonty_storage_net::copies::{copy_id, Placement};
 use commonty_storage_net::front::Door;
 use commonty_storage_net::service::signers_in;
@@ -92,6 +93,10 @@ pub struct Shown {
     bad: Mutex<HashMap<(Key, String), (u64, u64)>>,
     looks: AtomicU64,
     turns: Turns,
+    /// Who may suspend: the fleet's admins, as SSH public keys.
+    admins: Vec<String>,
+    /// The version of the list of what is suspended, once one look read it.
+    suspended: Mutex<Option<u64>>,
 }
 
 /// What is left of a member's share of a look.
@@ -156,13 +161,35 @@ fn names(space: &Scoped, member: &str) -> std::io::Result<(Vec<String>, bool)> {
 }
 
 impl Shown {
-    pub fn new(data: Arc<dyn PieceStore>, domain: &str, takedown_keys: Vec<Key>) -> Shown {
-        Shown { data, sites: Arc::new(Sites::new(domain, takedown_keys)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
+    pub fn new(data: Arc<dyn PieceStore>, domain: &str, admins: Vec<String>) -> Shown {
+        Shown { data, sites: Arc::new(Sites::new(domain)), held: RwLock::default(), last: Mutex::default(), bad: Mutex::default(), looks: AtomicU64::new(0), admins, suspended: Mutex::default(), turns: Turns { left: Mutex::new(AT_ONCE), given_back: Condvar::new() } }
+    }
+
+    /// Takes what admins suspended, as this box's store has it now. One that
+    /// cannot be read leaves the last one standing; false: none was ever read.
+    pub fn suspend(&self) -> bool {
+        let mut known = self.suspended.lock().unwrap_or_else(PoisonError::into_inner);
+        match suspended_at(self.data.as_ref(), &self.admins) {
+            Ok(found) => {
+                let list = found.map(|f| f.1).unwrap_or_default();
+                // a list lost from the store lifts nothing
+                if known.is_none_or(|k| list.version > k) {
+                    *known = Some(list.version);
+                    self.sites.suspend(list.sites, list.files);
+                }
+            }
+            Err(e) => eprintln!("commonty-site-box: what is suspended: {e}"),
+        }
+        known.is_some()
     }
 
     /// Looks once at the spaces of `members` (username, storage name). A
-    /// space that cannot be read now goes on being served as it was.
+    /// space that cannot be read now goes on being served as it was. Nothing
+    /// is served before it is known what is suspended.
     pub fn look(&self, members: &[(String, Key)]) -> BTreeMap<String, Door> {
+        if !self.suspend() {
+            return BTreeMap::new();
+        }
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         self.looks.fetch_add(1, Ordering::Relaxed);
         let mut doors = BTreeMap::new();
@@ -316,9 +343,6 @@ pub struct Config {
     pub users_owner: String,
     pub names_key: String,
     pub admins: Vec<String>,
-    /// Keys that may sign a takedown.
-    #[serde(default)]
-    pub takedown_keys: Vec<String>,
     /// Where the front door reads which boxes hold which site.
     pub doors: PathBuf,
     /// Seconds between looks at the store.
@@ -353,10 +377,16 @@ pub async fn run(c: Config) -> Result<(), String> {
     safe_url(&c.users_url)?;
     let users = Users::new(Box::new(Http::new(&c.users_url)), key(&c.users_owner)?, c.admins.clone());
     users.set_names_key(Some(key(&c.names_key)?));
-    let takedown = c.takedown_keys.iter().map(|k| key(k)).collect::<Result<_, _>>()?;
     let data = Arc::new(DirStore::reading(&c.data).map_err(|e| e.to_string())?);
-    let shown = Arc::new(Shown::new(data, &c.domain, takedown));
+    let shown = Arc::new(Shown::new(data, &c.domain, c.admins.clone()));
     let listener = tokio::net::TcpListener::bind(c.listen).await.map_err(|e| e.to_string())?;
+    let every = Duration::from_secs(c.every.max(1));
+    // apart from the looks, which may take long: an order holds within seconds
+    let suspending = shown.clone();
+    std::thread::spawn(move || loop {
+        suspending.suspend();
+        std::thread::sleep(every);
+    });
     let looking = shown.clone();
     std::thread::spawn(move || {
         let (mut known, mut told) = (Vec::new(), None);
@@ -375,7 +405,7 @@ pub async fn run(c: Config) -> Result<(), String> {
                     }
                 }
             }
-            std::thread::sleep(Duration::from_secs(c.every.max(1)));
+            std::thread::sleep(every);
         }
     });
     let app = router(shown.sites.clone(), shown);

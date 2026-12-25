@@ -12,35 +12,15 @@ use crate::rules::name_of;
 use commonty_buckets::http::answering;
 use commonty_buckets::public::{file, Answer, Body, Chunks, File, Request};
 use commonty_compute_core::sites;
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// The longest the edge keeps a file without asking again, in seconds: past
-/// it a site suspended or taken down is gone there too. Browsers keep it as
-/// long as it says.
-const EDGE: u64 = 3_600;
-
-const TAKEDOWN: &[u8] = b"commonty-site-takedown-v1\0";
-
-/// An admin's word that something is not served.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Takedown {
-    /// A site by its label, its previews too.
-    Site(String),
-    /// Any file holding the chunk with this hash, whoever's it is.
-    Chunk(String),
-}
-
-impl Takedown {
-    pub fn sign(&self, admin: &SigningKey) -> Signed {
-        let bytes = serde_json::to_vec(self).unwrap_or_default();
-        let signature = admin.sign(&[TAKEDOWN, &bytes].concat()).to_bytes();
-        Signed { bytes, signature }
-    }
-}
+/// it a site suspended or taken down is gone there too, within the minute
+/// (docs/design/sites.md, Suspended). It asks by the file's hash, so what did
+/// not change is not sent again. Browsers keep it as long as it says.
+pub const EDGE: u64 = 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Taken {
@@ -66,10 +46,9 @@ struct Site {
 /// The sites a box was given, under one domain.
 pub struct Sites {
     domain: String,
-    admins: Vec<[u8; 32]>,
     sites: RwLock<HashMap<String, Site>>,
-    /// (whether it is a site, its label or the hash)
-    down: RwLock<HashSet<(bool, String)>>,
+    /// Suspended sites, and files by a chunk's hash.
+    down: RwLock<(BTreeSet<String>, BTreeSet<String>)>,
 }
 
 fn read<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -94,10 +73,15 @@ fn set(a: &mut Answer, name: &str, value: String) {
     a.headers.push((name.into(), value));
 }
 
-/// What `cache-control` lets the edge keep a file for, in seconds.
-fn kept_for(cache: &str) -> u64 {
+/// How long the edge is told to keep a file whose `cache-control` is `cache`,
+/// in seconds. None: that says it well enough itself. One without an age
+/// leaves it to the edge, and a stale answer is as good as a longer age.
+fn at_the_edge(cache: &str) -> Option<u64> {
+    let has = |what: &str| cache.split(',').any(|p| p.split('=').next().is_some_and(|n| n.trim().to_ascii_lowercase().starts_with(what)));
     let of = |name: &str| cache.split(',').find_map(|p| p.trim().split_once('=').filter(|(n, _)| n.trim().eq_ignore_ascii_case(name))?.1.trim().trim_matches('"').parse().ok());
-    of("s-maxage").or_else(|| of("max-age")).unwrap_or(0)
+    let age: Option<u64> = of("s-maxage").or_else(|| of("max-age"));
+    let well = has("no-store") || has("private") || (age.is_some_and(|a| a <= EDGE) && !has("stale-"));
+    (!well).then(|| age.unwrap_or(0).min(EDGE))
 }
 
 fn says(status: u16, what: &str) -> Answer {
@@ -170,8 +154,8 @@ fn takes_gzip(req: &Request) -> bool {
 }
 
 impl Sites {
-    pub fn new(domain: &str, admins: Vec<[u8; 32]>) -> Sites {
-        Sites { domain: domain.to_ascii_lowercase(), admins, sites: RwLock::default(), down: RwLock::default() }
+    pub fn new(domain: &str) -> Sites {
+        Sites { domain: domain.to_ascii_lowercase(), sites: RwLock::default(), down: RwLock::default() }
     }
 
     /// `label` is `owner`'s, and what this box serves there carries a
@@ -243,19 +227,10 @@ impl Sites {
         }
     }
 
-    pub fn take_down(&self, signed: &Signed) -> bool {
-        let message = [TAKEDOWN, &signed.bytes].concat();
-        let signature = Signature::from_bytes(&signed.signature);
-        let by = |a: &[u8; 32]| VerifyingKey::from_bytes(a).is_ok_and(|k| k.verify_strict(&message, &signature).is_ok());
-        if !self.admins.iter().any(by) {
-            return false;
-        }
-        let Ok(what) = serde_json::from_slice::<Takedown>(&signed.bytes) else { return false };
-        write(&self.down).insert(match what {
-            Takedown::Site(s) => (true, s),
-            Takedown::Chunk(c) => (false, c),
-        });
-        true
+    /// What admins suspended, whole: sites by label, their previews too, and
+    /// files by a chunk's hash. What is no longer in it is served again.
+    pub fn suspend(&self, sites: BTreeSet<String>, files: BTreeSet<String>) {
+        *write(&self.down) = (sites, files);
     }
 
     /// The deployment a host name shows, and whether it is a preview.
@@ -299,7 +274,7 @@ impl Sites {
             d = self.earlier(&label, req.path).unwrap_or(d);
         }
         let down = read(&self.down);
-        if down.contains(&(true, label)) {
+        if down.0.contains(&label) {
             return says(451, "This site is suspended");
         }
         let query = |to: String| if req.query.is_empty() || to.contains('?') { to } else { format!("{to}?{}", req.query) };
@@ -317,7 +292,7 @@ impl Sites {
                 Found::File(name, status, ever) => {
                     let Some(plain_one) = d.files.get(&name) else { return says(404, "Nothing here") };
                     let small = d.gzip.get(&name);
-                    let gone = |f: &File| f.chunks.iter().any(|c| down.contains(&(false, c.hash.clone())));
+                    let gone = |f: &File| f.chunks.iter().any(|c| down.1.contains(&c.hash));
                     if gone(plain_one) || small.is_some_and(gone) {
                         return says(451, "Taken down");
                     }
@@ -349,8 +324,9 @@ impl Sites {
         for (n, v) in d.rules.headers(req.path) {
             set(&mut answer, &n, v);
         }
-        if answer.headers.iter().any(|(n, v)| n == "cache-control" && kept_for(v) > EDGE) {
-            set(&mut answer, "cloudflare-cdn-cache-control", format!("public, max-age={EDGE}"));
+        let cache = answer.headers.iter().find(|(n, _)| n == "cache-control").map_or("", |(_, v)| v);
+        if let Some(age) = at_the_edge(cache) {
+            set(&mut answer, "cloudflare-cdn-cache-control", format!("public, max-age={age}"));
         }
         if preview {
             set(&mut answer, "x-robots-tag", "noindex".into());

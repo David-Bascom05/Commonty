@@ -1061,6 +1061,7 @@ crate::siteapp: pub fn build_unbuilt(c: &mut dyn Storage, local: &Local, repo: &
 crate::siteapp: pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<String>, String>
 crate::siteapp: pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<(), String>
 crate::siteapp: pub fn labels(c: &mut dyn Storage) -> Vec<String>
+crate::siteapp: pub fn note_suspended(c: &mut dyn Storage, local: &Local, repo: &str, sites: &BTreeSet<String>) -> Result<(), String>
 crate::siteapp: pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change>) -> Result<Value, String>
 crate::siteapp: pub fn unbuilts(local: &Local) -> Result<Vec<String>, String>
 crate::sites: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Now

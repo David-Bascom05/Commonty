@@ -10,6 +10,7 @@ let
     "a2"
   ];
   fixture = lib.importJSON ../../workers/storage/fixture.json;
+  keys = import "${inputs.nixpkgs}/nixos/tests/ssh-keys.nix" pkgs;
   git = self.packages.${pkgs.stdenv.hostPlatform.system}.git-testing;
 in
 {
@@ -40,6 +41,7 @@ in
             enable = true;
             domain = "sites.example";
           };
+          commonty.storage.adminKeys = [ keys.snakeOilEd25519PublicKey ];
           # the member's own boxes: no allowance is asked for
           commonty.storage.ownersFile = "${pkgs.writeText "owners" fixture.owner}";
           # asks the box's store one thing over its socket (retention_rpc.rs)
@@ -74,6 +76,12 @@ in
       }
     )
     // {
+      # the admin's order to suspend a site goes out from here too
+      laptop.environment.etc."admin-key" = {
+        source = keys.snakeOilEd25519PrivateKey;
+        mode = "0400";
+      };
+      laptop.environment.etc."fleet.json".text = builtins.toJSON { adminKeys = [ keys.snakeOilEd25519PublicKey ]; };
       laptop.environment.systemPackages = [
         git
         pkgs.git
