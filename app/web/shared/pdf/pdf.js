@@ -59,6 +59,21 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   let at = -1;
   const state = new Map();   // page index -> { img, text, scale, texted }
 
+  // how wide a text is in the text layer's letters, to their height
+  let pen = null;
+  function wide(text, layer) {
+    if (!pen) {
+      pen = document.createElement("canvas").getContext("2d");
+      pen.font = `100px ${getComputedStyle(layer).fontFamily}`;
+    }
+    return pen.measureText(text).width / 100;
+  }
+
+  // a point of a page in the screen's pixels, for its text layer
+  const widths = new ResizeObserver((all) => {
+    for (const { target } of all) target.style.setProperty("--pt", `${target.clientWidth / sizes[Number(target.dataset.page) - 1].w}px`);
+  });
+
   function scaleFor(box, i) {
     const w = box.getBoundingClientRect().width || 1;
     const want = (w * (window.devicePixelRatio || 1)) / sizes[i].w;
@@ -74,6 +89,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!st) {
       st = { img: null, text: el("div", { className: "pdfv-text" }), scale: 0, texted: false };
       box.append(st.text);
+      widths.observe(box);
       state.set(i, st);
     }
     if (st.scale !== sc) {
@@ -95,12 +111,15 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
         st.text.replaceChildren(...r.lines.map((l, k) => {
           const [x0, y0, x1, y1] = l.box;
           const w = sizes[i].w, h = sizes[i].h;
-          const span = el("span", { text: l.text, dataset: { line: String(k) },
-            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;width:${((x1 - x0) / w * 100).toFixed(3)}%;height:${((y1 - y0) / h * 100).toFixed(3)}%` });
           // a line that runs down a page turned on its side
-          if (l.text.length > 1 && y1 - y0 > x1 - x0) span.style.writingMode = "vertical-rl";
-          return span;
-        }));
+          const down = l.text.length > 1 && y1 - y0 > x1 - x0;
+          const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
+          // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
+          const fit = long / (wide(l.text, st.text) * tall || 1);
+          // a line's end, so that what is copied has its lines
+          return [el("span", { text: l.text, dataset: { line: String(k) },
+            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${tall.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? ";writing-mode:vertical-rl" : ""}` }), el("br")];
+        }).flat());
         mark();
       }).catch(() => { st.texted = false; });
     }
@@ -113,6 +132,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (!st) return;
     box.querySelectorAll(".pdfv-tile").forEach((t) => t.remove());
     st.text.remove();
+    widths.unobserve(box);
     state.delete(i);
   }
 
@@ -179,6 +199,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     found.textContent = "";
     find._last = null;
     state.clear();
+    widths.disconnect();
     marks.lay();
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
       style: `aspect-ratio: ${p.w} / ${p.h}; max-width: ${Math.round(p.w * 1.5)}px`, dataset: { page: String(i + 1) } })));
@@ -266,6 +287,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     if (closed) return;
     closed = true;
     observer?.disconnect();
+    widths.disconnect();
     arranging?.close();
     marks.close();
     form.close();
