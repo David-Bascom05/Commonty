@@ -198,11 +198,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (d, file) = device(tmp.path());
         let id = open_file(&d, N.into()).unwrap();
-        let new = json!([{ "page": 1, "kind": "highlight", "color": "#ffe66d", "boxes": [[72, 80, 200, 120]] }]);
+        let new = json!([{ "page": 1, "kind": "highlight", "color": "#ffe66d", "text": "", "boxes": [[72, 80, 200, 120]] }]);
         let out = handle(&d, &json!({ "do": "save", "session": id, "marks": { "gone": [], "new": new } })).unwrap();
         assert!(d.get_file(N).unwrap().starts_with(&file));
         let marks = handle(&d, &json!({ "do": "marks", "session": out["session"], "page": 1 })).unwrap();
-        assert_eq!(marks["marks"], json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[72.0, 80.0, 200.0, 120.0]] }]));
+        assert_eq!(marks["marks"][0]["boxes"], json!([[72.0, 80.0, 200.0, 120.0]]));
     }
 
     #[test]

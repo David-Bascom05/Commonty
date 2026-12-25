@@ -7,7 +7,7 @@ use support::{objects, open, shown, stream, swap, table};
 const YELLOW: [u8; 3] = [255, 230, 109];
 
 fn over(b: &[Bounds]) -> Mark {
-    Mark { color: YELLOW, shape: Shape::Highlight(b.to_vec()) }
+    Mark { color: YELLOW, shape: Shape::Highlight(b.to_vec()), text: String::new() }
 }
 fn put(d: &Document, gone: &[(usize, usize)], new: &[(usize, Mark)]) -> Result<Document, Refused> {
     let off = gone.iter().map(|(page, at)| (*page, Change::Off(*at)));
@@ -19,14 +19,13 @@ fn change(d: &Document, changes: &[(usize, Change)]) -> Result<Document, Refused
     Ok(open(new.data().to_vec()))
 }
 fn on(d: &Document, page: usize) -> Vec<(usize, Mark)> {
-    marks(d, &d.pages(&Cancel::new()).unwrap()[page])
+    marks(d, &d.pages(&Cancel::new()).unwrap()[page]).into_iter().map(|f| (f.at, f.mark)).collect()
 }
 fn near(a: &[Bounds], b: &[Bounds]) -> bool {
     a.len() == b.len() && a.iter().flatten().zip(b.iter().flatten()).all(|(a, b)| (a - b).abs() < 0.02)
 }
 fn boxes(m: &Mark) -> &[Bounds] {
-    let Shape::Highlight(b) = &m.shape;
-    b
+    match &m.shape { Shape::Highlight(b) => b, _ => panic!("a highlight") }
 }
 
 #[test]
@@ -106,7 +105,7 @@ fn marks_of_other_programs_are_read_and_the_rest_left_alone() {
 fn a_mark_changed_keeps_what_else_it_holds() {
     let answer = "<< /Subtype /Text /Rect [0 0 9 9] /IRT 9 0 R /Contents (An answer) >>";
     let d = with("[9 0 R << /Subtype /Highlight /T (Bo) /Rect [9 8 1 2] >> 10 0 R]", &["null", "<< /Subtype /Highlight /T (Anna) /Contents (A comment) /CA 0.5 /Rect [1 2 9 8] >>", answer]);
-    let green = Mark { color: [168, 230, 176], shape: Shape::Highlight(vec![[1.0, 392.0, 9.0, 398.0]]) };
+    let green = Mark { color: [168, 230, 176], shape: Shape::Highlight(vec![[1.0, 392.0, 9.0, 398.0]]), text: "A comment".into() };
     let new = change(&d, &[(0, Change::To(0, green.clone())), (0, Change::To(1, green.clone()))]).unwrap();
     let got = on(&new, 0);
     assert_eq!(got, [(0, green.clone()), (1, green.clone())]);
@@ -188,4 +187,86 @@ fn a_file_changed_anywhere_is_marked_right_or_refused() {
     // a list not closed
     let d = open(swap(&base, "/Annots [", "/Annots  "));
     assert!(put(&d, &[], &[(0, over(&[[20.0, 20.0, 30.0, 30.0]]))]).is_err());
+}
+
+fn note(at: [f64; 2], text: &str) -> Mark {
+    Mark { color: YELLOW, shape: Shape::Note(at), text: text.into() }
+}
+fn bytes_say(d: &Document, what: &str) -> bool {
+    d.data().windows(what.len()).any(|w| w == what.as_bytes())
+}
+
+#[test]
+fn a_note_says_what_was_typed_wherever_the_page_is_turned() {
+    let said = "Ask Zoë: 850 € (or less)?\n\\ второй line\t";
+    for turn in 0..4 {
+        let mut d = open(stream(&objects(2)));
+        if turn > 0 {
+            let mut a = Arrangement::of(2);
+            a.rotate(0, turn);
+            d = save(&d, &a, &Cancel::new()).unwrap();
+        }
+        let (w, h) = d.pages(&Cancel::new()).unwrap()[0].size();
+        let new = put(&d, &[], &[(0, note([30.0, 50.0], said)), (0, note([w - 3.0, h + 50.0], "Plain"))]).unwrap();
+        let got = on(&new, 0);
+        assert_eq!(got[0].1.text, said.trim_end(), "a tab is no part of it");
+        let spot = |m: &Mark| match m.shape { Shape::Note(at) => at.map(f64::round), _ => panic!("a note") };
+        assert_eq!((spot(&got[0].1), spot(&got[1].1)), ([30.0, 50.0], [(w - 20.0).round(), (h - 20.0).round()]), "turn {turn}");
+    }
+    let d = open(table(&objects(1)));
+    assert_eq!(put(&d, &[], &[(0, note([f64::INFINITY, 0.0], ""))]).err(), Some(Refused::TooMuch));
+    assert_eq!(put(&d, &[], &[(0, note([0.0, 0.0], &"é".repeat(20_001)))]).err(), Some(Refused::TooMuch));
+}
+
+#[test]
+fn words_taken_off_are_not_left_in_the_file() {
+    for f in [table(&objects(2)), stream(&objects(2))] {
+        let one = put(&open(f), &[], &[(0, note([30.0, 50.0], "First words")), (1, note([30.0, 50.0], "Others"))]).unwrap();
+        assert!(bytes_say(&one, "First words"));
+        // changed, then taken off: neither is in the bytes, and the rest is as it was
+        let two = mark(&one, &[(0, Change::To(0, note([30.0, 50.0], "Second words")))], &Cancel::new()).unwrap();
+        assert!(!bytes_say(&two, "First words"));
+        assert_eq!(on(&two, 0)[0].1.text, "Second words");
+        let three = mark(&two, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+        assert!(on(&three, 0).is_empty() && !bytes_say(&three, "Second words"));
+        assert_eq!((on(&three, 1)[0].1.text.as_str(), shown(&three)), ("Others", shown(&one)));
+        // a colour alone is added to the end, as nothing was taken off
+        let mut green = note([30.0, 50.0], "First words");
+        green.color = [1, 2, 3];
+        change(&one, &[(0, Change::To(0, green))]).unwrap();
+    }
+}
+
+#[test]
+fn answers_are_read_with_what_they_answer_and_go_with_it() {
+    let note = |more: &str| format!("<< /Subtype /Text /Rect [0 0 9 9] {more} >>");
+    let d = with("[9 0 R 10 0 R 11 0 R 12 0 R 13 0 R]", &[
+        "null",
+        &note("/T (Anna) /Contents (Rent went up)"),
+        &note("/T (Bo) /IRT 9 0 R /Contents (By how much)"),
+        &note("/T (Anna) /IRT 10 0 R /Contents (By fifty)"),
+        // in a ring, and to nothing here: notes of their own
+        &note("/IRT 12 0 R /Contents (Ring)"),
+        &note("/IRT 3 0 R /Contents (Stray)"),
+    ]);
+    let page = &d.pages(&Cancel::new()).unwrap()[0];
+    let got = marks(&d, page);
+    assert_eq!(got.iter().map(|f| f.mark.text.as_str()).collect::<Vec<_>>(), ["Rent went up", "Ring", "Stray"]);
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!((got[0].by.as_str(), &got[0].answers), ("Anna", &vec![pair("Bo", "By how much"), pair("Anna", "By fifty")]));
+    let new = mark(&d, &[(0, Change::Off(0))], &Cancel::new()).unwrap();
+    assert_eq!(on(&new, 0).len(), 2);
+    for gone in ["Rent went up", "By how much", "By fifty"] {
+        assert!(!bytes_say(&new, gone), "{gone}");
+    }
+}
+
+#[test]
+fn a_signed_file_is_only_added_to() {
+    let mut o = objects(1);
+    let page = o.iter_mut().find(|(_, b)| b.contains("/Type /Page ")).unwrap();
+    page.1 = page.1.replace(" >>", " /Annots [8 0 R << /Subtype /Widget /FT /Sig /V << /ByteRange [0 1 2 3] >> >>] >>");
+    o.push((8, "<< /Subtype /Text /Rect [0 0 9 9] /Contents (Signed over) >>".into()));
+    let new = put(&open(table(&o)), &[(0, 0)], &[]).unwrap();
+    assert!(on(&new, 0).is_empty());
 }

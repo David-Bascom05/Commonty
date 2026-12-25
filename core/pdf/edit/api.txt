@@ -45,22 +45,31 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: To(usize, Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Note([f64; 2])
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub answers: Vec<(String, String)>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub at: usize
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub by: String
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Found :: pub mark: Mark
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub color: [u8; 3]
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub shape: Shape
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark :: pub text: String
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub bounds: Bounds
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub run: usize
 crate::marks: impl Out
 crate::marks: pub const MOST: usize
+crate::marks: pub const MOST_TEXT: usize
+crate::marks: pub const SIGN: f64
 crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
-crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<(usize, Mark)>
+crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<Found>
 crate::marks: pub fn unmarked(doc: &Document, page: &Page) -> Page
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]
 crate::rewrite: impl Numbers
 crate::rewrite: impl Rewrite<'_>
 crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
-crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], cancel: &Cancel) -> Result<Document, Refused>
+crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused>
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)
