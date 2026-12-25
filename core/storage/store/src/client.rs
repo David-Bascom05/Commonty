@@ -3215,7 +3215,7 @@ impl Client {
         let mut next = (self.cat.seq.max(theirs.seq) / RANGE).saturating_add(1).saturating_mul(RANGE);
         let sent: BTreeMap<VersionId, &Version> = theirs.index.versions.iter().map(|v| (v.id, v)).collect();
         let mut unsent: Vec<VersionId> =
-            self.cat.index.versions.iter().filter(|v| v.id.device == me && sent.get(&v.id) != Some(&v)).map(|v| v.id).collect();
+            self.cat.index.versions.iter().filter(|v| v.id.device == me && sent.get(&v.id) != Some(v)).map(|v| v.id).collect();
         unsent.sort();
         let new: BTreeMap<VersionId, VersionId> = unsent
             .into_iter()
