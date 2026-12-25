@@ -307,7 +307,7 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   build(out, rel);
   const files = walk(out);
   for (const p of ["/index.html", "/download/index.html", "/box/index.html", "/privacy/index.html",
-    "/privacy/policy/index.html", "/docs/start-here/install/index.html", "/404.html", "/_headers", "/_redirects", "/docs/search.json"]) {
+    "/privacy/policy/index.html", "/report/index.html", "/docs/start-here/install/index.html", "/404.html", "/_headers", "/_redirects", "/docs/search.json"]) {
     assert.ok(files.includes(p), p);
   }
   assert.match(readFileSync(join(out, "_headers"), "utf8"), /Content-Security-Policy: default-src 'none'/);

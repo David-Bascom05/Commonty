@@ -3,7 +3,7 @@
 // release.json is release.mjs's shape (deploy.sh fetches it). Pages are
 // pages/*.html with {{key}} (escaped), {{{key}}} (as is), {{> partial}} and
 // {{logo:<name>:<colour>:<size>}}; the docs are docs/guide/*.md and the
-// policy docs/policies/privacy.md, in the small Markdown below
+// policies docs/policies/*.md, in the small Markdown below
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -207,11 +207,11 @@ export function build(out, rel, { root = ROOT } = {}) {
   // where a signed-in device's QR code leads when the app did not open it
   page("/add/", "add", { title: "Add a device · Commonty", description: "Add this device to your Commonty.", theme: "#070D18" });
 
-  // the policy
-  const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
-  const pol = frontMatter(policySrc);
-  const polMd = markdown(pol.body);
-  page("/privacy/policy/", "policy", { title: `${pol.meta.title} · Commonty`, description: pol.meta.description, theme: "#16304F", heading: pol.meta.title, body: polMd.html, width: "w1120" });
+  // the policies
+  for (const [path, source, crumb] of [["/privacy/policy/", "privacy.md", '<a href="/privacy/">Privacy</a>'], ["/report/", "report.md", '<a href="/">Commonty</a>']]) {
+    const { meta, body } = frontMatter(readFileSync(join(root, "docs", "policies", source), "utf8"));
+    page(path, "policy", { title: `${meta.title} · Commonty`, description: meta.description, theme: "#16304F", heading: meta.title, body: markdown(body).html, width: "w1120", source, crumb });
+  }
 
   // the docs, in the order of docs/guide/order.json (the app's too)
   const guideDir = join(root, "docs", "guide");
