@@ -88,7 +88,7 @@ export function show(box, params, files) {
     const link = (url) => {
       const to = resolve(id, url);
       if (to && pages.has(to.id)) {
-        return { make: (words) => el("button", { type: "button", className: "doc-link", onclick: () => open(to.id, to.hash) }, ...words) };
+        return { make: (words) => el("button", { type: "button", className: "doc-link", onclick: () => open(to.id, to.hash) }, ...words) }; // a link inside a sentence, not a button
       }
       // the app opens nothing outside itself: the address is shown
       const address = url.replace(/^https:\/\/|\/$/g, "");

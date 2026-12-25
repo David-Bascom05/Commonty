@@ -1285,7 +1285,7 @@ fn desktop() -> Vec<Step> {
         s("Docs", "window.__docs = -1; window.__at = document.querySelector('c-header').opt('service', ''); const t = performance.now(); new MutationObserver((_, o) => { if (document.querySelector('.doc-page h1')) { window.__docs = performance.now() - t; o.disconnect(); } }).observe(document.getElementById('view'), { childList: true, subtree: true }); __w.menu('Docs')", "=(window.__note = `the first page in ${Math.round(window.__docs)} ms`) && window.__docs >= 0 && document.querySelectorAll('.doc-list c-sidenav button').length >= 3 && document.querySelector('.doc-list button[aria-selected=true]')"),
         s("DocsSearch", "__w.type('.doc-side input', 'recovery key')", "=document.querySelector('.doc-list c-row .meta')"),
         s("DocsLink", "__w.type('.doc-side input', ''); __w.click('.doc-list button', 'Install the app'); __w.click('.doc-link', 'Sign in on another device')", "=document.querySelector('.doc-page h1')?.textContent === 'Join with an invite'"),
-        s("DocsBack", "__w.click('.doc-side c-button button'); setTimeout(() => __w.click('.doc-side c-button button'), 100); setTimeout(() => __w.click('.doc-side c-button button'), 200)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
+        s("DocsBack", "__w.click('.doc-side c-button button'); setTimeout(() => __w.click('.doc-side c-button button'), 100)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
