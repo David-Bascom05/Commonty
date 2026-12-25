@@ -282,6 +282,8 @@ pub struct Parts {
     // the waits begun for a sync under way, for the test of it
     #[cfg(test)]
     queued: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    aged: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
@@ -628,6 +630,8 @@ impl Device {
             unlocking: Mutex::new(()),
             #[cfg(test)]
             queued: Default::default(),
+            #[cfg(test)]
+            aged: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
@@ -4532,18 +4536,19 @@ pub(crate) mod tests {
     // call to that box, or for a second at most once the sync gave way often,
     // and what needs no client waits for nothing
     #[cfg(unix)]
-    fn a_sync_before_a_person(aged: bool, box_does: impl Fn(&crate::testing::Slow), met: impl Fn(&crate::testing::Slow) -> bool + Sync) {
-        use std::sync::atomic::Ordering::SeqCst;
+    fn a_sync_before_a_person(aged: bool, box_does: impl Fn(&crate::testing::Slow), calls: impl Fn(&crate::testing::Slow) -> usize + Sync) {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         use std::time::{Duration, Instant};
         let put = |c: &mut Client, name: &str| c.put(name, b"new").map(|_| ()).map_err(|e| e.to_string());
         for hurried in [false, true] {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = crate::testing::in_memory();
             let (d, slow) = crate::testing::with_slow_box(tmp.path());
             d.with_client_mut(|c| put(c, "here")).unwrap();
             box_does(&slow);
             let order = Mutex::new(Vec::new());
-            let took = std::thread::scope(|s| {
-                let (d, order, slow, met) = (&d, &order, &slow, &met);
+            let before = AtomicUsize::new(usize::MAX);
+            let (took, asked_any) = std::thread::scope(|s| {
+                let (d, order, slow, calls, before) = (&d, &order, &slow, &calls, &before);
                 let (end, ends) = std::sync::mpsc::channel::<()>();
                 let (has, had) = std::sync::mpsc::channel();
                 if aged {
@@ -4553,8 +4558,14 @@ pub(crate) mod tests {
                 if hurried {
                     d.giving.hurry();
                 }
-                s.spawn(move || d.with_client_away(|c| { order.lock().unwrap().push("sync"); let _ = c.sync(); }).unwrap());
-                while if aged { d.inner().line.is_empty() } else { !met(slow) } {
+                let sync = s.spawn(move || d.with_client_away(|c| {
+                    order.lock().unwrap().push("sync");
+                    put(c, "sent").unwrap();
+                    before.store(calls(slow), SeqCst);
+                    let _ = c.sync();
+                    calls(slow) > before.load(SeqCst)
+                }).unwrap());
+                while if aged { d.aged.load(SeqCst) == 0 } else { calls(slow) <= before.load(SeqCst) } {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let asked = d.client_waits.load(SeqCst);
@@ -4577,11 +4588,11 @@ pub(crate) mod tests {
                 let open = timed(&|| assert_eq!(d.get_file("here").unwrap(), b"new"));
                 let list = timed(&|| assert!(d.with_client(|c| Ok(c.list().iter().any(|f| f.name == "here"))).unwrap()));
                 let save = timed(&|| d.save_file("saved", b"saved").unwrap());
-                [("state", state), ("open", open), ("list", list), ("save", save), ("change", change.join().unwrap())]
+                ([("state", state), ("open", open), ("list", list), ("save", save), ("change", change.join().unwrap())], sync.join().unwrap())
             });
             println!("aged {aged}, hurried {hurried}: {took:?}");
-            // no call began while the change waited, but once hurried
-            assert_eq!(met(&slow), hurried || !aged);
+            // no call of the sync's began while the change waited, but once hurried
+            assert_eq!(asked_any, hurried || !aged);
             slow.each(0);
             slow.halve(false);
             slow.release();
@@ -4602,7 +4613,7 @@ pub(crate) mod tests {
     #[test]
     fn a_person_beside_a_sync_whose_box_never_answers() {
         for aged in [false, true] {
-            a_sync_before_a_person(aged, |b| b.hold(), |b| b.waiting() > 0);
+            a_sync_before_a_person(aged, |b| b.hold(), |b| b.asked());
         }
     }
 
@@ -4610,7 +4621,7 @@ pub(crate) mod tests {
     #[test]
     fn a_person_beside_a_sync_whose_box_takes_5_s_for_each_call() {
         for aged in [false, true] {
-            a_sync_before_a_person(aged, |b| b.each(5000), |b| b.asked() > 0);
+            a_sync_before_a_person(aged, |b| b.each(5000), |b| b.asked());
         }
     }
 
@@ -4618,7 +4629,7 @@ pub(crate) mod tests {
     #[test]
     fn a_person_beside_a_sync_whose_box_stops_half_way_in_a_send() {
         for aged in [false, true] {
-            a_sync_before_a_person(aged, |b| b.halve(true), |b| b.stopped() > 0);
+            a_sync_before_a_person(aged, |b| b.halve(true), |b| b.stopped());
         }
     }
 
