@@ -231,6 +231,9 @@ pub struct Issue {
     pub number: Option<u64>,
     /// another issue holds the same number: a counter that signed twice
     pub clash: bool,
+    /// the numbers it had before this one: what was written down of it still
+    /// finds it
+    pub was: Vec<u64>,
     pub title: String,
     pub description: String,
     pub status: String,
@@ -303,11 +306,14 @@ pub struct Project {
     pub name: String,
     pub icon: String,
     pub lead: Option<String>,
+    /// who works on it, in the order of their accounts
+    pub members: Vec<String>,
     pub state: ProjectState,
     pub start: Option<Date>,
     pub target: Option<Date>,
     pub description: String,
     pub order: String,
+    pub initiative: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -371,6 +377,35 @@ pub struct View {
     /// what its rows leave out: "priority", "labels", "due", "assignee"
     #[serde(default)]
     pub hide: Vec<String>,
+}
+
+/// A goal and the projects that lead to it: a project of any team names it.
+/// Kept beside the views, in a field of its own
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Initiative {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub target: Option<Date>,
+}
+
+/// What a new issue can start from, saved by name for the team. Kept beside
+/// the views, in a field of its own
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IssueTemplate {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub status: Option<String>,
+    pub priority: u8,
+    pub assignee: Option<String>,
+    pub project: Option<String>,
+    pub milestone: Option<String>,
+    pub estimate: Option<u32>,
+    pub labels: Vec<String>,
 }
 
 /// How often a recurring issue comes (docs/design/projects.md, Rules on a

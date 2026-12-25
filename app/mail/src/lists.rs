@@ -160,6 +160,18 @@ pub(crate) fn write_filter(c: &mut Client, from: &Merged<Training>, filter: &spa
     merged::write(c, FILTER, from, &Training(filter.clone())).map(drop).map_err(|e| e.to_string())
 }
 
+/// The list and the filter saved together: a mark that failed and is given
+/// again counts the message once. With conflict copies still to fold in,
+/// which only a write over one record does, one after the other
+pub(crate) fn write_marked(c: &mut Client, index_from: &Merged<List>, index: &Index, filter_from: &Merged<Training>, filter: &spam::Filter) -> Result<(), String> {
+    if index_from.conflicted() || filter_from.conflicted() {
+        write_filter(c, filter_from, filter)?;
+        return write_index(c, index_from, index);
+    }
+    let (list, training) = (List(index.clone()).encode(), Training(filter.clone()).encode());
+    c.put_all(&[(FILTER, Some(&training)), (INDEX, Some(&list))]).map_err(|e| e.to_string())
+}
+
 pub(crate) fn filter_of(c: &Client) -> Result<spam::Filter, String> {
     Ok(read_filter(c)?.0)
 }

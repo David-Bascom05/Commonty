@@ -4,3 +4,5 @@ target/
 .nixos-test-history
 .commonty-known-hosts
 __pycache__/
+# the guides as tauri/build.rs copies them from docs/guide
+app/web/guide/
