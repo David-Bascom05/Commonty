@@ -603,16 +603,19 @@ function notifications(p, host, root) {
   const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
   host.data.notifications().then((n) => {
     read.hidden = !n.unread;
-    list.replaceChildren(...(n.items.length ? n.items.map((i) => link((i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number), { className: `nrow${i.unread ? " unread" : ""}` },
-      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
+    list.replaceChildren(...(n.items.length ? n.items.map((i) => link(noticeOf(i), { className: `nrow${i.unread ? " unread" : ""}` },
+      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(!i.number ? "warn" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
       el("span", { className: "what" },
-        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), el("span", { className: "num", text: ` #${i.number}` })),
+        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.number ? i.what : "failed"} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
       : [nothing("Nothing yet")]));
   }).catch((e) => list.replaceChildren(wrong(e)));
 }
+
+// where a notice leads: its thread, and a failed run, which has none, its runs
+const noticeOf = (i) => (i.number ? (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number) : to.actions(i.owner, i.repo));
 
 // another member's public repository, forked under the person's own name
 // (git.md, Forks): the original's name unless they give another
