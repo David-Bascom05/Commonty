@@ -2033,12 +2033,12 @@ fn desktop() -> Vec<Step> {
         s("PasswordsSaved", "__w.type('.pw-name-input', 'Bank'); __w.click('.pw-ihead c-button', 'Save')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelector('c-sidenav [aria-selected=true] .count')?.textContent === '1'"),
         s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('c-empty b')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('c-empty c-button')"),
         s("PasswordsSearchClear", "__w.click('c-empty c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('c-empty')"),
-        // edit in place, the generator beside the password: its popover holds a generated password, Use this
+        // edit in place, the generator beside the password: its panel holds a generated password, Use this
         // puts it in the field (20 characters), and Cancel leaves the item as it was
         s("PasswordsPick", "__w.click('c-listitem')", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && !!document.querySelector('.pw-ihead c-button')"),
-        s("PasswordsEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=document.querySelectorAll('.pw-form c-field').length >= 5 && !!document.querySelector('.pw-pwrow c-button') && !document.querySelector('.c-popover')"),
-        s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.c-popover .pw-gen')?.textContent.length === 20 && !!document.querySelector('.c-popover c-slider') && !!document.querySelector('.c-popover c-meter')"),
-        s("PasswordsUse", "__w.click('.c-popover c-button', 'Use this')", "=!document.querySelector('.c-popover') && document.querySelector('.pw-pwrow c-field').value.length === 20"),
+        s("PasswordsEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=document.querySelectorAll('.pw-form c-field').length >= 5 && !!document.querySelector('.pw-pwrow c-button') && !document.querySelector('.pw-genpanel')"),
+        s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.pw-genpanel .pw-gen')?.textContent.length === 20 && !!document.querySelector('.pw-genpanel c-slider') && !!document.querySelector('.pw-genpanel c-meter')"),
+        s("PasswordsUse", "__w.click('.pw-genpanel c-button', 'Use this')", "=!document.querySelector('.pw-genpanel') && document.querySelector('.pw-pwrow c-field').value.length === 20"),
         s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
         // the keys: n starts a new item (its name field is there), the arrows and Enter move along the list
         // saving an edit: Edit, Save puts the item back to its detail with a "Saved" said

@@ -20,7 +20,6 @@ import "../../kit/search.js";
 import "../../kit/select.js";
 import "../../kit/slider.js";
 import "../../kit/empty.js";
-import { popover } from "../../kit/popover.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
 
@@ -276,8 +275,11 @@ function editor(page, r) {
   const pw = text("Password", login.password, (v) => { login.password = v; rate(v); }, { mono: true });
   rate(login.password);
   const uri = (login.uris ??= [])[0]?.uri ?? "";
+  // the generator opens under the password, in the form: a length, symbols, the password it would make
+  const panel = el("div", { className: "pw-genslot" });
   const generator = el("c-button", { label: "Generate", variant: "secondary" });
   generator.onclick = () => {
+    if (panel.firstChild) { panel.replaceChildren(); return; }
     const g = { len: 20, symbols: true, value: "" };
     const shown = el("div", { className: "pw-gen mono" });
     const bar = el("c-meter", {});
@@ -286,17 +288,16 @@ function editor(page, r) {
     length.addEventListener("input", (e) => { g.len = e.detail; again(); });
     const symbols = el("c-toggle", { label: "Symbols", checked: true });
     symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
-    let handle = null;
-    const use = el("c-button", { label: "Use this", onclick: () => { pw.value = g.value; login.password = g.value; rate(g.value); handle?.close(); } });
+    const use = el("c-button", { label: "Use this", onclick: () => { pw.value = g.value; login.password = g.value; rate(g.value); panel.replaceChildren(); } });
     again();
-    handle = popover(generator, { label: "Password generator", align: "end", body: el("div", { className: "pw-genbody" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
-      el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use)) });
+    panel.append(el("div", { className: "pw-genpanel", role: "group", ariaLabel: "Password generator" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+      el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use)));
   };
   const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
   if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; });
   const card = el("div", { className: "card pw-form" },
     text("Username", login.username, (v) => { login.username = v; }),
-    el("div", { className: "pw-pwrow" }, pw, generator), meter,
+    el("div", { className: "pw-pwrow" }, pw, generator), panel, meter,
     text("One-time code key", login.totp, (v) => { login.totp = v || null; }, { mono: true }),
     text("Website", uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" }),
     folderChoice,
