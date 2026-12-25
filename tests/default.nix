@@ -1148,7 +1148,10 @@ in
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   # every subtest runs now (the liar and box removal pass): about 25 minutes on the laptop
-  storage-boxes = vm "storage" "storage" { timeout = 1800; };
+  storage-boxes = vm "storage" "storage-boxes" {
+    helpers = [ ./lib/parts.py ];
+    timeout = 900;
+  };
   storage-retention = vm "storage" "retention" { timeout = 900; };
   # one box with four data disks beside one with one; a disk pulled out
   storage-disks = vm "storage" "disks" { timeout = 1200; };
@@ -1343,10 +1346,16 @@ in
   # a hung kernel restarted by the machine's watchdog, and reported
   watchdog-vm = fromEnrolled "memory" "watchdog-vm" [ ./alerts/reporting.py ];
   unlock = fromEnrolled "disks" "unlock" [ ];
-  releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
+  releases-switch = fromEnrolled "updates" "releases-switch" [
+    ./lib/parts.py
+    ./updates/releases.py
+  ];
   # six restarts through the watchdog and the early boot: about 1,100 s on an
   # idle laptop, so 1,200 s left no room for a loaded one
-  releases-restart = fromEnrolledFor 1800 "updates" "releases-restart" [ ./updates/releases.py ];
+  releases-restart = fromEnrolledFor 1800 "updates" "releases-restart" [
+    ./lib/parts.py
+    ./updates/releases.py
+  ];
   # the admin's `commonty update`: outside the window, and still going back
   releases-now = fromEnrolled "updates" "releases-now" [ ./updates/releases.py ];
   # boxes taking a release in order, through the alerts service's own code
