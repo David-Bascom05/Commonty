@@ -76,9 +76,10 @@ JOBS = {
 ASKED_BY = {("storage", "tests"): RUST + closure(STORAGE) + [".github/test-run.py", ".github/workflows/storage.yml"]}
 
 # what runs a VM test
-VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/workflows/vm.yml", ".github/apt-install.sh", "tests/prebuilt.sh"]
+VM_JOB = [".github/actions/vm-test", ".github/vm-plan.py", ".github/workflows/vm.yml", ".github/apt-install.sh", "tests/prebuilt.sh", "tests/prebuilt.json"]
 # the VM tests (tests/default.nix, by folder) a change starts in the queue, by
-# the longest path that holds the file; a path that is not here starts all
+# the longest path that holds the file; a path that is not here starts all.
+# Of those, only the ones whose machines the change alters run (vm-plan.py)
 AREAS = {
     ".github": [], "app": [], "app/agent": ["git"], "fleet/fleet.json": ["access", "install"],
     "core/storage": ["storage"], "os/services/storage": ["storage"], "workers/storage": ["storage"],
@@ -90,15 +91,13 @@ AREAS = {
     "core/control": ["control"], "os/services/control": ["control"], "core/ci": ["ci"], "os/services/ci": ["ci"],
     "core/compute": ["compute", "games"], "os/services/compute": ["compute", "games"], "os/services/images": ["compute"],
     "core/vmm": ["ci", "compute", "games"], "core/photos": [], "core/pages": [], "core/passwords": [], "core/monty": [],
-    "core/projects": [], "core/loopback": [], "core/updates": ["updates"],
+    "core/projects": [], "core/loopback": [], "core/music": [], "core/updates": ["updates"],
     "core/cli": ["access", "alerts", "disks", "install", "memory", "updates"],
     "os/base/access": ["access"], "os/base/alerts": ["alerts", "memory"], "os/base/disks": ["disks", "install"],
     "os/base/updates": ["updates"], "os/installer": ["install"],
     "workers/alerts": ["alerts", "updates"], "workers/unlock": ["disks", "alerts", "updates"], "workers/site": [],
     "workers/status": [], "workers/budget": [], "workers/crash": [], "workers/assetlinks": [],
-    "tests/android": [], "tests/monty": [], "tests/photos": [], "tests/test-account": [], "tests/unlock": [], "tests/fixtures": [],
     "tests/ci/queue.sh": [], "tests/ci/queue-github.py": [], "tests/ci/plan-repository.sh": [],
-    "tests/docs-links.py": [], "tests/cookies.py": [], "tests/no-addresses.sh": [], "tests/firmware.sh": [],
 }
 # the full Ubuntu image, 50 minutes to build, and what it is made from: a
 # change to that starts its test, and nothing else does, a complete run
@@ -155,6 +154,17 @@ def tests(text=None):
     # the let's, passed on by name
     out.update((n, "install") for line in re.findall(r"(?m)^  inherit ([a-z0-9 -]+);", text) for n in line.split())
     return out
+
+
+def redefined(base, head):
+    """The names whose definition in tests/default.nix a change alters; None: what they share"""
+    def parts(commit):
+        text = re.sub(r"(?m)^ *#.*\n", "", git("show", f"{commit}:tests/default.nix") or "")
+        shared, _, own = text.partition("\nin\n{\n")
+        own = dict(re.findall(r"(?ms)^  ([\w-]+) =(.*?)(?=^  [\w-]+ =|^  inherit |^}|\Z)", own))
+        return shared, own
+    (shared, old), (still, new) = parts(base), parts(head)
+    return {n for n in {*old, *new} if old.get(n) != new.get(n)} if new and shared == still else None
 
 
 class Run:
@@ -292,12 +302,12 @@ def areas(files):
     names = {n for n in touched["units"]} - {n for n in touched["touched"]}
     out = set()
     for f in files + [f"{DIRS[n]}/src" for n in names]:
-        area = re.match(r"tests/([a-z]+)/", f)
         hit = max((p for p in AREAS if matches(f, p)), key=len, default=None)
         if hit is not None:
             out.update(AREAS[hit])
-        elif area and area.group(1) in tests().values():
-            out.add(area.group(1))
+        elif f.startswith("tests/") and not f.startswith("tests/lib/"):
+            # a folder of VM tests, or a check's own files
+            out.update({f.split("/")[1]} & {*tests().values()})
         else:
             return None
     return out
@@ -305,12 +315,13 @@ def areas(files):
 
 def vm(base, head):
     if os.environ.get("ONLY"):
-        return {"vm": json.dumps([{"check": os.environ["ONLY"], "base": ""}])}
+        return {"vm": json.dumps([{"check": os.environ["ONLY"], "same": []}])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
-        some = areas(files)
-        own = {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
+        changed = redefined(base, head) if "tests/default.nix" in files else set()
+        some = None if changed is None else areas([f for f in files if f != "tests/default.nix"])
+        own = (changed or set()) | {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
         names += [IMAGE] if needs(files, IMAGE_READS) else []
     first = [IMAGE] + LONG + NEXT
@@ -319,8 +330,10 @@ def vm(base, head):
         run, said = past.last(f"vm ({n})", VM_JOB)
         if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
             continue
-        # the build job compares the test's machines with that commit's (vm-plan.py)
-        out.append({"check": n, "base": run.sha if said else ""})
+        # not run where the test's machines are the same (vm-plan.py): before
+        # the change, and where it passed
+        same = [base] if base and not needs(files, VM_JOB) else []
+        out.append({"check": n, "same": same + ([run.sha] if said else [])})
     return {"vm": json.dumps(out)}
 
 

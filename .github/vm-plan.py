@@ -3,8 +3,8 @@
 # One job evaluates and builds every test the run needs and hands on what
 # nixpkgs' own cache does not have; a test's job takes its share and runs it,
 # and neither evaluates nor builds anything (but ALONE's).
-#   vm-plan.py build <dir>   build $CHECKS ([{check, base}]) but those that are the
-#                            same at `base`, where they passed; <dir> is the run's artifact
+#   vm-plan.py build <dir>   build $CHECKS ([{check, same}]) but those whose machines
+#                            are as at a commit of `same`; <dir> is the run's artifact
 #   vm-plan.py fetch <dir> <check> <artifact>   that test's part of the artifact, and no more
 #   vm-plan.py run <dir> <check> [<part>]   run one from it, or the one part
 #                            (`passthru.parts`: each a job of its own)
@@ -50,8 +50,8 @@ def evaluated(ref, check):
     return json.loads(sh(*args))
 
 
-def passed(check, base):
-    """The test's driver at the commit where it passed, None when that does not evaluate"""
+def before(check, base):
+    """The test's driver at an earlier commit, None when that does not evaluate"""
     try:
         subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", base], check=True)
         return evaluated(flake(sha=base), check)["driver"]
@@ -86,12 +86,13 @@ def groups(ours):
 
 
 def chosen(asked):
-    """{check: what evaluated() says} of the tests that are not the same where they passed"""
+    """{check: what evaluated() says} of the tests that are not as at a commit of their `same`"""
     ref = flake()
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         now = pool.map(lambda t: evaluated(ref, t["check"]), asked)
-        then = pool.map(lambda t: t["base"] and passed(t["check"], t["base"]), asked)
-        found = {t["check"]: n for t, n, old in zip(asked, now, then, strict=True) if n["driver"] != old}
+        now = list(now)
+        same = pool.map(lambda t, n: any(before(t["check"], c) == n["driver"] for c in t["same"]), asked, now)
+        found = {t["check"]: n for t, n, known in zip(asked, now, same, strict=True) if not known}
     more = [c for c, t in found.items() if not only_runs_its_driver(t["test"], t["driver"])]
     if more:
         raise SystemExit(f"::error::{', '.join(more)}: the derivation does more than run its driver")
