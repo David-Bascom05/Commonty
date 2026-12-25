@@ -42,7 +42,7 @@ on every box, starts at boot and is never stopped). With the controller away it 
 configuration is taken at the agent's start (`v2::migrate_if_changed`), not
 after the registration refresh: a refresh that fails (a release fetched but
 not booted yet, a clock just after boot) left every plan refused as for
-changed pins (seen on home2, 2026-12-08). A client request may come up to 30
+changed pins. A client request may come up to 30
 seconds ahead of the controller's clock.
 
 Public sites: `DEPLOYMENT.sites` maps a host name to a service. `git.<domain>`

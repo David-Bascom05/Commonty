@@ -27,6 +27,8 @@ const own = appData((action) => invoke("git", { action }), me, redraw);
 window.addEventListener("commonty-git-forget", () => own.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again
 window.addEventListener("commonty-git-moved", (e) => own.moved(String(e.detail ?? "")));
+// a sync brought something of Git
+window.addEventListener("commonty-changed", (e) => { if ((e.detail?.services ?? []).includes("git")) own.synced(); });
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)

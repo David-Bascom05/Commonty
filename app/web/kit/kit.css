@@ -63,21 +63,25 @@ button { font: inherit; color: inherit; }
 .link:hover { color: var(--green-dark); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* icons are SVG files used as masks: they take the text colour */
-.icon { display: inline-block; flex-shrink: 0; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+/* icons are SVG files used as masks: they take the text colour. The shadow is
+   never seen: at 2x WebKitGTK leaves the last device pixel of a layer without
+   its mask, which was a line beside an icon in a layer of its own
+   (tests/kit/icon-lines.sh). Not an outline: that moves the layer's corner,
+   and Chromium blurs the icon at 1.25 and 1.5 */
+.icon { display: inline-block; flex-shrink: 0; width: 18px; height: 18px; box-shadow: 1px 1px transparent; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
 .icon.s12 { width: 12px; height: 12px; } .icon.s14 { width: 14px; height: 14px; } .icon.s16 { width: 16px; height: 16px; } .icon.s20 { width: 20px; height: 20px; }
 .icon.s22 { width: 22px; height: 22px; } .icon.s34 { width: 34px; height: 34px; } .icon.s40 { width: 40px; height: 40px; }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
-.i-at { --i: url(icons/at.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
-.i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); }
+.i-at { --i: url(icons/at.svg); } .i-comment { --i: url(icons/comment.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
+.i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); }
 .i-label { --i: url(icons/label.svg); } .i-upload { --i: url(icons/upload.svg); } .i-laptop { --i: url(icons/laptop.svg); }
 .i-phone { --i: url(icons/phone.svg); } .i-camera { --i: url(icons/camera.svg); } .i-key { --i: url(icons/key.svg); } .i-password { --i: url(icons/password.svg); }
 .i-recovery { --i: url(icons/recovery.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
-.i-play { --i: url(icons/play.svg); } .i-pause { --i: url(icons/pause.svg); } .i-film { --i: url(icons/film.svg); } .i-sound { --i: url(icons/sound.svg); } .i-mute { --i: url(icons/mute.svg); } .i-full { --i: url(icons/full.svg); }
-.i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-info { --i: url(icons/info.svg); }
+.i-play { --i: url(icons/play.svg); } .i-pause { --i: url(icons/pause.svg); } .i-previous { --i: url(icons/previous.svg); } .i-next { --i: url(icons/next.svg); } .i-gear { --i: url(icons/gear.svg); } .i-film { --i: url(icons/film.svg); } .i-music { --i: url(icons/music.svg); } .i-sound { --i: url(icons/sound.svg); } .i-mute { --i: url(icons/mute.svg); } .i-full { --i: url(icons/full.svg); }
+.i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-padlock { --i: url(icons/padlock.svg); } .i-info { --i: url(icons/info.svg); }
 .i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
 .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
