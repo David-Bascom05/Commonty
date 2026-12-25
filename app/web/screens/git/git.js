@@ -18,10 +18,12 @@ import "../../kit/code.js";
 import "../../kit/diff.js";
 import "../../kit/button.js";
 import "../../kit/field.js";
+import "../../kit/tabs.js";
 import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
 import { frameRow } from "./frame.js";
 import { deployKeys, keysPage } from "./keys.js";
 import { mayLeave, rulesPage } from "./rules.js";
+import { pullFiles } from "./pullfiles.js";
 
 // ---- addresses
 
@@ -59,6 +61,7 @@ export const to = {
   pulls: (o, r, state) => `/${enc(o)}/${enc(r)}/pulls${qs({ state: state === "closed" ? "closed" : "" })}`,
   issue: (o, r, n) => `/${enc(o)}/${enc(r)}/issues/${n}`,
   pull: (o, r, n) => `/${enc(o)}/${enc(r)}/pull/${n}`,
+  pullFiles: (o, r, n, file) => `/${enc(o)}/${enc(r)}/pull/${n}/files${qs({ file })}`,
   newIssue: (o, r) => `/${enc(o)}/${enc(r)}/issues/new`,
   newPull: (o, r, head) => `/${enc(o)}/${enc(r)}/pulls/new${qs({ head })}`,
 };
@@ -110,7 +113,11 @@ export function parse(href) {
       if (segs.length === 4 && kind === "issue" && NUMBER.test(segs[3])) return { view: "thread", ...base, kind, number: Number(segs[3]) };
       return { view: "missing" };
     }
-    case "pull": return segs.length === 4 && NUMBER.test(segs[3]) ? { view: "thread", ...base, kind: "pull", number: Number(segs[3]) } : { view: "missing" };
+    case "pull": {
+      const files = segs.length === 5 && segs[4] === "files";
+      if (!NUMBER.test(segs[3] ?? "") || (segs.length !== 4 && !files)) return { view: "missing" };
+      return { view: "thread", ...base, kind: "pull", number: Number(segs[3]), ...(files ? { files, file: q.get("file") ?? "" } : {}) };
+    }
     default: return { view: "missing" };
   }
 }
@@ -132,7 +139,9 @@ export function up(href) {
     }
     case "blame": return to.blob(p.owner, p.repo, p.ref, p.path);
     case "commit": return to.commits(p.owner, p.repo);
-    case "thread": case "newIssue": case "newPull": return p.kind === "pull" || p.view === "newPull" ? to.pulls(p.owner, p.repo) : to.issues(p.owner, p.repo);
+    case "thread": case "newIssue": case "newPull":
+      if (p.files) return p.file ? to.pullFiles(p.owner, p.repo, p.number) : to.pull(p.owner, p.repo, p.number);
+      return p.kind === "pull" || p.view === "newPull" ? to.pulls(p.owner, p.repo) : to.issues(p.owner, p.repo);
     default: return to.repo(p.owner, p.repo);
   }
 }
@@ -148,7 +157,7 @@ export function title(href) {
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
-    case "thread": return `#${p.number} in ${p.owner}/${p.repo}`;
+    case "thread": return `${p.files ? "Files of " : ""}#${p.number} in ${p.owner}/${p.repo}`;
     case "threads": return `${p.kind === "pull" ? "Pull requests" : "Issues"} in ${p.owner}/${p.repo}`;
     case "newIssue": return "New issue";
     case "newPull": return "New pull request";
@@ -1794,6 +1803,13 @@ function thread(p, host, root) {
     };
     const set = (field, value, key, done) => act(() => host.data.setIssue(p.owner, p.repo, p.number, field, value, key), done);
 
+    // the site shows the changes under the conversation (site/public.js)
+    const tabbed = pull && !host.threadBelow;
+    let change = null;
+    const tabs = (t) => el("c-tabs", { active: p.files ? "files" : "talk", tabs: [
+      { key: "talk", label: "Conversation", href: to.pull(p.owner, p.repo, p.number) },
+      ...((t.revisions ?? []).length ? [{ key: "files", label: "Files", href: to.pullFiles(p.owner, p.repo, p.number) }] : [])] });
+
     const draw = (t) => {
       const me = host.me();
       const canTalk = t.verified !== false && (!t.locked || t.canManage);
@@ -1849,7 +1865,7 @@ function thread(p, host, root) {
         const top = el("div", { className: "chead" }, avatar(c.author, 22), el("b", { text: c.author }),
           el("span", { className: "when", text: `${first ? "opened" : "commented"} ${ago(c.time)}` }),
           c.edited ? el("span", { className: "when", text: "· edited" }) : null,
-          c.line?.path ? el("span", { className: "mono where", text: `${c.line.path}:${c.line.line} · revision ${c.line.rev}` }) : null,
+          c.line?.path && !p.files ? (tabbed ? link(to.pullFiles(p.owner, p.repo, p.number, c.line.path), { className: "mono where", text: `${c.line.path}:${c.line.line} · revision ${c.line.rev}` }) : el("span", { className: "mono where", text: `${c.line.path}:${c.line.line} · revision ${c.line.rev}` })) : null,
           el("span", { className: "grow" }));
         if (c.hidden === 2) return el("div", { className: "tcomment gone" }, el("span", { text: `${c.author}'s comment was deleted` }));
         const text = el("div", { className: "cbody" }, c.text.trim() ? markdown(c.text) : el("span", { className: "none", text: "No description" }));
@@ -1876,6 +1892,21 @@ function thread(p, host, root) {
             r.current ? null : el("c-badge", { text: "Outdated", tone: "grey" }),
             r.dismissed ? el("c-badge", { text: "Dismissed", tone: "grey" }) : null),
           r.text.trim() ? el("div", { className: "cbody" }, markdown(r.text)) : null);
+      }
+
+      if (p.files && tabbed) {
+        const body = el("div", { className: "tfiles" }, loading());
+        main.replaceChildren(head, status, labels, tabs(t), body);
+        const show = (d) => {
+          change = d;
+          body.replaceChildren(pullFiles({ p, host, t, d, comment, act, at: (f) => to.pullFiles(p.owner, p.repo, p.number, f),
+            // the head of another's fork is read there
+            bytes: (id, path, now) => () => host.data.bytes(...(now && t.headRepo && p.owner !== host.me() ? t.headRepo.split("/") : [p.owner, p.repo]), id, path) }));
+        };
+        const newest = t.revisions?.at(-1)?.head;
+        if (change && change.head === newest) show(change);
+        else host.data.pullDiff(p.owner, p.repo, p.number).then(show).catch((e) => body.replaceChildren(el("div", { className: "card" }, wrong(e))));
+        return;
       }
 
       const side = [];
@@ -1946,7 +1977,7 @@ function thread(p, host, root) {
       }
 
       if (host.threadSide) side.push(...host.threadSide(p, t));
-      main.replaceChildren(head, status, labels,
+      main.replaceChildren(head, status, labels, ...(tabbed ? [tabs(t)] : []),
         el("div", { className: `tbody${side.length ? " with-side" : ""}` },
           el("div", { className: "timeline" }, ...events.map((e) => e.card), ...ends),
           side.length ? el("div", { className: "tsides" }, ...side) : null), ...(host.threadBelow?.(p, t) ?? []));
@@ -2266,6 +2297,9 @@ export function appData(call, me, onChange) {
     newPull: (r, title, body, base, head, draft) => wrote(call({ do: "newPull", repo: r, title, body, base, head, draft })),
     comment: (o, r, number, text) => wrote(call({ do: "comment", owner: whose(o), repo: r, number, text })),
     setIssue: (o, r, number, field, value, key) => wrote(call({ do: "setIssue", owner: whose(o), repo: r, number, field, key: key ?? "", value })),
+    pullDiff: (o, r, number) => k.read(at(o, r, "pullDiff", number), () => pick(o, () => call({ do: "pullDiff", repo: r, number }), () => pub.pullDiff(o, r, number))),
+    // on a line of the change ({ path, line, old, text }), or an answer ({ reply, text })
+    lineComment: (o, r, number, what) => wrote(call({ do: "lineComment", owner: whose(o), repo: r, number, ...what })),
     review: (o, r, number, verdict, text) => wrote(call({ do: "review", owner: whose(o), repo: r, number, verdict, text })),
     merge: (r, number, method) => wrote(call({ do: "merge", repo: r, number, method })),
   };
