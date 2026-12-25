@@ -36,3 +36,11 @@ export function drawIdle(root, draw) {
   // a moment later: the press that left the field finds its button still there
   at.addEventListener("blur", () => setTimeout(() => { waiting.delete(root); if (root.isConnected) drawIdle(root, draw); }, 300), { once: true });
 }
+
+// a list row whose action does `run`: the kit's row takes it as a property,
+// where el() would only listen for an event of that name
+export function actRow(props, run) {
+  const r = el("c-row", props);
+  r.onaction = run;
+  return r;
+}

@@ -6,7 +6,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, fail } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
-import { drawIdle, field, seg } from "./parts.js";
+import { actRow, drawIdle, field, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -14,8 +14,9 @@ const metas = new Map();
 let picked = null;
 const follows = new Map(); // team id -> which Git steps its issues follow
 let root = null;
+let go = null; // to another page of the app
 // a lock: what was read goes
-export function forget() { teams = null; metas.clear(); picked = null; follows.clear(); root = null; }
+export function forget() { teams = null; metas.clear(); picked = null; follows.clear(); root = null; go = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
@@ -84,10 +85,11 @@ function body() {
     section("Statuses", ...m.statuses.map((s) => row(s.name,
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
-    section("Labels", ...m.labels.map((l) => el("c-row", { icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?`,
-      onaction: () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); } })), newLabel),
+    section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
+      () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel),
     section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))),
-    ...extraSections(m, manage, section, row, draw, load));
+    ...extraSections(m, manage, section, row, draw, load),
+    section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }))));
   return out;
 }
 
@@ -118,6 +120,7 @@ export async function load() {
 // (`mine`, the notification settings). The team's column stays the same
 // element while the page around it is drawn again
 export function page(place, { title, names, mine, moveTo }) {
+  go = moveTo;
   const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
   const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
   if (!place.team) { box.append(mine()); return box; }

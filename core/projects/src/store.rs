@@ -989,6 +989,11 @@ impl Team {
         self.issues.values().filter(|i| !i.deleted).map(|i| self.with_parent(i)).collect()
     }
 
+    /// Those deleted, which can be brought back
+    pub fn deleted_issues(&self) -> Vec<Issue> {
+        self.issues.values().filter(|i| i.deleted).map(|i| self.with_parent(i)).collect()
+    }
+
     pub fn issue(&self, id: &str) -> Option<Issue> {
         self.issues.get(id).map(|i| self.with_parent(i))
     }

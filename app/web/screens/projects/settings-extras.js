@@ -7,7 +7,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
-import { field } from "./parts.js";
+import { actRow, field } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 const KINDS = [["text", "Text"], ["number", "Number"], ["select", "Select"], ["multiSelect", "Multi-select"], ["date", "Date"], ["person", "Person"], ["checkbox", "Checkbox"], ["url", "Link"]];
@@ -47,8 +47,8 @@ function recurring(m, manage, section, run) {
     run({ do: "template", team: m.id, template }, () => { m.templates = [...(m.templates ?? []), template]; });
   };
   return section("Recurring issues",
-    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => el("c-row", { icon: "clock", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
-      confirm: `Stop making ${t.title}? The issues made so far stay.`, onaction: () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }, () => { t.stopped = true; }) })),
+    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => actRow({ icon: "clock", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
+      confirm: `Stop making ${t.title}? The issues made so far stay.` }, () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }, () => { t.stopped = true; }))),
     el("div", { className: "pj-set-add" }, title, every, nth, weekday, day, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !writes, onclick: add })));
 }
 
@@ -77,8 +77,8 @@ export function extraSections(m, manage, section, row, draw, after) {
   return [
     recurring(m, manage, section, run),
     section("Custom fields",
-      ...(m.fields ?? []).map((f) => el("c-row", { icon: "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
-        action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?`, onaction: () => run({ do: "editField", team: m.id, id: f.id, deleted: true }, () => { m.fields = m.fields.filter((y) => y !== f); }) })),
+      ...(m.fields ?? []).map((f) => actRow({ icon: "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
+        action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?` }, () => run({ do: "editField", team: m.id, id: f.id, deleted: true }, () => { m.fields = m.fields.filter((y) => y !== f); }))),
       add),
     section("Working days",
       row("Days worked", el("div", { className: "pj-days", role: "group", ariaLabel: "Days worked" }, ...DAYS.map((d, i) => el("span", { className: "pj-day" }, el("span", { text: d }),

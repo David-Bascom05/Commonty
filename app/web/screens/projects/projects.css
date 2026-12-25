@@ -439,3 +439,4 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 }
 
 .pj-bar .back-link, .pj-issue-head .back-link { align-self: center; }
+.pj-gone { display: flex; align-items: center; gap: 12px; } .pj-gone c-notice { flex: 1; }
