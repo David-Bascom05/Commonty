@@ -16,9 +16,13 @@ import * as links from "./links.js";
 import * as filters from "./filters.js";
 import * as ex from "./extras.js";
 import * as initiatives from "./initiatives.js";
+import { description, writing, written } from "./written.js";
+import { landing, moved, nudge, stays } from "./order.js";
 import { act, addLine, backLink, drawIdle, field, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
+// a link in what someone wrote: the system's browser has it, never this window
+const openSite = (url) => { ask({ do: "openSite", url }).catch(fail); };
 
 // ---- what the device last said, by place ----
 let home = null;
@@ -47,7 +51,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
-  boardMemo = null; cards = new Map(); drafts.clear(); drawnAt = "";
+  boardMemo = null; cards = new Map(); drafts.clear(); drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
@@ -559,12 +563,14 @@ function drawRows(ans, triage) {
   shownRows = [];
   const frag = document.createDocumentFragment();
   const m = meta(place.team);
-  for (const g of ans.groups) {
+  const drags = !triage && place.scope !== "deleted" && ["list", "project"].includes(place.kind);
+  if (drags) dragRows(list, ans);
+  for (const [gi, g] of ans.groups.entries()) {
     if (!g.rows.length && g.key === "") continue;
     // Triage has its own page: its empty column is not a group of the list
     if (!g.rows.length && !triage && m?.statuses.find((x) => x.id === g.key)?.kind === "triage") continue;
     if (shape().group !== "none") {
-      frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup" },
+      frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup", dataset: { g: gi } },
         el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
         g.wip ? el("span", { className: "wip", text: `limit ${g.wip}` }) : null,
         place.team && place.scope !== "deleted" ? el("button", { type: "button", className: "pj-add", ariaLabel: `New issue in ${g.name}`, onclick: () => createIssue(groupDefaults(g)) }, icon("plus", 14)) : null));
@@ -574,7 +580,11 @@ function drawRows(ans, triage) {
     for (let i = 0; i < known.length; i += 50) {
       const part = known.slice(i, i + 50);
       shownRows.push(...part.map(([id]) => id));
-      frag.append(el("div", { className: "rows-block", role: "presentation", style: `--rows:${part.length}` }, ...part.map(([id, depth]) => rowEl(ans.rows[id], depth, triage))));
+      frag.append(el("div", { className: "rows-block", role: "presentation", style: `--rows:${part.length}` }, ...part.map(([id, depth]) => {
+        const row = rowEl(ans.rows[id], depth, triage);
+        if (drags) { row.draggable = true; row.dataset.g = gi; }
+        return row;
+      })));
     }
   }
   if (!shownRows.length) frag.append(el("div", { className: "pj-none", text: triage ? "Nothing to triage" : place.scope === "deleted" ? "No deleted issues" : "No issues here" }));
@@ -582,6 +592,108 @@ function drawRows(ans, triage) {
   cursor = Math.min(cursor, Math.max(0, shownRows.length - 1));
   queueMicrotask(() => markCursor(false));
   return list;
+}
+
+// ---- rows moved: dragged, or a step with Alt+Shift+Up and Down ----
+
+let dragged = []; // the issues being dragged, in the list's order: a redraw meanwhile takes the row they were picked up by
+
+// what a move to this column or group sets, for core's `move`
+function valueOf(group, key) {
+  if (group.startsWith("field:")) return { custom: { field: group.slice(6), value: key || null } };
+  if (!["status", "assignee", "priority", "project", "milestone", "cycle"].includes(group)) return {};
+  return { [group]: group === "priority" ? Number(key) : key };
+}
+
+function dragRows(list, ans) {
+  let mark = null;
+  const show = (node, cls) => {
+    if (mark && (mark.node !== node || mark.cls !== cls)) mark.node.classList.remove(mark.cls);
+    mark = node ? { node, cls } : null;
+    node?.classList.add(cls);
+  };
+  // where the pointer is: the group, and between which of its rows
+  const over = (e) => {
+    const n = e.target.closest?.(".pj-row, .pj-group");
+    const g = ans.groups[n?.dataset.g];
+    if (!g || !dragged.length) return null;
+    const { group, order } = shape();
+    const here = dragged.every((id) => g.rows.some((r) => r[0] === id));
+    // an issue has many labels: a drag never takes one off
+    if (!here && (group === "label" || group === "none")) return null;
+    if (order !== "manual") return here ? null : { g };
+    let at = 0;
+    if (n.matches(".pj-row")) {
+      const box = n.getBoundingClientRect();
+      at = g.rows.findIndex((r) => r[0] === n.dataset.id) + (e.clientY > box.top + box.height / 2 ? 1 : 0);
+    }
+    return { g, spot: landing(g.rows, dragged, rowOf(dragged[0])?.parent, at) };
+  };
+  list.addEventListener("dragstart", (e) => {
+    const id = e.target.closest?.(".pj-row")?.dataset.id;
+    if (!id) return;
+    dragged = selected.has(id) ? shownRows.filter((x, i) => selected.has(x) && shownRows.indexOf(x) === i) : [id];
+    e.dataTransfer.setData("text/plain", id);
+    e.dataTransfer.effectAllowed = "move";
+    for (const r of list.querySelectorAll(".pj-row")) if (dragged.includes(r.dataset.id)) r.classList.add("dragging");
+  });
+  list.addEventListener("dragover", (e) => {
+    // held at the top or bottom edge, the list goes on
+    const page = list.closest(".pj-main"), box = page.getBoundingClientRect();
+    if (dragged.length) page.scrollTop += e.clientY < box.top + 90 ? -18 : e.clientY > Math.min(box.bottom, innerHeight) - 48 ? 18 : 0;
+    const to = over(e);
+    if (!to) { show(null); return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    // the line is where they land, not where the pointer is
+    const rows = [...list.querySelectorAll(`.pj-row[data-g="${ans.groups.indexOf(to.g)}"]`)];
+    const next = to.spot?.before && rows.find((r) => r.dataset.id === to.spot.before);
+    if (next) show(next, "drop-above");
+    else if (to.spot?.after) {
+      let i = rows.findIndex((r) => r.dataset.id === to.spot.after);
+      const deep = to.g.rows[i][1];
+      while (to.g.rows[i + 1]?.[1] > deep) i++;
+      show(rows[i], "drop-below");
+    } else show(list.querySelector(`.pj-group[data-g="${ans.groups.indexOf(to.g)}"]`), "drop-in");
+  });
+  list.addEventListener("dragleave", (e) => { if (!list.contains(e.relatedTarget)) show(null); });
+  list.addEventListener("dragend", () => { dragged = []; show(null); for (const r of list.querySelectorAll(".dragging")) r.classList.remove("dragging"); });
+  list.addEventListener("drop", (e) => {
+    const to = over(e), ids = dragged;
+    dragged = [];
+    if (!to) return;
+    e.preventDefault();
+    moveRows(ans, to.g, ids, to.spot);
+  });
+}
+
+// `ids` to a group of the list, between the rows of `spot` when the order is
+// the person's own; painted at once
+function moveRows(ans, g, ids, spot) {
+  const { group } = shape();
+  const here = ids.every((id) => g.rows.some((r) => r[0] === id));
+  if (here && (!spot || stays(g.rows, ids, rowOf(ids[0])?.parent, spot))) { draw(); return; }
+  const set = here ? {} : valueOf(group, g.key);
+  moved(group === "label" ? [g] : ans.groups, g, ids, spot);
+  for (const id of ids) {
+    const { custom, ...own } = set;
+    if (ans.rows[id]) Object.assign(ans.rows[id], own, "project" in own ? { milestone: null } : {});
+  }
+  rev++;
+  draw();
+  behindPage(ask({ do: "move", ids, ...spot, ...set }));
+}
+
+function stepRow(by) {
+  const id = shownRows[cursor], ans = listNow();
+  const g = ans?.groups?.find((x) => x.rows.some((r) => r[0] === id));
+  if (!g || !root.querySelector(".pj-list .pj-row[draggable=true]")) return;
+  if (shape().order !== "manual") { toast("Order the list by Manual to move issues in it"); return; }
+  const spot = nudge(g.rows, id, rowOf(id)?.parent, by);
+  if (!spot) return;
+  moveRows(ans, g, [id], spot);
+  cursor = shownRows.indexOf(id);
+  markCursor();
 }
 
 function groupDefaults(g) {
@@ -706,9 +818,7 @@ function dropCard(e, col, s, cell) {
   const before = cards.find((c) => c.getBoundingClientRect().top + c.offsetHeight / 2 >= e.clientY);
   const a = { do: "move", id, after: after?.dataset.id, before: before?.dataset.id };
   const field = s.group === "none" ? "status" : s.group;
-  // a select field's column: the option set beside the move
-  if (field.startsWith("field:")) ask({ do: "setCustom", ids: [id], field: field.slice(6), value: col.key || null }).then(refresh, fail);
-  if (["status", "assignee", "priority", "project", "milestone", "cycle"].includes(field)) a[field] = field === "priority" ? Number(col.key) : col.key;
+  Object.assign(a, valueOf(field, col.key));
   const ans = listNow();
   if (ans?.board) {
     for (const lane of ans.board.lanes) for (const c of lane[2]) { const i = c.indexOf(id); if (i >= 0) c.splice(i, 1); }
@@ -769,6 +879,7 @@ function onKey(e) {
   if (typing(e)) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoLast(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); copyBranch(); return; }
+  if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); stepRow(e.key === "ArrowUp" ? -1 : 1); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
   if (pendingG && Date.now() - pendingG < 1200) {
@@ -826,7 +937,7 @@ function backTo() {
 }
 
 const KEYS = [
-  ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
+  ["C", "New issue"], ["J / K", "Move down / up"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
   ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
@@ -1090,7 +1201,7 @@ function createIssue(given = {}, tpl = null) {
   const defaults = !given.team || given.team === here.team ? { ...here, ...given } : given;
   if (!meta(defaults.team)) { newTeam(); return; }
   const titleIn = el("input", { className: "pj-in-title", placeholder: "Issue title", ariaLabel: "Title", autofocus: true, maxLength: 500, value: defaults.title ?? "" });
-  const desc = el("textarea", { className: "pj-in-desc", value: defaults.description ?? "", placeholder: "Add a description", ariaLabel: "Description", rows: 4 });
+  const desc = writing(el("textarea", { className: "pj-in-desc", value: defaults.description ?? "", placeholder: "Add a description", ariaLabel: "Description", rows: 4 }));
   // a dropdown under its name; `options` are [value, words]
   const drop = (label) => {
     const sel = el("select", { ariaLabel: label, onchange: () => { sel.title = sel.selectedOptions[0]?.text ?? ""; } });
@@ -1289,8 +1400,7 @@ function drawIssue() {
   const titleIn = el("input", { className: "pj-issue-title", value: r.title, ariaLabel: "Title", maxLength: 500,
     onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = r.title; e.target.blur(); } },
     onblur: (e) => { const t = e.target.value.trim(); if (t && t !== r.title) setField(ids, "title", t); } });
-  const desc = el("textarea", { className: "pj-issue-desc", value: v.description, placeholder: "Add a description", ariaLabel: "Description",
-    onblur: (e) => { if (e.target.value !== v.description) { v.description = e.target.value; ask({ do: "set", ids, field: "description", value: e.target.value }).catch(fail); } } });
+  const desc = description({ text: v.description, open: openSite, save: (text) => { v.description = text; ask({ do: "set", ids, field: "description", value: text }).catch(fail); } });
   const bar = el("aside", { className: "pj-props", ariaLabel: "Properties" },
     prop("Status", [el("span", { className: `pj-dot k-${st?.kind}` }), st?.name ?? ""], () => pickStatus(ids), "S"),
     prop("Priority", [el("span", { className: "pj-prio-mark", text: PRIORITY_MARK[r.priority] }), PRIORITY[r.priority]], () => pickPriority(ids), "P"),
@@ -1384,7 +1494,7 @@ function activityWords(a, m) {
 // a comment's text in a field where it stood; it stays there when it could
 // not be saved
 function editComment(issue, c, item) {
-  const box = el("textarea", { className: "pj-comment-in", ariaLabel: "Edit comment", rows: 3, value: c.text });
+  const box = writing(el("textarea", { className: "pj-comment-in", ariaLabel: "Edit comment", rows: 3, value: c.text }));
   const save = async () => {
     const text = box.value.trim();
     if (!text) return;
@@ -1406,7 +1516,7 @@ function editComment(issue, c, item) {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
     if (e.key === "Escape") { e.stopPropagation(); draw(); }
   });
-  item.querySelector("p").replaceWith(el("div", { className: "pj-comment-box" }, box,
+  item.querySelector(".pj-written").replaceWith(el("div", { className: "pj-comment-box" }, box,
     el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => draw() }), el("c-button", { label: "Save", size: "small", onclick: save })));
   box.focus();
 }
@@ -1421,11 +1531,11 @@ function drawThread(v) {
       el("div", { className: "who" }, el("span", { className: "pj-avatar", text: initials(c.name) }), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
         c.mine && !c.deleted ? act("Edit", (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")), { variant: "quiet", cls: "pj-edit" }) : null,
         c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: () => { c.deleted = true; draw(); behindPage(ask({ do: "deleteComment", issue: v.issue.id, id: c.id })); } }, icon("trash", 12)) : null),
-      el("p", { className: c.deleted ? "gone" : "", text: c.deleted ? "Comment deleted" : c.text })) })),
+      c.deleted ? el("p", { className: "gone", text: "Comment deleted" }) : written(c.text, { open: openSite })) })),
   ].sort((a, b) => a.at - b.at);
   // half a comment stays while the page is drawn again around it
-  const box = el("textarea", { className: "pj-comment-in", placeholder: "Leave a comment", ariaLabel: "Comment", rows: 3, value: drafts.get(v.issue.id) ?? "",
-    oninput: () => drafts.set(v.issue.id, box.value) });
+  const box = writing(el("textarea", { className: "pj-comment-in", placeholder: "Leave a comment", ariaLabel: "Comment", rows: 3, value: drafts.get(v.issue.id) ?? "",
+    oninput: () => drafts.set(v.issue.id, box.value) }));
   const send = async () => {
     const t = box.value.trim();
     if (!t) return;
@@ -1530,8 +1640,7 @@ function drawProject() {
   const who = el("aside", { className: "pj-props pj-project-people", ariaLabel: "People" },
     prop("Lead", p.lead ? [face(p.lead), personName(m, p.lead)] : "Nobody", pickLead),
     prop("Members", p.members.length ? p.members.map((a) => el("span", { className: "pj-member" }, face(a), personName(m, a))) : "Nobody", pickMembers));
-  const desc = el("textarea", { className: "pj-issue-desc pj-project-desc", value: p.description, placeholder: "Add a description", ariaLabel: "Description", // written in place, with no box round it, as an issue's is
-    onblur: (e) => { if (e.target.value !== p.description) setProject("description", e.target.value); } });
+  const desc = description({ text: p.description, cls: "pj-project-desc", open: openSite, save: (text) => { p.description = text; setProject("description", text); } });
   const head = el("div", { className: "pj-bar" },
     backTo(),
     el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "small", onclick: () => pickProjectIcon(p) }),
@@ -1543,7 +1652,7 @@ function drawProject() {
   const ups = el("section", { className: "pj-updates" }, el("h3", { text: "Updates" }),
     addLine("Write an update", () => postUpdate(v)),
     ...v.updates.map((u) => el("div", { className: "pj-update" }, healthBadge(u.health),
-      el("strong", { text: u.name }), el("time", { text: when(u.at) }), el("p", { text: u.text }))));
+      el("strong", { text: u.name }), el("time", { text: when(u.at) }), written(u.text, { open: openSite }))));
   const s = shape();
   const ans = listNow();
   const issuesBox = el("section", { className: "pj-project-issues" }, el("div", { className: "pj-project-issues-head" }, el("h3", { text: "Issues" }), select("Group", s.group, GROUPS.filter((g) => g[0] !== "project"), (g) => { s.group = g; draw(); refresh(); })), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
