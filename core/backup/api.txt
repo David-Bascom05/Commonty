@@ -703,6 +703,7 @@ crate::usedmap::ntfs: pub struct Boot :: pub serial: [u8; 8]
 crate::usedmap::ntfs: pub struct Boot :: pub total_sectors: u64
 crate::usedmap::swap: pub fn page_size(dev: &dyn ReadAt) -> Result<Option<u64>>
 crate::usedmap::swap: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>
+crate::usedmap::xfs: pub fn agfl_blocks(dev: &dyn ReadAt, s: &Super, ag: u64) -> Result<Vec<u64>>
 crate::usedmap::xfs: pub fn free_extents(dev: &dyn ReadAt, s: &Super, ag: u64) -> Result<Vec<(u64, u64)>>
 crate::usedmap::xfs: pub fn read_super(dev: &dyn ReadAt) -> Result<Super>
 crate::usedmap::xfs: pub fn used(dev: &dyn ReadAt) -> Result<UsedMap>

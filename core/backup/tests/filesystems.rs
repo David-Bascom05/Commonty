@@ -397,12 +397,24 @@ fn xfs() {
         })
         .collect();
     let mut ours: Vec<(u64, u64)> = (0..sb.agcount).flat_map(|ag| usedmap::xfs::free_extents(&dev, &sb, ag).unwrap().into_iter().map(move |(s, l)| (ag * sb.agblocks + s, l))).collect();
+    // `freesp` also lists each block of an AG's free list (the AGFL) as a free block of its own, which
+    // the free-space btree does not hold, whether mkfs filled that list depends on the xfsprogs: those
+    // blocks are kept as used, so what is compared is `freesp` without them, and every one of them must
+    // have been there to leave out
+    let agfl: std::collections::BTreeSet<u64> = (0..sb.agcount).flat_map(|ag| usedmap::xfs::agfl_blocks(&dev, &sb, ag).unwrap().into_iter().map(move |b| ag * sb.agblocks + b)).collect();
+    let listed: Vec<(u64, u64)> = want.iter().copied().filter(|&(s, l)| l == 1 && agfl.contains(&s)).collect();
+    assert!(listed.len() <= agfl.len());
+    want.retain(|w| !listed.contains(w));
     want.sort();
     ours.sort();
     assert_eq!(ours, want);
     let map = usedmap::used_map(&dev).unwrap();
     assert_eq!(map.label, "data");
     assert_eq!(map.used.total() / sb.block, sb.dblocks - want.iter().map(|w| w.1).sum::<u64>());
+    // and the free-list blocks are used, never lost
+    for b in &agfl {
+        assert!(map.used.contains_range(b * sb.block, (b + 1) * sb.block), "free-list block {b} is kept as used");
+    }
     let (restored, _, _, _) = image_and_restore(&img, &[]);
     run("xfs_repair", &["-n", "-f", restored.to_str().unwrap()]);
 }
