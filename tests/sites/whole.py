@@ -1,6 +1,6 @@
 # A site from a push to being taken down: set up on the laptop, built by the
 # commands its workflow names, on both of the member's boxes, there when one of
-# them is not, changed by the next push, and gone from both boxes when it is
+# them is off, changed by the next push, and gone from both boxes when it is
 # taken down, with the repository left as it was. The job that runs a workflow
 # in a VM is tested in tests/ci; here its steps run on the laptop.
 import json
@@ -114,13 +114,13 @@ with subtest("a push, a site made from it, its build, and both boxes answer"):
         assert kept(m)
     assert "404" in a1.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Host: none--ann.sites.example' http://127.0.0.1:7495/")
 
-with subtest("one box is off: a visitor sees the site as before"):
-    a1.block()
-    laptop.fail(f"curl -s -m 2 http://{about['a1']['ip']}:7480/")
+with subtest("one box is off: a visitor sees the site as before, and the box has it when it is back"):
+    a1.succeed("systemctl stop commonty-sites commonty-storage")
+    a1.fail("curl -s -m 5 http://127.0.0.1:7495/")
     for _ in range(5):
         assert visit(a2).strip() == "the first page"
-    a1.unblock()
-    laptop.wait_until_succeeds(f"curl -s -m 2 -o /dev/null http://{about['a1']['ip']}:7480/", timeout=60)
+    a1.succeed("systemctl start commonty-storage commonty-sites")
+    served(a1, "the first page")
 
 with subtest("the next push replaces the page"):
     push("the second page")
@@ -135,8 +135,9 @@ with subtest("taken down, no box keeps a file of it and the repository is whole"
         assert not kept(m), kept(m)
         m.wait_until_succeeds(f"curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: {HOST}' http://127.0.0.1:7495/ | grep -q 404", timeout=60)
         assert repository(m) == before[n], repository(m) - before[n]
-        print(n, "holds the page's text in:", m.succeed("grep -rl 'the second page' /data/storage || true").split())
     assert "has no site" in laptop.succeed(f"{env} commonty-cli site show blog")
     laptop.succeed(f"cd /root && {env} git clone -q commonty://ann/blog again")
-    assert laptop.succeed("cd /root/again && git log --format=%s | head -1 && cat page.txt").split("\n")[:2] == ["the second page"] * 2
+    laptop.succeed("cd /root/again && git fsck --full && grep -q 'the second page' page.txt")
+    head = "git rev-parse HEAD"
+    assert laptop.succeed(f"cd /root/again && {head}") == laptop.succeed(f"cd /root/w && {head}")
 print(f"from the first push to the end: {time.time() - began:.0f} s")
