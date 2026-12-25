@@ -47,27 +47,7 @@
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
-  crate =
-    dir:
-    lib.fileset.toSource {
-      root = dir;
-      fileset = lib.fileset.unions [
-        (dir + "/Cargo.toml")
-        (dir + "/src")
-      ];
-    };
-  pure =
-    (import ../Cargo.nix {
-      inherit pkgs;
-      defaultCrateOverrides = pkgs.defaultCrateOverrides // {
-        commonty-app-core = _: { src = crate ./core; };
-        commonty-app-keystore = _: { src = crate ./keystore; };
-        tss-esapi-sys = _: {
-          nativeBuildInputs = [ pkg-config ];
-          buildInputs = [ tpm2-tss ];
-        };
-      };
-    }).workspaceMembers;
+  pure = (rust.workspace { }).workspaceMembers;
 
   # the workspace, the window's build script, configuration and icons, its
   # pages and isolation frame, fleet.json and the export renderer's font

@@ -67,6 +67,11 @@ in
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = [ pkgs.libopus ];
           };
+          # the key store's TPM library
+          tss-esapi-sys = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.tpm2-tss ];
+          };
         }
         # n0-future (under iroh) asks for tokio's test-util in its ordinary
         # dependencies but uses it only in its own tests: a shipped binary
