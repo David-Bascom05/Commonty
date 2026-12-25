@@ -101,12 +101,20 @@ async function toClipboard(text) {
   return did;
 }
 
+// how a copy went, for a screen reader: one place for the page, there before
+// the first words are, and outside every button, whose name would hide it
+let place = null;
+function status() {
+  if (!place?.isConnected) document.body.append(place = el("div", { className: "sr", role: "status" }));
+  return place;
+}
+
 // the small button every error has: Copy details, then a tick
 export function copyDetails(f) {
   learn(f);
   // only once something is wrong: the page starts without it
   import("./tip.js");
-  const said = el("span", { className: "sr", role: "status" });
+  const said = status();
   let timer = 0;
   const b = el("button", { type: "button", className: "c-copy", ariaLabel: "Copy details", dataset: { tip: "Copy details" }, onclick: async (e) => {
     e.stopPropagation();
@@ -116,7 +124,7 @@ export function copyDetails(f) {
     b.dataset.tip = said.textContent = did ? "Copied" : "Could not copy";
     clearTimeout(timer);
     timer = setTimeout(() => { b.classList.remove("done"); b.firstChild.replaceWith(icon("copy")); b.dataset.tip = "Copy details"; said.textContent = ""; }, 2000);
-  } }, icon("copy"), said);
+  } }, icon("copy"));
   return b;
 }
 
