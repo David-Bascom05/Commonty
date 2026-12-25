@@ -3069,10 +3069,10 @@ mod sections {
     use super::*;
 
     // an app the build lists has steps of its own, and no app is walked that
-    // the build does not list
+    // the build does not list; Backups is a page of the account menu, not an app
     #[test]
     fn the_apps_walked_are_the_apps_listed() {
-        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org"].contains(s)).collect();
+        let walked: std::collections::BTreeSet<&str> = SECTIONS.iter().copied().filter(|s| !["shell", "settings", "org", "backups"].contains(s)).collect();
         let listed = commonty_app_core::apps::BUILT.iter().copied().collect();
         assert_eq!(walked, listed);
     }
