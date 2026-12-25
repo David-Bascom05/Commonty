@@ -2313,8 +2313,8 @@ fn desktop() -> Vec<Step> {
         // in a window too narrow for both it lies over the page, which keeps its width
         s("PagesCommentsOver", "0", "=(() => { const c = document.querySelector('.cpanel').getBoundingClientRect(), m = document.querySelector('.pmain').getBoundingClientRect(); return innerWidth > 1100 ? m.right <= c.left + 1 : c.right <= innerWidth + 1 && m.right >= innerWidth - 20; })()"),
         s("PagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
-        s("PagesHistory", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'History')", "=document.querySelectorAll('.pages-pop .hitem').length >= 1"),
-        s("PagesHistoryView", "__w.click('.pages-pop .hitem')", "=document.querySelectorAll('.pages-pop .hblock').length >= 1 && !document.querySelector('.pages-pop .c-btn.primary')?.disabled"),
+        s("PagesHistory", "document.querySelector('.pages-screen .pmenu-open').click(); __w.click('.pmenu button', 'History')", "=document.querySelectorAll('.pages-pop .hitem').length >= 1 && document.querySelector('.pages-pop .hlist h3')?.textContent === 'Today' && document.querySelector('.pages-pop .hitem').ariaPressed === 'true' && document.querySelectorAll('.pages-pop .hblock').length >= 1"),
+        s("PagesHistoryView", "__w.click('.pages-pop .hitem')", "=document.querySelectorAll('.pages-pop .hblock').length >= 1 && document.querySelector('.c-popup-foot c-button:last-child')?.disabled === false"),
         s("PagesHistoryClose", "__w.click('.c-popup-x')", "=!document.querySelector('.c-popup')"),
         s("PagesSearch", "import('./app.js').then((m) => m.go('pages', { query: 'Welcome' }))", "=[...document.querySelectorAll('.psearch .phit b')].some((b) => b.textContent === 'Welcome')"),
         // a file of the account's, embedded from the slash menu

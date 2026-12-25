@@ -28,6 +28,7 @@ import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
 import { lines, place, step as cellStep, tableEl } from "./table.js";
 import { handle } from "./handle.js";
+import { history } from "./history.js";
 import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
 import { steps } from "./undo.js";
 
@@ -700,31 +701,7 @@ function iconPicker(page, current) {
 // the page's past: when it changed, how it looked then, and putting it back
 async function historyPopup(page) {
   await flush();
-  let h;
-  try { h = await ask({ do: "history", page }); } catch (e) { fail(e); return; }
-  const preview = el("div", { className: "hpreview" }, el("div", { className: "empty", text: "Pick a time to see the page then" }));
-  const list = el("div", { className: "hlist" });
-  let chosen = null;
-  const restore = el("button", { type: "button", className: "c-btn primary", text: "Put the page back to this", disabled: true, onclick: async () => {
-    try { await ask({ do: "history_restore", page, peer: chosen.peer, counter: chosen.counter }); p.close(); go("pages", { page }); } catch (e) { fail(e); }
-  } });
-  list.replaceChildren(...(h.versions.length ? h.versions.map((v, i) => el("button", { type: "button", className: "hitem", ariaPressed: "false",
-    onclick: async (ev) => {
-      // the button, taken before the wait: an event's `currentTarget` is gone after it
-      const here = ev.currentTarget;
-      try {
-        const r = await ask({ do: "history_view", page, peer: v.peer, counter: v.counter });
-        chosen = v;
-        restore.disabled = false;
-        for (const b of list.children) b.ariaPressed = "false";
-        here.ariaPressed = "true";
-        preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.table ? [el("table", { className: "hblock" }, ...b.table.rows.map((x) => el("tr", {}, ...x.cells.map((c) => el("td", { text: c.text })))))] : []), ...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
-          ...(!["divider", "table"].includes(b.type) || b.text ? [el("p", { className: `hblock ${["divider", "table"].includes(b.type) ? "text" : b.type}`, text: b.text || b.title || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
-      } catch (e) { fail(e); }
-    } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
-    : [el("div", { className: "empty", text: "No history yet" })]));
-  const p = popup({ title: "Page history", className: "pages-pop pages-history", body: el("div", { className: "hwrap" }, list, preview),
-    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Close", onclick: () => p.close() }), restore] });
+  history(page, { ask, fail, el, icon, popup, painted, then: () => go("pages", { page }) });
 }
 
 // the page's comment threads, in a panel beside the page
