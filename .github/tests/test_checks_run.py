@@ -80,6 +80,7 @@ FILES = {
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
     "app/web/screens/pages/edits.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/edits.test.mjs}"),
+    "app/web/screens/pages/fields.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/fields.test.mjs}"),
     "app/web/screens/pages/files.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/files.test.mjs}"),
     "app/web/shared/emoji/search.test.mjs": ("tests/default.nix", "${../app/web/shared/emoji/search.test.mjs}"),
     "app/web/screens/pages/kinds.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/kinds.test.mjs}"),

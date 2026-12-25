@@ -17,11 +17,11 @@ export const KINDS = [
   { type: "page", label: "Page", hint: "", words: "subpage sub-page new inside" },
   { type: "divider", label: "Divider", hint: "---", words: "line rule separator hr horizontal" },
   { type: "table", label: "Table", hint: "", words: "grid rows columns cells simple" },
+  { type: "database", label: "Database", hint: "", words: "table spreadsheet board calendar" },
   { type: "toc", label: "Contents", hint: "", words: "table of contents outline toc index" },
   // (one that `writes` is no kind: it puts words in the line)
   { type: "today", label: "Today's date", hint: "", words: "date day now time", writes: () => new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) },
   { type: "emoji", label: "Emoji", hint: ":", words: "smiley icon symbol face", writes: () => "" },
-  { type: "database", label: "Database", hint: "", words: "table spreadsheet board calendar" },
   { type: "attach", only: "image", label: "Photo from this device", hint: "", words: "image picture pic img upload" },
   { type: "photo", label: "Photo from Photos", hint: "", words: "image picture pic img" },
   { type: "attach", only: "video", label: "Video", hint: "", words: "film movie clip mp4 upload" },
