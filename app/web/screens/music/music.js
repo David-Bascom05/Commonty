@@ -435,6 +435,7 @@ function show(v) {
     if (f) f.value = "";
   }
   if (lib) { drawSide(whole(lib)); drawMain(); }
+  drawBar();
 }
 
 // ---- the main panel
@@ -564,7 +565,7 @@ const recordCard = (r) => ({ name: `${r.source}/${r.id}`, of: [r.title, r.by, r.
 
 // from its first song, or from `song` of it
 function playRecord(r, song) {
-  startStream({ title: song?.title ?? r.title, show: song?.by || r.by, feed: "", episode: "", key: "", art: r.art, seconds: song?.seconds, record: { source: r.source, id: r.id, song: song?.id } },
+  startStream({ title: song?.title ?? r.title, show: song?.by || r.by, feed: "", episode: "", key: "", art: r.art, seconds: song?.seconds, record: { source: r.source, id: r.id, song: song?.id, title: r.title, by: r.by } },
     { do: "cataloguePlay", source: r.source, id: r.id, song: song?.id }).then((stands) => { if (stands) readShelves(true); });
 }
 
@@ -1090,9 +1091,23 @@ function toggle() {
 // updated in place otherwise: the button under the pointer is never replaced by a new one
 let barShape = "";
 let barBits = null;
-// a phone's player, opened from the bar over the page
+// the player over the page: a press on the cover or the title in the bar opens it, and closes it again
 let open = false;
 function openPlayer(on) { open = on; panel = null; barShape = ""; drawBar(); if (page) page.querySelector(on ? ".mu-down" : ".mu-up")?.focus(); }
+// where the names in the player lead: the maker's page and the record's, each { name, to }
+function names(s, cur) {
+  const p = s?.podcast;
+  if (p?.record) return { by: { name: p.show, to: { kind: "maker", source: p.record.source, name: p.show } }, of: p.record.title ? { name: p.record.title, to: { kind: "record", source: p.record.source, id: p.record.id } } : null };
+  if (p?.feed) return { by: { name: p.show, to: { kind: "podcast", id: p.feed } } };
+  if (p?.key?.startsWith("archive\n")) return { by: { name: p.show, to: { kind: "archiveitem", id: p.key.split("\n")[1] } } };
+  if (p || !cur) return {};
+  const l = whole(lib);
+  const has = (x) => x.tracks.includes(s.track);
+  const artist = l.artists.find((a) => a.name === cur.artist && has(a)) ?? l.artists.find(has);
+  const album = l.albums.find(has);
+  return { by: artist && { name: cur.artist, to: { kind: "artist", id: artist.id } }, of: album && { name: album.title, to: { kind: "album", id: album.id } } };
+}
+const lead = (x, className) => el("button", { type: "button", className: `mu-lead ${className}`, text: x.name, onclick: () => show(x.to) }); // a name in the text, not a button's look
 let seeking = false;
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
@@ -1106,7 +1121,9 @@ function drawBar() {
   if (!on || (panel === "lyrics" && !cur?.lyrics)) panel = null;
   if (!on) open = false;
   bar.classList.toggle("open", open);
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, Boolean(s?.length), panel, open, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
+  for (const under of page.querySelectorAll(".mu-body, .mu-tabs")) under.inert = open;
+  const { by, of } = on ? names(s, cur) : {};
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, by, of, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, Boolean(s?.length), panel, open, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
   if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
     const btn = (label, name, onclick) => round(label, name, onclick, "", !on);
@@ -1124,8 +1141,8 @@ function drawBar() {
     const held = bar.contains(document.activeElement) && document.activeElement.matches("button") ? [document.activeElement.className.split(" on")[0], named(document.activeElement)] : null;
     bar.replaceChildren(
       round("Close the player", "down", () => openPlayer(false), "mu-down"),
-      el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: "Open the player", onclick: () => openPlayer(true) }) : null, pic,
-        el("span", {}, el("b", { text: cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing") }), el("small", { text: cur ? cur.artist || "Unknown artist" : "" }))),
+      el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: open ? "Close the player" : "Open the player", ariaExpanded: String(open), onclick: () => openPlayer(!open) }) : null, pic,
+        el("span", {}, el("b", { text: cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing") }), el("small", {}, by?.name ? lead(by, "by") : cur ? cur.artist || "Unknown artist" : ""), of ? lead(of, "of") : null)),
       el("div", { className: "mu-mid" },
         el("div", { className: "mu-ctls" }, btn("Previous", "previous", () => control("previous")), big, btn("Next", "next", () => control("next"))),
         el("div", { className: "mu-prog" }, t1, seek, t2)),
