@@ -157,6 +157,7 @@ test("one for reading: no keys, no answers, its text whole", async () => {
   assert.ok(press("Home") && t.view.scrollTop === 0);
   assert.ok(press("End") && t.view.scrollTop === end);
   assert.ok(press("a", { ctrlKey: true }) && t.picked().includes("last"));
+  assert.equal(t.pick.to.n, 62, "marked to the last line printed, not the empty rows under it");
   // a program that took the mouse: marking stays the person's
   assert.equal(t.told("down", 0, { clientX: 0, clientY: 0 }), false);
   await t.write(bytes("\x1bc\x1b[3J"));

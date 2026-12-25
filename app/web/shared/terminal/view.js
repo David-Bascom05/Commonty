@@ -307,9 +307,12 @@ export class Terminal {
     try { await navigator.clipboard.writeText(text); } catch { toast("Could not copy", { tone: "error" }); }
   }
 
+  // all there is, without the empty rows under it
   get whole() {
-    const r = this.reader;
-    return { from: { n: r.gone + this.base, x: 0 }, to: { n: r.gone + r.length - 1, x: r.cols }, other: Boolean(r.other) };
+    const r = this.reader, { base } = this;
+    let last = r.length - 1;
+    while (last > base && !textIn(r.line(last), 0, r.cols).trim()) last -= 1;
+    return { from: { n: r.gone + base, x: 0 }, to: { n: r.gone + last, x: r.cols }, other: Boolean(r.other) };
   }
 
   text() { return this.picked(this.whole).trimEnd(); }
