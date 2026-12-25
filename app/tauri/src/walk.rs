@@ -2136,6 +2136,10 @@ fn desktop() -> Vec<Step> {
         s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.c-popover .pw-gen')?.textContent.length === 20 && !!document.querySelector('.c-popover c-slider') && !!document.querySelector('.c-popover c-meter')"),
         s("PasswordsUse", "__w.click('.c-popover c-button', 'Use this')", "=!document.querySelector('.c-popover') && document.querySelector('.pw-pwrow c-field').value.length === 20"),
         s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
+        // the keys: n starts a new item (its name field is there), the arrows and Enter move along the list
+        s("PasswordsKeyN", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))", "=!!document.querySelector('.pw-name-input') && !document.querySelector('c-listitem[aria-selected=true]')"),
+        s("PasswordsKeyNCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form')"),
+        s("PasswordsKeyEnter", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
         s("PasswordsSlash", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))", "=!!document.activeElement?.closest('#pw-search')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
