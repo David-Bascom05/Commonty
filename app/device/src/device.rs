@@ -2543,6 +2543,8 @@ pub(crate) mod tests {
         assert!(crate::hooks::stop_running(&d, "nothing", &[]).is_err());
     }
 
+    // the test device is unix's (testing.rs)
+    #[cfg(unix)]
     #[test]
     fn an_app_is_told_of_its_own_files_a_sync_changed_or_deleted() {
         use std::collections::BTreeSet;
