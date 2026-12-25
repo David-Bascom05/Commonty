@@ -736,6 +736,7 @@ crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: impl<'scope> Actions<'scope, '_>
 crate::testing: impl<'scope> Actions<'scope, '_> :: pub fn act(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope)
 crate::testing: impl<'scope> Actions<'scope, '_> :: pub fn act_with_the_pin(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope)
+crate::testing: impl<'scope> Actions<'scope, '_> :: pub fn done_elsewhere(&mut self, command: &'static str, action: &str)
 crate::testing: pub const PIN: &str
 crate::testing: pub fn again(dir: &Path) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
