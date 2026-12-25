@@ -515,15 +515,54 @@ A comment may be on a line of the change, or a reply in such a conversation.
 Lists narrow by title, label and author. A diff is of one's own repository.
 
 Not yet: waiting for a change without polling (the change feed), logs and
-re-runs of a job by these commands, and use without the app unlocked (Limited
-keys). Line conversations have no screen.
+re-runs of a job by these commands, and use without the app unlocked. Line
+conversations have no screen.
+
+#### Git over HTTP, on this computer
+
+A key also answers the `commonty` command: with `COMMONTY_KEY=<id>:<secret>`
+and `COMMONTY_ADDRESS` set, `commonty git` sends each request, framed as to
+the app, to the same loopback address. It sends the secret nowhere else.
+Beyond reading and pushing, a key holds only the rights it was given: issues
+and pull requests (never approving, merging or the merge queue), releases,
+packages, and workflows (pushing a change to `.commonty/workflows` or
+`.github/workflows`: they run with the repository's secrets, so writing alone
+does not reach them). A request no right names is refused: secrets, deleting, visibility,
+another member's repositories.
+
+A program that cannot go through `commonty` (a build server's own git, a tool
+that wants a password) uses stock git at
+`http://127.0.0.1:41732/<you>/<repo>.git`, with a limited key: its id is the
+user name and its secret the password. Keys are made under Git, Keys, and on a
+repository's settings for that repository alone, its deploy keys
+(`core/git/keys`, `app/git` keys.rs, `app/web/screens/git/keys.js`). A key has a
+name, its repositories, read or write, and an end date at most a year away, a
+month if none is chosen. The secret is shown once; the list says when each key
+was last used; a revoked key is refused from its next request. Settings,
+Programs lists them with every other program's key.
+
+- Loopback only, and only while the app is unlocked. No box serves it, so there
+  is no push from another computer and none while the app is closed, and no box
+  is ever given a key's secret.
+- This computer checks the key and writes with its own device key, as for the
+  `git` command: branch protection, the queue and CI apply as they do to it.
+- A key names its repositories by the random id in each one's signed record,
+  not by name. It follows a rename, and never reaches a later repository of the
+  same name, whichever device deleted the first and made the second: every
+  request looks up the id the name has now.
+- A key has every branch of its repositories, and reads. Pushing is a
+  choice; replacing history and deleting a branch are each one more. It makes no
+  repository, and one push is at most 2 GiB.
+- Git LFS does not go over this address yet.
 
 ### Limited keys: Git's side
 
 One kind of key serves all of Commonty (limited-keys.md, `core/accounts/limited`,
 built apart from this page). Its `Repository` service declares what a key can
-name: a repository and branch patterns, and these actions. Git does not serve
-them yet. Where each is checked:
+name: a repository and branch patterns, and these actions. Git serves `fetch`,
+`create-branch`, `push`, `force-push` and `delete-branch`, on this computer
+alone (above). A key that writes through a box needs every reader to check it,
+which is not built. Where each is then checked:
 
 | action | checked |
 | --- | --- |
@@ -941,7 +980,35 @@ and in the app's command:
 talks only to the app, and the app reads the site for it. `path` must be one
 of the GETs above.
 
+The app reads and writes the rule sets by name (`rulesets`, `rulesetSave`,
+`rulesetDelete`), every rule a record can hold; a set that a reader would not
+read back is refused. A key and a program on this computer cannot.
+
 ## Pages
+
+A repository's front page has its branch, clone addresses and commands, latest
+commit with its checks, files and README, and beside them the description,
+topics, licence, releases, languages (code only, by size) and contributors (one
+per author address), counted from the copy on the device. The count is kept
+beside the copy under the commit it was counted at: the page shows the kept one
+at once, and a new commit is counted behind it from the commits since, or anew
+after a rewrite. Past 200,000 commits the page says how many it counted. The
+checks are what stands of the commit's runs: the newest attempt of each job.
+
+A repository's settings are a section each, listed beside them: General (name,
+description, topics, default branch), Access (who can see it), Branch and tag
+rules (the sets by name, one open at a time, saved whole), Actions, Deploy
+keys and Danger zone. A change is saved where it is made and says so there.
+
+Under the header every page has the same row: Back, Repositories, Profile,
+Notifications, Keys and Jump to (Ctrl+K), which finds a page, a repository or a
+file. Back goes where one came from, with the scroll place and the typed filter
+(`trail.js`). A repository's tabs show how many issues and pull requests are
+open.
+
+Every kind of page is reached from Git's first page, and each has a link to its
+parent; `tests/ui/crawl.js` walks the screens with made-up data and fails
+when one does not.
 
 The pages are one set of screens (`app/web/screens/git/`), drawn in the app
 from the `git` command and on `git.commonty.org` from the HTTP API. The kit

@@ -365,6 +365,7 @@ crate::crash: pub fn source_path(file: &str) -> String
 crate::crash: pub struct Waiting
 crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: About { repo: String, at: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionUpdate { repo: String, uses: String, to: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionUpdates { repo: String }
@@ -421,6 +422,9 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Repo
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Repos
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Revise { repo: String, number: u64 }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RulesetDelete { repo: String, name: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RulesetSave { repo: String, set: serde_json::Value }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Rulesets { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunDelete { repo: String, run: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSave { repo: String, run: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSummary { repo: String, run: String }

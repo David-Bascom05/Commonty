@@ -366,6 +366,44 @@ in
         mv log $out
       '';
 
+  # where one came from in Git, and the way back there
+  git-ui =
+    pkgs.runCommand "git-ui-test"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        mkdir -p screens/git
+        cp ${../app/web/screens/git/trail.js} screens/git/trail.js
+        cp ${../app/web/screens/git/trail.test.mjs} screens/git/trail.test.mjs
+        HOME=$TMPDIR node --test screens/git/trail.test.mjs
+        touch $out
+      '';
+
+  # every page of the app's screens reached, and left to its parent, by the
+  # links that show (tests/ui/crawl.js), and a repository's settings used with a
+  # box that answers late or not at all (tests/ui/settings.js), and its front page
+  # over runs run again and a count still going (tests/ui/front.js)
+  ui-crawl =
+    pkgs.runCommand "ui-crawl"
+      {
+        # a screen with form fields needs a font to measure, or Chromium stops
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium settings >> log || { cat log; exit 1; }
+        rm -rf served home
+        bash ${./ui/crawl-test.sh} ${./ui} ${../app/web} ${pkgs.chromium}/bin/chromium front >> log || { cat log; exit 1; }
+        cat log
+        mv log $out
+      '';
+
   # Photos' video player in a real Chromium, on phone-like samples made with
   # ffmpeg (tests/photos/video-test.sh)
   photos-video =

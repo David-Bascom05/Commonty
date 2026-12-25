@@ -5,6 +5,7 @@ crate: pub mod frame
 crate: pub mod gate
 crate: pub mod install
 crate: pub mod ipc
+crate: pub mod keyed
 crate: pub mod peer
 crate: pub mod proto
 crate: pub mod server
@@ -17,7 +18,9 @@ crate::client: impl Client :: pub fn connect(service: Service) -> Result<Client,
 crate::client: impl Client :: pub fn connect_at(address: &std::path::Path, service: Service, interactive: bool) -> Result<(Client, Value), String>
 crate::client: impl Client :: pub fn connect_with(service: Service) -> Result<(Client, Value), String>
 crate::client: impl Client :: pub fn into_halves(self) -> Result<crate::ipc::Halves, String>
+crate::client: impl Client :: pub fn keyed(address: String, key: String) -> Client
 crate::client: impl Client :: pub fn take(&mut self, to: &mut dyn Write, most: u64) -> Result<u64, String>
+crate::client: impl Read for Way
 crate::client: pub const NOT_RUNNING: &str
 crate::client: pub struct Client
 crate::frame: #[derive(Debug, PartialEq, Eq)] pub enum Frame
@@ -131,6 +134,14 @@ crate::ipc::win: pub fn default_address() -> io::Result<PathBuf>
 crate::ipc::win: pub struct Closer(isize, bool)
 crate::ipc::win: pub struct Listener
 crate::ipc::win: pub struct Watcher(isize)
+crate::keyed: impl Answered
+crate::keyed: impl Answered :: pub const KIND: &'static str
+crate::keyed: impl Write for Chunked<'_>
+crate::keyed: pub const ADDRESS: &str
+crate::keyed: pub const KEY: &str
+crate::keyed: pub const PATH: &str
+crate::keyed: pub fn send(address: &str, key: &str, frames: impl FnOnce(&mut dyn Write) -> Result<(), String>) -> Result<Box<dyn Read + Send>, String>
+crate::keyed: pub struct Answered
 crate::peer: #[cfg(any(target_os = "linux", target_os = "android"))] pub fn plain(pid: u32) -> bool
 crate::peer: #[cfg(any(target_os = "linux", target_os = "android"))] pub fn read(pid: u32) -> Option<Proc>
 crate::peer: #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))] pub fn plain(_pid: u32) -> bool
