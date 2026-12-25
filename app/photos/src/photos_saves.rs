@@ -2,7 +2,7 @@
 //! saves.rs): on this device when the call returns, with a sync under way or
 //! no box in reach, and sent by the device later.
 use commonty_app_device::device::Device;
-use commonty_app_device::saves::{NotSaved, Stamp, Saves, Text, MOST_BYTES};
+use commonty_app_device::saves::{NotSaved, Stamp, Saves, MOST_BYTES};
 use commonty_photos_store::{joined, library};
 use commonty_storage::merged::Join;
 
@@ -15,44 +15,65 @@ fn join_of(name: &str) -> Join {
     if name.starts_with(library::DETAILS) { joined::details } else { joined::album }
 }
 
-// the newest text, with any typed beside it on another device joined in
-fn read(s: &Saves, name: &str) -> Result<Option<(Vec<u8>, Text)>, String> {
+// Every text of a name joined, and the stamps of those that were
+struct Now { all: Vec<u8>, joined: Vec<Stamp> }
+
+fn read(s: &Saves, name: &str) -> Result<Option<Now>, String> {
     let Some(t) = s.read(name)? else { return Ok(None) };
-    let mut all = t.bytes.clone();
+    let (mut all, mut joined) = (t.bytes.clone(), vec![t.stamp]);
     for o in &t.others {
-        all = join_of(name)(None, &all, &s.read_other(name, o.stamp)?).ok_or_else(|| format!("{name} does not read, so it is left as it is"))?;
+        // one that cannot be read now stays beside, for a later change
+        match s.read_other(name, o.stamp) {
+            Ok(other) => {
+                all = join_of(name)(None, &all, &other).ok_or_else(|| format!("{name} does not read, so it is left as it is"))?;
+                joined.push(o.stamp);
+            }
+            Err(e) => eprintln!("photos: {name} not joined yet: {e}"),
+        }
     }
-    Ok(Some((all, t)))
+    Ok(Some(Now { all, joined }))
 }
 
 pub(crate) fn get(d: &Device, name: &str) -> Result<Vec<u8>, String> {
-    read(&d.saves("photos"), name)?.map(|r| r.0).ok_or_else(|| format!("{name} is not there"))
+    read(&d.saves("photos"), name)?.map(|r| r.all).ok_or_else(|| format!("{name} is not there"))
 }
 
-// Saved on the text `on`; the ones that were joined into it let go
-fn save(s: &Saves, name: &str, bytes: &[u8], on: Option<&Text>) -> Result<bool, String> {
-    match s.save_now(name, bytes, on.map(|t| t.stamp)) {
-        Ok(_) => {
-            for o in on.map(|t| t.others.as_slice()).unwrap_or_default() {
-                s.remove(name, o.stamp).map_err(|e| e.to_string())?;
-            }
-            Ok(true)
-        }
-        Err(NotSaved::Changed) => Ok(false),
-        Err(e) => Err(e.to_string()),
-    }
-}
+// one change at a time: two of this device's never save over each other
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Read, changed and saved; made again from the newer text if one was saved
-/// meanwhile.
+/// meanwhile, until it is.
 pub(crate) fn update(d: &Device, name: &str, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
     let s = d.saves("photos");
-    for _ in 0..8 {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
         let now = read(&s, name)?;
-        let Some(new) = change(now.as_ref().map(|r| r.0.as_slice()))? else { return Ok(now.map(|r| r.0)) };
-        if save(&s, name, &new, now.as_ref().map(|r| &r.1))? { return Ok(Some(new)); }
+        let Some(new) = change(now.as_ref().map(|r| r.all.as_slice()))? else { return Ok(now.map(|r| r.all)) };
+        let Some(joined) = now.map(|r| r.joined) else {
+            match s.save_now(name, &new, None) {
+                Ok(_) => return Ok(Some(new)),
+                Err(NotSaved::Changed) => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        };
+        // saved on this device's own text while one waits to be sent (a
+        // newer one from another device may be listed before it), else on
+        // the newest: only that one is taken
+        for on in &joined {
+            match s.save_now(name, &new, Some(*on)) {
+                Ok(_) => {
+                    for other in joined.iter().filter(|o| *o != on) {
+                        s.remove(name, *other).map_err(|e| e.to_string())?;
+                    }
+                    return Ok(Some(new));
+                }
+                Err(NotSaved::Changed) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        // saved meanwhile: read and changed again
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    Err(format!("{name} keeps changing; try again"))
 }
 
 pub(crate) fn put(d: &Device, name: &str, bytes: &[u8]) -> Result<(), String> {

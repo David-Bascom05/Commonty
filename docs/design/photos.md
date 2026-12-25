@@ -432,9 +432,18 @@ Threats, each with its test:
   filled, ordered and deleted with the client away, then read again from a
   closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
 - A deleted album coming back from what storage still lists: the same test.
+- A change refused because another device's newer one is beside this
+  device's unsent one: both are taken in
+  (`photos_an_album_changed_on_two_devices_is_never_refused`).
+- An older app rewriting an album dropping its description, cover or order
+  (`an_older_app_rewriting_an_album_leaves_its_details`, core/photos/store).
+- A box that does not answer holding up the library while originals are
+  downloaded: the library is held only to look each one up; what was not
+  saved is named, and a download can be stopped
+  (`photos_a_download_holds_nothing_up_and_says_what_it_did_not_save`).
 - A photo's name writing outside the folder an album is downloaded to, or
   over a file there (names come from imports and other devices): only the
-  name's last part, always a new file
+  name's last part, always a new file, Windows' device names marked
   (`a_saved_original_stays_in_the_folder_and_writes_over_nothing`).
 
 ## Programs and services (the Photos API)

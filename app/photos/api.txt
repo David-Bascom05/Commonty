@@ -29,6 +29,8 @@ crate::map: pub fn weekly(device: &Device, now: u64)
 crate::map: pub fn world_tile(path: &str) -> Result<Vec<u8>, String>
 crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub const DECODER_RANKS: &str
 crate::photos: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub fn decoders_first()
+crate::photos: #[cfg(not(target_os = "android"))] impl OfSitting for Downloads
+crate::photos: #[cfg(not(target_os = "android"))] pub type Fetch = Box<dyn Fn(&Device, &str) -> Result<Vec<u8>, String> + Send>
 crate::photos: impl Blobs for Sending<'_>
 crate::photos: impl Blobs for Store<'_>
 crate::photos: impl Drop for Open
@@ -59,8 +61,12 @@ crate::photos: pub struct Sending<'a>
 crate::photos: pub struct Sending<'a> :: pub boxes_failed: std::sync::atomic::AtomicBool
 crate::photos: pub struct Store<'a>(pub &'a Device)
 crate::photos: pub trait PhotosExt
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_from(&self, action: &Value, folder: PathBuf, fetch: Fetch) -> Result<usize, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_start(&self, action: &Value, folder: PathBuf) -> Result<usize, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_state(&self) -> Result<Value, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_download_stop(&self) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>
-crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_save_originals(&self, action: &Value, folder: &std::path::Path) -> Result<usize, String>
+crate::photos: pub trait PhotosExt :: #[cfg(not(target_os = "android"))] fn photos_original_from(&self, action: &Value, fetch: Fetch) -> Result<(String, Vec<u8>), String>
 crate::photos: pub trait PhotosExt :: #[cfg(not(target_os="android"))] fn photos_add_paths(&self, paths:Vec<std::path::PathBuf>) -> Result<Value, String>
 crate::photos: pub trait PhotosExt :: fn hidden_open(&self) -> bool
 crate::photos: pub trait PhotosExt :: fn photo_bytes(&self, path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
