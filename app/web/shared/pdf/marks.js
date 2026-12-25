@@ -121,7 +121,8 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
   colors.addEventListener("change", (e) => {
     color = e.detail;
     if (!picked || picked.color === color) { show(); return; }
-    const m = { page: picked.page, kind: picked.kind, color, boxes: picked.boxes };
+    // a mark of the file stays itself, with what else it holds
+    const m = { page: picked.page, kind: picked.kind, color, boxes: picked.boxes, was: picked.at === undefined ? picked.was : picked };
     const next = without(picked);
     change({ ...next, fresh: [...next.fresh, m] }, m);
   });
@@ -272,7 +273,9 @@ export function pdfMarks(root, pages, { ask, onSaved, onDone }) {
     show();
     let word = "";
     try {
-      const { session, beside } = await ask({ do: "save", marks: { gone: now.gone.map((m) => [m.page, m.at]), new: now.fresh } });
+      const { session, beside } = await ask({ do: "save", marks: {
+        gone: now.gone.filter((g) => !now.fresh.some((m) => m.was === g)).map((g) => [g.page, g.at]),
+        new: now.fresh.map((m) => ({ ...m, was: m.was?.at })) } });
       if (closed) return;
       onSaved(session);
       // the marks as the file has them now, all at once: nothing blinks

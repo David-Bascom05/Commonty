@@ -40,7 +40,8 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
 
 A highlight (`marks.rs`) is the PDF's own kind of annotation with its look beside it, so other programs show
 it. The look is multiplied onto the page as ink is, and the letters stay black. A page's `/Annots` is written
-into the page itself; everything else on it stays as it was.
+into the page itself; everything else on it stays as it was. A mark coloured anew stays the same annotation,
+with who made it, its comment and the answers to it.
 
 - The library does not draw annotations. The window draws the marks over the page's picture
   (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, for reading too. Other kinds are not

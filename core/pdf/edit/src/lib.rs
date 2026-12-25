@@ -17,7 +17,7 @@ mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
-pub use marks::{mark, marks, words, Bounds, Mark, Shape, Word};
+pub use marks::{mark, marks, words, Bounds, Change, Mark, Shape, Word};
 pub use rewrite::may_delete;
 
 use std::fmt;

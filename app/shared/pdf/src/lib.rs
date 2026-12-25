@@ -14,7 +14,7 @@
 #![forbid(unsafe_code)]
 
 use commonty_pdf::{Cancel, Document, Error, Limits};
-use commonty_pdf_edit::{mark, marks, may_delete, may_save, save, words, Arrangement, Bounds, Mark, Placed, Refused, Shape};
+use commonty_pdf_edit::{mark, marks, may_delete, may_save, save, words, Arrangement, Bounds, Change, Mark, Placed, Refused, Shape};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -250,8 +250,8 @@ impl Viewer {
         if action["marks"].is_null() {
             return self.arranged(placed(&action["pages"]).ok_or(Refused::OtherFile)?, cancel);
         }
-        let (gone, new) = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
-        let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &gone, &new, cancel));
+        let changes = marked(&action["marks"]).ok_or(Refused::OtherFile)?;
+        let make = std::panic::AssertUnwindSafe(|| mark(&self.doc, &changes, cancel));
         Viewer::of(std::panic::catch_unwind(make).map_err(|_| Failure::Crashed)??, cancel)
     }
 
@@ -401,21 +401,20 @@ pub fn placed(pages: &Value) -> Option<Vec<Placed>> {
     pages.as_array()?.iter().map(one).collect()
 }
 
-/// Marks taken off (page, `at`) and put on (page, mark)
-pub type Marked = (Vec<(usize, usize)>, Vec<(usize, Mark)>);
-
-/// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "boxes" }] }`
-pub fn marked(marks: &Value) -> Option<Marked> {
+/// The marks the window asks to save: `{ "gone": [[page, at]], "new": [{ "page", "kind", "color", "boxes" }] }`.
+/// One in `new` with `was` is the mark at that place, changed
+pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>> {
     let int = |v: &Value| usize::try_from(v.as_u64()?).ok();
-    let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, int(&g[1])?))).collect::<Option<_>>()?;
+    let gone = marks["gone"].as_array()?.iter().map(|g| Some((int(&g[0])?, Change::Off(int(&g[1])?))));
     let new = marks["new"].as_array()?.iter().map(|m| {
         let shape = match m["kind"].as_str()? {
             "highlight" => Shape::Highlight(m["boxes"].as_array()?.iter().map(bounds).collect::<Option<_>>()?),
             _ => return None,
         };
-        Some((int(&m["page"])?, Mark { color: color(&m["color"])?, shape }))
-    }).collect::<Option<_>>()?;
-    Some((gone, new))
+        let mark = Mark { color: color(&m["color"])?, shape };
+        Some((int(&m["page"])?, if m["was"].is_null() { Change::On(mark) } else { Change::To(int(&m["was"])?, mark) }))
+    });
+    gone.chain(new).collect()
 }
 
 fn bounds(b: &Value) -> Option<Bounds> {
