@@ -1755,6 +1755,7 @@ dependencies = [
  "tokio",
  "ureq",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

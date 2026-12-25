@@ -948,6 +948,17 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
 
   (Whisper's time is with the full thirty-second window; the narrow window is faster and unreliable, below.) Qwen3-ASR is both the fastest and the most
   accurate of the three that ran here on a processor. It was not Whisper for a reason: Whisper was what had a plain C interface first.
+- **Before and after, on the same 73 recordings, one run after the other with nothing else running** (4 virtual CPUs of an Intel Xeon with
+  AVX-512, 15 GB of memory, no GPU, 4 threads; the engine alone, the model already loaded; Whisper as Dictation used it, with the narrow
+  window and the second look where that failed):
+
+  | engine | word errors | time for 481 s | per utterance (median / p90 / worst) |
+  |---|---|---|---|
+  | before: Whisper large-v3-turbo q5_0 | 4.43 % (51 of 1,150) | 794 s | 7.55 / 18.99 / 31.90 s |
+  | after: Qwen3-ASR-0.6B Q8 | 4.17 % (48 of 1,150) | 113 s | 1.32 / 2.48 / 6.35 s |
+
+  Seven times as fast in all. Three words in 1,150 are inside the noise: as accurate, not more. The tool is
+  `transcribe_a_folder_of_recordings` in `core/ai/engine/tests/asr.rs`; words are compared without case, punctuation and hyphens.
 - **After the end of speech, with the real models, the recorder gives the text in 1.4 to 1.6 s for a phrase and about 3.5 s for an 11 s sentence**
   (before: 6 to 15 s, sometimes 30). The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
   6 s, stretched on a loaded machine by timing a fixed piece of arithmetic), so that this cannot come back unseen.
