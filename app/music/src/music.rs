@@ -841,7 +841,7 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).remove_server(&Mine(&store), action["id"].as_str().ok_or("no server")?, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
-            Some("serverBrowse") | Some("serverAlbum") | Some("serverPlay") => {
+            Some("serverBrowse") | Some("serverAlbum") | Some("serverPlay") | Some("serverCover") => {
                 use crate::music_servers as sv;
                 let id = action["id"].as_str().ok_or("no server")?;
                 let src = o.lib.read().unwrap_or_else(|e| e.into_inner()).servers().active().find(|(k, _)| k.as_str() == id).map(|(_, s)| s.clone()).ok_or("that server is not one of yours")?;
@@ -849,6 +849,7 @@ impl MusicExt for Device {
                 match action["do"].as_str() {
                     Some("serverBrowse") => sv::browse(&sv::Web, &srv, action["query"].as_str()),
                     Some("serverAlbum") => sv::album(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?),
+                    Some("serverCover") => Ok(json!({ "name": sv::cover(&sv::Web, &sitting, id, &srv, action["cover"].as_str().ok_or("no cover")?)? })),
                     _ => {
                         let (a, song) = sv::song_of(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?, action["song"].as_str().ok_or("no song")?)?;
                         let (r, _) = sv::prepare(id, &srv, &song, &a.name, &|u| crate::music_remote::Remote::open_with(u, true), &sitting)?;
@@ -973,6 +974,8 @@ impl MusicExt for Device {
                 let _ = shelf.has_played(&page.found);
                 Ok(status_json(&p, Some(&sitting)))
             }
+            // a podcast's own picture, fetched once for the sitting as an Archive item's is
+            Some("podcastCover") => Ok(json!({ "name": crate::music_podcast::cover(&crate::music_podcast::Web, &sitting, action["url"].as_str().ok_or("no address")?, action["image"].as_str())? })),
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))

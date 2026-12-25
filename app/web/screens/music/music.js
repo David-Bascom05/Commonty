@@ -87,22 +87,34 @@ function cover(name, art_, shape = "") {
   box.style.setProperty("--h", hue(name || ""));
   const url = art(art_);
   const drawn = () => el("b", { text: initials(name || "") });
-  // an item of the Internet Archive has its own picture, fetched behind the page and put in when it is here
-  if (url && art_.startsWith("ia-") && !haveCovers.has(art_)) {
+  // an item of the Internet Archive ("ia-…"), a podcast ("pc:…") and another server's album ("sv:…") have
+  // their own picture, fetched behind the page and put in when it is here
+  const far = url && /^(ia-|pc:|sv:)/.test(art_);
+  if (far && !haveCovers.has(art_)) {
     box.append(drawn());
     wantCover(art_, box);
+  // the app let it go since: asked for again the next time
+  } else if (far) { box.append(el("img", { src: art(haveCovers.get(art_)), alt: "", decoding: "async", onerror: (e) => { haveCovers.delete(art_); e.target.replaceWith(drawn()); } }));
   // one that has no picture after all is drawn like the others without
   } else if (url) box.append(el("img", { src: url, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.target.replaceWith(drawn()) }));
   else box.append(drawn());
   return box;
 }
-const haveCovers = new Set();
+const haveCovers = new Map(); // by what is asked for, the name it is shown under
 const waitingCovers = new Map();
+const noCover = new Map(); // when one was asked for in vain: not again for ten minutes
 let fetchingCovers = 0;
 function wantCover(name, box) {
+  if (Date.now() - (noCover.get(name) ?? 0) < 600000) return;
   if (waitingCovers.has(name)) { waitingCovers.get(name).push(box); return; }
   waitingCovers.set(name, [box]);
   pumpCovers();
+}
+const images = new Map(); // a podcast's picture's address, when its feed was read just now
+function farCover(name) {
+  if (name.startsWith("pc:")) return ask({ do: "podcastCover", url: name.slice(3), image: images.get(name) });
+  if (name.startsWith("sv:")) { const [id, of] = name.slice(3).split("\n"); return ask({ do: "serverCover", id, cover: of }); }
+  return ask({ do: "archiveCover", id: name.slice(3) });
 }
 // four at a time, each once
 function pumpCovers() {
@@ -111,10 +123,10 @@ function pumpCovers() {
     if (fetching.has(name)) continue;
     fetching.add(name);
     fetchingCovers++;
-    ask({ do: "archiveCover", id: name.slice(3) }).then(() => {
-      haveCovers.add(name);
-      for (const box of waitingCovers.get(name) ?? []) if (box.isConnected) box.replaceChildren(el("img", { src: art(name), alt: "", decoding: "async" }));
-    }, () => {}).then(() => { // without its picture it is drawn as the others without
+    farCover(name).then((r) => {
+      haveCovers.set(name, r.name);
+      for (const box of waitingCovers.get(name) ?? []) if (box.isConnected) box.replaceChildren(el("img", { src: art(r.name), alt: "", decoding: "async" }));
+    }, () => { noCover.set(name, Date.now()); }).then(() => { // without its picture it is drawn as the others without
       waitingCovers.delete(name);
       fetching.delete(name);
       fetchingCovers--;
@@ -145,6 +157,12 @@ let queued = {};
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
 const songs = () => byId(lib.songs);
+// the picture of a list of songs: the first there is among them
+let arts = { of: null, by: null };
+const artOf = (l, ids) => {
+  if (arts.of !== l.songs) arts = { of: l.songs, by: new Map(l.songs.filter((s) => s.art).map((s) => [s.id, s.art])) };
+  return arts.by.get(ids.find((id) => arts.by.has(id))) ?? null;
+};
 
 function stopPolling() { if (poll) { clearInterval(poll); poll = null; } }
 function startPolling() {
@@ -362,10 +380,10 @@ function drawNote() {
 function savedItems(l) {
   const saved = {
     albums: l.albums.map((a) => ({ key: `a:${a.id}`, name: a.title, sub: `Album · ${a.artist || "Unknown artist"}`, art: a.art, to: { kind: "album", id: a.id } })).concat(l.saved.map((r) => ({ key: `s:${r.source}/${r.id}`, name: r.title, sub: `Album · ${r.by || "Unknown artist"}`, art: r.art, to: { kind: "record", source: r.source, id: r.id, found: r } }))),
-    playlists: l.playlists.map((p) => ({ key: `p:${p.id}`, name: p.name, sub: `Playlist · ${plural(p.tracks.length, "song")}`, to: { kind: "playlist", id: p.id } })),
-    artists: l.artists.map((a) => ({ key: `r:${a.id}`, name: a.name, sub: "Artist", round: true, to: { kind: "artist", id: a.id } })),
+    playlists: l.playlists.map((p) => ({ key: `p:${p.id}`, name: p.name, sub: `Playlist · ${plural(p.tracks.length, "song")}`, art: artOf(l, p.tracks), to: { kind: "playlist", id: p.id } })),
+    artists: l.artists.map((a) => ({ key: `r:${a.id}`, name: a.name, sub: "Artist", art: artOf(l, a.tracks), round: true, to: { kind: "artist", id: a.id } })),
     servers: servers.map((v) => ({ key: `v:${v.id}`, name: v.name, sub: v.http ? "Server · not encrypted" : "Server", to: { kind: "server", id: v.id } })),
-    podcasts: podcasts.map((p) => ({ key: `c:${p.feed}`, name: p.title || p.feed, sub: "Podcast", to: { kind: "podcast", id: p.feed } })),
+    podcasts: podcasts.map((p) => ({ key: `c:${p.feed}`, name: p.title || p.feed, sub: "Podcast", art: `pc:${p.feed}`, to: { kind: "podcast", id: p.feed } })),
   };
   return saved[chip] ?? [];
 }
@@ -531,7 +549,7 @@ function lookupChoice() {
 function homeParts(l) {
   const recent = [...l.albums].sort((a, b) => (b.added ?? 0) - (a.added ?? 0));
   const quick = [...recent.slice(0, 4).map((a) => ({ name: a.title, art: a.art, to: { kind: "album", id: a.id } })),
-    ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, to: { kind: "playlist", id: p.id } }))].slice(0, 6);
+    ...l.playlists.slice(0, 2).map((p) => ({ name: p.name, art: artOf(l, p.tracks), to: { kind: "playlist", id: p.id } }))].slice(0, 6);
   const { rows = [], played = [], asking = true } = shelves ?? {};
   const row = (r) => shelfPart(r.title, r.items.map(recordCard), () => show({ kind: "row", source: r.source, key: r.key, title: r.title }), `row:${r.source}:${r.key}`);
   return [
@@ -544,8 +562,8 @@ function homeParts(l) {
     // the first time: the places of the rows that are on their way
     !rows.length && asking && { name: "coming", draw: () => el("div", { ariaHidden: "true", className: "mu-coming" }, ...[0, 1].map(() => el("div", { className: "mu-cards" }, ...Array.from({ length: 8 }, () => el("span", { className: "mu-card" }, el("i", { className: "mu-art" }), el("i")))))) },
     shelfPart("Recently added", recent.slice(0, 12).map((a) => card(a.id, albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0), a.tracks)), recent.length > 12 ? () => show({ kind: "songs" }) : null),
-    shelfPart("Artists", l.artists.slice(0, 12).map((a) => card(a.id, { name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
-    shelfPart("Playlists", l.playlists.map((p) => card(p.id, { name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
+    shelfPart("Artists", l.artists.slice(0, 12).map((a) => card(a.id, { name: a.name, sub: plural(a.tracks.length, "song"), art: artOf(l, a.tracks) }, () => show({ kind: "artist", id: a.id }), true))),
+    shelfPart("Playlists", l.playlists.map((p) => card(p.id, { name: p.name, sub: plural(p.tracks.length, "song"), art: artOf(l, p.tracks) }, () => show({ kind: "playlist", id: p.id })))),
     shelfPart("Songs", l.songs.slice(0, 12).map((x) => card(x.id, { name: x.title, sub: x.artist || "Unknown artist", art: x.art }, () => play(lib.songs.map((y) => y.id), lib.songs.findIndex((y) => y.id === x.id)))), () => show({ kind: "songs" })),
     ...rows.slice(2).map(row)];
 }
@@ -641,7 +659,7 @@ function recordView() {
         return head;
       }, again: (n) => { n.querySelector(".by").lastChild.textContent = facts; } },
       { name: "actions", of: [r.title, r.by, r.art], draw: () => el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-play", ariaLabel: "Play", onclick: () => playRecord(r) }, icon("play")), saveButton(r)) },
-      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x) }))),
+      songs && tablePart(songs.map((x) => ({ key: `${source}/${id}/${x.id}`, title: x.title, sub: x.by || r.by, art: r.art, ms: x.seconds ? x.seconds * 1000 : null, play: () => playRecord(r, x), soon: () => warmRecord(r, x) }))),
       songs && r.licence && { name: "from", of: [r.licence, r.link], draw: () => el("p", { className: "mu-from", text: `${r.licence} · ${r.link.replace(/^https:\/\//, "")}` }) },
       { name: "more", draw: () => more }]);
     markNow();
@@ -664,7 +682,9 @@ function grid(title, action, none) {
 const rowView = () => grid(view.title, { do: "catalogueRow", source: view.source, key: view.key }, "Nothing here just now.");
 const makerView = () => grid(view.name, { do: "catalogueArtist", source: view.source, name: view.name }, "Nothing else by them.");
 
-// songs in a table: { key, title, sub, ms, play, more }. A row stays while its song does; what it
+const titleCell = (title, sub, pic) => el("td", {}, el("div", { className: "mu-rowtitle" }, pic, el("span", {}, el("b", { text: title }), el("small", { text: sub }))));
+
+// songs in a table: { key, title, sub, art, ms, play, more }. A row stays while its song does; what it
 // does and its number are the newest given
 const tablePart = (rows) => ({ name: "table", draw: () => table(rows), again: (n) => fillRows(n, rows) });
 function table(rows) {
@@ -675,11 +695,11 @@ function fillRows(t, rows) {
   const times = new Map(); // a song may stand twice in a playlist
   const body = fill(t.tBodies[0], rows.map((s) => {
     times.set(s.key, (times.get(s.key) ?? 0) + 1);
-    return { name: `${s.key}\n${times.get(s.key)}`, of: [s.title, s.sub, s.ms, Boolean(s.more)], draw: () => {
+    return { name: `${s.key}\n${times.get(s.key)}`, of: [s.title, s.sub, s.art, s.ms, Boolean(s.more)], draw: () => {
       const does = (what, ...x) => tr.__song[what](...x);
       const tr = el("tr", { dataset: { id: s.key }, tabIndex: 0, ...ahead(() => tr.__song.soon?.()), onclick: () => does("play"), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) does("play"); } },
         numCell("", s.title, () => does("play")),
-        el("td", {}, el("b", { text: s.title }), el("small", { text: s.sub || "Unknown artist" })),
+        titleCell(s.title, s.sub || "Unknown artist", cover(s.title, s.art)),
         el("td", { className: "r" }, el("span", { text: s.ms ? clock(s.ms) : "" }),
           s.more ? round(`More for ${s.title}`, "more", (e) => { e.stopPropagation(); does("more", e.currentTarget); }, "mu-more") : null));
       return tr;
@@ -720,7 +740,7 @@ function listed({ kind, title, by, facts, art_, ids, list }) {
         !list && rows.length && kind !== "Library" ? round(`Add ${title} to a playlist`, "plus", (e) => lists.addTo(e.currentTarget, n.__here.here)) : null);
       return n;
     }, again: press },
-    tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(here, i), more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
+    tablePart(rows.map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(here, i), more: (b) => lists.ofSong(b, s.id, list, s.at) }))),
     !rows.length && { name: "none", draw: () => el("p", { className: "mu-empty", text: list ? "No songs yet. Add one from the menu at the end of its row." : "Nothing in here yet." }) }];
 }
 
@@ -729,13 +749,15 @@ function podcastView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Opening the feed…" }));
   ask({ do: "podcastShow", url: view.id }).then((s) => {
     if (view.kind !== "podcast" || view.id !== s.feed) return;
-    const head = el("div", { className: "mu-hero" }, cover(s.title, null), el("div", {}, el("span", { className: "kind", text: "Podcast" }), el("h1", { text: s.title }),
+    const art_ = s.image ? `pc:${s.feed}` : null;
+    if (s.image) images.set(art_, s.image);
+    const head = el("div", { className: "mu-hero" }, cover(s.title, art_), el("div", {}, el("span", { className: "kind", text: "Podcast" }), el("h1", { text: s.title }),
       el("span", { className: "by" }, el("b", { text: s.author || "" }), ` · ${plural(s.episodes.length, "episode")}`)));
     head.style.setProperty("--h", hue(s.title));
     const playing = status?.podcast?.episode;
     const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", dataset: { id: e.id }, tabIndex: 0, onclick: () => playEpisode(s, e), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s, e); } },
       numCell(e.done ? "✓" : "", e.title, () => playEpisode(s, e)),
-      el("td", {}, el("b", { text: e.title }), el("small", { text: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · ") })),
+      titleCell(e.title, [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · "), cover(s.title, art_)),
       el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
     body.replaceChildren(head,
       el("div", { className: "mu-actions" }, el("button", { type: "button", className: "mu-btn", text: s.followed ? "Unfollow" : "Follow", onclick: () =>
@@ -804,7 +826,7 @@ function archiveItemView() {
       return el("tr", { tabIndex: 0, dataset: { id: archiveKey(r.item.id, f.name) }, onclick: press, onkeydown: (k) => { if (k.key === "Enter") press(); },
         onpointerenter: () => { timer = setTimeout(() => warm(r.item.id, f.name), 120); }, onpointerleave: () => clearTimeout(timer), onfocus: () => warm(r.item.id, f.name) },
         numCell(f.track ?? "", f.title, press),
-        el("td", {}, el("div", { className: "mu-rowtitle" }, cover(r.item.title, art_, "small"), el("span", {}, el("b", { text: f.title }), el("small", { text: f.format })))),
+        titleCell(f.title, f.format, cover(r.item.title, art_, "small")),
         el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" }));
     });
     body.replaceChildren(head, rows.length ? el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows))
@@ -814,6 +836,7 @@ function archiveItemView() {
   return body;
 }
 
+const serverArt = (id, x) => (x.cover ? `sv:${id}\n${x.cover}` : null);
 // another Subsonic server: its newest albums, or a search of it; opening one lists its songs
 function serverView() {
   const id = view.id;
@@ -826,8 +849,8 @@ function serverView() {
     list.replaceChildren(el("p", { className: "mu-empty", text: "Asking the server…" }));
     ask({ do: "serverBrowse", id, query }).then((r) => {
       list.replaceChildren(
-        ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: null }, () => show({ kind: "serveralbum", id, album: a.id }))),
-        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: null }, () => serverPlay(id, null, so))));
+        ...r.albums.map((a) => tile({ name: a.name, sub: a.artist, art: serverArt(id, a) }, () => show({ kind: "serveralbum", id, album: a.id }))),
+        ...r.songs.map((so) => tile({ name: so.title, sub: so.artist, art: serverArt(id, so) }, () => serverPlay(id, null, so))));
       if (!r.albums.length && !r.songs.length) list.replaceChildren(el("p", { className: "mu-empty", text: "Nothing found." }));
     }, (e) => list.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
   };
@@ -845,18 +868,18 @@ function serverView() {
 function serverAlbumView() {
   const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the server…" }));
   ask({ do: "serverAlbum", id: view.id, album: view.album }).then((r) => {
-    const head = el("div", { className: "mu-hero" }, cover(r.album.name, null), el("div", {}, el("span", { className: "kind", text: "Album on a server" }), el("h1", { text: r.album.name }),
+    const head = el("div", { className: "mu-hero" }, cover(r.album.name, serverArt(view.id, r.album)), el("div", {}, el("span", { className: "kind", text: "Album on a server" }), el("h1", { text: r.album.name }),
       el("span", { className: "by" }, el("b", { text: r.album.artist }), r.album.year ? ` · ${r.album.year}` : "")));
     head.style.setProperty("--h", hue(r.album.name));
     const rows = r.songs.map((so) => el("tr", { tabIndex: 0, dataset: { id: `${view.id}\n${so.id}` }, onclick: () => serverPlay(view.id, r.album.id, so), onkeydown: (k) => { if (k.key === "Enter") serverPlay(view.id, r.album.id, so); } },
-      numCell(so.track ?? "", so.title, () => serverPlay(view.id, r.album.id, so)), el("td", {}, el("b", { text: so.title }), el("small", { text: so.artist })), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
+      numCell(so.track ?? "", so.title, () => serverPlay(view.id, r.album.id, so)), titleCell(so.title, so.artist, cover(r.album.name, serverArt(view.id, r.album))), el("td", { className: "r", text: so.seconds ? clock(so.seconds * 1000) : "" })));
     body.replaceChildren(head, el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(says(el("p", { className: "mu-empty" }), `The server did not answer: ${e}`)));
   return body;
 }
 
 function serverPlay(id, album, so) {
-  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: `${id}\n${so.id}`, art: null, seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id });
+  startStream({ title: so.title, show: so.artist, feed: "", episode: "", key: `${id}\n${so.id}`, art: serverArt(id, so), seconds: so.seconds }, { do: "serverPlay", id, album: album ?? "", song: so.id });
 }
 
 // add a server: its address, the account and its password (checked once, then kept with the person's own records)
@@ -879,7 +902,7 @@ function serverAdd() {
 }
 
 function playEpisode(show, e) {
-  startStream({ title: e.title, show: show.title, feed: show.feed, episode: e.id, key: "", art: null, seconds: e.seconds }, { do: "podcastPlay", url: show.feed, episode: e.id });
+  startStream({ title: e.title, show: show.title, feed: show.feed, episode: e.id, key: "", art: show.image ? `pc:${show.feed}` : null, seconds: e.seconds }, { do: "podcastPlay", url: show.feed, episode: e.id });
 }
 
 // follow a podcast by its feed's address, or choose from an OPML list
@@ -929,12 +952,12 @@ function albumView() {
 function playlistView() {
   const { id } = view;
   return listing((l) => { const p = l.playlists.find((x) => x.id === id);
-    return p && { kind: "Playlist", title: p.name, ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
+    return p && { kind: "Playlist", title: p.name, art_: artOf(l, p.tracks), ids: p.tracks, list: p, facts: plural(p.tracks.length, "song") }; }, "That playlist is not here any more.");
 }
 function artistView() {
   const { id } = view;
   return listing((l) => { const a = l.artists.find((x) => x.id === id);
-    return a && { kind: "Artist", title: a.name, ids: a.tracks, facts: `${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}` }; }, "That artist is not here any more.");
+    return a && { kind: "Artist", title: a.name, art_: artOf(l, a.tracks), ids: a.tracks, facts: `${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}` }; }, "That artist is not here any more.");
 }
 // the sidebar's library as a page (a phone)
 const libraryView = () => libraryPanel();
@@ -994,11 +1017,11 @@ function fillOwn(body, l) {
   const ids = songs_.map((s) => s.id);
   const parts = [
     songs_.length > 0 && { name: "songs", draw: () => el("section", {}, el("h2", { className: "mu-h2", text: "Your songs" }), table([])),
-      again: (n) => fillRows(n.querySelector("table"), songs_.slice(0, 50).map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, ms: s.ms, play: () => play(ids, i) }))) },
+      again: (n) => fillRows(n.querySelector("table"), songs_.slice(0, 50).map((s, i) => ({ key: s.id, title: s.title, sub: s.artist, art: s.art, ms: s.ms, play: () => play(ids, i) }))) },
     shelfPart("Your albums", albums.map((a) => card(a.id, albumItem(a), () => show({ kind: "album", id: a.id }), false, () => play(a.tracks, 0), a.tracks))),
     shelfPart("Saved", l.saved.filter((r) => has(r.title, r.by)).map(recordCard)),
-    shelfPart("Your artists", artists.map((a) => card(a.id, { name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
-    shelfPart("Your playlists", lists.map((p) => card(p.id, { name: p.name, sub: plural(p.tracks.length, "song") }, () => show({ kind: "playlist", id: p.id })))),
+    shelfPart("Your artists", artists.map((a) => card(a.id, { name: a.name, sub: plural(a.tracks.length, "song"), art: artOf(l, a.tracks) }, () => show({ kind: "artist", id: a.id }), true))),
+    shelfPart("Your playlists", lists.map((p) => card(p.id, { name: p.name, sub: plural(p.tracks.length, "song"), art: artOf(l, p.tracks) }, () => show({ kind: "playlist", id: p.id })))),
   ].filter(Boolean);
   fill(body.firstChild, parts);
   markNow();
@@ -1027,6 +1050,7 @@ function searchFor(words) {
 // a suggestion's own play, and where it opens; a name of the library has no source
 function playName(n) {
   if (n.kind === "album" && n.source) return () => { remember(n.title); playRecord(n); };
+  if (n.kind === "song") return () => chooseName(n);
   const from = n.kind === "album" ? lib?.albums.find((x) => x.id === n.id) : n.kind === "playlist" ? lib?.playlists.find((x) => x.id === n.id) : null;
   return from?.tracks.length ? () => { remember(n.title); play(from.tracks, 0); } : null;
 }
@@ -1069,8 +1093,8 @@ function markNow() {
   }
 }
 
-// the place of a row's number: the number, and over it, on hover and on focus, a play button,
-// and on the song that sounds a pause button; one press does what it says
+// left of every song: its number and a play button, on the song that sounds a pause button;
+// one press does what it says
 function numCell(n, label, onPlay) {
   const b = el("button", { type: "button", className: "mu-pc", /* a row's own play button: no kit part sits inside a table row */ tabIndex: -1, dataset: { label }, ariaLabel: `Play ${label}`,
     onclick: (e) => { e.stopPropagation(); if (b.closest("tr")?.classList.contains("now")) toggle(); else onPlay(); } },
@@ -1183,7 +1207,7 @@ function drawBar() {
   }
   // what changes every second, in place
   const { big, t1, t2, seek } = barBits;
-  if (barBits.playing !== playing) { barBits.playing = playing; big.ariaLabel = playing ? "Pause" : "Play"; big.replaceChildren(icon(playing ? "pause" : "play")); }
+  if (barBits.playing !== playing) { barBits.playing = playing; big.ariaLabel = playing ? "Pause" : "Play"; big.replaceChildren(icon(playing ? "pause" : "play")); page.querySelector(".mu-panel-over")?.classList.toggle("playing", playing); }
   t1.textContent = on ? clock(s.ms) : "";
   t2.textContent = on ? clock(s.length) : "";
   if (!seeking) {
@@ -1250,14 +1274,15 @@ function drawPanel() {
   const top = panel === "queue" && was?.ariaLabel === "Queue" ? was.scrollTop : 0;
   was?.remove();
   if (!panel || !status) return;
-  const box = el("aside", { className: "mu-panel-over", ariaLabel: panel === "queue" ? "Queue" : "Lyrics" });
+  const box = el("aside", { className: `mu-panel-over${status.playing ? " playing" : ""}`, ariaLabel: panel === "queue" ? "Queue" : "Lyrics" });
   if (panel === "queue") {
     const all = songs();
     box.append(el("h2", { text: "Queue" }), ...status.order.map((i, n) => {
       const id = status.queue[i];
       const s = all.get(id), q = queued[id];
       if (!s && !q) return null;
-      return el("button", { type: "button", className: `mu-q${n === status.at ? " now" : ""}`, onclick: () => (s ? play(status.queue, i) : control("jump", { at: i })) }, el("b", { text: s?.title ?? q.title }), el("small", { text: s?.artist ?? q.show }));
+      return el("button", { type: "button", className: `mu-q${n === status.at ? " now" : ""}`, onclick: () => (n === status.at ? toggle() : s ? play(status.queue, i) : control("jump", { at: i })) },
+        el("span", { className: "mu-qp" }, icon("play"), icon("pause")), cover(s?.title ?? q.title, s ? s.art : q.art), el("span", {}, el("b", { text: s?.title ?? q.title }), el("small", { text: s?.artist ?? q.show })));
     }));
     // songs of a record, or an episode: their names are asked for once
     if (status.queue.some((id) => !all.has(id) && !queued[id])) {

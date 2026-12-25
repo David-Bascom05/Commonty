@@ -159,7 +159,10 @@
 .mu-panel-over h2 { font-size: 18px; margin-bottom: 8px; }
 .mu-panel-over p { margin: 0; color: var(--mu-muted); }
 .mu-panel-over p.past { color: var(--mu-ink); }
-.mu-q { display: grid; padding: 8px; border: 0; border-radius: 6px; background: none; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
+.mu-q { display: flex; align-items: center; gap: 12px; padding: 8px; border: 0; border-radius: 6px; background: none; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
+.mu-q .mu-art { width: 40px; height: 40px; }
+.mu-q > span:last-child { flex: 1; min-width: 0; display: grid; }
+.mu-qp { display: inline-flex; flex: none; }
 .mu-q:hover { background: var(--mu-lift); }
 .mu-q.now b { color: var(--mu-amber); }
 .mu-tabs, .mu-down { display: none; }
@@ -238,22 +241,22 @@
 .mu-podcast .mu-cards { flex-wrap: wrap; overflow: visible; padding: 8px 16px 4px; }
 .mu-podcast > .mu-name { margin: 12px 28px 0; max-width: 420px; display: block; box-sizing: border-box; width: calc(100% - 56px); }
 
-/* a row's number is a play button under the pointer or focus, a pause button on the song that sounds */
-.mu-table td.n { position: relative; width: 44px; }
-.mu-pc { position: absolute; inset: 0; margin: auto; width: 32px; height: 32px; border: 0; border-radius: 16px; background: none; color: var(--mu-ink); display: none; align-items: center; justify-content: center; cursor: pointer; }
-.mu-pc .i-pause { display: none; }
-.mu-table tr:hover .mu-pc, .mu-table tr:focus .mu-pc, .mu-table tr:focus-within .mu-pc, .mu-table tr.playing .mu-pc { display: inline-flex; }
-.mu-table tr:hover .num, .mu-table tr:focus .num, .mu-table tr:focus-within .num, .mu-table tr.playing .num { visibility: hidden; }
-.mu-table tr.playing .mu-pc .i-play { display: none; }
-.mu-table tr.playing .mu-pc .i-pause { display: inline-block; }
+/* left of every song its number and a play button, a pause button on the song that sounds */
+.mu-table td.n { width: 64px; padding-right: 0; white-space: nowrap; }
+.mu-table .num { display: inline-block; min-width: 20px; margin-right: 4px; vertical-align: middle; }
+.mu-pc { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--mu-ink); display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; cursor: pointer; }
+.mu-pc .i-pause, .mu-qp .i-pause { display: none; }
+.mu-table tr.playing .mu-pc .i-play, .mu-panel-over.playing .mu-q.now .i-play { display: none; }
+.mu-table tr.playing .mu-pc .i-pause, .mu-panel-over.playing .mu-q.now .i-pause { display: inline-block; }
 .mu-pc:hover { background: rgba(255, 255, 255, .12); } /* a veil on the dark page, as the other hovers */
-.mu-table tr.now .mu-pc { color: var(--mu-amber); }
+.mu-table tr.now .mu-pc, .mu-q.now .mu-qp { color: var(--mu-amber); }
 .mu-rowtitle { display: flex; align-items: center; gap: 12px; }
 .mu-rowtitle .mu-art { width: 40px; height: 40px; flex: none; }
-/* no pointer to hover with: the play button is there, not the number */
-@media (hover: none) {
-  .mu-pc { display: inline-flex; }
-  .mu-table .num { visibility: hidden; }
+/* a narrow window has no room for the number */
+@media (max-width: 720px) {
+  .mu-table td.n { width: 40px; padding-left: 8px; }
+  .mu-table th:first-child { font-size: 0; }
+  .mu-table .num { display: none; }
 }
 
 /* what to play, while the words are typed */
@@ -261,6 +264,7 @@
 .mu-sug { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
 .mu-sug:hover, .mu-sug.on { background: var(--mu-lift); }
 .mu-sug .mu-art { width: 40px; height: 40px; flex: none; }
+.mu-noplay { width: 32px; flex: none; }
 .mu-sug .mu-art.none { background: none; box-shadow: none; display: grid; place-items: center; color: var(--mu-muted); }
 .mu-sug .what { flex: 1; min-width: 0; display: grid; }
 .mu-sug .what b, .mu-sug .what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

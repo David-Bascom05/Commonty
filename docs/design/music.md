@@ -785,11 +785,17 @@ add songs. A record can be saved: it is then among the albums of the sidebar, on
 and in the search, on every device (`music/p/saved`, by catalogue and id,
 the later word of each standing; its songs stay with the catalogue).
 A record opens with its cover, its songs, each with a play
-button in its number's place (under the pointer, always without one; pause for
+button at its left that is always there (pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the
 newest press is the one that plays. Not yet:
 Music's own settings.
+
+Covers are everywhere a song or a list is named: each song's row, the queue,
+the suggestions. A playlist and an artist have the cover of their first song
+that has one. A podcast's picture and another Subsonic server's covers are
+asked of the podcast's and the server's own address when they are shown, kept
+in memory until the lock, 64 MB together; what is no picture is not shown.
 
 The page takes the window's whole width: a whole number of covers shares each
 row (three to eight, by the width of the page beside the sidebar), and they
