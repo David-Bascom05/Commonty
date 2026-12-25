@@ -18,10 +18,11 @@ on:
 permissions:
   contents: read
 
-# a queue branch built again replaces its older run; no other run waits for one
+# a push: the running run ends and only the newest waiting one stays; a queue
+# branch built again replaces its older run; a run started by hand is its own
 concurrency:
-  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   changes:
@@ -47,7 +48,7 @@ jobs:
         run: python3 -B .github/changes.py storage
 
   storage-required:
-    if: always() && needs.changes.outputs.mode != 'cache'
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'cache' }}
     needs: [changes, tests]
     runs-on: ubuntu-24.04
     steps:
@@ -103,7 +104,7 @@ jobs:
         run: cargo test --release --locked -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim
       - name: Clippy
         if: "!matrix.protection"
-        run: cargo clippy --locked --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim -- -D warnings
+        run: cargo clippy --locked --keep-going --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -p commonty-records-rules -p commonty-records -p commonty-records-store -p commonty-records-sim -- -D warnings
       # Git's tests over this storage, stock git included; app.yml's linux job
       # runs them as released
       - name: Git over this storage, protected

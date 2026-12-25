@@ -12,6 +12,7 @@ import * as gantt from "./gantt.js";
 import * as time from "./time.js";
 import * as reports from "./reports.js";
 import * as importer from "./import.js";
+import { act, field, note } from "./parts.js";
 
 export const ask = (action) => invoke("projects", { action });
 const pages = { gantt, time, reports, import: importer };
@@ -84,13 +85,14 @@ export function issueProps(v, prop, ids) {
   const e = v.extras;
   if (e?.extras?.gantt) {
     const manual = e.mode === "manual";
-    out.push(prop("Schedule", MODE_WORD[e.mode] ?? "Automatic", () => schedSet(r.id, { mode: manual ? "automatic" : "manual" })));
+    const schedSet = (change) => schedule(r.id, e, change);
+    out.push(prop("Schedule", MODE_WORD[e.mode] ?? "Automatic", () => schedSet({ mode: manual ? "automatic" : "manual" })));
     if (manual) {
-      out.push(prop("Start", e.start ? x.shortDate(e.start) : "None", () => dateAsk("Start", (d) => schedSet(r.id, { start: d }))));
-      out.push(prop("Finish", e.finish ? x.shortDate(e.finish) : "None", () => dateAsk("Finish", (d) => schedSet(r.id, { finish: d }))));
+      out.push(prop("Start", e.start ? x.shortDate(e.start) : "None", () => dateAsk("Start", (d) => schedSet({ start: d }))));
+      out.push(prop("Finish", e.finish ? x.shortDate(e.finish) : "None", () => dateAsk("Finish", (d) => schedSet({ finish: d }))));
     } else {
-      out.push(prop("Not before", e.notBefore ? x.shortDate(e.notBefore) : "None", () => dateAsk("Not before", (d) => schedSet(r.id, { notBefore: d }))));
-      out.push(prop("Duration", `${e.duration} working day${e.duration === 1 ? "" : "s"}`, () => durationAsk(e.duration, (n) => schedSet(r.id, { duration: n }))));
+      out.push(prop("Not before", e.notBefore ? x.shortDate(e.notBefore) : "None", () => dateAsk("Not before", (d) => schedSet({ notBefore: d }))));
+      out.push(prop("Duration", `${e.duration} working day${e.duration === 1 ? "" : "s"}`, () => durationAsk(e.duration, (n) => schedSet({ duration: n }))));
       if (e.start) out.push(el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Dates" }), el("span", { className: "plain", text: `${x.shortDate(e.start)} to ${x.shortDate(e.finish)}${e.spans ? ", its sub-issues" : ""}` })));
     }
   }
@@ -102,20 +104,22 @@ export function issueNotes(v) {
   const e = v.extras;
   if (!e) return [];
   const out = [];
-  if (e.aside?.length) out.push(el("p", { className: "pj-note bad", text: "This dependency makes a loop: it is set aside until one side is removed." }));
-  for (const w of e.warnings ?? []) out.push(el("p", { className: "pj-note bad", text: `Starts ${w.days} working day${w.days === 1 ? "" : "s"} before what it follows finishes.` }));
+  if (e.aside?.length) out.push(note("This dependency makes a loop: it is set aside until one side is removed."));
+  for (const w of e.warnings ?? []) out.push(note(`Starts ${w.days} working day${w.days === 1 ? "" : "s"} before what it follows finishes.`));
   for (const c of e.cross ?? []) out.push(crossNote(c, v.issue.id, () => x.refresh()));
   return out;
 }
 
 export function crossNote(c, issue, after, label = "") {
   const answer2 = async (accept) => {
+    line.remove();
     try { await ask({ do: accept ? "crossAccept" : "crossDismiss", issue, relation: c.relation }); } catch (err) { fail(err); }
     after();
   };
-  return el("div", { className: `pj-note${c.hidden ? "" : " bad"} pj-cross` }, el("span", { text: `${label}${c.text}${c.by ? `: ${c.by} ${c.byTitle}` : ""}` }),
-    c.hidden ? null : el("button", { type: "button", className: "pj-act ok", text: "Accept", onclick: () => answer2(true) }),
-    c.hidden ? null : el("button", { type: "button", className: "pj-act", text: "Dismiss", onclick: () => answer2(false) }));
+  const text = `${label}${c.text}${c.by ? `: ${c.by} ${c.byTitle}` : ""}`;
+  const line = el("div", { className: "pj-cross" }, c.hidden ? el("c-notice", { text }) : note(text),
+    c.hidden ? null : act("Accept", () => answer2(true), { variant: "primary" }), c.hidden ? null : act("Dismiss", () => answer2(false)));
+  return line;
 }
 
 // the issue's hours, the timer and logging, under its relations
@@ -147,6 +151,7 @@ export function safeUrl(v) {
 }
 
 async function customSend(ids, field, value) {
+  x.paintRows(ids, (r) => { r.custom = { ...r.custom, [field]: value }; });
   try { await ask({ do: "setCustom", ids, field, value }); } catch (e) { fail(e); }
   x.refresh();
 }
@@ -165,10 +170,13 @@ function customPick(f, r, ids) {
   }
   if (f.kind === "checkbox") { customSend(ids, f.id, !r.custom?.[f.id]); return; }
   const type = { number: "number", date: "date", url: "url" }[f.kind] ?? "text";
-  x.ask1(f.name, el("input", { type, value: r.custom?.[f.id] ?? "", ariaLabel: f.name, autofocus: true }), (val) => customSend(ids, f.id, val), () => customSend(ids, f.id, null));
+  x.ask1(f.name, field(f.name, { type, value: r.custom?.[f.id] ?? "", autofocus: true }), (val) => customSend(ids, f.id, val), () => customSend(ids, f.id, null));
 }
 
-async function schedSet(id, change) {
+// painted from what was set; the dates that follow from it are the app's
+async function schedule(id, held, change) {
+  Object.assign(held, change);
+  x.draw();
   try {
     const res = await ask({ do: "schedule", id, ...change });
     if (res.snapped) toast(res.reason);
@@ -177,9 +185,9 @@ async function schedSet(id, change) {
 }
 
 function dateAsk(title, then) {
-  x.ask1(title, el("input", { type: "date", ariaLabel: title, autofocus: true }), (v) => then(v || null), () => then(null));
+  x.ask1(title, field(title, { type: "date", autofocus: true }), (v) => then(v || null), () => then(null));
 }
 
 function durationAsk(n, then) {
-  x.ask1("Duration in working days", el("input", { type: "number", min: "0", max: "2000", value: String(n), ariaLabel: "Working days", autofocus: true }), (v) => then(Number(v)));
+  x.ask1("Duration in working days", field("Working days", { type: "number", value: String(n), autofocus: true }), (v) => then(Number(v)));
 }

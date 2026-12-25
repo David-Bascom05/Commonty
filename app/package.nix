@@ -75,6 +75,8 @@ let
     # data folders of the last releases, which the app's upgrade test opens
     ./device/tests/data
     ./web
+    # the guides the window shows (tauri/build.rs copies them in)
+    ../docs/guide
     ./isolation
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
@@ -113,6 +115,8 @@ let
       "commonty-app-device"
       "-p"
       "commonty-app-org"
+      "-p"
+      "commonty-app-files"
       "-p"
       "commonty-app-photos"
       "-p"

@@ -101,6 +101,7 @@ members = [
     "app/org",
     "app/photos",
     "app/movies",
+    "app/files",
     "app/music",
     "app/pages",
     "app/mail",
