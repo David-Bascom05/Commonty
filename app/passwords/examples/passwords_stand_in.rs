@@ -60,6 +60,10 @@ impl Backend for StandIn {
                 let r = items.iter().find(|r| r["id"] == id.as_str()).ok_or("no such login")?;
                 fit::code(r, &page, near, 59).map(Reply::Json)
             }
+            Request::PasswordsMake { length, symbols } => {
+                println!("make {length} {symbols}");
+                Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, symbols) })))
+            }
             Request::PasswordsKnown { origin, user, password } => {
                 println!("known {origin} {user}");
                 let page = Site::origin(&origin).ok_or("not a site")?;

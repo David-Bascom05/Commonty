@@ -414,6 +414,9 @@ pub enum Request {
         #[serde(default)]
         near: bool,
     },
+    /// a new strong password; nothing is kept of it
+    #[serde(rename = "passwords.make")]
+    PasswordsMake { length: u32, symbols: bool },
     /// whether a login just sent on that site is new, changed or kept already
     #[serde(rename = "passwords.known")]
     PasswordsKnown { origin: String, user: String, password: String },
@@ -746,7 +749,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
-            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
+            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -762,7 +765,7 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
@@ -836,6 +839,7 @@ impl Request {
             PasswordsFits { .. } => "passwords.fits",
             PasswordsFill { .. } => "passwords.fill",
             PasswordsCode { .. } => "passwords.code",
+            PasswordsMake { .. } => "passwords.make",
             PasswordsKnown { .. } => "passwords.known",
             PasswordsKeep { .. } => "passwords.keep",
             PasswordsOpen => "passwords.open",
@@ -1168,6 +1172,7 @@ impl Request {
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey | PasswordsOpen => Ok(()),
             PasswordsFits { origin } => site(origin),
+            PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
             PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } => {
                 site(origin)?;
                 login_id(id)

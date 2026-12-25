@@ -6,7 +6,7 @@ const at = document.getElementById("list");
 const port = chrome.runtime.connect({ name: `keep:${location.hash.slice(1)}` });
 const seen = watch(at);
 const press = (m) => (e) => { if (e.isTrusted && seen()) port.postMessage(m()); };
-const size = () => port.postMessage({ do: "size", height: document.body.offsetHeight });
+const size = () => port.postMessage({ do: "size", height: Math.ceil(document.body.getBoundingClientRect().height) });
 const no = () => el("button", { className: "quiet", textContent: "Not now", onclick: press(() => ({ do: "no" })) });
 
 const field = (label, value) => {

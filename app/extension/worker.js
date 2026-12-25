@@ -34,6 +34,8 @@ const fits = async (site, code, person = false) => {
   const v = await ask({ do: "passwords.fits", origin: site }, person);
   return code && v.ok ? { ...v, ok: { logins: v.ok.logins.filter((l) => l.code) } } : v;
 };
+// a new password, to be shown and filled after a press
+const made = (symbols, person = false) => ask({ do: "passwords.make", length: 20, symbols }, person);
 const origin = (url) => { try { const o = new URL(url).origin; return /^https?:/.test(o) ? o : null; } catch { return null; } };
 // the menus up now, by the token their frame made: where each belongs
 const menus = new Map();
@@ -53,10 +55,11 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
     // asked while the menu's page loads, which draws nothing until there is
     // something to show
     const code = m.code === true;
-    const first = fits(site, code);
-    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, first });
+    const make = m.fresh === true;
+    const first = make ? made(true) : fits(site, code);
+    menus.set(m.token, { tab: from.tab.id, document: from.documentId, site, code, make, first });
     first.then((v) => {
-      const up = v.ok ? v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed";
+      const up = v.ok ? make || v.ok.logins.length > 0 : v.why === "locked" || v.why === "closed";
       if (!up) menus.delete(m.token);
       answer(up);
     });
@@ -81,7 +84,8 @@ function menu(p, token) {
   at.port = p;
   const page = (m) => chrome.tabs.sendMessage(at.tab, { token, ...m }, { documentId: at.document }).catch(() => {});
   p.onDisconnect.addListener(() => { menus.delete(token); page({ do: "close" }); });
-  serve(p, () => at.site, at.code, page);
+  if (at.make) making(p, page, at.first);
+  else serve(p, () => at.site, at.code, page);
   p.onMessage.addListener((m) => { if (m.do === "size") page({ do: "size", height: m.height }); });
   at.first.then((v) => { if (menus.get(token) === at) p.postMessage(v); });
 }
@@ -119,6 +123,19 @@ function serve(p, site, code, page) {
       }
       p.postMessage({ filled: await page({ do: "fill", values }) === true });
     }
+  });
+}
+
+// the menu under a field for a new password: the one shown is the one filled
+function making(p, page, first) {
+  let now = null;
+  const say = (v) => { now = v.ok?.password ?? null; p.postMessage(v); };
+  first.then((v) => { now = v.ok?.password ?? null; });
+  p.onMessage.addListener(async (m) => {
+    if (m.do === "unlock") say(await made(true, true));
+    else if (m.do === "open") { await ask({ do: "passwords.open" }, true); p.disconnect(); }
+    else if (m.do === "another") say(await made(m.symbols !== false, true));
+    else if (m.do === "use" && now) p.postMessage({ filled: await page({ do: "fill", values: { fresh: now } }) === true });
   });
 }
 

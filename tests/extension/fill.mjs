@@ -47,6 +47,8 @@ const PAGES = {
   "/code": page(`<form onsubmit="return false"><label>Verification code <input id="c" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button>Verify</button></form>`),
   "/boxes": page(`<form onsubmit="return false"><fieldset><legend>Enter code</legend>${'<input class="c" maxlength="1" inputmode="numeric" style="width:40px">'.repeat(6)}</fieldset><button>Verify</button></form>`),
   "/both": page(form.replace("<button>", '<label>One-time code <input id="c" name="otp" maxlength="6" inputmode="numeric"></label><button>')),
+  "/join": page(`<form action="/none"><label>Email <input id="u" type="email" name="email"></label><br><br><label>Choose a password <input id="p" type="password" autocomplete="new-password"></label><br><br><label>Repeat password <input id="q" type="password" autocomplete="new-password"></label><br><br><button>Create account</button></form>`),
+  "/change": page(`<form action="/none"><label>Current password <input id="o" type="password" autocomplete="current-password"></label><br><br><label>New password <input id="p" type="password" autocomplete="new-password"></label><br><br><button>Change password</button></form>`),
   "/show": page(form.replace("</form>", '</form><button id="s">Show</button>')),
   "/script": page(`<div id="w"><input id="u" name="username"><input id="p" type="password"><button id="b" onclick="setTimeout(() => w.remove(), 100)">Sign in</button></div>`),
   "/one": page(`<form action="/two"><label>User name <input id="u" name="username" autocomplete="username"></label><button>Next</button></form>`),
@@ -318,6 +320,45 @@ test("a one-time code, in one field, in boxes, and beside the password", async (
     await until(async () => (await values(b))[1], who);
     assert.deepEqual([...await values(b), await b.locator("#c").inputValue()], want);
   }
+});
+
+test("a strong password for a new account, then saved", async () => {
+  const p = await visit("/join");
+  seen = [];
+  await p.fill("#u", "jo@moreno.test");
+  await p.click("#p");
+  const m = await menuUp(p); await wait(300);
+  const first = await m.locator(".made").textContent();
+  assert.match(first, /^[!-~]{20}$/);
+  assert.equal((await values(p))[1], "", "nothing before a press");
+  await shot(p, "make");
+  await m.locator(".more button").nth(1).click();
+  const plain = await until(async () => { const t = await m.locator(".made").textContent(); return t !== first && t; });
+  assert.match(plain, /^[A-Za-z0-9]{20}$/);
+  await wait(300);
+  await m.locator(".row").click();
+  await until(async () => (await values(p))[1], "filled");
+  assert.deepEqual([(await values(p))[1], await p.locator("#q").inputValue()], [plain, plain]);
+  assert.ok(!seen.some((l) => /^(fits|fill)/.test(l)), "nothing of the vault was asked");
+  await p.click("button"); await p.waitForURL("**/none*");
+  const b = await barUp(p);
+  await b.locator(".go").click();
+  await until(() => kept().length);
+  assert.equal(kept()[0], `keep https://library.test jo@moreno.test ${plain} "library.test" None`);
+});
+
+test("changing a password: the old one filled, a new one made", async () => {
+  const p = await visit("/change");
+  await p.click("#o");
+  const m = await menuUp(p); await wait(300);
+  await m.locator(".row", { hasText: "Library, Ana" }).click();
+  await until(() => p.locator("#o").inputValue(), "the old one");
+  assert.deepEqual([await p.locator("#o").inputValue(), (await values(p))[1]], ["made-up-ana", ""]);
+  await p.click("#p");
+  const n = await menuUp(p); await wait(300);
+  await n.locator(".row").click();
+  await until(async () => (await values(p))[1], "the new one");
+  assert.equal(await p.locator("#o").inputValue(), "made-up-ana");
 });
 
 const COVERS = {

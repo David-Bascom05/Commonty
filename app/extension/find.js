@@ -72,7 +72,7 @@ function alone(f) {
   const said = f.auto.split(/\s+/).map((t) => SAID[t]).find(Boolean);
   const all = `${f.name} ${f.label} ${f.hint}`.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.[\]]+/g, " ");
   const secret = f.type === "password";
-  if (f.type === "search" || W.search.test(f.name) || W.search.test(f.hint)) return { role: "other", sure: 2, all };
+  if (!secret && (f.type === "search" || W.search.test(f.name) || W.search.test(f.hint))) return { role: "other", sure: 2, all };
   if (said) {
     // a site that calls its password field a user name means neither
     if (secret && !["password", "newPassword", "code", "cardCode", "cardNumber"].includes(said)) return { role: "password", sure: 1, all };

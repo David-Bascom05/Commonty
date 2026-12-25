@@ -7,7 +7,7 @@ const list = document.getElementById("list");
 const port = chrome.runtime.connect({ name: location.hash.slice(1) });
 const seen = watch(list);
 const press = (m) => { if (seen()) port.postMessage(m); };
-const size = () => port.postMessage({ do: "size", height: document.body.offsetHeight });
+const size = () => port.postMessage({ do: "size", height: Math.ceil(document.body.getBoundingClientRect().height) });
 
 let at = -1;
 port.onMessage.addListener((v) => {

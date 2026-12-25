@@ -19,6 +19,13 @@ export const STATES = {
 
 /** The app's answer drawn into `at`; `pressed(event, message)` sends what a person pressed */
 export function draw(at, v, pressed) {
+  if (v.ok?.password) {
+    const another = (symbols) => (e) => pressed(e, { do: "another", symbols });
+    const plain = !/[^A-Za-z0-9]/.test(v.ok.password);
+    return at.replaceChildren(
+      el("button", { className: "row", onclick: (e) => pressed(e, { do: "use" }) }, el("span", { className: "words" }, el("span", { className: "name", textContent: "Use a strong password" }), el("span", { className: "sub made", textContent: v.ok.password }))),
+      el("div", { className: "more" }, el("button", { textContent: "Another", onclick: another(!plain) }), el("button", { textContent: plain ? "With symbols" : "Without symbols", onclick: another(plain) })));
+  }
   if (v.ok) {
     if (!v.ok.logins.length) return at.replaceChildren(note("No login saved for this site"));
     return at.replaceChildren(...v.ok.logins.map((l) => {

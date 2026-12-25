@@ -3,7 +3,7 @@
 Status: the first piece is built: choose a login field, press a login in the
 menu, and it is filled; the same from the popup. And a login sent is offered
 for saving, a changed password for updating; one-time codes are filled in
-fields that ask for one. For Chrome, Chromium, Edge
+fields that ask for one; a field for a new password is offered a strong one. For Chrome, Chromium, Edge
 and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
 plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
 
@@ -125,7 +125,7 @@ In `app/extension/`:
 **Shared with the app**, one Rust part under `core/passwords/`: which items
 fit a site, the generator, codes, passkey signing, later the report on weak
 ones. The Passwords screen is to use the same. Built: which items fit
-(`fit.rs`) and one-time codes (`codes.rs`). Without the public list of domain endings (Mozilla's, a new file
+(`fit.rs`), one-time codes (`codes.rs`) and new passwords (`made.rs`). Without the public list of domain endings (Mozilla's, a new file
 to agree on) "another host of the same site" means one name inside the other.
 
 **Budgets**: a page without fields ≤ 1 ms and 4 KB of script; with fields
@@ -143,7 +143,7 @@ browsers without a window or sound; a form that fails in life is added.
 
 On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
 
-- The finder is right on all 47 forms. They are ours, so this shows it does
+- The finder is right on all 48 forms. They are ours, so this shows it does
   what we meant, not how it does on the web at large. On 3,000 elements: 0.5
   to 1 ms with no field and 1 to 2 ms with 60; the first time up to 9 ms.
 - The extension as it is, through the real command and the real door, to a

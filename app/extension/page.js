@@ -14,9 +14,13 @@ if (!globalThis.commonty.page) {
   const form = (field) => {
     const { fields, at } = read(document);
     for (const g of find(fields)) {
-      if (!["login", "name", "code"].includes(g.kind)) continue;
+      if (!["login", "name", "code", "signup", "change"].includes(g.kind)) continue;
       const of = (role) => (g.fields[role] ?? []).map(at);
-      const f = { username: of("username")[0], password: of("password")[0], code: of("code") };
+      const f = { username: of("username")[0], password: of("password")[0], code: of("code"), fresh: [...of("newPassword"), ...of("again")] };
+      // a field for a new password takes a made one, and nothing kept
+      if (field && f.fresh.includes(field)) return { code: [], fresh: f.fresh };
+      if (g.kind === "signup") continue; // no login yet to fill
+      f.fresh = [];
       if (!field || f.username === field || f.password === field || f.code.includes(field)) return f;
     }
     return null;
@@ -37,7 +41,7 @@ if (!globalThis.commonty.page) {
     close();
     const token = crypto.randomUUID();
     const f = form(field);
-    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password }).catch(() => null);
+    const up = chrome.runtime.sendMessage({ do: "menu", token, code: !f.username && !f.password, fresh: f.fresh.length > 0 }).catch(() => null);
     show(field, token); // of no height until its page has something to show
     if (await up !== true && open?.token === token) close();
   };
@@ -72,7 +76,7 @@ if (!globalThis.commonty.page) {
     // what there is to fill, asked before the app is
     if (m.do === "wants") {
       const f = own && (m.token ? (open?.token === m.token ? form(open.field) : null) : form(null));
-      answer(f ? { login: Boolean(f.username || f.password), code: f.code.length > 0 } : null);
+      answer(f ? { login: Boolean(f.username || f.password), code: f.code.length > 0, fresh: f.fresh.length > 0 } : null);
     } else if (m.do === "fill") {
       // the fields as they are found now: a page may have changed since
       const f = m.token ? (open?.token === m.token ? form(open.field) : null) : form(null);
@@ -80,6 +84,7 @@ if (!globalThis.commonty.page) {
       if (f && own) {
         put(f.username, m.values.username);
         put(f.password, m.values.password);
+        for (const e of f.fresh) put(e, m.values.fresh);
         const code = m.values.code;
         // in boxes, one to each
         if (code) f.code.forEach((e, i) => put(e, f.code.length > 1 ? code[i] ?? "" : code));
