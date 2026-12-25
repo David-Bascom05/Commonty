@@ -1,5 +1,3 @@
-import os
-
 laptop.succeed(
     f"cp {nix['spareKey']} /tmp/spare && chmod 600 /tmp/spare",
     # this old key format does not carry its public half
@@ -78,13 +76,10 @@ def never_up(name):
         said(f"release {n} failed here before")
 
 
-parts = {
+run_parts({
     "kept": kept,
     "unhealthy": unhealthy,
     "never-boots": lambda: never_up("never-boots"),
     "no-unlock": lambda: never_up("no-unlock"),
     "hangs-early": lambda: never_up("hangs-early"),
-}
-assert list(parts) == json.loads(str(nix["parts"])), "releases-restart.nix lists other parts"
-for part in [os.environ["PART"]] if os.environ.get("PART") else parts:
-    parts[part]()
+})

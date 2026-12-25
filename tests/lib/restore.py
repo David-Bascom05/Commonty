@@ -1,4 +1,5 @@
 # Saving an enrolled box, and starting a test from one (tests/enrolled.py)
+import os
 import pathlib
 
 DISKS = ["empty0.qcow2", "empty1.qcow2", "box-efi-vars.fd"]
@@ -37,3 +38,11 @@ def restore(box, worker, laptop):
     laptop.wait_for_unit("multi-user.target")
     laptop.copy_from_host(str(saved / "fleet.tar"), "/tmp/fleet.tar")
     laptop.succeed("tar -xf /tmp/fleet.tar -C /tmp")
+
+
+def run_parts(parts):
+    """the test's independent cases: all, or the one this machine is for
+    (`passthru.parts`, .github/vm-plan.py)"""
+    assert list(parts) == json.loads(str(nix["parts"])), "the test's .nix lists other parts"
+    for name in [os.environ["PART"]] if os.environ.get("PART") else parts:
+        parts[name]()
