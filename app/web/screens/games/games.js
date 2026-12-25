@@ -19,7 +19,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); asked = null;
+  warming = null; held.clear(); came.clear(); servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); history.clear(); asked = null;
 }
 
 export function loadLibrary() {
@@ -70,6 +70,9 @@ export function warm() {
   });
   return warming;
 }
+// commands sent this session, by server, and how many lines a console keeps
+const history = new Map();
+const KEPT_LINES = 5000;
 const HUES = 8;
 function hue(id) {
   let h = 2166136261;
@@ -586,27 +589,54 @@ function modsSection(s, again) {
 
 function consoleSection(s) {
   const pre = el("pre", { className: "log", tabIndex: 0, ariaLabel: "Console" });
+  const note = el("p", { className: "term-note", role: "status" });
+  const off = () => ["stopped", "asleep", "trash"].includes((pages.get(s.id) ?? s).state.state);
+  const wait = (text) => { note.textContent = text; note.hidden = !text; };
+  wait(off() ? "The server is off. Its console starts with it." : "Waiting for the server's box to answer…");
   let next = 0;
   let alive = true;
   const tick = async () => {
     if (!alive || !pre.isConnected) return;
     try {
       const r = await ask({ do: "console", id: s.id, after: next });
-      const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-      for (const [, line] of r.lines) pre.append(line + "\n");
-      next = r.next;
-      if (atEnd) pre.scrollTop = pre.scrollHeight;
-    } catch { /* the next tick tries again */ }
+      // a server started again counts its lines from the beginning
+      if (r.next < next) { pre.textContent = ""; next = 0; } else {
+        const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+        for (const [, line] of r.lines) pre.append(line + "\n");
+        while (pre.childNodes.length > KEPT_LINES) pre.firstChild.remove();
+        next = r.next;
+        if (atEnd) pre.scrollTop = pre.scrollHeight;
+      }
+      wait(pre.firstChild ? "" : "Nothing printed yet. Lines show here as the game prints them.");
+    } catch (e) {
+      // what was printed stays
+      wait(off() ? "The server is off. Its console starts with it." : `Waiting for the server's box: ${e?.message ?? e}. Trying again.`);
+    }
     setTimeout(tick, 1000);
   };
+  const past = history.get(s.id) ?? [];
+  history.set(s.id, past);
+  let at = past.length;
   const line = el("c-field", { bare: true, mono: true, label: "Command", placeholder: "A command for the game" });
   line.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      at = Math.max(0, Math.min(past.length, at + (e.key === "ArrowUp" ? -1 : 1)));
+      line.value = past[at] ?? "";
+      return;
+    }
     if (e.key !== "Enter" || !line.value.trim()) return;
     const c = line.value; line.value = "";
+    if (past[past.length - 1] !== c) past.push(c);
+    at = past.length;
     ask({ do: "command", id: s.id, line: c }).catch(fail);
   });
-  queueMicrotask(tick);
-  const box = el("div", {}, pre, el("div", { className: "cmdline" }, el("span", { text: ">" }), line));
+  // the whole terminal in view, the command line with it
+  queueMicrotask(() => { box.scrollIntoView({ block: "nearest" }); tick(); });
+  const all = btn("Copy all", async () => {
+    try { await navigator.clipboard.writeText(pre.textContent); toast("Console copied"); } catch { getSelection().selectAllChildren(pre); }
+  });
+  const box = el("div", {}, el("div", { className: "term" }, pre, note), el("div", { className: "cmdline" }, el("span", { text: ">" }), line), el("div", { className: "row" }, all));
   box.stop = () => { alive = false; };
   return box;
 }
