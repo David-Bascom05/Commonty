@@ -151,11 +151,10 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-card.cursor { border-color: var(--navy-2); box-shadow: 0 0 0 2px var(--picked); }
 .pj-card.picked { background: #DCE7F3; }
 .pj-card.dragging { opacity: .4; }
-.pj-card .top { display: flex; align-items: center; gap: 2px; min-height: 26px; font: 500 11px var(--mono); color: var(--ink-5); }
+.pj-card .top { display: flex; align-items: center; gap: 2px; margin-right: -5px; min-height: 26px; font: 500 11px var(--mono); color: var(--ink-5); }
 .pj-card .top .key { flex: 1; }
 .pj-card .title { font-size: 14px; line-height: 1.35; }
 .pj-card .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 0 -5px; } .pj-card .foot .pj-sym { max-width: 100%; }
-.pj-card .top .pj-sym { margin-right: -5px; }
 
 /* pickers and dialogs */
 .pj-pick-find { width: 100%; padding: 9px var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); font: inherit; margin-bottom: var(--s2); }
