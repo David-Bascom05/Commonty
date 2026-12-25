@@ -28,7 +28,7 @@ export function place(panel, anchor, { side = "bottom", align = "start", gap = 6
   const top = Math.max(0, p.top) + EDGE, end = innerHeight - EDGE;
   const below = end - a.bottom - gap, above = a.top - gap - top;
   const under = side === "bottom" ? p.height <= below || below >= above : p.height > above && below > above;
-  const h = Math.min(p.height, Math.max(under ? below : above, 80));
+  const h = Math.min(p.height, Math.max(under ? below : above, 80), end - top);
   // cut short, it has a scroll bar, and may be wider for it
   if (h < p.height) s.maxHeight = `${h}px`;
   const w = h < p.height ? panel.getBoundingClientRect().width : p.width;
@@ -77,7 +77,11 @@ function onMove(e) {
 // lost focus
 function onBlur() { for (const l of [...stack].reverse()) l.close(false); }
 // panels that went with their screen, or whose anchor did
-function prune() { for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false); }
+function prune() {
+  // the page drawn anew: the same thing on it, where its opener can find it
+  for (const l of stack) if (l.anchor && !l.anchor.isConnected) l.anchor = l.find?.() ?? l.anchor;
+  for (const l of [...stack].reverse()) if (!l.panel.isConnected || (l.anchor && !l.anchor.isConnected)) l.close(false);
+}
 
 function listen(on) {
   const f = on ? "addEventListener" : "removeEventListener";
@@ -91,17 +95,17 @@ function listen(on) {
 }
 
 // open `panel`; answers its close(giveFocusBack = true)
-export function open(panel, { anchor = null, at = null, tabCloses = false, onclose = null, ...opts }) {
+export function open(panel, { anchor = null, at = null, tabCloses = false, find = null, onclose = null, ...opts }) {
   const back = document.activeElement;
   panel.classList.add("c-layer");
   if (anchor?.closest?.(".c-dark")) panel.classList.add("c-dark");
   host(anchor).append(panel);
   // put right when what is in it comes later, or grows
-  const grown = new ResizeObserver(() => { if (at || anchor?.isConnected) place(panel, at ?? anchor, opts); });
+  const grown = new ResizeObserver(() => { if (at || l.anchor?.isConnected) place(panel, at ?? l.anchor, opts); });
   place(panel, at ?? anchor, opts);
   grown.observe(panel);
   if (!stack.length) listen(true);
-  const l = { panel, anchor: at ? null : anchor, opts, tabCloses, close(giveBack = true) {
+  const l = { panel, anchor: at ? null : anchor, find, opts, tabCloses, close(giveBack = true) {
     const i = stack.indexOf(l);
     if (i < 0) return;
     // what was opened from this one goes first
