@@ -27,8 +27,10 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "photos/a/{hex32}",
             "photos/e/{hex64}",
             "photos/gone/{hex64}",
+            "photos/gone/{hex64}-{n}",
             "photos/h/{hex64}",
             "photos/o/{hex64}",
+            "photos/o/{hex64}-{n}",
             "photos/p/{id}/{n}-{n}",
             "photos/s/{hex64}",
             "photos/vh/{hex64}",
@@ -77,7 +79,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
 const MARK: char = '~';
 
 fn hex(s: &str, n: usize) -> bool {
-    s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 // one part of a name against one part of a line
@@ -205,7 +207,7 @@ mod tests {
     fn an_apps_own_names_are_not_the_persons() {
         let (h24, h32, h64) = ("c".repeat(24), "a".repeat(32), "0".repeat(64));
         let own = [
-            "photos/state".into(), format!("photos/a/{h32}"), format!("photos/o/{h64}"), "photos/p/g2/202512-0".into(),
+            "photos/state".into(), format!("photos/a/{h32}"), format!("photos/o/{h64}"), format!("photos/o/{h64}-1"), format!("photos/gone/{h64}-12"), "photos/p/g2/202512-0".into(),
             "movies/marks".into(), format!("movies/art/{h24}"), format!("movies/h/{h32}-0"), format!("movies/s/{h32}/12"), format!("movies/p/me/{h32}"),
             "music/settings".into(), format!("music/t/{h32}"), format!("music/art/{h24}"), "music/m/01234567-89ab-cdef-0123-456789abcdef".into(),
             "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(), format!("music/t/{h32} (conflict from desk)"),

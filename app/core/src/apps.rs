@@ -32,6 +32,13 @@ pub fn own_file(name: &str) -> bool {
     crate::names::keeper(name).is_some()
 }
 
+/// Before `app` writes `name`: it is one of those declared for it. An
+/// undeclared one would be taken for the person's, and the app never list it
+/// again, so it is refused, never lost sight of.
+pub fn declared(app: &str, name: &str) -> Result<(), String> {
+    if crate::names::keeper(name) == Some(app) { Ok(()) } else { Err(format!("{name} is not among the names {app} keeps (names.rs)")) }
+}
+
 /// Whether Files, search and programs leave it out
 pub fn hidden_from_files(name: &str) -> bool {
     own_file(name)
