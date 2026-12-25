@@ -25,6 +25,12 @@ fn write_in(turn:&commonty_storage::folder::Turn,root:&std::path::Path,name:&str
     atomic_write(root,name,bytes,None).map_err(|e|e.to_string())
 }
 
+// The same for what is kept after a shared change, where a test fills the disk
+fn keep_in(turn:&commonty_storage::folder::Turn,root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->Result<(),String> {
+    let _turn=turn.take().map_err(|_|"locked")?;
+    atomic_write(root,name,bytes,faults).map_err(|e|e.to_string())
+}
+
 fn read_limited(path:&std::path::Path,limit:usize)->std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut bytes=Vec::new();std::fs::File::open(path)?.take(limit as u64+1).read_to_end(&mut bytes)?;
@@ -49,6 +55,15 @@ impl Device {
 }
 
 impl Device {
+    /// How many shared changes were made whose copy this device could not
+    /// keep: more after a change than before it says so of that one
+    pub fn shared_unkept(&self) -> u64 {
+        self.unkept.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn not_kept(&self, why: &str) {
+        eprintln!("shared: changed, this device's copy not kept: {why}");
+        self.unkept.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String> {
         self.with_shared_device(namespace, writing, |content, _| run(content))
     }
@@ -164,10 +179,10 @@ impl Device {
                     Err(e)=>return Err(e.to_string()),
                 }
                 let result=run(&mut content,client,&device);
-                if writing {
+                let kept = (|| -> Result<(), String> { if writing {
                     let bytes=content.export_recovery_roots()?;
                     if bytes.len()>commonty_storage::recovery::MAX_ENVELOPE/8{return Err("shared root checkpoint exceeds auxiliary metadata budget".into());}
-                    write_in(&turn, &root, &roots_path,&bytes)?;
+                    keep_in(&turn, &root, &roots_path, &bytes, client.faults.as_deref())?;
                     // a list of no roots is not kept: a missing one reads so
                     if content.remembers_recovery_roots() {
                         let mut accepted=0;
@@ -178,10 +193,19 @@ impl Device {
                         client.retain_recovery_auxiliary(&backup,&bytes).map_err(|e|e.to_string())?;
                     }
                     commit_when_it_can(client);
+                } Ok(()) })();
+                if let Err(e) = kept {
+                    // the change is made and others see it: never said to have
+                    // failed for what this device could not keep of it
+                    if result.is_err() { eprintln!("shared: {e}"); } else { self.not_kept(&e); }
                 }
                 result
             });
-            write_in(&turn, &root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?)?;
+            let seen = serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?;
+            if let Err(e) = keep_in(&turn, &root, "heads.json", &seen, client.faults.as_deref()) {
+                if !writing || result.is_err() { return Err(e); }
+                self.not_kept(&e);
+            }
             result
         })
     }
