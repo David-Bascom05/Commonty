@@ -1188,6 +1188,166 @@ pub fn check_chain(
     c.chain()
 }
 
+// the bounds a record is held to, and what it counts towards them
+#[cfg(test)]
+mod bounds {
+    use super::*;
+
+    // a change says no earlier place in the names log than the one before it,
+    // and none past its end
+    #[test]
+    fn a_record_read_back_never_goes_back_in_the_names_log() {
+        let id = [2; 32];
+        let fed = |applied: u64, names_at: u64| {
+            let mut c = Checker::new(&[9; 32], None, &id);
+            c.applied = applied;
+            let mut s = stored(r#"{"do":"addTeam","name":"Ops"}"#, 10, names_at);
+            s.change.record = hex::encode(id);
+            matches!(c.feed(&[], &s, 10), Err(Failure::Corrupt(0)))
+        };
+        assert!(fed(1, 0));
+        assert!(!fed(0, 0));
+    }
+
+    const ME: Key = [1; 32];
+
+    fn held(access: Access) -> Held {
+        Held::new([2; 32], Create { kind: Kind::Work, whose: [3; 32] }, access)
+    }
+
+    fn stored(op: &str, at: u64, names_at: u64) -> Stored {
+        let change = Change { record: String::new(), index: 0, account: String::new(), by: String::new(),
+            op: op.into(), names: names_at, head: String::new(), at, signature: String::new() };
+        Stored { change, names_at, hash: String::new(), attest: String::new() }
+    }
+
+    #[test]
+    fn a_change_counts_unless_it_takes_back_or_founds() {
+        let a = new_access(ME, Kind::Work, 0);
+        let mut h = held(a.clone());
+        h.took(a.clone(), &stored(r#"{"do":"create","kind":"work","whose":""}"#, 10, 1), [4; 32]);
+        assert_eq!((h.len, h.lasting, h.head, h.last_at, h.last_names_at), (1, 0, [4; 32], 10, 1));
+        h.took(a.clone(), &stored(r#"{"do":"addTeam","name":"Ops"}"#, 20, 2), [5; 32]);
+        assert_eq!((h.len, h.lasting), (2, 1));
+        h.took(a.clone(), &stored(r#"{"do":"leave"}"#, DAY + 15, 3), [6; 32]);
+        assert_eq!((h.len, h.lasting), (3, 1));
+        // the day before the last change is kept, no more
+        assert_eq!(h.recent, [(20, false), (DAY + 15, true)]);
+    }
+
+    #[test]
+    fn a_day_is_full_by_the_changes_in_it_take_backs_aside() {
+        assert_eq!(DAY, 86_400);
+        let full = vec![(100, false); DAY_CHANGES];
+        assert!(!day_full_recent(&full[1..], 100));
+        assert!(day_full_recent(&full, 100));
+        assert!(day_full_recent(&full, 100 + DAY));
+        assert!(!day_full_recent(&full, 101 + DAY));
+        let mut mixed = full[1..].to_vec();
+        mixed.push((100, true));
+        assert!(!day_full_recent(&mixed, 100));
+    }
+
+    #[test]
+    fn a_full_record_still_takes_back() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let owner = [9; 32];
+        let way = SigningKey::from_bytes(&[7; 32]);
+        let me = way.verifying_key().to_bytes();
+        let mut st = State::new(owner);
+        st.names.accounts.push(log::Account { key: me, kind: AccountKind::Person,
+            name: commonty_accounts_core::username::Name::new(b"mine").unwrap(), old: vec![], admin: false, renamed_at: 0, seen: 0 });
+        st.signin.accounts.push(signin::Ways { account: me, root: me, storage: me,
+            ways: vec![signin::Way { key: me, kind: signin::DEVICE }], removed: vec![], last: 0, vouched: vec![me], pending: vec![],
+            vouched_adds: 1, other_adds: 0, rotations: 0, asked_at: 0, endorsed: vec![me], contested: vec![], asks: vec![], root_ask: None });
+        let record = record_id(&owner, &me);
+        let signed = |op: &str| {
+            let seen = Seen { names: 0, head: [0; 32], at: 100 };
+            let sig = way.sign(&change_bytes(&owner, &record, 1, &me, &me, op, &seen));
+            Change { record: hex::encode(record), index: 1, account: hex::encode(me), by: hex::encode(me), op: op.into(),
+                names: 0, head: String::new(), at: 100, signature: hex::encode(sig.to_bytes()) }
+        };
+        let mut h = held(new_access(me, Kind::Personal, 0));
+        h.len = 1;
+        let (grow, back) = (signed(r#"{"do":"addTeam","name":"Ops"}"#), signed(r#"{"do":"dropTeam","team":0}"#));
+        let full = |r: Result<(Create, Access), Failure>| format!("{:?}", r.err()).contains("Full");
+        assert!(!full(admit(&owner, &st, Some(&h), &grow, 100)));
+        h.lasting = RECORD_CHANGES;
+        assert!(full(admit(&owner, &st, Some(&h), &grow, 100)));
+        assert!(!full(admit(&owner, &st, Some(&h), &back, 100)));
+        h.lasting = 0;
+        h.recent = vec![(100, false); DAY_CHANGES];
+        assert!(full(admit(&owner, &st, Some(&h), &grow, 100)));
+        assert!(!full(admit(&owner, &st, Some(&h), &back, 100)));
+    }
+
+    #[test]
+    fn a_snapshot_leaves_room_for_each_key_set_a_take_back_may_move() {
+        let mut a = new_access(ME, Kind::Work, 0);
+        assert_eq!(snapshot_headroom(&a), 3 * KEYSET_BYTES + 4096);
+        a.grants = vec![access::Grant { who: Who::Person(ME), rung: access::Rung::Read, at: access::Where::Everything }; 2];
+        assert_eq!(snapshot_headroom(&a), 5 * KEYSET_BYTES + 4096);
+        assert_eq!(SNAPSHOT_MAX, 1_900_000);
+    }
+
+    // only someone new to the record must be an account of the fleet: a
+    // grant to one already in it passes, as taking one back does
+    #[test]
+    fn a_grant_names_someone_only_when_they_are_new_to_the_record() {
+        let a = new_access(ME, Kind::Work, 0);
+        let grant = |k| Op::Grant(access::Grant { who: Who::Person(k), rung: access::Rung::Read, at: access::Where::Everything });
+        assert_eq!(named_people(&a, &grant(ME)), Vec::<Key>::new());
+        assert_eq!(named_people(&a, &grant([8; 32])), vec![[8; 32]]);
+    }
+
+    #[test]
+    fn only_a_take_back_asks_for_the_power_to_remove() {
+        let power = |op: &str| change_power(&op_from(op).unwrap());
+        assert!(power(r#"{"do":"leave"}"#) == signin::Power::Remove);
+        assert!(power(r#"{"do":"addTeam","name":"Ops"}"#) == signin::Power::Grant);
+    }
+
+    // the successor is chosen by when each was last seen; a removed account
+    // counts as never
+    #[test]
+    fn a_removed_account_was_never_seen() {
+        let mut a = new_access(ME, Kind::Work, 0);
+        a.org.members.push(commonty_accounts_core::org::Member { key: [8; 32], role: commonty_accounts_core::org::Role::Admin, since: 0 });
+        let mut names = log::new_names([9; 32]);
+        for (key, seen) in [(ME, 5), ([8; 32], 7)] {
+            names.accounts.push(log::Account { key, kind: AccountKind::Person,
+                name: commonty_accounts_core::username::Name::new(b"name").unwrap(), old: vec![], admin: false, renamed_at: 0, seen });
+        }
+        assert_eq!(seen_of(&a, &names), [5, 7]);
+        names.removed.push([8; 32]);
+        assert_eq!(seen_of(&a, &names), [5, 0]);
+    }
+
+    #[test]
+    fn hidden_apps_named_twice_stay_hidden() {
+        assert_eq!(hidden_mask(&["git", "git"]), hidden_mask(&["git"]));
+    }
+
+    #[test]
+    fn forgetting_one_record_keeps_the_others() {
+        let mut book = Book::default();
+        let (one, other, ann, bo) = ([1; 32], [2; 32], [3; 32], [4; 32]);
+        for (id, who) in [(one, ann), (other, bo)] {
+            book.index.insert(id, Indexed { whose: who, kind: Kind::Work, last_at: 0 });
+            book.whose.insert(who, id);
+            book.cold.insert(snapshot_key(&id), "s".into());
+            book.cold.insert(format!("{}{}", mark_prefix(&who), hex::encode(id)), "1".into());
+            book.pages.insert(stored_key(&id, 0), "c".into());
+        }
+        book.forget(&one, &ann);
+        assert_eq!(book.index.keys().copied().collect::<Vec<_>>(), [other]);
+        assert_eq!(book.whose.values().copied().collect::<Vec<_>>(), [other]);
+        assert_eq!(book.cold.keys().cloned().collect::<Vec<_>>(),
+            [format!("{}{}", mark_prefix(&bo), hex::encode(other)), snapshot_key(&other)].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
+        assert_eq!(book.pages.keys().cloned().collect::<Vec<_>>(), [stored_key(&other, 0)]);
+    }
+}
+
 #[cfg(test)]
 mod hiding {
     use super::*;

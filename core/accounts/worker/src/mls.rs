@@ -991,4 +991,134 @@ mod tests {
         assert!(!bundle_ok(bad_welcome.to_string().as_bytes(), &g));
         assert!(!bundle_ok(b"nonsense", &g));
     }
+
+    // each thing a request says is in the bytes its signature is over
+    #[test]
+    fn every_part_of_a_request_is_under_its_signature() {
+        let (a, b) = ([1; 32], [2; 32]);
+        let k = |x: u8| vec![x; 3];
+        let said = [
+            request_bytes(&a, "take", &a, &a, 1, b"p"),
+            request_bytes(&b, "take", &a, &a, 1, b"p"),
+            request_bytes(&a, "post", &a, &a, 1, b"p"),
+            request_bytes(&a, "take", &b, &a, 1, b"p"),
+            request_bytes(&a, "take", &a, &b, 1, b"p"),
+            request_bytes(&a, "take", &a, &a, 2, b"p"),
+            request_bytes(&a, "take", &a, &a, 1, b"q"),
+            publish_payload(&[k(1)], None),
+            publish_payload(&[k(2)], None),
+            publish_payload(&[k(1), k(2)], None),
+            publish_payload(&[k(1)], Some(&k(2))),
+            publish_payload(&[k(1)], Some(&k(3))),
+            take_payload(&a, b"x", &[a]),
+            take_payload(&b, b"x", &[a]),
+            take_payload(&a, b"y", &[a]),
+            take_payload(&a, b"x", &[b]),
+            behind_payload(&a, b"z"),
+            behind_payload(&b, b"z"),
+            behind_payload(&a, b"w"),
+            post_payload(&a, b"x", 1, b"bundle"),
+            post_payload(&b, b"x", 1, b"bundle"),
+            post_payload(&a, b"y", 1, b"bundle"),
+            post_payload(&a, b"x", 2, b"bundle"),
+            post_payload(&a, b"x", 1, b"other"),
+        ];
+        for (i, one) in said.iter().enumerate() {
+            assert!(!said[..i].contains(one), "{i}");
+        }
+    }
+
+    // only a member's listed way speaks, now
+    #[test]
+    fn a_request_is_taken_from_a_members_listed_way_only() {
+        use commonty_accounts_core::username::Name;
+        use ed25519_dalek::{Signer, SigningKey};
+        let way = SigningKey::from_bytes(&[7; 32]);
+        let me = way.verifying_key().to_bytes();
+        let owner = [9; 32];
+        let mut st = State::new(owner);
+        st.names.accounts.push(log::Account { key: me, kind: log::Kind::Person, name: Name::new(b"mine").unwrap(),
+            old: vec![], admin: false, renamed_at: 0, seen: 0 });
+        st.signin.accounts.push(signin::Ways { account: me, root: me, storage: me,
+            ways: vec![signin::Way { key: me, kind: signin::DEVICE }], removed: vec![], last: 0, vouched: vec![me], pending: vec![],
+            vouched_adds: 1, other_adds: 0, rotations: 0, asked_at: 0, endorsed: vec![me], contested: vec![], asks: vec![], root_ask: None });
+        let ask = |st: &State, at: u64, now: u64| {
+            let sig = way.sign(&request_bytes(&owner, "take", &me, &me, at, b"p"));
+            let r = Signed { account: hex::encode(me), by: hex::encode(me), at, signature: hex::encode(sig.to_bytes()), body: () };
+            checked(&owner, st, &[], "take", &r, b"p", now).is_ok()
+        };
+        let now = 1000;
+        assert!(ask(&st, now - AT_SLACK, now) && ask(&st, now + AT_SLACK, now));
+        assert!(!ask(&st, now - AT_SLACK - 1, now) && !ask(&st, now + AT_SLACK + 1, now));
+        let mut gone = st.clone();
+        gone.names.removed.push(me);
+        assert!(!ask(&gone, now, now), "a removed account");
+        let mut unlisted = st.clone();
+        unlisted.signin.accounts[0].ways.clear();
+        assert!(!ask(&unlisted, now, now), "a way no longer listed");
+    }
+
+    #[test]
+    fn lengths_and_message_shapes_are_read_exactly() {
+        assert_eq!(unb64("YWJj", 3).ok(), Some(b"abc".to_vec()));
+        assert!(unb64("YWJjZA==", 3).is_err() && unb64("YWJjZA==", 4).is_ok());
+        // as long as the longest encoding with its slack, and one longer
+        assert!(unb64(&"A".repeat(8), 3).is_err());
+        assert_eq!(varint(&[5]), Some((5, 1)));
+        assert_eq!(varint(&[0x41, 0x02]), Some((0x102, 2)));
+        assert_eq!(varint(&[0x80, 1, 2, 3]), Some((0x10203, 4)));
+        assert_eq!(varint(&[0xc0, 0, 0, 0]), None);
+        let g = [5; 32];
+        let mut m = vec![0, 1, 0, 2, 32];
+        m.extend_from_slice(&g);
+        m.extend_from_slice(&[0; 8]);
+        assert!(!private_of(&m, &g), "nothing after the epoch");
+        m.push(0);
+        assert!(private_of(&m, &g) && !private_of(&m, &[6; 32]));
+        for at in [1, 3] {
+            let mut other = m.clone();
+            other[at] += 1;
+            assert!(!private_of(&other, &g), "another version, or another kind of message");
+        }
+        let welcome = |v: u16, w: u16, s: u16| [v.to_be_bytes(), w.to_be_bytes(), s.to_be_bytes()].concat();
+        assert!(welcome_ok(&welcome(MLS10, WELCOME, SUITE)));
+        for bad in [welcome(MLS10 + 1, WELCOME, SUITE), welcome(MLS10, PRIVATE, SUITE), welcome(MLS10, WELCOME, SUITE + 1)] {
+            assert!(!welcome_ok(&bad), "{bad:?}");
+        }
+        let bundle = |w: &str| B64.encode(format!(r#"{{"c":"","k":""{w}}}"#));
+        assert!(bundle_welcomes_b64(&bundle(r#","w":"x""#)));
+        assert!(!bundle_welcomes_b64(&bundle("")) && !bundle_welcomes_b64("") && !bundle_welcomes_b64("!"));
+        assert_ne!(behind_key(&g, &[1; 32]), behind_key(&g, &[2; 32]));
+        assert_ne!(behind_key(&g, &[1; 32]), behind_key(&[6; 32], &[1; 32]));
+    }
+
+    // a log read back counts the bytes of its large bundles only, and room is
+    // made from them: an evicted one keeps its place and counts no more
+    #[test]
+    fn bytes_are_counted_kept_and_given_back() {
+        let g = [3u8; 32];
+        let e = |a: &str, b: usize, s: bool| Entry { a: a.into(), b: "A".repeat(b), o: "o".into(), s };
+        let log = [e("aa", PART * 2, false), e("aa", 10, true), e("bb", 0, false), e("aa", 100, false)];
+        let mut s = Store::default();
+        for (i, entry) in log.iter().enumerate() {
+            let text = serde_json::to_string(entry).unwrap();
+            for (p, part) in text.as_bytes().chunks(PART).enumerate() {
+                assert!(s.restore_one(&part_key(&g, i as u64, p), std::str::from_utf8(part).unwrap()).unwrap());
+            }
+        }
+        s.settle().unwrap();
+        let bytes = s.logs[&g].bytes.clone();
+        assert_eq!(bytes, [("aa".to_string(), PART * 2 + 2 + 100 + 2)].into_iter().collect());
+        let all: usize = log.iter().filter(|e| !e.b.is_empty()).map(entry_size).sum();
+        assert_eq!(s.all, all);
+        // exactly the room there is: nothing goes
+        assert_eq!(s.eviction_plan(5, all + 5, 1), Some(vec![]));
+        assert_eq!(s.eviction_plan(6, all + 5, 1), Some(vec![(g, 0)]));
+        let mut w = Writes::default();
+        assert!(s.evict_for(6, all + 5, 1, &mut w));
+        assert_eq!(s.logs[&g].bytes["aa"], 102);
+        assert_eq!(s.all, all - PART * 2 - 2);
+        assert_eq!(w.delete, [part_key(&g, 0, 1), part_key(&g, 0, 2)]);
+        assert_eq!(w.put.keys().cloned().collect::<Vec<_>>(), [part_key(&g, 0, 0)]);
+    }
 }

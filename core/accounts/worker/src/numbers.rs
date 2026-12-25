@@ -149,3 +149,19 @@ impl Service {
         Reply::json(json!({ "last": self.numbers.last.get(&r).copied().unwrap_or(0) }))
     }
 }
+
+#[cfg(test)]
+mod reading {
+    use super::*;
+
+    // a repository's numbers are read from storage before they are said
+    #[test]
+    fn the_last_number_waits_for_the_read() {
+        let mut s = Service::new([6; 32], vec![]);
+        let id = "0".repeat(32);
+        let asked = s.git_last(&id);
+        assert_eq!((asked.status, asked.need.len()), (503, 1));
+        s.numbers.read.insert(rid(&id).expect("an id"), Default::default());
+        assert_eq!(s.git_last(&id).status, 200);
+    }
+}

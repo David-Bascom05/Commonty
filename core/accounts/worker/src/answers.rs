@@ -79,4 +79,14 @@ mod tests {
         }
         assert!(k.answers.len() <= MOST_KEPT);
     }
+
+    #[test]
+    fn answers_past_their_time_go_and_only_a_full_store_is_emptied() {
+        let mut k = Kept::default();
+        k.put("a".into(), "1".into(), 0);
+        k.put("b".into(), "2".into(), 1);
+        assert_eq!((k.get("a", 1), k.answers.len()), (Some("1"), 2));
+        k.put("c".into(), "3".into(), FRESH_SECS);
+        assert_eq!(k.answers.keys().cloned().collect::<Vec<_>>(), ["b", "c"]);
+    }
 }

@@ -446,3 +446,20 @@ impl Service {
         self.dir_refused
     }
 }
+
+#[cfg(test)]
+mod signed_whole {
+    use super::*;
+
+    #[test]
+    fn a_mail_key_is_signed_whole_and_its_times_are_as_said() {
+        let (a, b, c, d, z) = ([1; 32], [2; 32], [3; 32], [4; 32], [9; 32]);
+        let f = mail_key_bytes;
+        let said = [f(&a, &b, &c, 1, 2, &d), f(&z, &b, &c, 1, 2, &d), f(&a, &z, &c, 1, 2, &d), f(&a, &b, &z, 1, 2, &d),
+            f(&a, &b, &c, 9, 2, &d), f(&a, &b, &c, 1, 9, &d), f(&a, &b, &c, 1, 2, &z)];
+        for (i, one) in said.iter().enumerate() {
+            assert!(!said[..i].contains(one), "{i}");
+        }
+        assert_eq!((RETRY_SECS, GIVE_UP), (600, 1_209_600));
+    }
+}
