@@ -21,6 +21,8 @@
 use crate::rejoin::Recovered;
 use crate::seal::Keys;
 use crate::store::{Accepts, Error, Store};
+use crate::syncing::Syncing;
+use commonty_records::checkpoint::Frontier;
 use commonty_records::codec::{Reader, Writer};
 use commonty_records::replica::set;
 use commonty_records::view::{self, Declared, Record, View};
@@ -29,7 +31,7 @@ use commonty_storage::boxes::PieceStore;
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The table that says which app version may write another
 const TABLES: &str = "_tables";
@@ -259,8 +261,48 @@ impl Drop for Db {
 
 /// A store as an app uses it. Opening shows the read copy kept on the device
 /// at once; the store itself loads meanwhile, and the first change waits for it.
+/// How far the read copy has followed the store
+struct Mark {
+    applied: Frontier,
+    version: u64,
+    log: LogId,
+}
+
+impl Mark {
+    fn of(store: &Store, log: LogId) -> Mark {
+        Mark { applied: store.replica.applied().clone(), version: store.replica.access().version, log }
+    }
+}
+
+/// Syncs the store of a [`Db`] from another thread: the app reads and writes
+/// meanwhile, waiting at most for the store's own work and never for a box.
+/// What arrived is read once [`Db::refresh`] is called
+pub struct Syncer {
+    store: Arc<Mutex<Store>>,
+    one: Arc<Mutex<()>>,
+}
+
+impl Syncer {
+    /// [`Store::sync`]
+    pub fn sync(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        Syncing::shared(&self.store).sync(boxes)
+    }
+
+    /// [`Store::checkpoint`]
+    pub fn checkpoint(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        Syncing::shared(&self.store).checkpoint(boxes)
+    }
+}
+
 pub struct Db {
-    store: OnceLock<Result<Store, String>>,
+    /// shared with any [`Syncer`]
+    store: OnceLock<Result<Arc<Mutex<Store>>, String>>,
+    /// what of the store the read copy shows
+    seen: Mutex<Option<Mark>>,
+    /// one sync at a time
+    syncing: Arc<Mutex<()>>,
     loading: Mutex<Option<Loading>>,
     keys: Keys,
     log: LogId,
@@ -280,16 +322,17 @@ impl Db {
         let kept = copy::read(dir, &keys, &declared);
         let (at, open_keys) = (dir.to_path_buf(), keys.clone());
         let open = move || Store::open_locked(&at, open_keys, accepts, lock);
-        let (store, loading, log, view) = match kept {
-            Some((log, view)) => (OnceLock::new(), Some(std::thread::spawn(open)), log, view),
+        let (store, loading, log, view, seen) = match kept {
+            Some((log, view)) => (OnceLock::new(), Some(std::thread::spawn(open)), log, view, None),
             None => {
                 let store = open()?;
                 let view = copy::save(dir, &keys, &declared, &store)?;
                 let log = store.log();
-                (OnceLock::from(Ok(store)), None, log, view)
+                let seen = Mark::of(&store, log);
+                (OnceLock::from(Ok(Arc::new(Mutex::new(store)))), None, log, view, Some(seen))
             }
         };
-        Ok(Db { store, loading: Mutex::new(loading), keys, log, declared, view, dir: dir.to_path_buf() })
+        Ok(Db { store, seen: Mutex::new(seen), syncing: Arc::default(), loading: Mutex::new(loading), keys, log, declared, view, dir: dir.to_path_buf() })
     }
 
     /// [`Store::recover`], as an app opens: the way back in after
@@ -301,15 +344,20 @@ impl Db {
         let (store, recovered) = Store::recover_locked(dir, keys.clone(), accepts, lock)?;
         let view = copy::save(dir, &keys, &declared, &store)?;
         let log = store.log();
-        Ok((Db { store: OnceLock::from(Ok(store)), loading: Mutex::new(None), keys, log, declared, view, dir: dir.to_path_buf() }, recovered))
+        let seen = Mutex::new(Some(Mark::of(&store, log)));
+        let store = OnceLock::from(Ok(Arc::new(Mutex::new(store))));
+        Ok((Db { store, seen, syncing: Arc::default(), loading: Mutex::new(None), keys, log, declared, view, dir: dir.to_path_buf() }, recovered))
     }
 
-    /// The store, waiting for it if it is still loading
-    pub fn store(&self) -> Result<&Store, Error> {
+    fn shared(&self) -> Result<&Arc<Mutex<Store>>, Error> {
         let store = self.store.get_or_init(|| {
             let loading = self.loading.lock().unwrap_or_else(|e| e.into_inner()).take();
             match loading.map(Loading::join) {
-                Some(Ok(Ok(store))) => Ok(store),
+                Some(Ok(Ok(store))) => {
+                    // the copy shown is the one kept: it follows from here
+                    *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(Mark::of(&store, self.log));
+                    Ok(Arc::new(Mutex::new(store)))
+                }
                 Some(Ok(Err(e))) => Err(e.to_string()),
                 _ => Err("the store did not load".into()),
             }
@@ -317,9 +365,21 @@ impl Db {
         store.as_ref().map_err(|e| Error::Io(std::io::Error::other(e.clone())))
     }
 
-    fn store_mut(&mut self) -> Result<&mut Store, Error> {
-        self.store()?;
-        self.store.get_mut().and_then(|s| s.as_mut().ok()).ok_or(Error::Keys)
+    /// The store, waiting for it if it is still loading
+    pub fn store(&self) -> Result<MutexGuard<'_, Store>, Error> {
+        Ok(self.shared()?.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// For syncing on another thread while the app goes on
+    pub fn syncer(&self) -> Result<Syncer, Error> {
+        Ok(Syncer { store: self.shared()?.clone(), one: self.syncing.clone() })
+    }
+
+    /// Reads from here on what a [`Syncer`] brought
+    pub fn refresh(&mut self) -> Result<(), Error> {
+        let shared = self.shared()?.clone();
+        let store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        self.follow(&store, BTreeSet::new(), MOST_LAID)
     }
 
     fn table_id(table: &Table) -> RecordId {
@@ -344,7 +404,8 @@ impl Db {
     /// on the boxes at the next sync
     pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error> {
         let log = self.log;
-        let store = self.store_mut()?;
+        let shared = self.shared()?.clone();
+        let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
         let needed = Self::needed(store.replica.cells(), table);
         if needed > table.version {
             return Err(Error::NewerApp);
@@ -364,15 +425,23 @@ impl Db {
         }
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         store.write(ops, time)?;
-        self.follow(Some(touched), MOST_LAID_EDITING)?;
+        self.follow(&store, touched, MOST_LAID_EDITING)?;
         Ok(out)
     }
 
-    /// Lays what changed over the read copy, keeping both on the device; with
-    /// no list of what changed, or too long a one, the copy is built again
-    fn follow(&mut self, touched: Option<BTreeSet<(String, RecordId)>>, most: usize) -> Result<(), Error> {
-        self.store()?;
-        let Some(Ok(store)) = self.store.get() else { return Err(Error::Keys) };
+    /// Lays what changed over the read copy, keeping both on the device: the
+    /// records `wrote` names and those that arrived since it last followed.
+    /// With no saying what changed, or too long a list, the copy is built again
+    fn follow(&mut self, store: &Store, wrote: BTreeSet<(String, RecordId)>, most: usize) -> Result<(), Error> {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        // a device that joined again writes under its new log
+        let log = store.log();
+        let touched = seen.as_ref().filter(|s| s.log == log && s.version == store.replica.access().version).and_then(|s| store.replica.changed_since(&s.applied));
+        let touched = touched.map(|mut t| {
+            t.extend(wrote);
+            t
+        });
+        self.log = log;
         match touched {
             Some(touched) if self.view.laid() + touched.len() <= most && !self.view.damaged() => {
                 for (table, id) in &touched {
@@ -382,53 +451,40 @@ impl Db {
             }
             _ => self.view = copy::save(&self.dir, &self.keys, &self.declared, store)?,
         }
+        *seen = Some(Mark::of(store, log));
         Ok(())
     }
 
-    /// Both ways with the boxes; what arrived is read from here on
+    /// Both ways with the boxes; what arrived is read from here on. An app
+    /// that must not wait uses a [`Db::syncer`] instead
     pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
-        let store = self.store_mut()?;
-        let before = store.replica.applied().clone();
-        let version = store.replica.access().version;
-        let synced = store.sync(boxes);
-        let log = store.log();
-        let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
-        // a device that joined again writes under its new log
-        let touched = if log == self.log { touched } else { None };
-        self.log = log;
-        self.follow(touched, MOST_LAID)?;
+        let synced = self.syncer()?.sync(boxes);
+        self.refresh()?;
         synced
     }
 
     /// Folds what is here into a checkpoint and offers it to the other
     /// writers: clean-up of the boxes starts here
     pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
-        let store = self.store_mut()?;
-        let before = store.replica.applied().clone();
-        let version = store.replica.access().version;
-        let done = store.checkpoint(boxes);
-        let log = store.log();
-        let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
-        let touched = if log == self.log { touched } else { None };
-        self.log = log;
-        self.follow(touched, MOST_LAID)?;
+        let done = self.syncer()?.checkpoint(boxes);
+        self.refresh()?;
         done
     }
 
     /// Changes this device made while away that it could not make by itself
     /// on coming back: the person chooses, then [`Db::dismiss_unsent`]
     pub fn unsent(&self) -> Vec<crate::rejoin::Unsent> {
-        self.store().map_or_else(|_| Vec::new(), Store::unsent)
+        self.store().map_or_else(|_| Vec::new(), |s| s.unsent())
     }
 
     pub fn dismiss_unsent(&mut self) -> Result<(), Error> {
-        self.store_mut()?.dismiss_unsent()
+        self.store()?.dismiss_unsent()
     }
 
     /// How many changes made here are on this device only, because no box has
     /// them yet: an app says so wherever losing the device would matter
     pub fn not_on_boxes(&self) -> usize {
-        self.store().map_or(0, Store::not_on_boxes)
+        self.store().map_or(0, |s| s.not_on_boxes())
     }
 
     /// Up to `limit` records: a screen's first list

@@ -110,6 +110,6 @@ fn two_devices_of_100_000_entries() {
     let one = open(1);
     assert!(!one.list(&MAIL, 50).is_empty());
     say("first list");
-    one.store().unwrap();
+    drop(one.store().unwrap());
     say("opened");
 }

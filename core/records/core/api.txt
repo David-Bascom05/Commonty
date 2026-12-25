@@ -159,13 +159,13 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&se
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_differs(&self, head: &[u8], sent: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name: &Hash) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
@@ -179,6 +179,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn top(&self) -> u64
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn would_take(&self, head: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
 crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op

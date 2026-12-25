@@ -63,6 +63,6 @@ fn a_large_store_shows_its_first_list_at_once() {
     eprintln!("open and first list {first:?}");
     assert!(first.as_millis() < 50, "{first:?}");
     let t = Instant::now();
-    db.store().unwrap();
+    drop(db.store().unwrap());
     eprintln!("store loaded {:?} later", t.elapsed());
 }

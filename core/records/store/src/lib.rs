@@ -13,6 +13,7 @@ mod pages;
 pub mod rejoin;
 pub mod seal;
 pub mod store;
+mod syncing;
 
 pub use store::{Accepts, Error, Standing, Store};
 
