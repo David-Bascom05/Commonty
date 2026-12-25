@@ -55,3 +55,5 @@ pub fn register() {
     commonty_git::order::expect();
     hooks::register("git", &Git);
 }
+#[cfg(all(test, unix))]
+mod e2e_nowait;

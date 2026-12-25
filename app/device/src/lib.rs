@@ -46,6 +46,8 @@ pub mod thread_cpu;
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_nowait;
+#[cfg(all(test, unix))]
+mod e2e_gives_way;
 // the example of docs/design/layers.md, which names this crate as an app does
 #[cfg(test)]
 extern crate self as commonty_app_device;

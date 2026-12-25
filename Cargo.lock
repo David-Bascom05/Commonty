@@ -1655,6 +1655,7 @@ dependencies = [
  "libc",
  "ndk-context",
  "qrcode",
+ "rayon",
  "ring",
  "serde",
  "serde_json",

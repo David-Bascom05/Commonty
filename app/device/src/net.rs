@@ -156,25 +156,35 @@ struct Pass {
     silent: Mutex<Vec<usize>>,
 }
 
-// a Pass, taken along to another thread
-struct Along(Arc<Pass>);
+// a thread's Pass, or that it has none, taken along to another thread. The
+// threads are one pool's: one that waits for its own work runs what others
+// queued, under its own pass unless that is put aside
+struct Along(Option<Arc<Pass>>);
 
 impl commonty_storage::boxes::Carry for Along {
     fn within(&self, f: &mut dyn FnMut()) {
-        Pass::within(self.0.clone(), f)
+        Pass::under(self.0.clone(), f)
     }
+}
+
+// before any call to a box, so that none is made before it can be said
+fn carries() {
+    commonty_storage::boxes::carry_with(|| Some(Arc::new(Along(GIVING.with(|g| g.borrow().clone())))));
 }
 
 impl Pass {
     fn within<T>(pass: Arc<Pass>, f: impl FnOnce() -> T) -> T {
+        carries();
+        Pass::under(Some(pass), f)
+    }
+    fn under<T>(pass: Option<Arc<Pass>>, f: impl FnOnce() -> T) -> T {
         struct Was(Option<Arc<Pass>>);
         impl Drop for Was {
             fn drop(&mut self) {
                 GIVING.with(|g| *g.borrow_mut() = self.0.take());
             }
         }
-        commonty_storage::boxes::carry_with(|| GIVING.with(|g| g.borrow().clone()).map(|p| Arc::new(Along(p)) as Arc<dyn commonty_storage::boxes::Carry>));
-        let _was = Was(GIVING.with(|g| g.borrow_mut().replace(pass)));
+        let _was = Was(GIVING.with(|g| std::mem::replace(&mut *g.borrow_mut(), pass)));
         f()
     }
     fn asked(&self) -> bool {
@@ -270,6 +280,7 @@ fn unanswered(e: &io::Error) -> bool {
 
 impl Reach {
     pub fn new(inner: Arc<dyn PieceStore>) -> Reach {
+        carries();
         Reach { inner, s: Default::default() }
     }
 
