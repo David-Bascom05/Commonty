@@ -14,6 +14,7 @@ use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
 use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
 use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
@@ -35,6 +36,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
+
+#[path = "e2e_drafts.rs"]
+mod drafts;
 
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
@@ -233,33 +237,41 @@ fn world(tmp: &Path) -> World {
     World { tmp: tmp.to_path_buf(), url, mail, owner: owner_key, admins: vec![admin_public], hold: hold.verifying_key().to_bytes(), hold_key: hold, svc, u, david, laptop, _node: Box::new(_node) }
 }
 
+fn device_at(dir: &Path, url: &str, mail: &str, owner: Key, admins: Vec<String>, hold: Key, boxes: Vec<BoxRec>) -> Device {
+    Device::with_parts(
+        dir,
+        Box::new(FileStore::new(dir.join("keys"))),
+        Config {
+            transport: Arc::new(Http::new(url)),
+            owner: Some(owner),
+            admins,
+            boxes,
+            mail_url: Some(mail.into()),
+            mail_keys: vec![hold],
+            names_key: None,
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        },
+        None,
+        None,
+    )
+}
+
 impl World {
+    // the device of this name's folder, as a start of the app finds it
+    fn device(&self, name: &str, boxes: Vec<BoxRec>) -> Device {
+        device_at(&self.tmp.join(name), &self.url, &self.mail, self.owner, self.admins.clone(), self.hold, boxes)
+    }
+
     // a member signed up on a device of their own, with a box
     fn member(&self, name: &str) -> (Device, std::path::PathBuf) {
         let secret = new_secret().unwrap();
         let ik = invite_key(&secret);
         self.u.invite(&self.david, &self.laptop, &Speaker::public(&ik), None, None).unwrap();
-        let dir = self.tmp.join(name);
-        let d = Device::with_parts(
-            &dir,
-            Box::new(FileStore::new(dir.join("keys"))),
-            Config {
-                transport: Arc::new(Http::new(&self.url)),
-                owner: Some(self.owner),
-                admins: self.admins.clone(),
-                boxes: vec![],
-                mail_url: Some(self.mail.clone()),
-                mail_keys: vec![self.hold],
-                names_key: None,
-                users_url: None,
-                storage_url: None,
-                storage_key: None,
-                transport_relays: Vec::new(),
-                domain: "commonty.org".into(),
-            },
-            None,
-            None,
-        );
+        let d = self.device(name, vec![]);
         d.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: name.into() }).unwrap();
         d.test_sign_up(pin()).unwrap();
         let box_dir = self.tmp.join(format!("{name}-box"));
