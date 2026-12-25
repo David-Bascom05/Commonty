@@ -238,9 +238,9 @@ export const photoEdit = {
       marks.let();
       save.disabled = true;
       const sent = recipe;
-      // no draft may come after the save it went into
-      clearTimeout(due);
-      due = null;
+      // kept first: the save may take long, or not be made. And no draft may
+      // come after the save it went into
+      draft();
       await drafts;
       // nothing left of the edits: the photo has none, on every device
       const send = (more) => invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent), over: sendable(saved), ...more } });
@@ -266,6 +266,8 @@ export const photoEdit = {
         }
       } catch (e) { buttons(); fail(e); return false; }
       saved = sent;
+      clearTimeout(due); // what was done since is the next one
+      due = null;
       inDraft = null; // it went with the save
       spare = false;
       buttons();
@@ -358,6 +360,7 @@ export const photoEdit = {
         toast("Another device edited this photo too. Undo brings its edits back.", "long");
       }
       if (was.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
+      if (was.unread) fail(was.unread);
       if (was.draft) {
         // not saved when the app locked or stopped: one step further
         const { recipe: mine, over: from } = was.draft;

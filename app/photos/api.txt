@@ -128,7 +128,7 @@ crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] 
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub over: Option<Recipe>
 crate::photos_draft: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Draft :: pub recipe: Recipe
 crate::photos_draft: pub fn keep(lib: &Photos, id: &[u8; 32], draft: Option<(Recipe, Option<Recipe>)>) -> Result<(), String>
-crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Option<Draft>
+crate::photos_draft: pub fn of(lib: &Photos, id: &[u8; 32]) -> Result<Option<Draft>, String>
 crate::photos_draft: pub fn tidy(lib: &Photos) -> Result<(), String>
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)

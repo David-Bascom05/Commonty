@@ -1138,9 +1138,18 @@ impl Photos {
         Self::writable(b)?;
         if let Some(r) = &recipe { r.check()?; }
         let recipe = recipe.filter(|r| !r.is_empty());
-        let at = now.max(self.lib.get(id).ok_or("no such photo")?.changed.saturating_add(1));
-        marks::save(b, id, recipe.as_ref(), apart.filter(|r| !r.is_empty()).as_ref(), at)?;
-        self.change(b, id, at, |l| l.edit(id, recipe))
+        let stored = self.lib.get(id).ok_or("no such photo")?.clone();
+        let at = now.max(stored.changed.saturating_add(1));
+        marks::save(b, &stored, recipe.as_ref(), apart.filter(|r| !r.is_empty()).as_ref(), at)?;
+        if let Err(e) = self.change(b, id, at, |l| l.edit(id, recipe)) {
+            // surely not written: what it would have been goes too
+            let there = b.get(&entry_name(id)).ok().and_then(|x| serde_json::from_slice::<Item>(&x).ok());
+            if there.is_some_and(|i| i.changed != at) { marks::take_back(b, id, at).map_err(|more| format!("{e}; {more}"))?; }
+            return Err(e);
+        }
+        // not written now, it is told apart by the entry's time, and by the next save
+        if let Err(e) = marks::settle(b, id, at) { eprintln!("photos: the marks' record is settled at the next save: {e}"); }
+        Ok(())
     }
 
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
