@@ -1,68 +1,16 @@
 # One box release's tests, by hand: the trees under test are the commits
 # .github/box-room/checks.nix names, never this branch
 name: vm
-run-name: vm by hand the small box release
+run-name: vm by hand sends with and without the repair round
 on:
   workflow_dispatch:
     inputs:
       tests:
         description: the tests, a space between them
-        default: memory-vm compute-boot compute-over compute-egress compute-storage games-vm releases-restart releases-switch room-load
+        default: sends-5 sends-off
 permissions:
   contents: read
 jobs:
-  # the crates it changed, the checks of a box's settings, and the live
-  # controller's own code with what these boxes say of themselves
-  crates:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: bff5fbd3c35b10f266e98bc06af886c18f97d6ca
-          path: new
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 59900da1f4606cea6273f5b216ea46beb777aa25
-          path: controller
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - run: bash .github/apt-install.sh nftables strace
-      - name: The live controller, its boxes changed one by one
-        if: always()
-        working-directory: controller
-        run: |
-          cp ../.github/box-room/capabilities.json core/control/worker/tests/
-          { echo; cat ../.github/box-room/controller.rs; } >> core/control/worker/tests/scheduling.rs
-          cargo test --locked -p commonty-control-worker --test scheduling
-      - name: The box's storage network and computers
-        if: always()
-        working-directory: new
-        run: cargo test --locked --no-fail-fast -p commonty-storage-net -p commonty-compute-box -p commonty-ci-executor
-  settings:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: No live service
-        run: python3 .github/no_live.py
-      - uses: ./.github/actions/vm-test
-      - run: |
-          at="git+file://$PWD?rev=bff5fbd3c35b10f266e98bc06af886c18f97d6ca#checks.x86_64-linux"
-          nix build -L --no-link "$at.storage-config" "$at.ci-windows-lean-capability" "$at.image-builds-say"
   # everything the tests need that nixpkgs' cache has not, built once
   build:
     runs-on: ubuntu-24.04

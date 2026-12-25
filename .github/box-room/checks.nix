@@ -54,6 +54,35 @@ let
       );
     releases-restart = script: script + "\n" + builtins.readFile ./back-restart.py;
   };
+  sends =
+    repair:
+    (import ./checks.nix).room-load.extend {
+      modules = [
+        (
+          { config, ... }:
+          {
+            name = lib.mkOverride 40 "sends-${toString repair}";
+            nodes = lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: {
+              commonty.storage.repairEvery = lib.mkOverride 40 repair;
+            });
+            testScript = lib.mkOverride 40 (
+              "nix = ${
+                builtins.toJSON (
+                  {
+                    protects = "";
+                    repair = toString repair;
+                    room = { };
+                  }
+                  // config.passthru.scriptEnv
+                )
+              }\n"
+              + builtins.head (lib.splitString "# one device's whole round" (builtins.readFile ./room-load.py))
+              + builtins.readFile ./sends.py
+            );
+          }
+        )
+      ];
+    };
 in
 {
   # a computer started by the released one, once the box runs the new one
@@ -150,4 +179,6 @@ in
       )
     ];
   };
+  sends-5 = sends 5;
+  sends-off = sends 1000000;
 }
