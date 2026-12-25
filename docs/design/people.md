@@ -48,6 +48,14 @@ keeps notes could work out pairs (never what was said). The direct way is tried
 first, and the Cloudflare relay never carries an item. Usernames are public (accounts.md,
 Names); the app only refuses to be a directory.
 
+When stamps are drawn and used is a hint too. A device draws them when an ask finds
+it without any, so often just before that ask, and the box that takes it hands the
+stamp in within the minute. The users Worker, putting the two times together, could
+guess which account asked somebody at which box; not whom, and not for sure. And
+whoever may write to a box can tell from its answer whether that person has a friends'
+inbox there, though not whether anyone is in it: otherwise a yes that came to the
+wrong box would be taken for refused.
+
 ## Threats, each with a test
 
 | Threat | Answer |
