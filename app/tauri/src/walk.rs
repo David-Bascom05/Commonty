@@ -411,6 +411,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "agent" => what == "state",
         "apps" => what == "read",
         "control" => what == "adminBoxesKept",
+        "computers" => what == "known",
         _ => false,
     }
 }
@@ -1074,6 +1075,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         if let Some(e) = value.get("computersFail") {
             *crate::walk_computers::LIST_FAILS.lock().unwrap_or_else(|e| e.into_inner()) = e.as_str().map(String::from);
+        }
+        // the CPU the box says: a share, or "unknown"; null is its own again
+        if let Some(c) = value.get("computersCpu") {
+            *crate::walk_computers::CPU.lock().unwrap_or_else(|e| e.into_inner()) =
+                if c.is_null() { None } else if c == "unknown" { Some(Value::Null) } else { Some(c.clone()) };
         }
         // Developer settings' programs list not answering
         if let Some(on) = value["agentHang"].as_bool() {
@@ -2120,6 +2126,15 @@ fn desktop() -> Vec<Step> {
         // over the blurred page with the header still working, the room of
         // each choice; a new one with its Connect, Now and Activity, up a
         // moment after; reset, stopped, to Trash, purged
+        // the app just started, every ask 800 ms away: the last numbers at
+        // once with their age, and the box's own after one ask, never
+        // behind the controller's list
+        s("ComputersFirstNumber", "__w.world({ netSlow: 800 }).then(async () => { const m = await import('./app.js'); const f = window.__cpFirst = { any: -1, fresh: -1 }; const t = performance.now(); m.go('computers'); const look = () => { const c = document.querySelector('.cp-card[data-id=\"0123456789abcdef\"]'); const said = c?.querySelector('.cp-bar-head .mono')?.textContent; const ms = performance.now() - t; if (f.any < 0 && /\\d%/.test(said ?? '')) { f.any = ms; f.age = c.querySelector('.cp-spec').textContent; } if (f.fresh < 0 && /^2\\d%/.test(said ?? '')) { f.fresh = ms; f.after = c.querySelector('.cp-spec').textContent; } if (f.fresh < 0 && ms < 6000) requestAnimationFrame(look); }; look(); })", "=(window.__note = `first number ${Math.round(window.__cpFirst?.any)} ms, fresh ${Math.round(window.__cpFirst?.fresh)} ms`) && window.__cpFirst.any >= 0 && window.__cpFirst.any < 300 && window.__cpFirst.age.endsWith('3 min ago') && window.__cpFirst.fresh < 1500 && !window.__cpFirst.after.includes('ago')"),
+        // an idle machine is under 1%, never 0; a number its box did not
+        // give is unknown, never 0
+        s("ComputersIdle", "__w.world({ netSlow: 0, computersCpu: 0.003 }).then(() => import('./app.js')).then((m) => m.go('computer', { id: '0123456789abcdef' }))", "=document.querySelector('.cp-now .cp-bar-head .mono')?.textContent === 'under 1%' && document.querySelector('.cp-now .cp-track').ariaValueText === 'under 1%'"),
+        s("ComputersUnknown", "__w.world({ computersCpu: 'unknown' }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-bar-head .mono')?.textContent === 'unknown' && !document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track').hasAttribute('aria-valuenow')"),
+        s("ComputersKnownAgain", "__w.world({ computersCpu: null })", ".cp-page .cp-card"),
         // the app just started, the controller not answering: the cards
         // from the list kept on this device, at once; then its failure said
         // on the page with the cards kept
@@ -2463,7 +2478,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("SettingsAccount", "settings"),
     ("GamesLibrary", "games"),
     ("ProjectsMine", "projects"),
-    ("Computers", "computers"),
+    ("ComputersFirstNumber", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("Locked", "shell"),
