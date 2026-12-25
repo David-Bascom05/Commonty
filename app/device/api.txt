@@ -138,7 +138,8 @@ crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String
 crate::boxes: pub fn seen(c: &Client) -> Vec<BoxSeen>
 crate::boxes: pub fn settle(c: &mut Client)
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action
-crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Answer { id: u64, yes: bool }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Answer { id: u64, yes: bool, from: Option<String>}
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Asked {}
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Files { name: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Forget { name: String }
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Key { bucket: String, name: String, under: String, may: May, asks: bool }

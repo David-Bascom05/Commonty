@@ -199,6 +199,7 @@ crate::sigv4: pub fn amz_time(s: &str) -> Option<u64>
 crate::sigv4: pub fn decode(s: &str) -> Option<String>
 crate::sigv4: pub fn encode(s: &str, slash: bool) -> String
 crate::sigv4: pub fn hash(data: &[u8]) -> String
+crate::sigv4: pub fn hmac(key: &[u8], data: &str) -> [u8; 32]
 crate::sigv4: pub fn query(q: &str) -> Option<Vec<(String, String)>>
 crate::sigv4: pub fn signing_key(secret: &str, date: &str, region: &str) -> [u8; 32]
 crate::sigv4: pub fn verify(raw: &Raw, now: u64, secret_of: impl Fn(&str) -> Option<String>) -> Result<Signed, Bad>

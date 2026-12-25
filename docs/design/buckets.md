@@ -166,6 +166,7 @@ MD5 for ETags needs David's word or our own.
 | Harmful public files | report and signed takedown |
 | Publishing to a wrong address | the list opens every file and names them all: the screen says so and asks first; HTTPS only, no redirect followed |
 | A removed public bucket still served | removing it withdraws it first, and fails if it cannot |
+| Something else answering a key's question | only the account's devices write the folder answers come from (agents are refused its names); an answer for another or an earlier question is dropped |
 
 ## S3 on your own box: what it needs (not built)
 
@@ -215,8 +216,12 @@ Built:
 - A key may be made to ask before it replaces or deletes (`asking.rs`): the
   program is told to try again, the question shows on Files, Buckets, a yes
   holds for that key, step and bucket for ten minutes (the question says so:
-  it is not for one file), and a day's silence or a no refuses. Only on this computer's own address: questions do not travel
-  to other devices yet, and a locked app forgets them.
+  it is not for one file), and a day's silence or a no refuses. A question also shows on the member's other devices (Files,
+  Buckets, and a line on Home), which answer it: it travels in the account's
+  own hidden folder, which no bucket key or agent can write, and an answer
+  counts only if it names the question whole. The serving computer looks every
+  15 s; a locked one forgets its questions, and the others show them until it
+  is unlocked again.
 - Screens: Files, Buckets (make, remove, keys) and Settings, Programs. Files
   lists each bucket made on this device as a folder, marked, and opens its
   objects; no folder becomes a bucket yet, and search does not look in them.

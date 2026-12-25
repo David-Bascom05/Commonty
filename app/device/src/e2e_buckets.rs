@@ -144,6 +144,15 @@ fn questions_reach_the_other_device(laptop: &Arc<Device>, phone: &Arc<Device>, _
     // Files does not show where they wait
     assert!(phone.personal_things().unwrap().iter().all(|t| !t.name.contains("asks")));
 
+    // an answer that does not name the question whole is dropped, not taken
+    let wrong = format!(".commonty/asks/to-{}/stale.json", q["from"].as_str().unwrap());
+    let stale = json!({ "id": q["id"], "ends": 1, "what": q["what"], "yes": true });
+    laptop.save_file(&wrong, stale.to_string().as_bytes()).unwrap();
+    tick(laptop, 0).unwrap();
+    assert_eq!(put(b"two"), 503);
+    assert!(laptop.personal_things().unwrap().iter().all(|t| !t.name.contains("asks")));
+    assert!(laptop.get_file(&wrong).is_err(), "and not left there");
+
     let after = ask(phone, json!({ "do": "answer", "id": q["id"], "yes": true, "from": q["from"] })).unwrap();
     assert_eq!(after["waiting"], json!([]), "answered once");
     assert_eq!(put(b"two"), 503, "the answer is not here yet");

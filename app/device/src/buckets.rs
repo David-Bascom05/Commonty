@@ -19,7 +19,7 @@ use commonty_buckets::public::List;
 use commonty_buckets::store::{Bucket, Failed, Store};
 use commonty_buckets_files::publish::{list, publish, send, withdraw, Publication};
 use commonty_buckets_files::{Files, Spaces};
-use commonty_storage::keys::{seal_to, KeySigner};
+use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
