@@ -16,8 +16,18 @@ const APP = `(() => {
       open: a.do === "open" && { entry: all.find((e) => e.id === a.id), html: null, links: ["https://example.com/a/long/way/to/somewhere?with=a&lot=of&words=in-it-that-never-end-and-never-break"], parts: [{ text: "Hello Ann, " }, { link: 0 }, { text: " and more.\\n\\nBob" }],
         attachments: a.id === "2" ? files : [], blocked: a.id === "2" ? 2 : 0, note: null, noReply: "Mail from outside cannot be answered" } })[a.do],
   };
+  // what is written to is remembered: the labels, and what was asked for
+  window.__mail = [];
+  answers.mail = ((was) => (a) => {
+    if (a.do === "label") { const e = all.find((x) => x.id === a.id); e.labels = [...e.labels.filter((l) => l !== a.label), ...(a.on ? [a.label] : [])]; }
+    return a.do === "draftSave" ? { stamp: "1" } : a.do === "draftOpen" ? window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id)?.text && { ...window.__mail.findLast((x) => x.do === "draftSave" && x.id === a.id).text, stamp: "1", others: [] } : was(a) ?? { ok: true };
+  })(answers.mail);
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "mail") {
+      window.__mail.push(args.action);
+      // one act that fails, or that is answered only when the check says so
+      if (window.__fails === args.action.do) return Promise.reject(window.__why);
+      if (window.__held === args.action.do) return new Promise((answer) => { window.__answer = () => answer(structuredClone(answers.mail(args.action))); });
       if (window.__mode === "refused") return Promise.reject("the disk does not answer").finally(() => { if (args.action.do === "list") window.__asked = (window.__asked ?? 0) + 1; });
       if (window.__mode === "waiting") return new Promise(() => {});
     }
@@ -36,7 +46,7 @@ await look({
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
-  also: async (p, mode) => {
+  also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
     const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
@@ -52,6 +62,84 @@ await look({
       }
     }
     if (mode === "full") {
+      const see = async (is, words) => { for (let i = 0; i < 50; i++) { if (await p.run(is)) return; await p.run("new Promise((r) => setTimeout(r, 100))"); } found.push(words); };
+      const pause = () => p.run("new Promise((r) => setTimeout(r, 300))");
+      const cmd = (name) => p.run(`[...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "${name}").click()`);
+      const row = (id) => p.run(`document.querySelector('.msg[data-id="${id}"]').click()`);
+      const shows = (subject, id) => `document.querySelector(".reader h2")?.textContent.startsWith(${JSON.stringify(subject)}) && document.querySelector(".msg.on")?.dataset.id === "${id}"`;
+      await mail();
+      if (!await expect(list, "the list is not there")) return found;
+      // an act on one message, answered once another is open, leaves that one open
+      for (const [act, name] of [["mark", "Spam"], ["label", null]]) {
+        await row("1");
+        await see(shows("About the boiler", "1"), "the first message does not open");
+        await pause();
+        await p.run(`window.__held = "${act}"`);
+        if (name) await cmd(name);
+        else await p.run(`(() => { [...document.querySelectorAll(".cmdbar .cmd")].find((b) => b.textContent.trim() === "Label").click(); const i = document.querySelector(".label-field input"); i.value = "work"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+        await p.run("window.__held = null");
+        await row("2");
+        await see(shows("A subject that", "2"), "the second message does not open");
+        await p.run("window.__answer()");
+        await pause();
+        if (!await p.run(shows("A subject that", "2"))) found.push(`${act}, answered late, closes the message opened since`);
+        if (await p.run(`[...document.querySelectorAll(".tags > *")].some((t) => t.textContent.trim() === "work")`)) found.push("a label is shown on another message than its own");
+      }
+      // Drafts are not filtered: no filter stands over them
+      await mail();
+      await press("Drafts");
+      await pause();
+      if (await p.run(`document.querySelector(".list-head c-select").checkVisibility()`)) found.push("a filter that does nothing stands over the drafts");
+      await press("Inbox");
+      await expect(list, "the inbox after Drafts");
+      // a phone has no folder pane and no command bar: all they offer is there
+      if (width < 720) {
+        const items = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
+        const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+        const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return items(); };
+        const all = await opens(".phone-tabs");
+        for (const w of ["Unread", "From members", "shopping.ab2c@example.com", "Manage addresses"]) if (!all.includes(w)) found.push(`a phone does not offer ${w}`);
+        await choose("shopping.ab2c@example.com");
+        await see(`(() => { const h = document.querySelector(".list-head h1"); return h.checkVisibility() && h.textContent === "shopping.ab2c@example.com"; })()`, "the address picked on a phone is not named");
+        if (await p.run(`Boolean(document.querySelector('.phone-tabs [aria-selected="true"]'))`)) found.push("a folder looks picked while an address is");
+        await press("Inbox");
+        await see(`!document.querySelector(".list-head h1").checkVisibility()`, "the inbox pressed does not come back from an address");
+        await row("2");
+        await see(shows("A subject that", "2"), "the message does not open");
+        const acts = await opens(".phone-acts");
+        for (const w of ["Mark unread", "Label", "Spam"]) if (!acts.includes(w)) found.push(`a phone does not offer ${w}`);
+        await choose("Label");
+        await see(`document.activeElement?.closest(".label-field")?.checkVisibility()`, "a phone has no field for a label");
+        await p.run(`document.querySelector("#view .label-field")?.remove()`);
+      }
+      await row("2");
+      await see(shows("A subject that", "2"), "the second message does not open");
+      // a message that does not open leaves the one before marked in the list
+      await p.run(`window.__fails = "open"; window.__why = "it does not open"`);
+      await row("1");
+      await pause();
+      await p.run("window.__fails = null");
+      if (!await p.run(shows("A subject that", "2"))) found.push("the row marked is not the message shown");
+      // a label comes off again
+      await p.run(`document.querySelector('.tags button[aria-label="Remove label house"]')?.click()`);
+      await see(`[...document.querySelectorAll(".tags > *")].map((t) => t.textContent.trim()).join() === "a-label-with-a-long-name"`, "a label does not come off");
+      // a draft that cannot be read is said once, not at every look
+      await p.run(`document.querySelectorAll(".c-toast").forEach((t) => t.remove()); window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["mail"] } }))`);
+      await pause();
+      if (await p.run(`[...document.querySelectorAll(".c-toast")].some((t) => t.textContent.includes("a draft cannot be read now"))`)) found.push("a draft that cannot be read is said again at every look");
+      // a draft discarded by mistake comes back as it was
+      await p.run(`import("./app.js").then((m) => m.go("compose"))`);
+      await see(`document.querySelector("#compose-body")`, "writing does not open");
+      await p.run(`(() => { const b = document.querySelector("#compose-body"); b.value = "a long letter"; b.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await see(`window.__mail.some((a) => a.do === "draftSave" && a.text.body === "a long letter")`, "a draft is not saved");
+      await pause();
+      await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Discard")).click()`);
+      await see(`[...document.querySelectorAll(".c-toast button")].some((b) => b.textContent === "Undo")`, "a draft discarded has no Undo");
+      await p.run(`[...document.querySelectorAll(".c-toast button")].find((b) => b.textContent === "Undo")?.click()`);
+      await see(`document.querySelector("#compose-body")?.value === "a long letter"`, "Undo does not bring the draft back");
+      if (await p.run(`window.__mail.some((a) => a.do === "draftRemove")`)) found.push("a draft discarded is removed before its Undo has passed");
+      await p.run(`[...document.querySelectorAll(".compose-bar button")].find((b) => b.textContent.includes("Close"))?.click()`);
+      await pause();
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
       await mail();
       if (!await expect(list, "the list is not there")) return found;

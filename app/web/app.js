@@ -516,6 +516,11 @@ export function when(secs, withTime = true) {
   return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
 }
 
+// a day and its time, for one thing looked at by itself
+export function moment(secs) {
+  return isToday(secs) ? when(secs) : `${when(secs)}, ${write("time", new Date(secs * 1000))}`;
+}
+
 export function isToday(secs) {
   return new Date(secs * 1000).toDateString() === new Date().toDateString();
 }
