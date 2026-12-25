@@ -3,6 +3,7 @@
 use commonty_projects::links::{self, GitView, Pull, PullState};
 use commonty_projects::local::{LocalAccess, LocalGit, LocalLibrary};
 use commonty_projects::model::*;
+use commonty_projects::reports;
 use commonty_projects::store::{Entity, Key, Person};
 use commonty_projects::words;
 use commonty_projects::Workspace;
@@ -154,6 +155,74 @@ fn merging_here_closes_at_once() {
     assert_eq!(r["closed"], 1);
     assert_eq!(status(&w, &ids[1]), "done");
     assert_eq!(status(&w, &ids[2]), "todo", "another pull request's merge waits for its own turn");
+}
+
+// one issue moved by hand and one by its pull request, on the same days:
+// every report counts both the same
+#[test]
+fn a_status_git_set_counts_in_the_reports() {
+    const DAY: i64 = 86_400;
+    let (mut w, git, t, ids, _acc) = world();
+    let at = |w: &mut Workspace, a: Value, t: i64| w.handle(&a, t).unwrap_or_else(|e| panic!("{a}: {e}"));
+    ask(&mut w, json!({ "do": "setTeam", "team": t, "field": "cycleStart", "value": "2025-12-15" }));
+    ask(&mut w, json!({ "do": "setTeam", "team": t, "field": "cycleWeeks", "value": 2 }));
+    let cycle = ask(&mut w, json!({ "do": "cycles", "team": t }))["cycles"][0]["id"].as_str().unwrap().to_string();
+    let p = ask(&mut w, json!({ "do": "newProject", "team": t, "name": "Gate" }))["id"].as_str().unwrap().to_string();
+    for f in [("cycle", &cycle), ("project", &p)] {
+        ask(&mut w, json!({ "do": "set", "ids": ids[..2], "field": f.0, "value": f.1 }));
+    }
+    ask(&mut w, json!({ "do": "delete", "ids": [ids[2]] }));
+    ask(&mut w, json!({ "do": "link", "team": t, "from": { "on": "team" }, "to": { "kind": "repo", "repo": REPO } }));
+    git.put_pull(REPO, pull(4, "Resolves ENG-2", "fix", PullState::Open));
+    w.sync_git(NOW + DAY);
+    assert_eq!(status(&w, &ids[1]), "doing");
+    at(&mut w, json!({ "do": "set", "ids": [ids[0]], "field": "status", "value": "doing" }), NOW + DAY);
+    git.set_state(REPO, 4, PullState::Merged);
+    w.teams[0].team.git_changed();
+    w.sync_git(NOW + 3 * DAY);
+    assert_eq!(status(&w, &ids[1]), "done");
+    at(&mut w, json!({ "do": "set", "ids": [ids[0]], "field": "status", "value": "done" }), NOW + 3 * DAY);
+    let team = &w.teams[0].team;
+    // the day each status came, by hand and by Git
+    let lines = |id: &str| -> Vec<(i64, String)> { team.activity(id).into_iter().filter(|a| a.field == "status").map(|a| (a.at, links::status_of(&a.to).unwrap().to_string())).collect() };
+    assert_eq!(lines(&ids[0]), lines(&ids[1]));
+    let first = |id: &str, k| reports::History::of(team, id).first_kind(team, &[k]);
+    for k in [StatusKind::Started, StatusKind::Completed] {
+        assert!(first(&ids[0], k).is_some());
+        assert_eq!(first(&ids[0], k), first(&ids[1], k), "{k:?}");
+    }
+    let shown = |w: &mut Workspace, kind: &str| at(w, json!({ "do": "report", "team": t, "kind": kind, "id": if kind == "cycle" { &cycle } else { &p } }), NOW + 4 * DAY);
+    let r = shown(&mut w, "cycle");
+    let per_day = |name: &str| -> Vec<f64> { r["chart"]["series"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap()["values"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect() };
+    // Monday the 15th to Wednesday the 24th; made on the 20th
+    for (name, two_from) in [("Started", 21), ("Completed", 23)] {
+        let v = per_day(name);
+        for (i, n) in v.iter().enumerate() {
+            assert_eq!(*n, if 15 + i >= two_from { 2.0 } else { 0.0 }, "{name} on the {}: {v:?}", 15 + i);
+        }
+    }
+    let r = shown(&mut w, "team");
+    assert!(!r.to_string().contains("null,null"), "{r}");
+}
+
+// the activity says the status by its id and, where Git moved it, by which
+// pull request, named only to those who read the repository
+#[test]
+fn the_activity_names_the_pull_request_that_moved_an_issue() {
+    let (mut w, git, t, ids, _acc) = world();
+    ask(&mut w, json!({ "do": "link", "team": t, "from": { "on": "team" }, "to": { "kind": "repo", "repo": REPO } }));
+    git.put_pull(REPO, pull(4, "Resolves ENG-2", "fix", PullState::Merged));
+    w.sync_git(NOW);
+    ask(&mut w, json!({ "do": "set", "ids": [ids[1]], "field": "status", "value": "todo" }));
+    let lines = |w: &mut Workspace| -> Vec<Value> { ask(w, json!({ "do": "issue", "id": ids[1] }))["activity"].as_array().unwrap().iter().filter(|a| a["field"] == "status").cloned().collect() };
+    let all = lines(&mut w);
+    let [.., by_git, by_hand] = &all[..] else { panic!("{all:?}") };
+    assert_eq!((&by_git["to"], &by_git["git"]), (&json!("done"), &json!({ "on": "pull", "repo": REPO, "repoName": "ann/gate", "pull": 4, "title": "Resolves ENG-2", "event": "merged" })));
+    assert_eq!((&by_hand["from"], &by_hand["to"], &by_hand["git"]), (&json!("done"), &json!("todo"), &Value::Null));
+    git.forget_repo(REPO);
+    w.teams[0].team.git_changed();
+    let all = lines(&mut w);
+    assert_eq!(all[all.len() - 2]["git"], json!({ "on": "pull", "event": "merged" }), "no name of what they cannot read");
 }
 
 #[test]

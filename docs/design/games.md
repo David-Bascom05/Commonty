@@ -307,11 +307,13 @@ stays instant.
   changed), the budget Photos, Movies, the map and Git share, least
   recently used first. A cover fades in over its tile when it arrives; one
   kept on the device shows at once. The ribbon's cover is the same.
-- Opening a game opens the ribbon over the dimmed library: a 460 px ribbon
-  the full width of the window, the 450 px rounded cover standing proud of
-  it on the left, the name, a description capped at three lines, the
-  settings scrolling inside the ribbon with a fade at the bottom, and Start
-  at the far right. Escape or the veil closes it.
+- Opening a game opens a card over the library (decided 2026-12-25, David:
+  a popup, with the library behind it blurred and still recognisable): the
+  cover on the left, the name, a description capped at three lines, the
+  settings scrolling inside with a fade that is gone at the end, and Start
+  on the right. Escape or the veil closes it. The blur is on each thing on
+  screen: WebKitGTK without compositing draws nothing for a filter over the
+  whole library.
 - My servers: a row above the library, each server's cover, name and state
   (running, starting, stopped, failed), and the servers one is invited to.
 - A server's page: its address and how to join, state and Start/Stop, then
@@ -323,7 +325,7 @@ stays instant.
   already there, the servers list is drawn from the device's last copy and
   refreshed behind it, and nothing on the screen waits on the network. Failing targets in the app's
   walk: the library's first paint under 100 ms, a search keystroke filtering
-  the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
+  the grid within one frame (16 ms), a game's card open under 50 ms, a
   server's page from My servers under 100 ms.
 
 ## Mods
