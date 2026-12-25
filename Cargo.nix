@@ -6080,6 +6080,11 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
             name = "commonty-loopback";
             packageId = "commonty-loopback";
           }
@@ -7591,6 +7596,10 @@ rec {
         libName = "commonty_app_projects";
         dependencies = [
           {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
           }
@@ -7638,10 +7647,6 @@ rec {
           {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
-          }
-          {
-            name = "commonty-app-core";
-            packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";
