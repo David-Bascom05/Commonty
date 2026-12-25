@@ -48,8 +48,8 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-by button { border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; } .pj-by button:hover { background: var(--line-soft); }
 .pj-by .is { color: var(--ink-4); } .pj-by .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-by .x { display: grid; place-items: center; align-self: stretch; min-width: 26px; color: var(--ink-4); }
-.pj-select { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-4); }
-.pj-select select { font: inherit; color: var(--ink); padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
+.pj-select { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-4); }
+.pj-select select { min-width: 0; font: inherit; color: var(--ink); padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
 .pj-loading { min-height: 200px; }
 .pj-broken { margin: var(--s4); }
 .pj-none { padding: var(--s10); text-align: center; color: var(--ink-5); }
@@ -66,6 +66,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-add { margin-left: auto; border: 0; background: none; color: var(--ink-4); cursor: pointer; padding: 2px; border-radius: 6px; }
 .pj-add:hover { background: var(--picked); color: var(--navy); }
 .pj-row { display: grid; grid-template-columns: 34px 78px 16px minmax(0, 1fr) auto 64px 32px auto; align-items: center; gap: var(--s2); padding: 0 var(--s6); height: 36px; border-bottom: 1px solid var(--line-soft); cursor: pointer; font-size: 14px; }
+.pj-list .rows-block { contain-intrinsic-size: auto calc(var(--rows) * 36px); overflow-clip-margin: 2px; }
 .pj-row:hover { background: var(--bar); }
 .pj-row.cursor { background: var(--bar); box-shadow: inset 2px 0 0 var(--ink-4); }
 .pj-row.picked { background: var(--picked); }
@@ -104,6 +105,8 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-board { padding: var(--s4) var(--s6) var(--s10); overflow-x: auto; }
 .pj-board > .pj-cols, .pj-lane { width: max-content; min-width: 100%; }
 .pj-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); gap: var(--s3); }
+/* as wide as its place, whatever is in it: heads and lanes are apart, and a long title would widen only its own */
+.pj-colhead, .pj-cell-col { contain: inline-size; }
 .pj-colhead { display: flex; justify-content: space-between; padding: 4px var(--s2) var(--s2); font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .pj-colhead .n { font: 600 12px var(--mono); color: var(--ink-5); }
 .pj-lane { margin-bottom: var(--s4); }
@@ -111,6 +114,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 .pj-cell-col { min-height: 80px; background: var(--panel); border-radius: var(--r-md); padding: var(--s2); display: flex; flex-direction: column; gap: var(--s2); }
 .pj-cell-col.over { box-shadow: inset 0 0 0 2px var(--warn-bg); }
 .pj-card { background: var(--paper); border: 1px solid var(--line-soft); border-radius: var(--r); padding: var(--s2) var(--s3); box-shadow: 0 1px 2px rgba(22, 48, 79, .06); cursor: grab; display: flex; flex-direction: column; gap: 6px; }
+.pj-card { content-visibility: auto; contain-intrinsic-size: auto 72px; }
 .pj-card:hover { border-color: var(--edge); }
 .pj-card.cursor { border-color: var(--navy-2); box-shadow: 0 0 0 2px var(--picked); }
 .pj-card.picked { background: #DCE7F3; }
@@ -458,6 +462,7 @@ c-tabs.pj-tabs { padding: 0 var(--s6); background: var(--paper); }
 
 @media (max-width: 720px) {
   .pj-grid { grid-template-columns: minmax(0, 1fr); padding: var(--s3); }
+  .pj-table .note { white-space: normal; }
   .pj-tabs { padding: 0 var(--s3); overflow-x: auto; }
   .pj-cal { padding: var(--s2); }
   .pj-day-cell { min-height: 64px; }
