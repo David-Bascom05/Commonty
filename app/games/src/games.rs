@@ -2017,6 +2017,18 @@ mod tests {
         assert_eq!(plain("not signed in".into()), "not signed in");
     }
 
+    // what Settings, Apps lists: the servers that run, until one is stopped
+    #[test]
+    fn the_servers_that_run_are_the_ones_listed() {
+        let (g, _, src) = fake(1_000);
+        g.load(&src, "ann");
+        let entry = |id: &str, running: bool, trashed: u64| json!({ "id": id, "name": id, "game": "minecraft", "running": running, "trashed": trashed });
+        g.at(&*src, |st| st.list = Some(json!({ "games": [entry("a1", true, 0), entry("b2", false, 0), entry("c3", true, 5)] }))).unwrap();
+        assert_eq!(g.running(&*src), [json!({ "id": "a1", "name": "a1" })]);
+        g.stopped(&*src, &entry("a1", false, 0));
+        assert!(g.running(&*src).is_empty());
+    }
+
     #[test]
     fn a_resize_is_asked_in_the_controllers_units() {
         let a = json!({ "cores": 2, "memoryMib": 6144, "diskGib": 40 });

@@ -118,6 +118,18 @@ function settingsFields(g, values) {
   ];
 }
 
+// Search (home.js): the member's servers and the library's games by name
+export async function find(q) {
+  const s = q.trim().toLowerCase();
+  const [list, library] = await Promise.all([ask({ do: "servers" }), loadLibrary()]);
+  return {
+    servers: [...list.mine, ...list.invited].filter((x) => x.name.toLowerCase().includes(s))
+      .map((x) => ({ title: x.name, sub: byId.get(x.game)?.name ?? x.game, to: ["gameServer", { id: x.id }] })),
+    games: library.filter((g) => g.name.toLowerCase().includes(s)).slice(0, 10)
+      .map((g) => ({ title: g.name, sub: "Start a server", to: ["games", { open: g.id }] })),
+  };
+}
+
 // the game opened over the library: a ribbon the width of the window, the
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
