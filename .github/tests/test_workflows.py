@@ -4,8 +4,11 @@ pull request near a secret or a cache, a failure fails.
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 """
 
+import os
 import pathlib
 import re
+import subprocess
+import tempfile
 import unittest
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
@@ -52,6 +55,8 @@ class Workflows(unittest.TestCase):
             titles = "inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}"
             if name == "vm":
                 titles = "inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || " + titles
+            if name == "app":
+                titles = "inputs.macs && 'app by hand the Macs caches' || " + titles
             self.assertIn("run-name: ${{ " + titles, text, name)
             js = jobs(text)
             if name == "deps":
@@ -61,7 +66,9 @@ class Workflows(unittest.TestCase):
             named = set(re.findall(r"[\w-]+", re.search(r"needs: \[(.*)\]", gate).group(1)))
             self.assertEqual(named, set(js) - {f"{name}-required", "caches", "cache"}, name)
             self.assertIn("grep -qE 'failure|cancelled'", gate, name)
-            self.assertRegex(gate, r"\n    if: always\(\)", name)
+            # runs after a red job, and waits for no machine once the run is cancelled
+            self.assertRegex(gate, r"\n    if: \$\{\{ !cancelled\(\)", name)
+            self.assertNotRegex(text, r"\n    if: .*always\(\)", name)
 
     def test_the_tests_that_need_nix_have_it_in_ci(self):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
@@ -166,7 +173,30 @@ class App(unittest.TestCase):
 
     def test_main_s_cache_builds_run_no_test(self):
         for job in ("linux", "platforms"):
-            self.assertIn("NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}", self.jobs[job], job)
+            tests = [s for s in self.jobs[job].split("\n      - ") if re.search(r"test-run\.py|cargo test (?!--no-run)", s)]
+            self.assertTrue(tests, job)
+            for step in tests:
+                self.assertIn("if: env.MODE == 'test'", step, job)
+
+
+    def test_the_macs_caches_by_hand_are_the_daily_run_s_and_pass_nothing(self):
+        text = (WORKFLOWS / "app.yml").read_text()
+        name = re.search(r"run-name: \$\{\{ inputs\.macs && '([^']+)' \|\|", text).group(1)
+        self.assertIsNone(re.fullmatch(r"app( queue/base [0-9a-f]{40})?", name))
+        plan = re.search(r"run: \|\n((?: {10}.*\n)+)", self.jobs["changes"].split("id: plan")[1]).group(1)
+        script = plan.replace("python3 -B .github/changes.py app", 'echo "$GITHUB_EVENT_NAME"')
+        self.assertIn("echo", script)
+        only = "linux=\nandroid=false\n"
+        for macs, ref, code, said, out in (("true", "main", 0, "schedule", only), ("false", "main", 0, "workflow_dispatch", ""),
+                                           ("", "main", 0, "workflow_dispatch", ""), ("true", "queue/1", 1, None, ""),
+                                           ("false", "queue/1", 0, "workflow_dispatch", "")):
+            with tempfile.NamedTemporaryFile("r") as outputs:
+                got = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                                     env={**os.environ, "MACS": macs, "GITHUB_REF": f"refs/heads/{ref}",
+                                          "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_OUTPUT": outputs.name})
+                self.assertEqual((got.returncode, outputs.read()), (code, out), got)
+                if said:
+                    self.assertEqual(got.stdout.strip(), said)
 
 
 class Skipped(unittest.TestCase):

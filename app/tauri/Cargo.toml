@@ -9,7 +9,7 @@ default-run = "commonty-app"
 
 [lib]
 name = "commonty_app"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "commonty-app"

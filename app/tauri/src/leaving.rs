@@ -1,9 +1,9 @@
 //! Closing, quitting or locking: the window hands over what was typed last.
-//! A lock, by itself or asked for, waits HAND_OVER for that at most and then
-//! locks, whatever the window holds or answers. Closing and quitting ask
-//! first while it holds something that could not be saved. Asked for again
-//! while that question is open, it goes ahead: a window that answers nothing
-//! never keeps the app open
+//! A lock waits HAND_OVER for that at most, and one that comes by itself then
+//! locks, whatever the window holds or answers. Closing, quitting and a lock
+//! the person asks for ask first while it holds something that could not be
+//! saved. Asked for again while that question is open, it goes ahead: a window
+//! that answers nothing never keeps the app open, nor open to others
 use commonty_app_core::lock::Why;
 use commonty_app_device::device::Device;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -75,21 +75,28 @@ impl Leaving {
     fn asks(&self) -> bool {
         self.holds.load(SeqCst) && !self.asked.swap(true, SeqCst)
     }
+
+    // the same for a lock: a window that did not answer asks nothing either
+    #[cfg(any(desktop, test))]
+    fn asks_to_lock(&self, answered: bool) -> bool {
+        answered && self.asks()
+    }
 }
 
 /// The window saves what was typed last, `most` waited for it. A locked app
-/// holds nothing. Off the main thread, which the window answers on
-pub fn hand_over(app: &tauri::AppHandle, most: Duration) {
+/// holds nothing. True once it has answered. Off the main thread, which the
+/// window answers on
+pub fn hand_over(app: &tauri::AppHandle, most: Duration) -> bool {
     if app.state::<Device>().sitting().is_none() {
-        return;
+        return false;
     }
-    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(w) = app.get_webview_window("main") else { return false };
     LEAVING.hand_over(most, || {
         let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-ending'));");
-    });
+    })
 }
 
-/// Every lock but the window's own (which has handed over by then, app.js):
+/// A lock that comes by itself, or that the person was asked about:
 /// what was typed last is saved, HAND_OVER at most, then it locks. Off the
 /// main thread
 pub fn lock(app: &tauri::AppHandle, why: Why) {
@@ -98,7 +105,7 @@ pub fn lock(app: &tauri::AppHandle, why: Why) {
 }
 
 /// Hands over what was typed last, then whether the person is asked first;
-/// `what` is "close" or "quit". Off the main thread
+/// `what` is "lock", "close" or "quit". Off the main thread
 #[cfg(desktop)]
 pub fn asks(app: &tauri::AppHandle, what: &str) -> bool {
     let open = app.state::<Device>().sitting().is_some();
@@ -106,8 +113,9 @@ pub fn asks(app: &tauri::AppHandle, what: &str) -> bool {
         return false;
     }
     let Some(w) = app.get_webview_window("main") else { return false };
-    hand_over(app, BEFORE_QUESTION);
-    if !LEAVING.asks() {
+    let lock = what == "lock";
+    let answered = hand_over(app, if lock { HAND_OVER } else { BEFORE_QUESTION });
+    if !(if lock { LEAVING.asks_to_lock(answered) } else { LEAVING.asks() }) {
         return false;
     }
     crate::background::show(app);
@@ -163,6 +171,8 @@ mod tests {
         assert!(!l.hand_over(HAND_OVER, || {}));
         let took = began.elapsed();
         assert!(took >= HAND_OVER && took < HAND_OVER + Duration::from_millis(200), "{took:?}");
+        assert!(!l.asks_to_lock(false), "nor does a question");
+        assert!(l.asks_to_lock(true) && !l.asks_to_lock(true), "one that answered is asked once");
     }
 
     #[test]

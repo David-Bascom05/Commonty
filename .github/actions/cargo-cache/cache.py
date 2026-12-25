@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 # The cargo caches' own steps (action.yml, docs/design/ci.md, Caches from main):
 #   cache.py restore <target> <matched-key or "">
-#       says whether it was a hit and how old, warns on a miss, and marks
-#       the time, so report can count what was compiled after it. Then every tracked file's time set from the commit the restored cache was
-#       built at: unchanged since then, older than its build; changed, now.
-#       Nothing restored, or a commit this clone does not know: all now, so
-#       our crates rebuild and only the dependencies come from the cache
+#       says whether it was a hit, warns on a miss, and marks the time, so
+#       report can count what was compiled after it. Then every tracked file
+#       gets the time its content first came to the cache, or now: what cargo
+#       built before that is old, whichever run built it, and however many
+#       saved the cache since
 #   cache.py report <target>
 #       after the build: how many crates cargo compiled since the restore
 #   cache.py prune <target>
 #       before main saves: what no later run reads left out (incremental
-#       state, packaged bundles), and the commit written beside it. Test and
-#       program executables stay: linking them again took 213 s on four cores
-#       against 14 s to move them (2026-12-22)
+#       state, packaged bundles, the tests' executables: a run tests what
+#       changed, and links that again)
 #   cache.py tidy
 #       main's caches: the newest of each job and system kept, older ones
 #       and the caches no workflow writes any more deleted (GH_TOKEN with
@@ -26,8 +25,7 @@ import sys
 import time
 import urllib.request
 
-OLD = 1_000_000_000  # 2001-09-09: older than anything a cache holds
-COMMIT = ".commonty-commit"
+FILES = ".commonty-files"
 LIMIT = 600
 RESTORED = ".commonty-restored"
 GB = 10**9
@@ -37,11 +35,11 @@ GB = 10**9
 # with room to spare, and tidy warns when a cache outgrows its line
 # (docs/design/ci.md, Caches from main)
 BUDGET = {
-    "cargo-Linux-X64-linux-test": 2.6 * GB,
-    "cargo-Linux-X64-android": 0.8 * GB,
-    "cargo-Windows-X64-platforms": 1.7 * GB,
-    "cargo-macOS-ARM64-platforms": 1.6 * GB,
-    "cargo-macOS-X64-platforms": 1.6 * GB,
+    "cargo-Linux-X64-linux-test": 3.6 * GB,
+    "cargo-Linux-X64-android": 0.5 * GB,
+    "cargo-Windows-X64-platforms": 1.4 * GB,
+    "cargo-macOS-ARM64-platforms": 1.4 * GB,
+    "cargo-macOS-X64-platforms": 1.4 * GB,
     "v0-rust-storage-feedback": 0.7 * GB,
 }
 ROOM = 9 * GB
@@ -64,11 +62,19 @@ def said(matched, primary, prefix):
     return "hit, an older lock file's or toolchain's"
 
 
-def age(base):
-    r = git("show", "-s", "--format=%ct", "--end-of-options", base)
-    if r.returncode:
-        return "of unknown age"
-    return f"{max(0, time.time() - int(r.stdout.strip())) / 3600:.1f} hours old"
+def contents():
+    """Every tracked file and folder with what tells its content apart: a
+    file's git hash, a folder's names (a build script may watch one)"""
+    out, names = {}, {}
+    for line in git("ls-files", "-s", "-z").stdout.split("\0"):
+        if line:
+            entry, path = line.split("\t", 1)
+            out[path] = entry
+            while path:
+                up, name = os.path.split(path)
+                names.setdefault(up or ".", set()).add(name)
+                path = up
+    return out | {d: " ".join(sorted(n)) for d, n in names.items()}
 
 
 def mark(target):
@@ -85,51 +91,27 @@ def restore(target, matched, primary="", prefix=""):
     if matched and prefix and not matched.startswith(prefix) and os.environ.get("GITHUB_REF") == "refs/heads/main":
         print("cache: main builds afresh, so the cache it saves holds this build alone", file=sys.stderr)
         shutil.rmtree(target, ignore_errors=True)
-        mark(target)
-        return
-    if not matched:
+        matched = ""
+    elif not matched:
         print("::warning title=no cache::nothing restored for this job: everything is compiled "
               "(docs/design/ci.md, Caches from main)", flush=True)
     mark(target)
-    files = [f for f in git("ls-files", "-z").stdout.split("\0") if f]
-    base = None
-    path = os.path.join(target, COMMIT)
+    now, path, known = time.time_ns(), os.path.join(target, FILES), {}
     if matched and os.path.isfile(path):
         with open(path) as f:
-            base = f.read().strip() or None
-    # a commit's full name, nothing else, whatever the cache holds
-    if base and not re.fullmatch(r"[0-9a-f]{40}", base):
-        print("cache: what is beside the cache is not a commit, our crates rebuild", file=sys.stderr)
-        base = None
-    if base and git("cat-file", "-e", "--end-of-options", f"{base}^{{commit}}").returncode != 0:
-        # a shallow clone: fetch the cache's commit, else rebuild ours
-        if git("fetch", "-q", "--no-tags", "--depth=1", "--", "origin", base).returncode != 0:
-            print(f"cache: commit {base} not found, our crates rebuild", file=sys.stderr)
-            base = None
-    if not base:
-        print("cache: nothing of ours to reuse (no cache, or no commit beside it)", file=sys.stderr)
-        return
-    changed = set()
-    r = git("diff", "--name-only", "-z", "--no-renames", "--end-of-options", base, "HEAD")
-    if r.returncode != 0:
-        print(f"cache: no diff from {base}, our crates rebuild", file=sys.stderr)
-        return
-    changed = {f for f in r.stdout.split("\0") if f}
-    for f in files:
-        if f in changed:
-            continue
+            known = json.load(f)
+    kept = {}
+    itself = {"follow_symlinks": False} if os.utime in os.supports_follow_symlinks else {}
+    for f, content in contents().items():
+        was = known.get(f)
+        kept[f] = was if was and was[0] == content else [content, now]
         try:
-            os.utime(f, (OLD, OLD), follow_symlinks=False)
-        except (FileNotFoundError, NotImplementedError):
+            os.utime(f, ns=(kept[f][1], kept[f][1]), **itself)
+        except FileNotFoundError:
             pass
-    # the folders too: a build script watching one sees no change
-    for d in sorted({os.path.dirname(f) for f in files if f not in changed and os.path.dirname(f)}):
-        if not any(c == d or c.startswith(d + "/") for c in changed):
-            try:
-                os.utime(d, (OLD, OLD))
-            except FileNotFoundError:
-                pass
-    print(f"cache: built at {base}, {age(base)}; {len(changed)} files changed since", file=sys.stderr)
+    with open(path, "w") as f:
+        json.dump(kept, f)
+    print(f"cache: {sum(at == now for _, at in kept.values())} of {len(kept)} files and folders new to it", file=sys.stderr)
 
 
 def compiled(target):
@@ -163,17 +145,26 @@ def drop(path):
     return n
 
 
+def linked_test(unit):
+    """Whether a unit's folder (cargo's build/<crate>/<hash>) holds a test's
+    executable; what clippy leaves of a test is a few bytes, and stays"""
+    out = os.path.join(unit, "out")
+    return os.path.isdir(out) and any(f.startswith("test-") for f in os.listdir(os.path.join(unit, "fingerprint"))) \
+        and any(os.path.getsize(os.path.join(out, f)) > 100_000 for f in os.listdir(out))
+
+
 def prune(target):
     gone = 0
     for root, dirs, _ in os.walk(target):
+        if "fingerprint" in dirs and linked_test(root):
+            gone += drop(os.path.join(root, "out"))
+            dirs.clear()
         # incremental state (CI builds none, a hand's run may), and the
         # packages a bundle made (target/<profile>/bundle): uploaded already
         for unread in ("incremental", "bundle"):
             if unread in dirs and (unread == "incremental" or os.path.dirname(os.path.normpath(root)) == os.path.normpath(target)):
                 gone += drop(os.path.join(root, unread))
                 dirs.remove(unread)
-    with open(os.path.join(target, COMMIT), "w") as f:
-        f.write(os.environ.get("GITHUB_SHA", git("rev-parse", "HEAD").stdout.strip()) + "\n")
     print(f"cache: {gone} files left out", file=sys.stderr)
 
 
@@ -220,7 +211,7 @@ def stale(caches):
         elif k.startswith(STORAGE):
             if c is not storage:
                 out.append(c)
-        elif k.startswith("v0-rust-") or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
+        elif k.startswith(("v0-rust-", "elan-")) or k.endswith(".narinfo") or ".nar" in k or k.startswith("determinatesystem-"):
             out.append(c)
     return out
 

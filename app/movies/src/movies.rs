@@ -989,14 +989,20 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
 }
 
 // The library read from storage with nothing held, then taken in; read
-// again when this device changed it meanwhile (a few times, then held)
+// again when this device changed it meanwhile (a few times). If it was
+// changed each time, what was read last is gone over once more where it
+// stands, with nothing asked of storage and the library never held while
+// storage is asked: what another device added is there, the change is kept
 fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+    let mut over = None;
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
         let got = Movies::fetch(from, b, mine)?;
-        if o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)? { return send_unsent(o, mine); }
+        over = o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)?;
+        if over.is_none() { break; }
     }
-    o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(b, mine)
+    if let Some(read) = over { o.lib.write().unwrap_or_else(|e| e.into_inner()).apply_over(read)?; }
+    send_unsent(o, mine)
 }
 
 // A place kept here whose save to the person's own storage failed is sent with
@@ -1286,5 +1292,106 @@ mod kept_when_busy {
             Ok(())
         })
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Mem(Mutex<BTreeMap<String, (Vec<u8>, u64)>>);
+    impl Blobs for Mem {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(n).map(|x| x.0.clone()).ok_or_else(|| format!("no {n}")) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> {
+            let mut g = self.0.lock().unwrap();
+            let v = g.get(n).map_or(0, |x| x.1) + 1;
+            g.insert(n.into(), (b.to_vec(), v));
+            Ok(())
+        }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.lock().unwrap().remove(n); Ok(()) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+            Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(p)).map(|(k, v)| (k.clone(), v.1.to_string())).collect())
+        }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    // Storage that changes this device's library while each of the first three reads is under way (the
+    // reads are overtaken), and answers a fourth read only when `release` is set
+    struct Overtaking<'a> {
+        inner: &'a Mem,
+        lib: Arc<RwLock<Movies>>,
+        reads: AtomicUsize,
+        fourth: AtomicBool,
+        release: AtomicBool,
+    }
+    impl Blobs for Overtaking<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.inner.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.inner.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.inner.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+            if p == "movies/t/" {
+                let n = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
+                if n <= 3 {
+                    let name = format!("Mine {n}");
+                    self.lib.write().unwrap().title_for(self.inner, library::Kind::Film, &name, None, 100 + n as i64).unwrap();
+                } else {
+                    self.fourth.store(true, Ordering::SeqCst);
+                    let t = Instant::now();
+                    while !self.release.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(20) { std::thread::sleep(Duration::from_millis(5)); }
+                }
+            }
+            self.inner.list(p)
+        }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    fn within(what: &str, f: impl Fn() -> bool) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(2) { if f() { return true; } std::thread::sleep(Duration::from_millis(5)); }
+        eprintln!("not within 2 s: {what}");
+        false
+    }
+
+    fn opened(dir: &std::path::Path, key: u8) -> Opened {
+        let lib = Arc::new(RwLock::new(Movies::open(dir, [key; 32], [key + 100; 32], "me").unwrap()));
+        Opened { lib, token: "t".into(), space: "me".into() }
+    }
+
+    // A refresh that this device's changes overtake three times goes over what it read once more, where it stands: it never
+    // holds the library while it asks storage, so the library opens, is played from, changed and saved meanwhile
+    #[test]
+    fn a_refresh_that_keeps_being_overtaken_never_holds_the_library_and_loses_nothing() {
+        let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mem, own) = (Mem::default(), Mem::default());
+        // another device's title is in storage
+        let mut other = Movies::open(d2.path(), [2; 32], [102; 32], "me").unwrap();
+        let theirs = other.title_for(&mem, library::Kind::Film, "Theirs", None, 50).unwrap();
+        let o = opened(d1.path(), 1);
+        let b = Overtaking { inner: &mem, lib: o.lib.clone(), reads: AtomicUsize::new(0), fourth: AtomicBool::new(false), release: AtomicBool::new(false) };
+        std::thread::scope(|s| {
+            let done = s.spawn(|| refresh(&o, &b, &Mine(&own)));
+            // until the refresh is at its fourth read (if it makes one) or is over
+            let t = Instant::now();
+            while !b.fourth.load(Ordering::SeqCst) && !done.is_finished() && t.elapsed() < Duration::from_secs(10) { std::thread::sleep(Duration::from_millis(5)); }
+            // the library is free to be opened, played from, changed and saved while the refresh is under way
+            let free = within("the library is read", || o.lib.try_read().is_ok())
+                && within("the library is changed and saved", || match o.lib.try_write() {
+                    Ok(mut m) => { m.title_for(&mem, library::Kind::Film, "Meanwhile", None, 200).is_ok() }
+                    Err(_) => false,
+                })
+                && within("a place is asked for", || o.lib.try_read().is_ok_and(|m| m.video_plan("nothing", 0, 1).is_err()));
+            b.release.store(true, Ordering::SeqCst);
+            done.join().unwrap().unwrap();
+            assert!(free, "the library was held while storage was asked");
+        });
+        assert!(!b.fourth.load(Ordering::SeqCst), "a fourth read of storage was begun");
+        let m = o.lib.read().unwrap();
+        let names: Vec<&str> = m.library().titles.values().map(|t| t.name.as_str()).collect();
+        for want in ["Mine 1", "Mine 2", "Mine 3", "Meanwhile", "Theirs"] { assert!(names.contains(&want), "{want} is not in {names:?}"); }
+        assert!(m.library().titles.contains_key(&theirs));
     }
 }
