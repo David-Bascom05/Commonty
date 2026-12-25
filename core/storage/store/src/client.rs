@@ -72,6 +72,7 @@ use commonty_storage_core::ratio::{
 };
 use rayon::prelude::*;
 use std::cmp::Reverse;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -4096,7 +4097,10 @@ impl Client {
     }
 
     fn named(&self, rows: Vec<(&Version, bool)>) -> Vec<Listed> {
-        let mut taken: HashSet<String> = rows.iter().filter(|(_, conflict)| !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path).into_owned()).collect();
+        // only a conflict copy looks for a name that is free: without one, no
+        // set of every name is built, which was most of a listing's time
+        let copies = rows.iter().any(|(_, conflict)| *conflict);
+        let mut taken: HashSet<Cow<str>> = rows.iter().filter(|(_, conflict)| copies && !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path)).collect();
         rows.into_iter()
             .map(|(v, conflict)| {
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -4112,7 +4116,7 @@ impl Client {
                     [device, numbered.clone(), format!("{numbered} {:x}", v.id.device)]
                         .into_iter()
                         .map(named)
-                        .find(|n| taken.insert(n.clone()))
+                        .find(|n| taken.insert(n.clone().into()))
                         .unwrap_or_else(|| named(numbered))
                 } else {
                     path.clone()
