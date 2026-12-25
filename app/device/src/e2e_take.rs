@@ -59,14 +59,15 @@ fn taken_in(d: &Device, len: u64, calls: Vec<(usize, Call)>, saves: &'static [(u
         });
         let Some(i) = calls.iter().position(|c| c.0 == step) else { return };
         let (_, call) = calls.remove(i);
-        let waiting = device.waiting_for_state();
+        let (waiting, sitting) = (device.waiting_for_client(), device.sitting());
         let (s, a, d) = (s.clone(), a.clone(), device.clone());
         t.lock().unwrap().push(std::thread::spawn(move || {
             // the step it asked in is the first of those it waited for
             let served: Served = Arc::new(move || a.lock().unwrap().push(s.load(Ordering::SeqCst) - step));
             call(&d, served);
         }));
-        while device.waiting_for_state() <= waiting {
+        // it waits, or, a lock, was served without waiting
+        while device.waiting_for_client() <= waiting && device.sitting() == sitting {
             std::thread::yield_now();
         }
     }));

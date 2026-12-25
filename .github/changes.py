@@ -98,9 +98,14 @@ AREAS = {
     "tests/ci/queue.sh": [], "tests/ci/queue-github.py": [], "tests/ci/plan-repository.sh": [],
     "tests/docs-links.py": [], "tests/cookies.py": [], "tests/no-addresses.sh": [], "tests/firmware.sh": [],
 }
+# the full Ubuntu image, 50 minutes to build, and what it is made from: a
+# change to that starts its test, and nothing else does, a complete run
+# neither. A box may offer the image only once it passed by hand (os.yml, boxes)
+IMAGE = "ci-vm-ubuntu-full"
+IMAGE_READS = ["core/ci/images/ubuntu-full", "core/ci/images/ubuntu-fetch.nix", "tests/ci/ci-vm-ubuntu-full.nix"]
 # half an hour and more each: the queue starts one only when its own files
 # change, the complete run always. Longest first, as every run starts them
-LONG = ["ci-vm-ubuntu-full", "storage-mixed", "releases-restart", "releases-switch"]
+LONG = ["storage-mixed", "releases-restart", "releases-switch"]
 NEXT = ["public-ci-vm", "releases-now", "rollout", "ci-vm-ubuntu", "ci-ubuntu-root", "memory-vm", "watchdog-vm", "unlock", "alerts",
         "storage-boxes"]
 
@@ -156,6 +161,8 @@ class Run:
     def __init__(self, r):
         self.id, self.sha = r["id"], r["head_sha"]
         self.base = r["display_title"].partition(" queue/base ")[2]
+        # started by hand for one test: it passes nothing
+        self.by_hand = " by hand " in r["display_title"]
         # one for main after a merge built its caches and tested nothing
         self.cache = r["head_branch"] == "main" and self.base != ""
 
@@ -182,7 +189,7 @@ class History:
         got = gh(f"actions/workflows/{self.workflow}.yml/runs?event=workflow_dispatch&created=%3E%3D{since}&per_page={RUNS}", "workflow_runs")
         # never a pull request's or a fork's
         mine = [Run(r) for r in got if r["head_repository"]["id"] == r["repository"]["id"]]
-        return sorted((r for r in mine if not r.cache and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
+        return sorted((r for r in mine if not r.cache and not r.by_hand and str(r.id) != os.environ.get("GITHUB_RUN_ID")), key=lambda r: -r.id)
 
     def last(self, job, reads, tested=lambda run: True):
         """The newest run that says how this job ends on what it reads now, and what it said"""
@@ -294,19 +301,22 @@ def areas(files):
 
 
 def vm(base, head):
+    if os.environ.get("ONLY"):
+        return {"vm": json.dumps([{"check": os.environ["ONLY"], "base": ""}])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
-    names = [n for n in all_tests if not n.startswith("ci-vm-windows")]
+    names = [n for n in all_tests if not n.startswith("ci-vm-windows") and n != IMAGE]
     if files is not None:
         some = areas(files)
         own = {n for n in names if any(re.fullmatch(rf"tests/{all_tests[n]}/({all_tests[n]}-)?{n.removeprefix(all_tests[n] + '-')}\.(nix|py)", f) for f in files)}
         names = [n for n in names if n in own or n not in LONG and (some is None or all_tests[n] in some)]
-    first = LONG + NEXT
+        names += [IMAGE] if needs(files, IMAGE_READS) else []
+    first = [IMAGE] + LONG + NEXT
     out = []
     for n in sorted(names, key=lambda n: first.index(n) if n in first else len(first)):
         run, said = past.last(f"vm ({n})", VM_JOB)
         if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
             continue
-        # its own job compares the test's derivation with that commit's (actions/vm-test)
+        # the build job compares the test's machines with that commit's (vm-plan.py)
         out.append({"check": n, "base": run.sha if said else ""})
     return {"vm": json.dumps(out)}
 

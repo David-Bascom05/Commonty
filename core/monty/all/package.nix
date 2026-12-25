@@ -6,22 +6,20 @@
 }:
 let
   rust = import ../../rust.nix { inherit pkgs lib; };
-  src = root: files: lib.fileset.toSource { inherit root; fileset = lib.fileset.unions files; };
   member =
-    (rust.workspace {
-      commonty-monty-all = src ./. [
-        ./Cargo.toml
-        ./src
-        ./tests
-      ];
-    }).workspaceMembers.commonty-monty-all;
+    (rust.workspace { }).workspaceMembers.commonty-monty-all;
   # what tests/screens.rs reads of the app
-  window = src ../../../app/web [
-    ../../../app/web/kit/sidenav.js
-    ../../../app/web/screens/files/files.js
-    ../../../app/web/screens/movies/movies.js
-    ../../../app/web/screens/photos/photos.js
-  ];
+  window = lib.fileset.toSource {
+    root = ../../../app/web;
+    fileset = lib.fileset.unions [
+      ../../../app/web/kit/sidenav.js
+      ../../../app/web/screens/files/files.js
+      ../../../app/web/screens/movies/movies.js
+      ../../../app/web/screens/photos/editor.js
+      ../../../app/web/screens/photos/photos.js
+      ../../../app/web/screens/photos/viewer.js
+    ];
+  };
 in
 if runTests then
   ((rust.tested member).override (old: {

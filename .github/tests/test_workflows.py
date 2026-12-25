@@ -49,7 +49,10 @@ class Workflows(unittest.TestCase):
     def test_the_gated_workflows_name_their_base_and_gate_on_every_job(self):
         for name in ("app", "os", "proofs", "deps", "storage", "vm"):
             text = (WORKFLOWS / f"{name}.yml").read_text()
-            self.assertIn("run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}", text, name)
+            titles = "inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}"
+            if name == "vm":
+                titles = "inputs.check && format('{0} by hand {1}', github.workflow, inputs.check) || " + titles
+            self.assertIn("run-name: ${{ " + titles, text, name)
             js = jobs(text)
             if name == "deps":
                 self.assertEqual(sorted(js), ["cargo-deny"])
@@ -63,6 +66,20 @@ class Workflows(unittest.TestCase):
     def test_the_tests_that_need_nix_have_it_in_ci(self):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
         self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
+
+    def test_no_run_takes_store_paths_from_another_run(self):
+        """a path from an artifact is trusted as it comes: only the run's own build job may have made it"""
+        for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
+            text = path.read_text()
+            if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
+                self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
+        vm = jobs((WORKFLOWS / "vm.yml").read_text())
+        self.assertNotRegex(vm["build"], r"actions: |GH_TOKEN|github\.token")
+        # a token that reads, for the step that fetches; the step that runs the test has none
+        fetch, run = vm["vm"].split("vm-plan.py fetch")
+        self.assertRegex(fetch, r"ARTIFACT: \$\{\{ needs\.build\.outputs\.artifact \}\}\n +GH_TOKEN: ")
+        self.assertEqual(vm["vm"].count("github.token"), 1)
+        self.assertNotRegex(run, r"GH_TOKEN|github\.token")
 
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):

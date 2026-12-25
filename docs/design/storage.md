@@ -193,6 +193,10 @@ first, so a save, a sync and a lock wait for one step at most.
   takes at most 1024 chunks, and 192 once that many wait to be sent, which
   keeps that short), and a locked save that could not be
   taken in waits outside the inbox (`inbox-held/`).
+- A change this device's disk refuses is not made: nothing later brings it
+  back, except a restart right after a new catalog was put in place and its
+  last flush failed twice, which may still show it. Several changes made as
+  one are all made or none.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
 - After an unlock a device takes in what the others' catalogs hold before it
@@ -202,6 +206,15 @@ first, so a save, a sync and a lock wait for one step at most.
   replaced). The device then puts what it holds under a new bundle name, keeps
   its copy until that is on the boxes, and deletes nothing. It does the same
   when another device's record of an unsent bundle does not hold all of its own.
+- A closed bundle gets a new name before it is sent, its file a second one: a
+  copy where the file system has no links. With no links and no room for one
+  copy it is sent under the name it has. A folder put back from an older copy
+  may then send other content under a name its boxes know: they refuse it, but
+  a box that did not have that name takes it, and the file may not read.
+- The same for a stripe record: one of other content is refused, unless it
+  counts, the box's account chain names the held one's signer as removed, and
+  the box holds no piece only the held one names. A signer the chain never named may be a device the box has not heard of yet, so
+  its record stays until a device of the owner deletes it.
 - One program at a time works on a device's folder: whoever opens it to write
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
@@ -1229,7 +1242,8 @@ sync). Three rules, each a test:
 1. Local first. Everything a screen needs to draw is on the device: the
    catalog (lists, versions, settings files' places), and the bytes of small
    state files (settings, kept allows and switches, catalogs of a service,
-   library indexes: files up to 4 MB in the folders the app names). Those
+   library indexes, Projects' changes: files up to 4 MB in the folders the app
+   names). Those
    bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
    catalog, at most 32 MB, oldest read first out), so they are encrypted at
    rest exactly as the bundle cache is, and a chunk is named by its hash, so
@@ -1248,9 +1262,13 @@ sync). Three rules, each a test:
    when the client is back. Only plain screen state goes that way (the apps
    shown and their order, Photos' and Movies' preferences): a key, a counter,
    a grant or a record of who may do what goes into the catalog on the disk
-   before it counts, or the change is refused. Other changes (account, boxes) wait at most 5 s
-   for the client, which the sync hands back between its steps, then say
-   "storage is busy syncing, try again". Every wait on the window's path has
+   before it counts. No change is refused for a sync: while one waits, the
+   sync begins no call to a box and leaves the one under way to end by
+   itself, its answer noted and "not asked" told to the sync, so the client
+   is home within a call's look (20 ms) and the sync goes on at the loop's
+   next look. After five passes in a row that gave way, the next may keep a
+   change for a second at most, so a sync ends however often something
+   changes. Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
    boxes did not answer".
 3. One box. A piece is read from the nearest box that holds it, by the

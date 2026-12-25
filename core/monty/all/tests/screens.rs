@@ -22,6 +22,8 @@ fn controls_are_marked_in_the_screens() {
     let screens = [
         web("screens/files/files.js"),
         web("screens/photos/photos.js"),
+        web("screens/photos/viewer.js"),
+        web("screens/photos/editor.js"),
         web("screens/movies/movies.js"),
     ]
     .join("\n");

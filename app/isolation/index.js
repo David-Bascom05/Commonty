@@ -30,6 +30,7 @@ const allowed = new Set([
   "agent",
   "photos",
   "movies",
+  "music",
   "pages",
   "apps",
   "games",
@@ -38,6 +39,7 @@ const allowed = new Set([
   "computers",
   "crash",
   "buckets",
+  "projects",
   "passwords",
   "files",
 ]);

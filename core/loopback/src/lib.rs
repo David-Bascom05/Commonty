@@ -9,7 +9,7 @@
 pub mod http;
 pub mod kept;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod md5;
+pub mod md5;
 pub mod owner;
 pub mod server;
 pub mod tls;
