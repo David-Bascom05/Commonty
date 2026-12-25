@@ -671,11 +671,30 @@ in
     assert (settings big).installed.maximum_scratch_bytes == 64 * gib;
     assert (settings small).installed.maximum_scratch_bytes == 64 * gib;
     # remote computers on every box that qualifies (os/services/compute/
-    # capability.nix): a quarter of its cores and memory, its images built
+    # capability.nix): all but 4 GiB of its memory, each core promised twice,
+    # its images built
     # by the box itself, and the release says so to the controller
     assert big.commonty.compute.enable;
-    assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
-    assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
+    assert big.commonty.compute.capacity == { cpuMillis = 16000; memory = 12 * gib; };
+    assert builtins.elem "compute-memory:12288" big.commonty.control.capabilities;
+    # and the whole machine, hosting computers or not (the allowance)
+    assert builtins.elem "box-cpu:8000" big.commonty.control.capabilities;
+    assert builtins.elem "box-memory:8192" small.commonty.control.capabilities;
+    assert builtins.elem "compute-shared" big.commonty.control.capabilities;
+    # boxes of 8, 16 and 33 GB as they report themselves (7, 14 and 30 GiB);
+    # on the largest a 12 GiB game server fits beside a 5 GiB computer
+    assert
+      let
+        of = cpus: memoryGiB: (import ../os/services/compute/capability.nix { inherit (pkgs) lib; }).capacity { inherit cpus memoryGiB; };
+      in
+      of 4 7 == { cpuMillis = 8000; memoryMiB = 3 * 1024; }
+      && of 8 14 == { cpuMillis = 16000; memoryMiB = 10 * 1024; }
+      && of 24 30 == { cpuMillis = 48000; memoryMiB = 26 * 1024; }
+      # 12,288 MiB and 4 cores, the VM's own 256 MiB on top: on the 33 GB
+      # box beside a 5 GiB, 5 core computer, never on the 16 GB one
+      && (12288 + 256) + (5 * 1024 + 256) <= (of 24 30).memoryMiB
+      && 4000 + 5000 <= (of 24 30).cpuMillis
+      && 12288 + 256 > (of 8 14).memoryMiB;
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
@@ -712,6 +731,13 @@ in
       kept windows-lean cannot "the box has no Windows licence of its own"
       jq -e '.state == "cannot"' builds/ci-windows-lean.json
       [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
+      # a build waits for memory only while computers run
+      echo "MemAvailable: 4194304 kB" > mem
+      systemctl() { return 0; }
+      MEMINFO=mem room 3
+      if MEMINFO=mem room 4; then exit 1; fi
+      systemctl() { return 3; }
+      MEMINFO=mem room 40
       touch $out
     '';
 
@@ -838,7 +864,7 @@ in
   storage-with-protection = (withProtection pkgs).callPackage ../core/storage/package.nix {
     runTests = true;
   };
-  # released 0.46's boxes and client beside this tree's, on the same disks
+  # the release before's boxes and client beside this tree's, on the same disks
   storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
@@ -1163,19 +1189,8 @@ in
       inherit (pkgs) lib;
       rust = import ../core/rust.nix { inherit pkgs lib; };
       members = (rust.workspace { }).workspaceMembers;
-      # what os/ installs on a box
-      shipped = [
-        "commonty"
-        "commonty-ci-executor"
-        "commonty-compute-program"
-        "commonty-control-agent"
-        "commonty-git-box"
-        "commonty-mail-box"
-        "commonty-movies-convert"
-        "commonty-storage-net"
-      ];
       crates = lib.unique (
-        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) shipped
+        lib.concatMap (n: [ members.${n}.build ] ++ members.${n}.build.completeDeps) rust.shipped
       );
       named = f: builtins.match "(.*[-_])?(test|tests|testing|test-util|test-utils)([-_].*)?" f != null;
       bad = lib.concatMap (
@@ -1183,7 +1198,23 @@ in
         map (f: "${c.crateName} ${c.version}: ${f}") (
           lib.filter (f: named f || lib.elem f (rust.testOnly.${c.crateName} or [ ])) (c.crateFeatures or [ ])
         )
-      ) crates;
+      ) crates
+      # what the programs share is libraries' features: of our own crates each
+      # has what it asks for alone (core/rust.nix)
+      ++ lib.concatMap (
+        p:
+        let
+          own = b: lib.listToAttrs (
+            map (c: lib.nameValuePair c.crateName (lib.sort lib.lessThan c.crateFeatures)) (
+              lib.filter (c: members ? ${c.crateName}) ([ b ] ++ b.completeDeps)
+            )
+          );
+          alone = own members.${p}.alone;
+        in
+        lib.mapAttrsToList (n: f: "${p} alone builds ${n} with [${toString (alone.${n} or [ ])}], the box's with [${toString f}]") (
+          lib.filterAttrs (n: f: f != alone.${n} or null) (own members.${p}.build)
+        )
+      ) rust.shipped;
     in
     pkgs.runCommand "shipped-features" { } (
       if bad == [ ] then
@@ -1231,7 +1262,7 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
-  # boxes of 0.46 and of this release together, under either Worker
+  # boxes of the release before (flake.nix, released) and of this one together, under either Worker
   # Every wait of mixed.py at its longest is far more than a CI job holds:
   #     720 s  before the first box is lost: 120 + 300 + 300
   #   4,700 s  the released Worker: 4 boxes lost, each 800 + 300, and 300
@@ -1252,8 +1283,8 @@ in
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
-  # a box of this release beside one of the released 0.46 over the feed: an
-  # older box is asked for everything again once, and the link stays up
+  # a box of this release beside one of the release before over the feed: a
+  # record early for good never costs them their link
   network-mixed-feed = vm "network" "mixed-feed" { timeout = 900; };
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)
@@ -1270,25 +1301,30 @@ in
   # the box's git service sees only what it serves
   git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
-  # the released controller opens the state this one writes, and carries on:
-  # the way back when this one is broken (docs/design/addresses.md, Mixed
-  # releases). The released code with one test of ours put beside its own
+  # the live controller, and the released one, open the state this one writes
+  # and carry on: the way back when this one is broken (docs/design/
+  # addresses.md, Mixed releases). Their code with one test of ours beside it
   control-way-back =
     let
-      released = "${inputs.released}/core";
-      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
-      worker = pkgs.runCommand "controller-released-with-our-state" { } ''
-        mkdir -p $out/tests
-        cp -r ${released}/control/worker/{Cargo.toml,src} $out/
-        cp ${../core/control/worker/tests/way-back}/{opens.rs,state.json} $out/tests/
-      '';
+      into =
+        name: tree:
+        let
+          rust = import "${tree}/core/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+          worker = pkgs.runCommand "controller-${name}-with-our-state" { } ''
+            mkdir -p $out/tests
+            cp -r ${tree}/core/control/worker/{Cargo.toml,src} $out/
+            cp ${./control/way-back.rs} $out/tests/opens.rs
+            cp ${../core/control/worker/tests/way-back/state.json} $out/tests/state.json
+          '';
+        in
+        (rust.tested
+          (rust.workspace {
+            commonty-control-core = "${tree}/core/control/core";
+            commonty-control-worker = worker;
+          }).workspaceMembers.commonty-control-worker
+        ).test;
     in
-    (rust.tested
-      (rust.workspace {
-        commonty-control-core = "${released}/control/core";
-        commonty-control-worker = worker;
-      }).workspaceMembers.commonty-control-worker
-    ).test;
+    pkgs.linkFarm "control-way-back" (pkgs.lib.mapAttrs into { live = inputs.controller; inherit (inputs) released; });
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
