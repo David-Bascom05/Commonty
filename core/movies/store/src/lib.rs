@@ -70,6 +70,15 @@ const MARKS: &str = "movies/marks";
 // files written for a video that may never get its entry. Not in MARKS: an app
 // before this one deletes what is marked there, and fails on a file never written
 const ADDING: &str = "movies/adding";
+// the person's own library, as `space`
+const ME: &str = "me";
+
+/// What `Movies::read_unadded` reads.
+pub struct Unadded { notes: BTreeMap<String, i64>, entries: Vec<(String, String)> }
+
+/// Names with their notes' times: what may be deleted, and what has an entry.
+#[derive(Default)]
+pub struct Due { gone: BTreeMap<String, i64>, used: BTreeMap<String, i64> }
 
 // the records under `prefix` with any conflict copy joined into its record,
 // and whether every copy was. A copy that cannot be joined is left
@@ -119,6 +128,9 @@ struct Local {
     // free a file is on this clock too (photos' library.rs)
     #[serde(default)]
     marked: BTreeMap<String, i64>,
+    // the same for the notes of adds (ADDING)
+    #[serde(default)]
+    noted: BTreeMap<String, i64>,
 }
 
 /// A video kept on this device for watching offline (movies.md, Downloads),
@@ -472,7 +484,9 @@ impl Movies {
             None => random_id()?,
         };
         let heard = a.subtitles.iter().enumerate().take(32).filter(|(_, (_, text))| text.len() <= commonty_movies_core::subtitles::MOST_FILE);
+        let started = std::time::SystemTime::now();
         let written: Vec<String> = fresh.then(|| original(&content)).into_iter().chain(heard.map(|(n, _)| subtitle_name(&id, n))).collect();
+        let written = if self.space == ME { written } else { Vec::new() };
         if !written.is_empty() {
             record::change(b, ADDING, |m: &mut BTreeMap<String, i64>| {
                 for name in &written { m.entry(name.clone()).or_insert(now); }
@@ -497,6 +511,17 @@ impl Movies {
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
         let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
             tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, trashed: None };
+        // the entry only over a file that is there: this add may have been
+        // paused for longer than GRACE, and another device have freed it. Its
+        // notes are renewed first, so that none does from here on
+        if !written.is_empty() {
+            let at = now.saturating_add(started.elapsed().map_or(0, |d| d.as_secs() as i64));
+            record::change(b, ADDING, |m: &mut BTreeMap<String, i64>| {
+                for name in &written { m.insert(name.clone(), at); }
+            })?;
+        }
+        let kept = original(&v.content);
+        if !b.list(&kept)?.iter().any(|(n, _)| *n == kept) { return Err(format!("{}: its file was removed before it was added; add it again", v.name)); }
         Self::put_json(b, &video_name(&id), &v)?;
         self.local.lib.videos.insert(id.clone(), v);
         self.local.prints.insert(fp, content);
@@ -1026,49 +1051,94 @@ impl Movies {
     // marked files nothing has referred to for GRACE, by the mark's clock and
     // by this device's own since it first saw the mark
     fn free(&mut self, b: &dyn Blobs, now: i64) -> Result<(), String> {
-        let mut records = Vec::new();
-        for record in [MARKS, ADDING] {
-            if !b.list(record)?.iter().any(|(n, _)| n == record) { continue; }
-            let marks: BTreeMap<String, i64> = serde_json::from_slice(&b.get(record)?).map_err(|e| format!("Trash's marks cannot be read: {e}"))?;
-            records.push((record, marks));
-        }
-        if records.is_empty() { return Ok(()); }
-        self.local.marked.retain(|n, _| records.iter().any(|(_, m)| m.contains_key(n)));
-        if records.iter().all(|(_, m)| m.is_empty()) { return Ok(()); }
-        for name in records.iter().flat_map(|(_, m)| m.keys()) { self.local.marked.entry(name.clone()).or_insert(now); }
+        if !b.list(MARKS)?.iter().any(|(n, _)| n == MARKS) { return Ok(()); }
+        let marks: BTreeMap<String, i64> = serde_json::from_slice(&b.get(MARKS)?).map_err(|e| format!("Trash's marks cannot be read: {e}"))?;
+        self.local.marked.retain(|n, _| marks.contains_key(n));
+        for name in marks.keys() { self.local.marked.entry(name.clone()).or_insert(now); }
         // clocks that disagree, or a record not read: nothing is freed
-        if records.iter().flat_map(|(_, m)| m.values()).any(|at| *at > now + CLOCK_DOUBT) || !self.catch_up(b)? { return Ok(()); }
-        for (record, marks) in records {
-            let mut done = Vec::new();
-            for (name, at) in &marks {
-                let used = match (name.strip_prefix("movies/o/"), name.strip_prefix("movies/s/").and_then(|n| n.split_once('/'))) {
-                    (Some(content), _) => self.local.lib.refers(content),
-                    (None, Some((video, _))) => self.local.lib.videos.contains_key(video),
-                    // not a name this frees
-                    _ => true,
-                };
-                if !used {
-                    let first = self.local.marked.get(name).copied().unwrap_or(now);
-                    if now.saturating_sub(*at) < GRACE || now.saturating_sub(first) < GRACE { continue; }
-                    // one marked and never written, or freed already, is as good as gone
-                    if let Err(e) = b.delete(name) {
-                        if b.list(name)?.iter().any(|(n, _)| n == name) { return Err(e); }
-                    }
-                }
-                done.push(name.clone());
+        if marks.values().any(|at| *at > now + CLOCK_DOUBT) || !self.catch_up(b)? { return Ok(()); }
+        let mut done = Vec::new();
+        for (name, at) in &marks {
+            let used = match (name.strip_prefix("movies/o/"), name.strip_prefix("movies/s/").and_then(|n| n.split_once('/'))) {
+                (Some(content), _) => self.local.lib.refers(content),
+                (None, Some((video, _))) => self.local.lib.videos.contains_key(video),
+                // not a name this frees
+                _ => true,
+            };
+            if !used {
+                let first = self.local.marked.get(name).copied().unwrap_or(now);
+                if now.saturating_sub(*at) < GRACE || now.saturating_sub(first) < GRACE { continue; }
+                b.delete(name)?;
             }
-            if !done.is_empty() {
-                record::change(b, record, |m: &mut BTreeMap<String, i64>| m.retain(|n, _| !done.contains(n)))?;
-            }
+            done.push(name.clone());
+        }
+        if !done.is_empty() {
+            record::change(b, MARKS, |m: &mut BTreeMap<String, i64>| m.retain(|n, _| !done.contains(n)))?;
         }
         Ok(())
     }
 
-    /// Free what was marked and nothing refers to (`purge` does so too).
-    pub fn free_unused(&mut self, b: &dyn Blobs, now: i64) -> Result<(), String> {
+    // What an add noted and no entry names (ADDING), freed in the person's own
+    // library only: a shared one does not say how old its view is, and a
+    // refresh only reads it. In three steps, so that storage is never asked
+    // with the library held: `read_unadded`, `due_unadded`, `free_unadded`.
+
+    /// The notes of adds and the entries storage lists now. None: no notes.
+    pub fn read_unadded(b: &dyn Blobs) -> Result<Option<Unadded>, String> {
         Self::writable(b)?;
-        self.free(b, now)?;
-        self.save()
+        let notes = Self::notes(b)?;
+        if notes.is_empty() { return Ok(None); }
+        let mut entries = Vec::new();
+        for prefix in ["movies/t/", "movies/v/"] { entries.extend(b.list(prefix)?); }
+        Ok(Some(Unadded { notes, entries }))
+    }
+
+    fn notes(b: &dyn Blobs) -> Result<BTreeMap<String, i64>, String> {
+        if !b.list(ADDING)?.iter().any(|(n, _)| n == ADDING) { return Ok(BTreeMap::new()); }
+        serde_json::from_slice(&b.get(ADDING)?).map_err(|e| format!("the notes of adds cannot be read: {e}"))
+    }
+
+    /// Which of them may go now, each with its note's time: those no entry
+    /// names, noted GRACE ago by the note's clock and first seen GRACE ago by
+    /// this device's. Nothing unless this library holds exactly the entries
+    /// storage lists. Also the notes whose entry is there.
+    pub fn due_unadded(&mut self, read: &Unadded, now: i64) -> Result<Due, String> {
+        let mut due = Due::default();
+        if self.space != ME || !self.unread.is_empty() || read.entries.iter().any(|(n, stamp)| self.local.stamps.get(n) != Some(stamp)) { return Ok(due); }
+        // clocks that disagree: nothing is freed
+        if read.notes.values().any(|at| *at > now + CLOCK_DOUBT) { return Ok(due); }
+        self.local.noted.retain(|n, _| read.notes.contains_key(n));
+        for (name, at) in &read.notes {
+            let used = match (name.strip_prefix("movies/o/"), name.strip_prefix("movies/s/").and_then(|n| n.split_once('/'))) {
+                (Some(content), _) => self.local.lib.refers(content),
+                (None, Some((video, _))) => self.local.lib.videos.contains_key(video),
+                // not a name this frees
+                _ => true,
+            };
+            if used { due.used.insert(name.clone(), *at); continue; }
+            let first = *self.local.noted.entry(name.clone()).or_insert(now);
+            if now.saturating_sub(*at) >= GRACE && now.saturating_sub(first) >= GRACE { due.gone.insert(name.clone(), *at); }
+        }
+        self.save()?;
+        Ok(due)
+    }
+
+    /// Delete them, each only while its note is as it was read: an add that
+    /// goes on renews its note first. The notes done with are dropped.
+    pub fn free_unadded(b: &dyn Blobs, due: Due) -> Result<(), String> {
+        let mut done = due.used;
+        for (name, at) in due.gone {
+            if Self::notes(b)?.get(&name) != Some(&at) { continue; }
+            // one noted and never written is as good as gone
+            if let Err(e) = b.delete(&name) {
+                if b.list(&name)?.iter().any(|(n, _)| *n == name) { return Err(e); }
+            }
+            done.insert(name, at);
+        }
+        if !done.is_empty() {
+            record::change(b, ADDING, |m: &mut BTreeMap<String, i64>| m.retain(|n, at| done.get(n) != Some(at)))?;
+        }
+        Ok(())
     }
 
     /// The titles TMDB should be asked about now (movies.md, Metadata).

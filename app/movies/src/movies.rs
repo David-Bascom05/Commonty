@@ -379,7 +379,7 @@ impl MoviesExt for Device {
                 let rights = if space == ME { held() } else { self.movies_rights(&space).unwrap_or_else(|_| held()) };
                 // a shared library nobody has added to yet has no namespace: nothing to read
                 let read = self.with_movies(&space, false, |b, mine| {
-                    refresh(&o, b, mine)?;
+                    refresh(&o, b, mine, &|| self.with_client(|c| Ok(videos_coming(c))).unwrap_or(true))?;
                     fetch_art(&o, b);
                     // videos added before tracks were read at import
                     let found = o.lib.read().unwrap_or_else(|e| e.into_inner()).probe_unread(b, 20);
@@ -988,7 +988,7 @@ fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result
 // changed each time, what was read last is gone over once more where it
 // stands, with nothing asked of storage and the library never held while
 // storage is asked: what another device added is there, the change is kept
-fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine, coming: &dyn Fn() -> bool) -> Result<(), String> {
     let mut over = None;
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
@@ -996,11 +996,31 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
         over = o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)?;
         if over.is_none() { break; }
     }
+    let overtaken = over.is_some();
     if let Some(read) = over { o.lib.write().unwrap_or_else(|e| e.into_inner()).apply_over(read)?; }
-    // what an add left with no entry, once its time has passed
-    let now = commonty_app_device::device::now() as i64;
-    if let Err(e) = o.lib.write().unwrap_or_else(|e| e.into_inner()).free_unused(b, now) { eprintln!("movies: files not freed yet: {e}"); }
+    // only after a read that was taken whole
+    if !overtaken {
+        if let Err(e) = free_unadded(o, b, coming) { eprintln!("movies: files not freed yet: {e}"); }
+    }
     send_unsent(o, mine)
+}
+
+// What an add left with no entry, deleted once its time has passed, with the
+// library held only to choose. Nothing while a video's entry is on its way
+// here from another device: it may name one of them
+fn free_unadded(o: &Opened, b: &dyn Blobs, coming: &dyn Fn() -> bool) -> Result<(), String> {
+    if o.space != ME { return Ok(()); }
+    let Some(read) = Movies::read_unadded(b)? else { return Ok(()) };
+    // asked after the listing: an entry it held that is not yet readable shows here
+    if coming() { return Ok(()); }
+    let now = commonty_app_device::device::now() as i64;
+    let due = o.lib.write().unwrap_or_else(|e| e.into_inner()).due_unadded(&read, now)?;
+    Movies::free_unadded(b, due)
+}
+
+// whether an entry of a video is saved on another device and not yet readable here
+fn videos_coming(c: &commonty_storage::Client) -> bool {
+    c.cat.index.versions.iter().any(|v| v.path.starts_with(b"movies/v/") && c.on_its_way(&String::from_utf8_lossy(&v.path)))
 }
 
 // A place kept here whose save to the person's own storage failed is sent with
@@ -1267,7 +1287,7 @@ mod tests {
         let o = opened(d1.path(), 1);
         let b = Overtaking { inner: &mem, lib: o.lib.clone(), reads: AtomicUsize::new(0), fourth: AtomicBool::new(false), release: AtomicBool::new(false) };
         std::thread::scope(|s| {
-            let done = s.spawn(|| refresh(&o, &b, &Mine(&own)));
+            let done = s.spawn(|| refresh(&o, &b, &Mine(&own), &|| false));
             // until the refresh is at its fourth read (if it makes one) or is over
             let t = Instant::now();
             while !b.fourth.load(Ordering::SeqCst) && !done.is_finished() && t.elapsed() < Duration::from_secs(10) { std::thread::sleep(Duration::from_millis(5)); }
@@ -1287,5 +1307,62 @@ mod tests {
         let names: Vec<&str> = m.library().titles.values().map(|t| t.name.as_str()).collect();
         for want in ["Mine 1", "Mine 2", "Mine 3", "Meanwhile", "Theirs"] { assert!(names.contains(&want), "{want} is not in {names:?}"); }
         assert!(m.library().titles.contains_key(&theirs));
+    }
+
+    // Storage that fails if it is asked for anything while the library is held
+    struct LibraryFree<'a> { inner: &'a Mem, lib: Arc<RwLock<Movies>> }
+    impl LibraryFree<'_> {
+        fn free(&self, what: &str) { assert!(self.lib.try_write().is_ok(), "the library was held for {what}"); }
+    }
+    impl Blobs for LibraryFree<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.free(n); self.inner.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.free(n); self.inner.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.free(n); self.inner.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.free(p); self.inner.list(p) }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    // A slow box never blocks the window: what an add left is read and written
+    // with the library free. And not at all while an entry is on its way
+    #[test]
+    fn what_an_add_left_is_freed_with_the_library_free() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let o = opened(d.path(), 1);
+        // a note whose video has its entry: dropped, which reads and writes
+        mem.put("movies/s/v1/0", b"WEBVTT").unwrap();
+        o.lib.write().unwrap().title_for(&mem, library::Kind::Film, "A", None, 1).unwrap();
+        mem.put("movies/adding", br#"{"movies/t/x":100}"#).unwrap();
+        let b = LibraryFree { inner: &mem, lib: o.lib.clone() };
+        refresh(&o, &b, &Mine(&Mem::default()), &|| true).unwrap();
+        assert_eq!(mem.get("movies/adding").unwrap(), br#"{"movies/t/x":100}"#, "touched while an entry is on its way");
+        refresh(&o, &b, &Mine(&Mem::default()), &|| false).unwrap();
+        assert_eq!(mem.get("movies/adding").unwrap(), b"{}");
+    }
+
+    // A video's entry another device saved, its contents not up yet, is seen
+    // as on its way, and no longer once it is there
+    #[test]
+    fn a_videos_entry_on_its_way_is_seen() {
+        use commonty_storage::{boxes::MemStore, keys::Keys, Client};
+        let dir = tempfile::tempdir().unwrap();
+        let boxes: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+        let client = |name: &str| {
+            let mut c = Client::create(&dir.path().join(name), name, Keys::from_master([5; 32])).unwrap();
+            for (i, b) in boxes.iter().enumerate() { c.attach(i as u64 + 1, "r", &format!("h{i}"), &format!("box{i}"), b.clone()); }
+            c
+        };
+        let (mut a, mut b) = (client("laptop"), client("phone"));
+        a.put("other", b"x").unwrap();
+        a.sync().unwrap();
+        b.sync().unwrap();
+        a.put("movies/v/1", b"entry").unwrap();
+        let told = a.writes().now().count;
+        a.send_catalog(told).unwrap();
+        b.sync().unwrap();
+        assert!(videos_coming(&b));
+        a.sync().unwrap();
+        b.sync().unwrap();
+        assert!(!videos_coming(&b));
     }
 }

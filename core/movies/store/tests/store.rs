@@ -342,11 +342,10 @@ impl Blobs for Fills<'_> {
 // what has no entry is freed in time, and a video that was added keeps its own
 #[test]
 fn files_of_a_video_not_added_are_freed() {
-    const WEEKS: i64 = 8 * 86_400;
     for n in 0.. {
         let dir = tempfile::tempdir().unwrap();
         let lib = Mem::default();
-        let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+        let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
         let file = bytes(2 << 20, 7);
         let f2 = file.clone();
         let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
@@ -361,12 +360,121 @@ fn files_of_a_video_not_added_are_freed() {
             for name in marks.keys() { assert!(lib.get(name).is_ok(), "write {n}: {name} marked and not written"); }
         }
         drop(m);
-        let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+        let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
         m.refresh(&lib, &Mine(&Mem::default())).unwrap();
-        m.free_unused(&lib, 100 + WEEKS).unwrap();
-        m.free_unused(&lib, 100 + 2 * WEEKS).unwrap();
+        free(&mut m, &lib, 100 + WEEKS);
+        free(&mut m, &lib, 100 + 2 * WEEKS);
         let files = lib.list("movies/o/").unwrap().len() + lib.list("movies/s/").unwrap().len();
         assert_eq!(files, if added { 2 } else { 0 }, "write {n}");
         if added { break; }
     }
+}
+
+const WEEKS: i64 = 8 * 86_400;
+
+fn free(m: &mut Movies, b: &dyn Blobs, now: i64) {
+    let Some(read) = Movies::read_unadded(b).unwrap() else { return };
+    let due = m.due_unadded(&read, now).unwrap();
+    Movies::free_unadded(b, due).unwrap();
+}
+
+fn device(dir: &std::path::Path) -> Movies { Movies::open(dir, [1; 32], [2; 32], "me").unwrap() }
+
+fn add(m: &mut Movies, b: &dyn Blobs) -> Result<String, String> {
+    let file = bytes(300_000, 9);
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(file.clone()))) };
+    let a = adding("Charade (1963).mp4", 300_000);
+    let t = m.title_for(b, a.kind, &a.title, a.year, 100)?;
+    m.add_file(b, &open, a, &t, 100)
+}
+
+// Another device's entry that this library does not hold yet: nothing is freed,
+// however old the note
+#[test]
+fn nothing_is_freed_while_an_entry_is_not_taken_in() {
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lib = Mem::default();
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    add(&mut one, &lib).unwrap();
+    free(&mut two, &lib, 100 + WEEKS);
+    free(&mut two, &lib, 100 + 3 * WEEKS);
+    assert_eq!(lib.list("movies/o/").unwrap().len(), 1, "a film another device added is gone");
+    two.refresh(&lib, &Mine(&Mem::default())).unwrap();
+    free(&mut two, &lib, 100 + 5 * WEEKS);
+    assert_eq!(lib.list("movies/o/").unwrap().len(), 1);
+}
+
+// Storage that runs `during` once, when a file has just been written
+struct After<'a, F: FnMut()> { mem: &'a Mem, during: Mutex<F> }
+impl<F: FnMut() + Send> Blobs for After<'_, F> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn put_reader(&self, n: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        self.mem.put_reader(n, r)?;
+        (self.during.lock().unwrap())();
+        Ok(())
+    }
+}
+
+// An add paused for weeks, its file freed by another device meanwhile: it
+// fails, and no video is left without its file
+#[test]
+fn an_add_whose_file_was_freed_while_it_was_paused_makes_no_video() {
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lib = Mem::default();
+    let (mut one, mut two) = (device(d1.path()), device(d2.path()));
+    let during = || {
+        two.refresh(&lib, &Mine(&Mem::default())).unwrap();
+        free(&mut two, &lib, 100 + WEEKS);
+        free(&mut two, &lib, 100 + 2 * WEEKS);
+    };
+    let added = add(&mut one, &After { mem: &lib, during: Mutex::new(during) });
+    assert!(added.is_err_and(|e| e.contains("add it again")));
+    assert!(lib.list("movies/v/").unwrap().is_empty() && lib.list("movies/o/").unwrap().is_empty());
+}
+
+// A note renewed after it was chosen keeps its file
+#[test]
+fn a_note_renewed_since_it_was_read_keeps_its_file() {
+    let d = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = device(d.path());
+    lib.put("movies/o/x", b"film").unwrap();
+    lib.put("movies/adding", br#"{"movies/o/x":100}"#).unwrap();
+    let read = Movies::read_unadded(&lib).unwrap().unwrap();
+    assert!(m.due_unadded(&read, 100 + WEEKS).is_ok());
+    let due = m.due_unadded(&read, 100 + 2 * WEEKS).unwrap();
+    lib.put("movies/adding", br#"{"movies/o/x":200}"#).unwrap();
+    Movies::free_unadded(&lib, due).unwrap();
+    assert!(lib.get("movies/o/x").is_ok());
+}
+
+// Storage that takes no write, as for a member who may only read
+struct ReadOnly<'a>(&'a Mem);
+impl Blobs for ReadOnly<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+    fn put(&self, n: &str, _: &[u8]) -> Result<(), String> { panic!("wrote {n}") }
+    fn delete(&self, n: &str) -> Result<(), String> { panic!("deleted {n}") }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// A shared library: an add notes nothing, and nothing is written or freed
+// there, whatever notes it has
+#[test]
+fn a_shared_library_is_never_written_to_free_a_file() {
+    let d = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(d.path(), [1; 32], [2; 32], "family1").unwrap();
+    add(&mut m, &lib).unwrap();
+    assert!(lib.list("movies/adding").unwrap().is_empty());
+    lib.put("movies/o/x", b"film").unwrap();
+    lib.put("movies/adding", br#"{"movies/o/x":100}"#).unwrap();
+    m.refresh(&lib, &Mine(&Mem::default())).unwrap();
+    free(&mut m, &ReadOnly(&lib), 100 + WEEKS);
+    free(&mut m, &ReadOnly(&lib), 100 + 3 * WEEKS);
+    assert!(lib.get("movies/o/x").is_ok());
 }

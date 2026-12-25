@@ -102,6 +102,20 @@ test (`core/movies/store/tests/devices.rs`):
   nothing referring to them. A record not read, or clocks that disagree, free
   nothing (as Photos).
 
+A video added but never given its entry (a full disk, the app closed) leaves
+a film file nothing names. In the person's own library the app deletes such a
+file by itself: each add notes its files first (`movies/adding`, a record older
+apps ignore), and a refresh deletes what is noted, named by no entry, and at
+least 7 days old by the note and by the device. Threats, each with a test:
+
+- Another device's entry is not here yet, or is on its way: nothing is freed.
+- An add is paused past the 7 days and goes on: it renews its notes, then
+  writes the entry only if the file is still there.
+- A note is renewed after it was chosen: the file is kept.
+- A shared library, whose view does not say how old it is: nothing is noted,
+  written or freed there.
+- A slow box: storage is read and written with the library free.
+
 An entry that does not come, or does not read, stops nothing else: it stays
 as last read, the page says one could not be read, and asks again by itself.
 Nothing is freed while any record is unread. Photos' refresh does the same.
