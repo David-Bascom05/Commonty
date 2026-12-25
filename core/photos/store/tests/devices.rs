@@ -244,3 +244,43 @@ fn marks_are_as_solid_on_every_device() {
     assert_eq!(p.purge(b, T + 13, true, true).unwrap(), 1);
     assert!(b.list("photos/marks/").unwrap().is_empty());
 }
+
+// storage that refuses to write a photo's entry
+struct NoEntries<'a>(&'a Device, bool);
+impl Blobs for NoEntries<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.1 && n.starts_with("photos/e/") { Err("away".into()) } else { self.0.get(n) } }
+    // with the second, nor to read it
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { if n.starts_with("photos/e/") { Err("refused".into()) } else { self.0.put(n, b) } }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// the entry's writing fails, twice and thrice: the edit still stored keeps
+// its opacities, the same marks saved more or less solid included
+#[test]
+fn an_edit_not_written_leaves_the_stored_ones_marks() {
+    for away in [true, false] { not_written(away); }
+}
+fn not_written(away: bool) {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let recipe = |marks: &[(f32, f32)]| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": marks.iter().map(|(x, o)| serde_json::json!({ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o })).collect::<Vec<_>>() })).unwrap() };
+    let was = recipe(&[(0.1, 0.3), (0.2, 0.4)]);
+    let (b, p) = &mut w.devices[0];
+    p.edit(b, &id, T + 1, Some(was.clone())).unwrap();
+    for (n, r) in [recipe(&[(0.1, 0.9)]), recipe(&[(0.5, 0.5)]), recipe(&[(0.1, 0.8), (0.2, 0.7)])].into_iter().enumerate() {
+        assert!(p.edit(&NoEntries(b, away), &id, T + 2 + n as i64, Some(r)).is_err());
+        p.refresh(b).unwrap();
+        let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+        assert_eq!((e.edits, e.made), (Some(was.clone()), None), "after {} failed", n + 1);
+    }
+    // a favourite after that is no edit
+    if !away { p.change(b, &id, T + 20, |l| l.favourite(&id, true)).unwrap();
+    assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, Some(was)); }
+    // and one that is written is what is there
+    let now = recipe(&[(0.1, 0.6)]);
+    p.edit(b, &id, T + 30, Some(now.clone())).unwrap();
+    assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, Some(now));
+}
