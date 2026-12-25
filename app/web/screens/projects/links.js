@@ -7,7 +7,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { act, addLine } from "./parts.js";
 
-let ctx = null; // { ask, picker, draw, refresh, fail, toast }
+let ctx = null; // { ask, picker, draw, refresh, fail, toast, has }
 const issueLinks = new Map();
 const projectLinks = new Map();
 // a lock: what was read goes
@@ -85,14 +85,17 @@ function linkLibrary(from) {
   });
 }
 
+// what this app can link: without Git's records or a library there is nothing
+const any = () => { const h = ctx.has(); return h.git || h.library; };
+
 // one Link button: what to link first, then which
 function linkMenu(from, team, rung) {
-  const issue = from.on === "issue" ? from.id : null;
+  const issue = from.on === "issue" ? from.id : null, { git, library } = ctx.has();
   const opts = [
-    issue ? { value: "pull", label: "Pull request", mark: icon("pull", 14) } : null,
-    (issue ? writes(rung) : manages(rung)) ? { value: "repo", label: "Repository", mark: icon("repo", 14) } : null,
-    issue ? { value: "gitIssue", label: "Git issue", mark: icon("issue", 14) } : null,
-    { value: "library", label: "Page, file or photo", mark: icon("file", 14) },
+    issue && git ? { value: "pull", label: "Pull request", mark: icon("pull", 14) } : null,
+    git && (issue ? writes(rung) : manages(rung)) ? { value: "repo", label: "Repository", mark: icon("repo", 14) } : null,
+    issue && git ? { value: "gitIssue", label: "Git issue", mark: icon("issue", 14) } : null,
+    library ? { value: "library", label: "Page, file or photo", mark: icon("file", 14) } : null,
   ].filter(Boolean);
   ctx.picker("Link", opts, {
     onpick: (v) => setTimeout(() => ({ pull: () => linkPull(issue), repo: () => linkRepo(from, team), gitIssue: () => linkGitIssue(issue), library: () => linkLibrary(from) })[v](), 0),
@@ -101,7 +104,7 @@ function linkMenu(from, team, rung) {
 
 export function openLinkMenu(issue, team) {
   const v = issueLinks.get(issue);
-  if (v && writes(v.rung)) linkMenu({ on: "issue", id: issue }, team, v.rung);
+  if (v && writes(v.rung) && any()) linkMenu({ on: "issue", id: issue }, team, v.rung);
 }
 
 export function toggleSubscribe(issue) {
@@ -127,17 +130,19 @@ export function issueSection(issue, team) {
   const sec = el("section", { className: "pj-subs pj-links" }, el("h3", { text: "Links" }));
   if (!v) return sec;
   const can = writes(v.rung);
+  if (!v.links.length && !any()) return null;
   sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, can)),
-    can ? addLine("Link", () => linkMenu({ on: "issue", id: issue }, team, v.rung)) : null));
+    can && any() ? addLine("Link", () => linkMenu({ on: "issue", id: issue }, team, v.rung)) : null));
   return sec;
 }
 
 export function projectSection(project, team) {
   const v = projectLinks.get(project);
-  const sec = el("section", { className: "pj-miles pj-links" }, el("h3", { text: "Repositories and pages" }));
+  const shown = v?.links.length || any();
+  const sec = el("section", { className: "pj-miles pj-links" }, shown ? el("h3", { text: "Repositories and pages" }) : null);
   if (!v) return sec;
-  sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, l.kind === "repo" ? manages(v.rung) : writes(v.rung))),
-    writes(v.rung) ? addLine("Link", () => linkMenu({ on: "project", id: project }, team, v.rung)) : null));
+  if (shown) sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, l.kind === "repo" ? manages(v.rung) : writes(v.rung))),
+    writes(v.rung) && any() ? addLine("Link", () => linkMenu({ on: "project", id: project }, team, v.rung)) : null));
   if (v.pulls.length) {
     sec.append(el("h3", { text: "Pull requests" }), ...v.pulls.map((p) => el("div", { className: "pj-mile pj-pull", dataset: { kind: "pull" }, title: `${p.repo}#${p.number} ${p.title}` },
       el("span", { className: "name", text: `${p.repo}#${p.number} ${p.title}` }), stateBadge(p.state))));
