@@ -129,74 +129,74 @@ games	stop	unproven	no test yet
 games	takeBack	unproven	no test yet
 git	actionAdd	unproven	no test yet
 git	actionUpdate	unproven	no test yet
-git	actionUpdates	unproven	no test yet
-git	actions	unproven	no test yet
-git	blob	unproven	no test yet
-git	branches	unproven	no test yet
-git	cacheDelete	unproven	no test yet
-git	caches	unproven	no test yet
-git	comment	unproven	no test yet
-git	commit	unproven	no test yet
-git	commits	unproven	no test yet
-git	create	unproven	no test yet
-git	delete	unproven	no test yet
+git	actionUpdates	ok
+git	actions	ok
+git	blob	unproven	needs a repository with a commit
+git	branches	ok
+git	cacheDelete	ok
+git	caches	ok
+git	comment	unproven	needs an issue, which takes a number from the users service
+git	commit	unproven	needs a repository with a commit
+git	commits	unproven	needs a repository with a commit
+git	create	ok
+git	delete	ok
 git	deleteBranch	unproven	no test yet
-git	describe	unproven	no test yet
+git	describe	ok
 git	fork	unproven	no test yet
-git	images	unproven	no test yet
-git	issue	unproven	no test yet
-git	issues	unproven	no test yet
-git	last	unproven	no test yet
-git	library	unproven	no test yet
+git	images	unproven	needs a repository with a commit
+git	issue	unproven	needs an issue, which takes a number from the users service
+git	issues	ok
+git	last	unproven	needs a repository with a commit
+git	library	ok
 git	libraryAdd	unproven	no test yet
 git	libraryChange	unproven	no test yet
 git	libraryDefinition	unproven	no test yet
-git	libraryPicker	unproven	no test yet
+git	libraryPicker	ok
 git	librarySave	unproven	no test yet
 git	libraryUpdate	unproven	no test yet
 git	lineComment	unproven	no test yet
 git	merge	unproven	no test yet
 git	newBranch	unproven	no test yet
 git	newForkPull	unproven	no test yet
-git	newIssue	unproven	no test yet
+git	newIssue	unproven	needs an issue, which takes a number from the users service
 git	newPull	unproven	no test yet
-git	notifications	unproven	no test yet
-git	notificationsRead	unproven	no test yet
-git	onFailure	unproven	no test yet
+git	notifications	ok
+git	notificationsRead	ok
+git	onFailure	ok
 git	packageDelete	unproven	no test yet
 git	packageSave	unproven	no test yet
-git	packages	unproven	no test yet
-git	paths	unproven	no test yet
+git	packages	ok
+git	paths	unproven	needs a repository with a commit
 git	public	unproven	no test yet
 git	pullDiff	unproven	no test yet
 git	queue	unproven	no test yet
 git	queuePass	unproven	no test yet
-git	queueSetting	unproven	no test yet
-git	readme	unproven	no test yet
-git	refresh	unproven	no test yet
+git	queueSetting	ok
+git	readme	unproven	needs a repository with a commit
+git	refresh	ok
 git	releaseDelete	unproven	no test yet
 git	releaseNew	unproven	no test yet
 git	releaseSave	unproven	no test yet
-git	releases	unproven	no test yet
-git	rename	unproven	no test yet
-git	repo	unproven	no test yet
-git	repos	unproven	no test yet
+git	releases	ok
+git	rename	ok
+git	repo	ok
+git	repos	ok
 git	review	unproven	no test yet
 git	revise	unproven	no test yet
 git	runDelete	unproven	no test yet
 git	runSave	unproven	no test yet
 git	runSummary	unproven	no test yet
-git	runs	unproven	no test yet
-git	search	unproven	no test yet
-git	searchCode	unproven	no test yet
-git	secretDelete	unproven	no test yet
-git	secretSet	unproven	no test yet
-git	secrets	unproven	no test yet
-git	setIssue	unproven	no test yet
-git	tags	unproven	no test yet
-git	tree	unproven	no test yet
-git	visibility	unproven	no test yet
-git	watch	unproven	no test yet
+git	runs	ok
+git	search	ok
+git	searchCode	ok
+git	secretDelete	ok
+git	secretSet	ok
+git	secrets	ok
+git	setIssue	unproven	needs an issue, which takes a number from the users service
+git	tags	ok
+git	tree	unproven	needs a repository with a commit
+git	visibility	unproven	making a repository public waits until every box has answered
+git	watch	ok
 guests	invite	unproven	no test yet
 guests	join	unproven	no test yet
 guests	leave	unproven	no test yet
