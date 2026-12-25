@@ -915,7 +915,7 @@ mod tests {
         std::fs::write(&at, vec![1u8; 6 << 20]).unwrap();
         // opened, and held before it is read
         queue(&d, |q| q.paused = true).unwrap();
-        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), 6 << 20)).unwrap();
+        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), None, 6 << 20)).unwrap();
         d.uploads_go().unwrap();
         until("opened", || d.uploads().unwrap()["items"][0]["state"] == "sending");
         std::thread::sleep(Duration::from_millis(300));
