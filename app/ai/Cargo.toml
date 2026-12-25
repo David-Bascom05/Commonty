@@ -12,10 +12,12 @@ blake3 = "1"
 commonty-ai = { path = "../../core/ai/core" }
 commonty-app-device = { path = "../device" }
 commonty-storage = { path = "../../core/storage/store" }
+commonty-storage-net = { path = "../../core/storage/net" }
+commonty-transport = { path = "../../core/transport" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "io-util", "time"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zeroize = "1"
 

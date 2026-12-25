@@ -1,5 +1,5 @@
-// AI turned on, and its settings (docs/design/ai.md): the models on this
-// device, provider keys, and programs on this computer. The account's
+// AI turned on, and its settings (docs/design/ai.md): the models on the
+// person's boxes and this device, provider keys, and programs on this computer. The account's
 // choices, the same on every device; the models and the address for
 // programs are this device's. A key is pasted once and never shown again:
 // only its last four characters come back
@@ -8,7 +8,7 @@
 import { el } from "../../kit/dom.js";
 import { popup, confirmPopup } from "../../kit/popup.js";
 import { fail, size, toast, when } from "../../app.js";
-import { ai, ask, loadChats, loadState, localModels } from "./state.js";
+import { ai, ask, loadChats, loadState, boxes, localModels } from "./state.js";
 
 const reload = () => loadState().then(() => ai.draw?.()).catch(fail);
 const act = (p) => p.then(reload).catch(fail);
@@ -49,23 +49,41 @@ function modelRow(m) {
   return item;
 }
 
+// a box's model; what it got is read again while it downloads (boxes.rs)
+function boxRow(b) {
+  const m = b.model;
+  const to = (what) => act(ask({ do: what, box: b.id }));
+  const [action, onaction] = m.ready ? ["Remove", () => confirmPopup({ title: `Remove ${m.name}?`, text: `${size(m.size)} on ${b.name} is freed.`, yes: "Remove", onyes: () => ask({ do: "boxRemove", box: b.id }).then(reload) })]
+    : b.getting ? ["Pause", () => to("boxStop")]
+    : [m.got ? "Resume" : "Download", () => to("boxGet")];
+  const row = rowOf({ icon: "box", title: m.name, action, onaction,
+    meta: [b.name, m.got && !m.ready ? `${size(m.got)} of ${size(m.size)}` : size(m.size), m.licence].join(" · ") });
+  const item = el("div", { className: "ai-model" }, row,
+    b.getting || (m.got && !m.ready) ? el("progress", { className: "ai-progress", max: m.size, value: m.got, ariaLabel: `${m.name} downloaded` }) : null,
+    b.error ? el("c-notice", { tone: "warn", text: b.error }) : null);
+  item.progress = () => {};
+  return item;
+}
+
 // Turning AI on, and until there is something to answer: a model for this
 // device, or a key
 export function start() {
   const { local, settings } = ai.state;
   const some = localModels().find((m) => m.id === local.getting || m.got);
-  if (settings.on && some) {
-    const row = modelRow(some);
-    const box = el("div", { className: "ai-start" }, el("h1", { className: "ai-title", text: local.getting ? "Downloading" : "Download paused" }), el("div", { className: "card rows" }, row),
+  const onBox = boxes().find((b) => b.getting || (b.model.got && !b.model.ready));
+  if (settings.on && (some || onBox)) {
+    const row = some ? modelRow(some) : boxRow(onBox);
+    const box = el("div", { className: "ai-start" }, el("h1", { className: "ai-title", text: (some ? local.getting : onBox.getting) ? "Downloading" : "Download paused" }), el("div", { className: "card rows" }, row),
       el("c-button", { label: "Add a provider key", variant: "quiet", onclick: () => addKey() }));
     box.progress = row.progress;
     return box;
   }
   const options = [
+    ...boxes().map((b) => ({ value: `box ${b.id}`, label: b.model.name, line: `On ${b.name}, which reads a chat while it answers · ${b.model.ready ? "Downloaded" : `${size(b.model.size)} download`}`, tag: "Your box", tone: "green" })),
     ...localModels().map((m) => ({ value: m.id, label: m.name, line: [m.ready ? "Downloaded" : `${size(m.size)} download`, runs(m)].filter(Boolean).join(" · "), ...(m.id === local.suits ? { tag: "Suits this computer", tone: "green" } : {}) })),
     { value: "key", label: "A provider key", line: "Your chats go to that provider" },
   ];
-  const choice = el("c-choice", { options, value: local.suits ?? (local.looked ? "key" : ""), cols: 1 });
+  const choice = el("c-choice", { options, value: options[0].value.startsWith("box ") ? options[0].value : local.suits ?? (local.looked ? "key" : ""), cols: 1 });
   choice.ariaLabel = "What answers";
   const go = el("c-button", { label: "Turn on AI", full: true, onclick: async () => {
     const what = choice.querySelector("input:checked")?.value;
@@ -74,6 +92,7 @@ export function start() {
     try {
       await setOn(true);
       if (what === "key") addKey();
+      else if (what.startsWith("box ")) { const b = boxes().find((x) => x.id === what.slice(4)); if (b && !b.model.ready) await ask({ do: "boxGet", box: b.id }); }
       else if (!localModels().find((m) => m.id === what)?.ready) await ask({ do: "get", model: what });
       await reload();
     } catch (e) { fail(e); } finally { go.disabled = false; }
@@ -142,6 +161,7 @@ function sections() {
     action: "Revoke", onaction: () => ask1(`Revoke ${a.name}?`, "Its key stops working on every device.", "Revoke", () => ask({ do: "revokeApp", id: a.id })) }));
   return [
     section("AI", el("c-row", { icon: "power", title: "Use AI", end: toggle("Use AI", s.settings.on, (on) => act(setOn(on))) })),
+    boxes().length ? section("Models on your boxes", ...boxes().map(boxRow)) : null,
     s.local.offered ? section("Models on this device", ...localModels().map(modelRow)) : null,
     section("Provider keys", ...keys, rowOf({ icon: "plus", title: "Add a key", action: "Add", onaction: addKey })),
     s.endpoint.offered ? section("Programs on this computer",

@@ -1,5 +1,6 @@
 # commonty-storage-net: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod convert
+crate: pub mod ai
 crate: pub mod allowance
 crate: pub mod arbiter
 crate: pub mod backoff
@@ -35,6 +36,16 @@ crate: pub mod shared
 crate: pub mod status
 crate: pub mod tpm
 crate: pub mod wire
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub answer: PathBuf
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub files: PathBuf
+crate::ai: #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)] pub struct Paths :: pub owner: PathBuf
+crate::ai: impl Ai
+crate::ai: impl Ai :: pub async fn answer(self: Arc<Self>, conn: Conn)
+crate::ai: impl Ai :: pub fn new(paths: Paths, may: May) -> Arc<Ai>
+crate::ai: pub const ALPN: &[u8]
+crate::ai: pub struct Ai
+crate::ai: pub type May = Arc<dyn Fn(&Key, &Key) -> bool + Send + Sync>
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub at: u64
 crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct BoxEntry :: pub key: Key
@@ -162,6 +173,7 @@ crate::compute_now: pub struct ComputeNow :: pub router: Arc<Router>
 crate::compute_now: pub struct ComputeNow :: pub socket: PathBuf
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub admin_keys: Vec<String>
+crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub ai: Option<crate::ai::Paths>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub checkers: Vec<String>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_game: Option<PathBuf>
 crate::config: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct BoxConfig :: pub compute_now: Option<PathBuf>

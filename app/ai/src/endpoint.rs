@@ -6,7 +6,7 @@
 //! every request. A model endpoint only: no Commonty data and no tools of
 //! ours. Each answer carries its provenance in `commonty.provenance` and
 //! the `Commonty-Ran-On` header. Linux first, as the loopback services are.
-use crate::{Begun, ai, candidates, held, AiDevice, AppRunner, Https, APP};
+use crate::{Begun, ai, candidates, held, here_first, AiDevice, AppRunner, Https, APP};
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::sitting::Sitting;
 use axum::body::Body;
@@ -260,6 +260,7 @@ async fn chat(app: Device, key: openai::AppKey, body: &[u8]) -> Response {
         if !provider && model2 != openai::AUTO {
             limit.model = Some(model2.clone());
         }
+        here_first(&mut limit, &cands);
         let runner = AppRunner { device: d, remember: false, keys: &keys, http: &Https };
         let ask = Ask { settings: &settings, limit: &limit, candidates: &cands, max_wait: 60.0, messages: req.messages, passages: vec![], tools: req.tools, limits: req.limits };
         let mut text = String::new();

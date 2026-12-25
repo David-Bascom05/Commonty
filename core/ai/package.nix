@@ -3,6 +3,8 @@
   pkgs,
   # the check runs every test of the crates; the package alone skips them
   runTests ? false,
+  # the services a box runs (os/services/ai)
+  box ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -13,19 +15,17 @@ let
     # the ggml engine Dictation and chat share, and models on this device
     "commonty-ai-engine"
     "commonty-ai-device"
+    "commonty-ai-box"
   ] (rust.workspace { }).workspaceMembers;
+  engineTests.postUnpack = "mkdir -p engine && cp -r ${./engine/tests} engine/tests";
   # the engine's small test models, by hash
   tested =
     m:
     ((rust.tested m).override (old: {
       crateOverrides = old.crateOverrides // {
-        # its test shares the engine's test models (tests/worker.rs)
-        commonty-ai-device =
-          attrs:
-          old.crateOverrides.commonty-ai-device attrs
-          // {
-            postUnpack = "mkdir -p engine && cp -r ${./engine/tests} engine/tests";
-          };
+        # their tests share the engine's test models
+        commonty-ai-device = attrs: old.crateOverrides.commonty-ai-device attrs // engineTests;
+        commonty-ai-box = attrs: (old.crateOverrides.commonty-ai-box or (_: { })) attrs // engineTests;
       };
     })).test.overrideAttrs (old: {
       COMMONTY_TEST_CHAT_MODEL = models.chat;
@@ -40,5 +40,12 @@ if runTests then
       path = tested m;
     }) members
   )
+else if box then
+  members.commonty-ai-box.build
+  // {
+    meta = (members.commonty-ai-box.build.meta or { }) // {
+      mainProgram = "commonty-ai-box";
+    };
+  }
 else
   members.commonty-ai.build
