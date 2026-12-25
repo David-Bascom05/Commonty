@@ -78,4 +78,5 @@ in
   room-round = room "round" 300;
   # and a lost box rebuilt, its repair hurried
   room-rebuild = room "rebuild" 5;
+  room-bare = room "bare" 5;
 }

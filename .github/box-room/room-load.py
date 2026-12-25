@@ -164,6 +164,31 @@ def grants():
     return [g["box"] for lease in leases.values() for g in lease["grants"]]
 
 
+# too late already: which stripes wait, where their pieces are, what every box
+# was sent of them since the start, and when they are rebuilt after all
+def explain(name, others, lost, at):
+    def missing():
+        return lost - set().union(*(pieces(n) for n in others))
+
+    for p in sorted(missing()):
+        stripe = p.rsplit(".", 1)[0]
+        print(f"NOT REBUILT {p}: now", {n: sorted(x.rsplit(".", 1)[1] for x in pieces(n) if x.startswith(stripe + ".")) for n in named},
+              "sent earlier", {n: sorted(x.rsplit(".", 1)[1] for x in first_sent[n] if x.startswith(stripe + ".")) for n in named})
+    left = missing()
+    until = time.time() + 1000
+    while left and time.time() < until:
+        time.sleep(5)
+        for p in sorted(left - (still := missing())):
+            print(f"NOT REBUILT {p}: there {time.time() - at:.0f} s after the loss, {time.time() - first_lost[0]:.0f} s after the first loss")
+        left = still
+    print("NOT REBUILT at the end:", sorted(left))
+
+
+# every piece a box was seen with while the first lost one was away
+first_sent: dict[str, set[str]] = {n: set() for n in named}
+first_lost: list[float] = []
+
+
 def lose(name):
     others = [n for n in named if n != name]
 
@@ -181,10 +206,19 @@ def lose(name):
         assert lost
         named[name].succeed("systemctl stop commonty-storage")
         at = time.time()
+        first = not first_lost
+        if first:
+            first_lost.append(at)
+        before = {n: pieces(n) for n in others}
         while not lost <= elsewhere():
-            assert time.time() - at < REBUILD, "the lost box's pieces were not rebuilt within a rebuild's lease"
+            if time.time() - at >= REBUILD:
+                explain(name, others, lost, at)
+                raise AssertionError("the lost box's pieces were not rebuilt within a rebuild's lease")
             time.sleep(1)
         rebuilt[name] = time.time() - at
+        if first:
+            for n in others:
+                first_sent[n] = {p for p in pieces(n) - before[n] if p in lost}
         print(f"{name} lost: {len(lost)} pieces rebuilt in {rebuilt[name]:.0f} s")
 
     return lost_it
@@ -251,10 +285,12 @@ if nix["part"] == "round":
     assert waits("fault") > 0.25, "computers before storage, and nothing here noticed"
     assert alive() == was, (was, alive())
 else:
-    # each of two boxes lost once beside computers and once without them
+    # each of two boxes lost once beside computers and once without them; "bare"
+    # is the first two of these losses with no computers at all
+    LOSSES = {"rebuild": [("b1", False), ("b2", True), ("b1", True), ("b2", False)], "bare": [("b1", False), ("b2", False)]}
     took_by: dict[bool, list[float]] = {False: [], True: []}
     was = alive()
-    for i, (name, full) in enumerate([("b1", False), ("b2", True), ("b1", True), ("b2", False)]):
+    for i, (name, full) in enumerate(LOSSES[nix["part"]]):
         with subtest(f"{name} lost {'beside computers' if full else 'without computers'}"):
             computers(full, full)
             earlier = grants()
@@ -272,11 +308,13 @@ else:
             named[name].wait_for_open_port(7480)
             cloud.wait_until_succeeds(f"test $(journalctl -u storage-worker | grep -c 'connected ') -ge {5 + i}", timeout=120)
             laptop.succeed("commonty-storage sync")
-    ratio = sum(took_by[True]) / sum(took_by[False])
-    print(f"rebuild of a lost box: {took_by[True]} s beside computers, {took_by[False]} s without: {ratio:.2f} times")
-    print("storage waited for a processor, of the time:", {k: round(waits(k), 2) for k in waited})
-    assert ratio <= 2, took_by
-    assert waits("with") < 0.25, waited
+    print("rebuilds, beside computers and without:", took_by)
+    if took_by[True]:
+        ratio = sum(took_by[True]) / sum(took_by[False])
+        print(f"rebuild of a lost box: {took_by[True]} s beside computers, {took_by[False]} s without: {ratio:.2f} times")
+        print("storage waited for a processor, of the time:", {k: round(waits(k), 2) for k in waited})
+        assert ratio <= 2, took_by
+        assert waits("with") < 0.25, waited
     assert alive() == was, (was, alive())
 events = a1.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-storage.slice/memory.events")
 print(events, a1.succeed("free -m; systemctl show commonty-storage.slice -p MemoryPeak -p MemoryMax"))
