@@ -7,6 +7,7 @@ mod agenttest;
 mod background;
 mod commands;
 mod doortest;
+mod explain;
 mod frametest;
 mod headless;
 mod leaving;
@@ -110,6 +111,7 @@ fn handler() -> Handler {
         commands::buckets,
         commands::projects,
         commands::passwords,
+        commands::explain,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
@@ -223,13 +225,18 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         // files dropped on the window: kept here, the page told only that
-        // something came (Movies' Add to Movies takes them, movies.rs)
+        // something came (Movies' Add to Movies takes them, movies.rs, and an open page, attach.rs)
         #[cfg(desktop)]
         WindowEvent::DragDrop(e) => {
             let said = match e {
                 tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => "true",
                 tauri::DragDropEvent::Leave => "false",
-                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(&window.state::<Device>(), paths.clone()); "'dropped'" }
+                tauri::DragDropEvent::Drop { paths, .. } => {
+                    let device = window.state::<Device>();
+                    movies::dropped(&device, paths.clone());
+                    commonty_app_pages::attach::PageFilesExt::page_files_dropped(&*device, paths.clone());
+                    "'dropped'"
+                }
                 _ => return,
             };
             if let Some(w) = window.app_handle().get_webview_window("main") {

@@ -5,6 +5,9 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, size, when } from "../../app.js";
 
+// what this screen is made of beside what every screen has, asked for as it opens
+const parts = () => Promise.all([import("../../kit/table.js"), import("../../kit/search.js")]);
+
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
   const pre = folder ? `${folder}/` : "";
@@ -22,7 +25,8 @@ function inside(things, folder) {
       folders.set(name, f);
     }
   }
-  const byName = (a, b) => a.name.localeCompare(b.name);
+  const order = new Intl.Collator();
+  const byName = (a, b) => order.compare(a.name, b.name);
   return { folders: [...folders.values()].sort(byName), files: files.sort(byName) };
 }
 
@@ -31,36 +35,41 @@ export const files = {
   service: "Files",
   render(p) {
     const folder = p.folder ?? "";
-    const table = el("div", { className: "card ftable", dataset: { monty: "files.table" } });
-    const find = el("input", { type: "search", ariaLabel: "Search files", placeholder: "Search", autocomplete: "off", dataset: { monty: "files.search" } });
+    const find = el("c-search", { label: "Search", dataset: { monty: "files.search" }, oninput: () => draw() });
     let things = [];
-    const row = (name, kind, time, sz, onclick) => el("button", { type: "button", className: "frow", onclick },
-      el("span", { className: "fname" }, icon(kind), el("span", { text: name, title: name })),
-      el("span", { className: "when", text: time ? when(time, false) : "" }),
-      el("span", { className: "fsize", text: sz }));
+    const table = el("c-table", { className: "card", label: "Files", none: "Nothing found", picks: true, key: (r) => r.name, dataset: { monty: "files.table" }, onpick: (e) => e.detail.open(), columns: [
+      { label: "Name", cell: (r) => el("span", { className: "fname" }, icon(r.kind), el("span", { text: r.name, title: r.name })) },
+      { label: "Changed", width: "140px", wide: true, cell: (r) => (r.time ? when(r.time, false) : "") },
+      { label: "Size", width: "100px", narrow: "64px", align: "end", cell: (r) => r.sz },
+    ] });
+    const empty = el("c-empty", { icon: "folder", title: "No files yet", dataset: { monty: "files.table" } });
     const draw = () => {
-      const q = find.value.trim().toLowerCase();
-      let rows;
-      if (q) {
-        rows = things.filter((t) => t.name.toLowerCase().includes(q))
-          .map((t) => row(t.name, "file", t.time, size(t.size), () => go("file", { name: t.name, namespace: t.namespace })));
-      } else {
-        const here = inside(things, folder);
-        rows = [
-          ...here.folders.map((f) => row(f.name, "folder", f.time, "", () => go("files", { folder: folder ? `${folder}/${f.name}` : f.name }))),
-          ...here.files.map((t) => row(t.name.slice(folder ? folder.length + 1 : 0), "file", t.time, size(t.size), () => go("file", { name: t.name, namespace: t.namespace }))),
-        ];
-      }
       if (!things.length) {
         table.replaceWith(empty);
         return;
       }
-      table.replaceChildren(el("div", { className: "fhead" }, el("span", { text: "Name" }), el("span", { className: "when", text: "Changed" }), el("span", { text: "Size" })),
-        ...(rows.length ? rows : [el("div", { className: "empty", text: "Nothing found" })]));
+      empty.replaceWith(table);
+      const q = find.value.trim().toLowerCase();
+      const file = (t, name) => ({ name, kind: "file", time: t.time, sz: size(t.size), open: () => go("file", { name: t.name, namespace: t.namespace }) });
+      if (q) {
+        table.items = things.filter((t) => t.name.toLowerCase().includes(q)).map((t) => file(t, t.name));
+      } else {
+        const here = inside(things, folder);
+        table.items = [
+          ...here.folders.map((f) => ({ name: f.name, kind: "folder", time: f.time, sz: "", open: () => go("files", { folder: folder ? `${folder}/${f.name}` : f.name }) })),
+          ...here.files.map((t) => file(t, t.name.slice(folder ? folder.length + 1 : 0))),
+        ];
+      }
     };
-    const empty = el("div", { className: "no-files", dataset: { monty: "files.table" } }, icon("folder"), el("b", { text: "No files yet" }));
-    find.addEventListener("input", draw);
-    invoke("list_things").then((t) => { things = t; draw(); }).catch(fail);
+    let asked = 0;
+    const read = () => {
+      const n = ++asked;
+      Promise.all([invoke("list_things"), parts()]).then(([t]) => { if (n === asked) { things = t; draw(); } }).catch(fail);
+    };
+    read();
+    // another device changed a file: drawn again in place, where the list was
+    // scrolled to, with what is searched for
+    files.changed = (services) => { if (services.includes("files")) read(); };
     const crumbs = [];
     if (folder) {
       const parts = folder.split("/");
@@ -72,7 +81,7 @@ export const files = {
       });
     } else crumbs.push("Files");
     return el("div", { className: "files-page" },
-      el("div", { className: "files-top" }, el("h1", {}, ...crumbs), el("label", { className: "find" }, icon("search"), find),
+      el("div", { className: "files-top" }, el("h1", {}, ...crumbs), find,
         ...(folder ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") })])),
       table);
   },
@@ -88,7 +97,8 @@ export const file = {
     const name = p.name ?? "";
     const cut = name.lastIndexOf("/");
     const folder = cut > 0 ? name.slice(0, cut) : "";
-    const up = () => go("files", { folder });
+    // a file of a page goes back to the page
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { folder }));
     const main = el("main");
     invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
       main.replaceChildren(v.text !== null ? el("div", { className: "page", text: v.text })
@@ -97,7 +107,7 @@ export const file = {
     this.up = up;
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },
-        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
+        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: p.page ? "Page" : folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
         el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
         el("span", { className: "fill" })),
       main);
