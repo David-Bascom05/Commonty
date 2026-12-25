@@ -707,19 +707,19 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
     let mut c = Client::open(&w.p("laptop")).unwrap();
     let value = "s3cr3t-value-that-must-not-leak";
     let none: [String; 0] = [];
-    secrets::set(&mut c, "tool", "QUEUE_TOKEN", value, &["main".into()], &["queue.yml".into()], 10).unwrap();
-    secrets::set(&mut c, "tool", "OTHER", "another-value-entirely", &none, &none, 11).unwrap();
-    assert!(secrets::set(&mut c, "tool", "github_token", "v", &none, &none, 11).is_err());
-    assert!(secrets::set(&mut c, "none", "A", "v", &none, &none, 11).is_err());
+    secrets::set(&mut c, "tool", None, "QUEUE_TOKEN", value, &["main".into()], &["queue.yml".into()], 10).unwrap();
+    secrets::set(&mut c, "tool", None, "OTHER", "another-value-entirely", &none, &none, 11).unwrap();
+    assert!(secrets::set(&mut c, "tool", None, "github_token", "v", &none, &none, 11).is_err());
+    assert!(secrets::set(&mut c, "none", None, "A", "v", &none, &none, 11).is_err());
     c.sync().unwrap();
     assert!(!boxes_hold(&w, value.as_bytes()));
-    let listed = secrets::list(&mut c, "tool").unwrap();
+    let listed = secrets::list(&mut c, "tool", None).unwrap();
     assert_eq!(listed.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["OTHER", "QUEUE_TOKEN"]);
     assert!(!serde_json::to_string(&listed).unwrap().contains(value));
 
     let both = ["QUEUE_TOKEN".to_string(), "OTHER".to_string(), "UNSET".to_string()].into();
     let mut given = |branch: &str, workflow: &str, fork: bool| -> Vec<(String, String)> {
-        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork)
+        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", None, &both, &format!("refs/{branch}"), workflow, fork)
             .unwrap()
             .into_iter()
             .map(|g| (g.name, g.value.to_string()))
@@ -736,13 +736,36 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
     assert_eq!(given("tags/main", ".github/workflows/queue.yml", false).len(), 1);
     assert_eq!(given("pull/3/merge", ".github/workflows/queue.yml", false).len(), 1);
 
+    // an environment's own comes before the repository's, only in its runs,
+    // and the live one only for the branch that goes live
+    secrets::set(&mut c, "tool", Some("production"), "OTHER", "the-live-value", &["main".into()], &["site.yml".into()], 12).unwrap();
+    secrets::set(&mut c, "tool", Some("preview"), "OTHER", "the-preview-value", &none, &["site.yml".into()], 12).unwrap();
+    assert!(secrets::set(&mut c, "tool", Some("staging"), "OTHER", "v", &none, &none, 12).is_err());
+    let mut other = |environment: Option<&str>, git_ref: &str, workflow: &str, fork: bool| {
+        let given = secrets::for_job(&mut c, "tool", environment, &["OTHER".to_string()].into(), git_ref, workflow, fork).unwrap();
+        given.into_iter().next().map(|g| g.value.to_string())
+    };
+    let repositorys = Some("another-value-entirely".to_string());
+    assert_eq!(other(Some("production"), "refs/heads/main", "site.yml", false).as_deref(), Some("the-live-value"));
+    assert_eq!(other(Some("production"), "refs/pull/3/merge", "site.yml", false), repositorys, "a pull request that says it is production");
+    assert_eq!(other(Some("production"), "refs/heads/topic", "site.yml", false), repositorys);
+    assert_eq!(other(Some("production"), "refs/heads/main", "ci.yml", false), repositorys);
+    assert_eq!(other(Some("preview"), "refs/pull/3/merge", "site.yml", false).as_deref(), Some("the-preview-value"));
+    assert_eq!(other(Some("preview"), "refs/pull/3/merge", "site.yml", true), None, "a fork");
+    assert_eq!(other(None, "refs/heads/main", "site.yml", false), repositorys);
+    c.sync().unwrap();
+    assert!(!boxes_hold(&w, b"the-live-value") && !boxes_hold(&w, b"the-preview-value"));
+
     let f = fresh(&mut c);
     commonty_git::repo::rename(&mut c, "tool", "tools", &f).unwrap();
-    assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 2);
-    assert_eq!(secrets::list(&mut c, "tools").unwrap()[1].branches, ["main"]);
-    secrets::delete(&mut c, "tools", "OTHER").unwrap();
-    assert!(secrets::delete(&mut c, "tools", "OTHER").is_err());
-    assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 1);
+    assert_eq!(secrets::list(&mut c, "tools", None).unwrap().len(), 2);
+    assert_eq!(secrets::list(&mut c, "tools", None).unwrap()[1].branches, ["main"]);
+    secrets::delete(&mut c, "tools", None, "OTHER").unwrap();
+    assert!(secrets::delete(&mut c, "tools", None, "OTHER").is_err());
+    assert_eq!(secrets::list(&mut c, "tools", None).unwrap().len(), 1);
+    for e in secrets::ENVIRONMENTS {
+        assert_eq!(secrets::list(&mut c, "tools", Some(e)).unwrap().len(), 1, "{e} followed the rename");
+    }
     commonty_git::repo::delete(&mut c, "tools").unwrap();
     assert!(!c.list().iter().any(|l| l.path.contains("ci-secrets")));
 }

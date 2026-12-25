@@ -42,6 +42,8 @@ commonty site previews <repo> on | off   (pull requests' previews at public addr
 commonty site mine-only <repo> on | off   (only your own boxes hold it)
 commonty site let-back <repo>   (boxes taken out for a wrong answer may hold it again)
 commonty site forget <repo> <deployment>
+commonty site secret-set <repo> <NAME> [--for live | previews]   (the value on stdin; for both without --for)
+commonty site secret-delete <repo> <NAME>
 commonty site remove <repo>
   every change to a site is asked in the app first
 commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
@@ -154,9 +156,7 @@ fn git(args: &[String]) -> Result<(), String> {
         "secrets" => Request::GitSecrets { repo: repo_arg(&plain)? },
         "secret-set" => match plain.as_slice() {
             [r, name] => {
-                let mut value = String::new();
-                std::io::stdin().read_to_string(&mut value).map_err(|e| e.to_string())?;
-                let value = value.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&value).to_string();
+                let value = secret_on_stdin()?;
                 let list = |f: &str| named.get(f).map(|v| v.split(',').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default();
                 Request::GitSecretSet { repo: repo_arg(std::slice::from_ref(r))?, name: name.clone(), value, branches: list("branches"), workflows: list("workflows") }
             }
@@ -267,10 +267,17 @@ fn deployment(site: &Value, start: &str) -> Result<String, String> {
     }
 }
 
+// without the end of its last line
+fn secret_on_stdin() -> Result<String, String> {
+    let mut value = String::new();
+    std::io::stdin().read_to_string(&mut value).map_err(|e| e.to_string())?;
+    Ok(value.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&value).to_string())
+}
+
 // what `site <what>` asks to change; `now` reads the site as it is
-fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> Result<(String, Option<Value>), String> {
+fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>, value: impl Fn() -> Result<String, String>) -> Result<(String, Option<Value>), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["name", "install", "build", "output"])?;
+    let (plain, named) = flags(&args[1..], &["name", "install", "build", "output", "for"])?;
     let repo = repo_arg(&plain)?;
     let on = || match plain.get(1).map(String::as_str) {
         Some("on") => Ok(true),
@@ -295,6 +302,15 @@ fn site_change(args: &[String], now: impl Fn(&str) -> Result<Value, String>) -> 
         "let-back" => Some(json!({ "to": "letBack" })),
         "forget" => Some(json!({ "to": "forget", "id": id()? })),
         "remove" => Some(json!({ "to": "remove" })),
+        "secret-set" => {
+            let name = plain.get(1).ok_or("site secret-set <repo> <NAME>, the value on stdin")?;
+            let on = named.get("for").map(String::as_str);
+            if !matches!(on, None | Some("live" | "previews")) {
+                return Err("--for live or previews; for both without it".into());
+            }
+            Some(json!({ "to": "setSecret", "name": name, "value": value()?, "production": on != Some("previews"), "preview": on != Some("live") }))
+        }
+        "secret-delete" => Some(json!({ "to": "dropSecret", "name": plain.get(1).ok_or("which secret?")? })),
         _ => return Err(USAGE.into()),
     };
     Ok((repo, change))
@@ -306,7 +322,7 @@ fn site(args: &[String]) -> Result<(), String> {
         req.check()?;
         Client::connect(Service::Git)?.call(&req)
     };
-    let (repo, change) = site_change(args, |repo| ask(repo, None))?;
+    let (repo, change) = site_change(args, |repo| ask(repo, None), secret_on_stdin)?;
     let v = ask(&repo, change)?;
     let s = &v["site"];
     let Some(label) = s["label"].as_str() else {
@@ -316,6 +332,10 @@ fn site(args: &[String]) -> Result<(), String> {
     println!("{label}  from {}{}{}{}", s["branch"].as_str().unwrap_or(""), if s["held"] == true { "  pushes wait" } else { "" },
         if s["mineOnly"] == true { "  my hardware only" } else { "" },
         s["out"].as_u64().filter(|n| *n > 0).map(|n| format!("  {n} taken out (site let-back)")).unwrap_or_default());
+    for secret in s["secrets"].as_array().into_iter().flatten() {
+        let on: Vec<&str> = [("production", "live"), ("preview", "previews")].into_iter().filter(|(k, _)| secret[*k] == true).map(|(_, n)| n).collect();
+        println!("secret {}  {}", safe(secret["name"].as_str().unwrap_or("")), on.join(", "));
+    }
     for d in s["deployments"].as_array().into_iter().flatten() {
         let at = |k: &str| safe(d[k].as_str().unwrap_or(""));
         let pull = d["pull"].as_u64().map(|n| format!("  pull request {n}")).unwrap_or_default();
@@ -1266,16 +1286,18 @@ mod tests {
     fn site_commands_are_changes_the_protocol_takes_and_asks_about() {
         let now = |_: &str| Ok(json!({ "name": "blog", "plan": { "install": "npm ci", "build": "npm run build", "output": "dist" },
             "site": { "deployments": [{ "id": "ab12" }, { "id": "ab34" }] } }));
-        let of = |s: &str| site_change(&words(s), now);
+        let of = |s: &str| site_change(&words(s), now, || Ok("the value".into()));
         assert_eq!(of("show me/Blog").unwrap(), ("Blog".into(), None));
         assert_eq!(of("set-up blog --output out").unwrap().1.unwrap(),
             json!({ "to": "setUp", "name": "blog", "install": "npm ci", "build": "npm run build", "output": "out" }));
         assert_eq!(of("live blog ab1 --hold").unwrap().1.unwrap(), json!({ "to": "live", "id": "ab12", "hold": true }));
         assert_eq!(of("mine-only blog off").unwrap().1.unwrap(), json!({ "to": "mineOnly", "on": false }));
-        for wrong in ["live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
+        assert_eq!(of("secret-set blog A_KEY --for live").unwrap().1.unwrap(),
+            json!({ "to": "setSecret", "name": "A_KEY", "value": "the value", "production": true, "preview": false }));
+        for wrong in ["secret-set blog", "secret-set blog A --for all", "live blog ab", "live blog zz", "forget blog", "previews blog maybe", "nothing blog", "remove"] {
             assert!(of(wrong).is_err(), "{wrong}");
         }
-        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog"] {
+        for changes in ["set-up blog", "live blog ab1", "previews blog on", "mine-only blog on", "let-back blog", "forget blog ab3", "remove blog", "secret-set blog A_KEY", "secret-delete blog A_KEY"] {
             let (repo, change) = of(changes).unwrap();
             let req = Request::GitSite { repo, change };
             assert!(req.check().is_ok() && req.writes() && req.risk().is_some(), "{changes}");

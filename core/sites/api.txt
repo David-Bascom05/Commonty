@@ -13,6 +13,8 @@ crate: pub mod serve
 crate: pub mod way
 crate::build: pub const ARTIFACT: &str
 crate::build: pub const MINUTES: u32
+crate::build: pub fn exactly(branch: &str) -> String
+crate::build: pub fn with_secrets(text: &str, names: &[String]) -> Option<String>
 crate::build: pub fn workflow(plan: &Plan, production: &str) -> Result<String, String>
 crate::bundle: impl Bundle
 crate::bundle: impl Bundle :: pub fn open(path: &Path) -> std::io::Result<Bundle>

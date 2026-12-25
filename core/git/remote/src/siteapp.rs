@@ -39,9 +39,36 @@ pub enum Change {
     /// Boxes that were taken out may hold the site again.
     LetBack,
     Forget { id: String },
+    /// A value the site's builds are given, for pushes that go live, for
+    /// previews, or both. What the other has under the name stays.
+    SetSecret { name: String, value: SecretValue, production: bool, preview: bool },
+    /// The name's values are gone from both.
+    DropSecret { name: String },
     /// Takes the site down. The repository stays, its build too.
     Remove,
 }
+
+/// A secret's value on its way in: never printed, and wiped once used.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretValue(String);
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+impl Drop for SecretValue {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+// a shorter one is found by chance in what a build leaves, and every
+// deployment refused for it
+const SHORTEST: usize = 8;
+const LONGEST: usize = 8 << 10;
 
 impl Change {
     /// What a page or a program sent is plain and of a sensible size; the
@@ -56,8 +83,42 @@ impl Change {
                 Ok(())
             }
             Change::Live { id: d, .. } | Change::Forget { id: d } if !id(d) => Err("not a deployment".into()),
+            Change::SetSecret { name, .. } | Change::DropSecret { name } if !commonty_ci_workflow::secrets::name_ok(name) => {
+                Err("a secret's name is capital letters, digits and _, like API_KEY".into())
+            }
+            Change::SetSecret { production: false, preview: false, .. } => Err("a secret is for pushes that go live, for previews, or both".into()),
+            Change::SetSecret { value, .. } if value.0.len() < SHORTEST => {
+                Err(format!("a secret has {SHORTEST} characters or more: a plain setting can stand in site.yml"))
+            }
+            Change::SetSecret { value, .. } if value.0.len() > LONGEST => Err("a secret is 8 KB at most".into()),
             _ => Ok(()),
         }
+    }
+}
+
+/// The site's secrets by name, each with what it is for; never a value.
+fn secrets(c: &mut dyn Storage, repo: &str) -> Result<BTreeMap<String, BTreeSet<&'static str>>, String> {
+    let mut out: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
+    for e in crate::secrets::ENVIRONMENTS {
+        for s in crate::secrets::list(c, repo, Some(e))? {
+            out.entry(s.name).or_default().insert(e);
+        }
+    }
+    Ok(out)
+}
+
+/// site.yml with its build given `names`, or as it is when it takes them
+/// already. One the member changed too much is left to them.
+fn taking(text: &str, names: &[String]) -> Result<String, String> {
+    let takes = |text: &str| {
+        let Ok(w) = commonty_ci_workflow::workflow::parse(FILE, text.as_bytes()) else { return false };
+        let Ok(read) = commonty_ci_workflow::secrets::referenced(text.as_bytes(), "build") else { return false };
+        names.iter().all(|n| read.contains(n)) && w.jobs.iter().any(|j| j.id == "build" && j.environment.is_some())
+    };
+    match commonty_sites::build::with_secrets(text, names) {
+        Some(new) if names.is_empty() || takes(&new) => Ok(new),
+        _ if takes(text) => Ok(text.into()),
+        _ => Err(format!("{FILE} was changed, and its build has no place for a secret. Give the job \"build\" an environment (production or preview) and the name under env first")),
     }
 }
 
@@ -96,7 +157,7 @@ fn failed<'a>(builds: &'a [RunRecord], deployments: &[sites::Deployed]) -> Optio
     (nothing && deployments.iter().all(|d| d.built <= last.finished)).then_some(last)
 }
 
-fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunRecord]) -> Result<Value, String> {
+fn show(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Value, String> {
     let Some(at) = at else {
         let found = match plan(local, repo, branch) {
             Ok(Ok(p)) => json!({ "framework": p.framework, "install": p.install, "build": p.build, "output": p.output }),
@@ -105,7 +166,9 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
         };
         return Ok(json!({ "site": null, "domain": local.sites, "name": suggested(repo), "branch": branch, "plan": found }));
     };
-    let failed = failed(builds, &at.deployments);
+    let builds = builds(c, repo)?;
+    let failed = failed(&builds, &at.deployments);
+    let secrets: Vec<Value> = secrets(c, repo)?.into_iter().map(|(name, on)| json!({ "name": name, "production": on.contains("production"), "preview": on.contains("preview") })).collect();
     let titles = titles(&Git::at(&local.bare(repo)), at.deployments.iter().map(|d| d.commit.as_str()).chain(failed.map(|r| r.commit.as_str())));
     let kept: Vec<Value> = at
         .deployments
@@ -114,14 +177,14 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>, builds: &[RunR
             json!({
                 "id": d.id, "commit": d.commit, "branch": d.branch, "pull": d.pull, "built": d.built, "files": d.files, "bytes": d.bytes,
                 "live": at.live.production.as_ref() == Some(&d.id),
-                "summary": titles.get(&d.commit), "run": build_of(builds, d).map(|r| &r.run),
+                "summary": titles.get(&d.commit), "run": build_of(&builds, d).map(|r| &r.run),
             })
         })
         .collect();
     let s = at.site;
     Ok(json!({ "domain": local.sites, "site": {
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
-        "wrong": wrong(local, repo)?, "out": s.out.len(), "suspended": suspended_file(local, repo).exists(),
+        "wrong": wrong(local, repo)?, "out": s.out.len(), "secrets": secrets, "suspended": suspended_file(local, repo).exists(),
         "failed": failed.map(|r| json!({ "run": r.run, "commit": r.commit, "at": r.finished, "summary": titles.get(&r.commit), "passed": r.conclusion == "success" })),
     } }))
 }
@@ -241,8 +304,7 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
     let branch = loaded.meta.as_ref().map(|(_, m)| m.default_branch.clone()).ok_or("no such repository")?;
     let Some(change) = change else {
         let at = sites::now(c, repo)?;
-        let builds = builds(c, repo)?;
-        return show(local, repo, &branch, at, &builds);
+        return show(c, local, repo, &branch, at);
     };
     change.check()?;
     let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
@@ -290,14 +352,53 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
         Change::MineOnly { on } => sites::mine_only(c, repo, on, &fresh)?,
         Change::LetBack => sites::let_back(c, repo, &fresh)?,
         Change::Forget { id } => sites::forget(c, repo, &id, &fresh)?,
+        Change::SetSecret { name, value, production, preview } => {
+            let branch = sites::now(c, repo)?.ok_or("this repository has no site")?.site.branch;
+            let mut names: BTreeSet<String> = secrets(c, repo)?.into_keys().collect();
+            names.insert(name.clone());
+            let tip = Tip::of(c, local, repo, &branch)?;
+            let old = tip.file()?.ok_or_else(|| format!("{FILE} is gone from {branch}: add it back first"))?;
+            let text = taking(&old, &names.into_iter().collect::<Vec<_>>())?;
+            // only a push to the branch that goes live is given the live value,
+            // whatever a pull request's own workflow says
+            let live = [commonty_sites::build::exactly(&branch)];
+            let now = crate::repo::now();
+            for (environment, on, branches) in [("production", production, &live[..]), ("preview", preview, &[])] {
+                if on {
+                    crate::secrets::set(c, repo, Some(environment), &name, &value.0, branches, &[FILE.into()], now)?;
+                }
+            }
+            // the push builds the site with it
+            tip.push(c, local, repo, (&old, &text), &format!("Give the site's build {name}"), &fresh)?;
+        }
+        Change::DropSecret { name } => {
+            let before = secrets(c, repo)?;
+            for e in before.get(&name).ok_or("no such secret")? {
+                crate::secrets::delete(c, repo, Some(e), &name)?;
+            }
+            let names: Vec<String> = before.into_keys().filter(|n| *n != name).collect();
+            // a name left in a file that was changed reads as empty
+            if let Some(at) = sites::now(c, repo)? {
+                let tip = Tip::of(c, local, repo, &at.site.branch)?;
+                if let Some(old) = tip.file()? {
+                    if let Ok(text) = taking(&old, &names) {
+                        tip.push(c, local, repo, (&old, &text), &format!("The site's build no longer has {name}"), &fresh)?;
+                    }
+                }
+            }
+        }
         Change::Remove => {
+            for (name, on) in secrets(c, repo)? {
+                for e in on {
+                    crate::secrets::delete(c, repo, Some(e), &name)?;
+                }
+            }
             sites::remove(c, repo, &fresh)?;
             let _ = std::fs::remove_file(wrong_file(local, repo));
         }
     }
     let at = sites::now(c, repo)?;
-    let builds = builds(c, repo)?;
-    show(local, repo, &branch, at, &builds)
+    show(c, local, repo, &branch, at)
 }
 
 /// The addresses the member's repositories have sites at.
@@ -327,27 +428,59 @@ pub fn end_previews(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<()
 // are raised by it. One that is there already is the member's own: it is left,
 // and built again.
 fn add(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str, text: &[u8], fresh: &Fresh) -> Result<(), String> {
-    let (loaded, _) = local.fill(c, repo)?;
-    let git = Git::at(&local.bare(repo));
-    let dst = format!("refs/heads/{branch}");
-    let listed: BTreeMap<String, String> = loaded.listing().into_iter().collect();
-    let tip = listed.get(&dst).ok_or("push something to the repository first: it is empty")?.clone();
-    let there = git.cmd().args(["cat-file", "-e", &format!("{tip}:{FILE}")]).output().map_err(|e| e.to_string())?.status.success();
-    let before = if there { git.rev_parse(&format!("{tip}^1")).unwrap_or_else(|_| commonty_ci_workflow::event::ZERO.into()) } else { tip.clone() };
-    let after = if there { tip } else { commit(&git, local, &tip, text)? };
-    if !there {
+    let at = Tip::of(c, local, repo, branch)?;
+    if at.file()?.is_none() {
+        return at.push(c, local, repo, ("", std::str::from_utf8(text).map_err(|e| e.to_string())?), "Build the site at each push", fresh);
+    }
+    let before = at.git.rev_parse(&format!("{}^1", at.tip)).unwrap_or_else(|_| commonty_ci_workflow::event::ZERO.into());
+    crate::queue::raise(c, local, repo, &[(at.dst, before, at.tip)], &[])
+}
+
+/// A branch as it is now, for the site's workflow in it to be changed.
+struct Tip {
+    git: Git,
+    dst: String,
+    tip: String,
+    listed: BTreeMap<String, String>,
+}
+
+impl Tip {
+    fn of(c: &mut dyn Storage, local: &Local, repo: &str, branch: &str) -> Result<Tip, String> {
+        let (loaded, _) = local.fill(c, repo)?;
+        let dst = format!("refs/heads/{branch}");
+        let listed: BTreeMap<String, String> = loaded.listing().into_iter().collect();
+        let tip = listed.get(&dst).ok_or("push something to the repository first: it is empty")?.clone();
+        Ok(Tip { git: Git::at(&local.bare(repo)), dst, tip, listed })
+    }
+
+    fn file(&self) -> Result<Option<String>, String> {
+        let name = format!("{}:{FILE}", self.tip);
+        if !self.git.cmd().args(["cat-file", "-e", &name]).output().map_err(|e| e.to_string())?.status.success() {
+            return Ok(None);
+        }
+        let o = self.git.cmd().args(["cat-file", "blob", &name]).output().map_err(|e| e.to_string())?;
+        String::from_utf8(o.stdout).map(Some).map_err(|_| format!("{FILE} is not text"))
+    }
+
+    /// The file as `new` in a commit on top, pushed as any push is, so its
+    /// jobs are raised by it; nothing when it is so already.
+    fn push(self, c: &mut dyn Storage, local: &Local, repo: &str, (old, new): (&str, &str), message: &str, fresh: &Fresh) -> Result<(), String> {
+        if old == new {
+            return Ok(());
+        }
+        let after = commit(&self.git, local, &self.tip, new.as_bytes(), message)?;
         let kept = local.kept(repo);
-        let updates = [Update { src: Some(after.clone()), dst: dst.clone(), force: false }];
-        let (answers, _) = repo::push(c, &git, repo, &local.username, &updates, &listed, fresh, &kept, &|_, _: Option<u64>| false);
+        let updates = [Update { src: Some(after.clone()), dst: self.dst.clone(), force: false }];
+        let (answers, _) = repo::push(c, &self.git, repo, &local.username, &updates, &self.listed, fresh, &kept, &|_, _: Option<u64>| false);
         for (_, a) in answers {
             a?;
         }
         local.fill(c, repo)?;
+        crate::queue::raise(c, local, repo, &[(self.dst, self.tip, after)], &[])
     }
-    crate::queue::raise(c, local, repo, &[(dst, before, after)], &[])
 }
 
-fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, String> {
+fn commit(git: &Git, local: &Local, tip: &str, text: &[u8], message: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let index = local.dir.join(format!("site-index-{}", std::process::id()));
@@ -372,7 +505,7 @@ fn commit(git: &Git, local: &Local, tip: &str, text: &[u8]) -> Result<String, St
         run(&["read-tree", tip], b"")?;
         run(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{FILE}")], b"")?;
         let tree = run(&["write-tree"], b"")?;
-        run(&["commit-tree", &tree, "-p", tip, "-m", "Build the site at each push"], b"")
+        run(&["commit-tree", &tree, "-p", tip, "-m", message], b"")
     })();
     let _ = std::fs::remove_file(&index);
     made
@@ -422,5 +555,11 @@ mod tests {
         assert_eq!(read(r#"{"to":"remove"}"#), Some(Change::Remove));
         assert_eq!(read(r#"{"to":"mineOnly","on":true,"more":1}"#), None);
         assert_eq!(read(r#"{"to":"forget","id":"../x"}"#), None);
+        let secret = |name: &str, value: &str, on: bool| read(&json!({ "to": "setSecret", "name": name, "value": value, "production": on, "preview": false }).to_string());
+        let kept = secret("API_KEY", "a-long-value", true).unwrap();
+        assert!(!format!("{kept:?}").contains("a-long-value"));
+        for (name, value, on) in [("api_key", "a-long-value", true), ("A: x", "a-long-value", true), ("A", "short", true), ("A", "a-long-value", false)] {
+            assert_eq!(secret(name, value, on), None, "{name} {value}");
+        }
     }
 }

@@ -66,8 +66,23 @@ struct Pending {
     /// (sent by hand, or by an older app) is the whole box
     #[serde(default)]
     takes: Option<(Size, bool)>,
+    /// the secrets it was given, by name and value: what comes back is looked
+    /// through for them. Sealed with the rest of the list
+    #[serde(default)]
+    given: Option<Vec<(String, Zeroizing<String>)>>,
 }
 const PENDING: &str = "control-jobs";
+
+/// What a job's results are looked through for: each secret it was given, in
+/// the forms it is commonly written in. `now` is for a job without a list.
+#[allow(clippy::type_complexity)]
+fn looked_for(
+    given: Option<&[(String, Zeroizing<String>)]>,
+    now: impl FnOnce() -> Result<Vec<(String, Zeroizing<String>)>, String>,
+) -> Result<Vec<(String, Vec<Zeroizing<String>>)>, String> {
+    let all = given.map_or_else(now, |g| Ok(g.to_vec()))?;
+    Ok(all.into_iter().map(|(name, value)| (name, commonty_git::secrets::forms(&value))).collect())
+}
 
 impl Ci<'_> {
     /// Pins the controller for statements of who owns a check's runner and
@@ -151,7 +166,7 @@ impl Ci<'_> {
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
-            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
+            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None, given: None,
         })?;
         Ok(job)
     }
@@ -266,7 +281,7 @@ impl Ci<'_> {
         let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
         let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)?;
         let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
-        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
+        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, spec.environment.as_deref(), &names, git_ref, &spec.workflow, spec.fork))?;
         Ok(given.into_iter().map(|g| (g.name, g.value, g.reference)).collect())
     }
 
@@ -348,6 +363,7 @@ impl Ci<'_> {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
                     takes: Some((size_on(image, &spec.runs_on, offer), image.box_licence)),
+                    given: Some(secrets.iter().map(|s| (s.0.clone(), s.1.clone())).collect()),
                 })
             })();
             match sent {
@@ -456,20 +472,18 @@ impl Ci<'_> {
         let name = p.spec.as_ref().and_then(|s| s.name.as_deref()).unwrap_or(&p.job_name);
         // the log is masked again here, before it is stored; an output that
         // holds a secret is not passed on (GitHub drops it too)
-        let held: Vec<String> = match &p.spec {
-            Some(spec) => {
-                let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
-                let local = crate::local::local(self, &self.dir.join("git"), &me);
-                self.secrets_of(&local, spec)?.into_iter().map(|s| s.1.to_string()).collect()
-            }
-            None => vec![],
-        };
+        let held = looked_for(p.given.as_deref(), || {
+            let Some(spec) = &p.spec else { return Ok(vec![]) };
+            let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
+            let local = crate::local::local(self, &self.dir.join("git"), &me);
+            Ok(self.secrets_of(&local, spec)?.into_iter().map(|s| (s.0, s.1)).collect())
+        })?;
         let mut masked = Vec::new();
-        commonty_git::ci::mask(&log[..], &mut masked, &held)?;
+        commonty_git::ci::mask(&log[..], &mut masked, &held.iter().flat_map(|(_, f)| f.iter().map(|f| f.to_string())).collect::<Vec<_>>())?;
         // a public repository's artifacts are public: ones that hold a
         // secret are not kept
-        let leaked = held.iter().any(|s| s.len() >= 4 && artifacts.windows(s.len()).any(|w| w == s.as_bytes()));
-        let kept_artifacts: &[u8] = if leaked {
+        let leaked = held.iter().find(|(_, forms)| commonty_git::secrets::holds(&artifacts, forms)).map(|(name, _)| name.clone());
+        let kept_artifacts: &[u8] = if leaked.is_some() {
             masked.extend_from_slice(b"\ncommonty: the job's artifacts and summaries held a secret and were not kept\n");
             &[]
         } else {
@@ -478,7 +492,13 @@ impl Ci<'_> {
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut refused = None;
         if let Some(spec) = p.spec.as_ref().filter(|_| passed) {
-            let (said, why) = self.deploy_site(spec, kept_artifacts);
+            let (said, why) = match leaked.filter(|_| spec.workflow == commonty_git::siteapp::FILE) {
+                Some(name) => {
+                    let why = format!("the build wrote the secret {name} into its files, which anyone could read");
+                    (format!("commonty: the site was not deployed: {why}\n"), Some(why))
+                }
+                None => self.deploy_site(spec, kept_artifacts),
+            };
             masked.extend_from_slice(said.as_bytes());
             refused = why;
         }
@@ -487,7 +507,7 @@ impl Ci<'_> {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
         let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
-        outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
+        outputs.retain(|_, v| !held.iter().any(|(_, forms)| forms.iter().any(|f| v.contains(f.as_str()))));
         if let Some(spec) = &p.spec {
             self.keep_artifacts(spec, &artifacts)?;
         }
@@ -1221,6 +1241,20 @@ pub fn ci_done() {
 #[cfg(test)]
 mod sender_tests {
     use super::*;
+
+    #[test]
+    fn results_are_looked_through_for_what_the_job_was_given() {
+        let of = |value: &str| vec![("API_KEY".to_string(), Zeroizing::new(value.to_string()))];
+        let finds = |held: &[(String, Vec<Zeroizing<String>>)], text: &str| held.iter().any(|(_, f)| commonty_git::secrets::holds(text.as_bytes(), f));
+        let old = of("the-first-value");
+        for now in [of("the-second-value"), vec![]] {
+            let held = looked_for(Some(&old), || Ok(now)).unwrap();
+            assert!(finds(&held, "<script>the-first-value</script>"));
+        }
+        // one without a list
+        assert!(finds(&looked_for(None, || Ok(of("the-second-value"))).unwrap(), "the-second-value"));
+        assert!(looked_for(Some(&[]), || panic!("given none")).unwrap().is_empty());
+    }
 
     fn spec(runs_on: &[&str]) -> commonty_git::dispatch::JobSpec {
         let runs_on: Vec<String> = runs_on.iter().map(|l| l.to_string()).collect();
