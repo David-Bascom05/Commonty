@@ -2278,7 +2278,7 @@ pub(crate) mod tests {
     use commonty_storage::keys::Keys;
 
     // an app folder as a device from before per-device keys left it
-    fn old_device(dir: &Path) -> Keys {
+    pub(crate) fn old_device(dir: &Path) -> Keys {
         old_device_with(dir, None)
     }
 
@@ -4213,6 +4213,16 @@ pub(crate) mod tests {
         c.add_box(box_dir, "r", "h", "box").unwrap();
         c.sync().unwrap();
         c
+    }
+
+    // a device, and the account's other one, on one box
+    pub(crate) fn with_a_second(dir: &Path) -> (Device, Client) {
+        let box_dir = dir.join("box");
+        let keys = old_device_with(dir, Some(&box_dir));
+        let d = device(dir);
+        d.unlock(Some("654321")).unwrap();
+        let b = second(dir, keys, &box_dir);
+        (d, b)
     }
 
     // unlocked, its uploader running as the app runs it

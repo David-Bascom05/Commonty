@@ -15,6 +15,7 @@ crate: pub mod crash
 crate: pub mod device
 crate: pub mod devkey
 crate: pub mod feed
+crate: pub mod files
 crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod net
@@ -384,6 +385,19 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
+crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone
+crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub name: String
+crate::files: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Gone :: pub version: String
+crate::files: #[derive(Deserialize)] pub enum Action
+crate::files: #[derive(Deserialize)] pub enum Action :: Delete { names: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: List {}
+crate::files: #[derive(Deserialize)] pub enum Action :: Move { names: Vec<String>, to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: NewFolder { name: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: PutBack { items: Vec<Gone>, folders: Vec<String> }
+crate::files: #[derive(Deserialize)] pub enum Action :: Rename { name: String, to: String }
+crate::files: #[derive(Deserialize)] pub enum Action :: Trash {}
+crate::files: impl Device
+crate::files: impl Device :: pub fn files(&self, action: &Action) -> Result<Value, String>
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
