@@ -49,6 +49,7 @@ crate::app: impl Seal for Local
 crate::app: impl Syncer
 crate::app: impl Syncer :: pub fn checkpoint(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::app: impl Syncer :: pub fn sync(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Syncer :: pub fn sync_at(&self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
 crate::app: impl Table
 crate::app: impl Table :: pub const fn new(name: &'static str, version: u64) -> Table
 crate::app: pub fn position(after: &[u8], before: &[u8]) -> Vec<u8>

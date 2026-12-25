@@ -14,8 +14,6 @@ enum Hold<'a> {
 
 pub(crate) struct Syncing<'a> {
     hold: Hold<'a>,
-    /// while set, the store is not let go: for what must happen as one
-    stays: bool,
 }
 
 fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
@@ -32,7 +30,7 @@ impl<'a> Syncing<'a> {
     }
 
     fn of(hold: Hold<'a>) -> Syncing<'a> {
-        let mut syncing = Syncing { hold, stays: false };
+        let mut syncing = Syncing { hold };
         syncing.syncing = true;
         syncing
     }
@@ -40,23 +38,15 @@ impl<'a> Syncing<'a> {
     /// Waits for `f`, a call to a box, without the store
     pub(crate) fn away<T>(&mut self, f: impl FnOnce() -> T) -> T {
         match &mut self.hold {
-            Hold::Shared(store, held) if !self.stays => {
+            Hold::Shared(store, held) => {
                 let store = *store;
                 *held = None;
                 let out = f();
                 *held = Some(lock(store));
                 out
             }
-            _ => f(),
+            Hold::Own(_) => f(),
         }
-    }
-
-    /// Runs `f` with the store kept throughout
-    pub(crate) fn staying<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let before = std::mem::replace(&mut self.stays, true);
-        let out = f(self);
-        self.stays = before;
-        out
     }
 }
 

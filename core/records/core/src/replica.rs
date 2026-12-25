@@ -103,6 +103,8 @@ pub struct Replica<D: Disk, S: Seal> {
     ack: Option<Hash>,
     /// a journal write failed: nothing more is confirmed until reopened
     broken: bool,
+    /// see [`Replica::keep_own`]
+    keeps_own: bool,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
@@ -110,7 +112,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let pages = disk.pages();
-        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false, keeps_own: false };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -149,6 +151,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         r.refold();
         Ok(r)
+    }
+
+    /// Goes on taking and showing this log's own writes though the list has
+    /// cut it: for a device about to make them again under a new log, so that
+    /// it can write until it does. Nothing that agrees with others is changed
+    pub fn keep_own(&mut self, keep: bool) {
+        if std::mem::replace(&mut self.keeps_own, keep) != keep && self.access.cut(&self.log).is_some() {
+            self.refold();
+        }
     }
 
     /// Whether the journal failed to take something: reopen before writing
@@ -253,7 +264,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// What this log had added to a counter before its batch `before`
     fn own_total(&self, op: &Op, before: u64) -> u64 {
         let same = |o: &&Op| o.kind == Kind::Counter && o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member;
-        let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|((_, n), v)| self.ops(&self.log, *n, v.first()?).iter().rev().find(|o| same(o))?.value.clone());
+        let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|((_, n), v)| self.ops(&self.log, *n, v.iter().find(|h| h.own).or(v.first())?).iter().rev().find(|o| same(o))?.value.clone());
         let folded = || {
             let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
             checkpoint::cells_of(&self.base.checkpoint.root, &self.seal.list_keys(), &self.pages, &self.failed).get(&key)?.last().map(|v| v.bytes.clone())
@@ -357,6 +368,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.held.iter().flat_map(|((log, n), v)| v.iter().map(move |h| (*log, *n, h.sealed.as_slice())))
     }
 
+    /// Whether `sealed`, held at `(log, n)`, was written here
+    pub fn wrote(&self, log: &LogId, n: u64, sealed: &[u8]) -> bool {
+        self.held.get(&(*log, n)).is_some_and(|v| v.iter().any(|h| h.own && h.sealed == sealed))
+    }
+
     /// How much the journal's batches take
     pub fn held_bytes(&self) -> usize {
         self.held.values().flatten().map(|h| h.sealed.len()).sum()
@@ -435,6 +451,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// The batch of `(log, n)` that counts, if one does
     fn chosen(&self, log: &LogId, n: u64) -> Option<&Held> {
+        if self.keeps_own && *log == self.log {
+            return self.held.get(&(*log, n)).filter(|v| v.len() == 1).map(|v| &v[0]);
+        }
         if n >= self.access.upto(log) {
             return None;
         }
@@ -688,7 +707,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     fn next(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(u64, Vec<u8>, Batch), Refused> {
         let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();
         let n = head.count;
-        if n >= self.access.upto(&self.log) {
+        if n >= self.access.upto(&self.log) && !self.keeps_own {
             return Err(Refused::NotAWriter);
         }
         if self.held.contains_key(&(self.log, n)) {
@@ -899,7 +918,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
-            let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
+            let seen = |v: &[crate::state::Value]| v.iter().all(|v| (v.at.log != self.log && v.at.n < h.batch.saw(&v.at.log)) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.own && m.batch.num == v.num && self.ops(&self.log, v.at.n, m).get(v.at.index as usize).is_some_and(|o| o.kind == Kind::Counter || o.value.as_ref() == Some(&v.bytes))))))));
             for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
                 if op.kind == Kind::Counter {

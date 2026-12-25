@@ -8,6 +8,7 @@ use crate::files::{check, journals, log_of, State, LINKED};
 use crate::journal::Journal;
 use crate::syncing::Syncing;
 use commonty_records::Disk;
+use crate::store::There;
 use crate::store::{number, names, journal_path, lock, own, Accepts, Error, Store};
 use crate::seal::Keys;
 use commonty_records::replica::{clean, Cleaned};
@@ -140,7 +141,7 @@ impl Store {
     pub(crate) fn finish_recovery(&mut self) -> Result<(), Error> {
         let note = self.read_local("recovering");
         match note.split_last() {
-            Some((counted, log)) if log == self.replica.log => self.move_on(*counted != 0)?,
+            Some((counted, log)) if log == self.replica.log => self.move_on(*counted != 0, false, There::default())?,
             Some(_) => {}
             None => return Ok(()),
         }
@@ -149,12 +150,15 @@ impl Store {
 
     /// Goes on with a new log without a box: what was on one stays in the old
     /// log, closed at the next sync; what was not is made again here
-    pub(crate) fn move_on(&mut self, counted: bool) -> Result<(), Error> {
+    /// `closing`: whether the first box answers, so the old log is closed in
+    /// this sync; else what never reached a box is made again too
+    pub(crate) fn move_on(&mut self, counted: bool, closing: bool, there: There) -> Result<(), Error> {
         let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
-        let from = [cut, self.fork(), Some(self.sent())].into_iter().flatten().min().unwrap_or(0);
+        let sent = (!closing).then(|| self.sent());
+        let from = [cut, self.fork(), sent].into_iter().flatten().min().unwrap_or(0);
         self.note_fork(from)?;
         self.close_later(&self.replica.log, from)?;
-        Syncing::own(self).staying(|s| s.switch(&[], counted))
+        self.switch(counted, there)
     }
 
     /// Notes an own log to close; its first `sent` batches were taken to
@@ -370,21 +374,14 @@ impl Syncing<'_> {
         }
         Ok(())
     }
+}
 
-    /// Joins again with a new log: this one was set aside, or is no longer
-    /// what a box holds under its name. Nothing is switched until all of it is
+impl Store {
+    /// To a new log, with no box asked; `counted`: whether what this log had
+    /// counted before can still be told. Nothing is switched until all of it is
     /// written: a failure leaves the old log, and the next sync begins again
     /// with the same new one.
-    pub(crate) fn rejoin(&mut self, able: &[&dyn PieceStore]) -> Result<(), Error> {
-        if able.is_empty() {
-            return Err(Error::NoBox);
-        }
-        self.staying(|s| s.switch(able, true))
-    }
-
-    /// To a new log, with the boxes there are; `counted`: whether what this log
-    /// had counted before can still be told
-    fn switch(&mut self, able: &[&dyn PieceStore], counted: bool) -> Result<(), Error> {
+    fn switch(&mut self, counted: bool, there: There) -> Result<(), Error> {
         let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
         // what counts of this log as this device holds it
         let Some(from) = [cut, self.fork()].into_iter().flatten().min() else { return Ok(()) };
@@ -404,18 +401,15 @@ impl Syncing<'_> {
         let _ = std::fs::remove_file(&path);
         let fresh = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?;
         let old = std::mem::replace(&mut self.replica, fresh);
-        match self.carry_over(&old, from, able, counted && self.read_local("uncounted").is_empty()) {
-            Ok(()) => {}
-            Err(e) => {
-                self.replica = old;
-                self.keys.expect(&self.chain, self.replica.log);
-                return Err(e);
-            }
+        if let Err(e) = self.carry_over(&old, from, there, counted && self.read_local("uncounted").is_empty()) {
+            self.replica = old;
+            self.keys.expect(&self.chain, self.replica.log);
+            return Err(e);
         }
         atomic_write(&self.dir, "log", &log, None)?;
-        // with no box, whether all that was sent counts is not known yet: the
-        // journal stays until the log's close is read
-        if !able.is_empty() || !self.chain.signers.contains_key(&old.log) {
+        // whether all that was sent counts is not known yet: the journal stays
+        // until the log's close is read
+        if !self.chain.signers.contains_key(&old.log) {
             let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
         }
         self.keep_local("next", &[])?;
@@ -424,44 +418,30 @@ impl Syncing<'_> {
         Ok(())
     }
 
-    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, able: &[&dyn PieceStore], counted: bool) -> Result<(), Error> {
+    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, there: There, counted: bool) -> Result<(), Error> {
         // numbered past all the old log had, read back yet or not
         let after = old.top().max(self.after());
         self.replica.raise(after);
         self.keep_local("after", &after.to_le_bytes())?;
         self.replica.take_over(old);
-        if let Some(&first) = able.first() {
-            // a forked log is closed, once what a box holds of it is read
-            for _ in 0..64 {
-                self.read_chain(first)?;
-                if self.chain.access.cut(&old.log).is_some() || !self.chain.signers.contains_key(&old.log) {
-                    break;
-                }
-                for b in able {
-                    self.pull(*b)?;
-                }
-                if self.close(first, old.log)? {
-                    break;
-                }
-            }
-            if self.chain.access.cut(&old.log).is_none() && self.chain.signers.contains_key(&old.log) {
-                self.close_later(&old.log, 0)?;
-            }
-            self.admit(first)?;
-            for b in able {
-                self.pull(*b)?;
+        // what the boxes held: a checkpoint the old log would not take, since
+        // it counts another copy's batches, is this one's to stand on
+        for head in &there.heads {
+            if self.replica.start_from_head(head, |_| None) {
+                break;
             }
         }
-        // what it holds that counts is not lost with its log
+        for (log, n, sealed) in &there.batches {
+            if *n < self.chain.access.upto(log) {
+                self.replica.receive(*log, *n, sealed);
+            }
+        }
+        // what it holds that counts is not lost with its log: the next sync
+        // sends what a box does not have. Under its own old name, from the
+        // fork on only what came from elsewhere: a copy wrote that, and what
+        // was written here is made again on top of it
         for (log, n, sealed) in old.batches() {
-            if n < self.chain.access.upto(&log) && !(log == old.log && n >= from) {
-                if let Some(first) = able.first() {
-                    let name = self.object(&log, n, sealed);
-                    self.away(|| first.put(&name, sealed)).or_else(|e| match self.away(|| first.exists(&name)) {
-                        Ok(true) => Ok(()),
-                        _ => Err(e),
-                    })?;
-                }
+            if n < self.chain.access.upto(&log) && !(log == old.log && n >= from && old.wrote(&log, n, sealed)) {
                 self.replica.receive(log, n, sealed);
             }
         }
