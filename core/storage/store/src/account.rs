@@ -1664,7 +1664,9 @@ mod tests {
                 let rec = a.last().unwrap().recovery;
                 a.append(root.signer(), g, rec, devices, &prev, None, &[]).unwrap();
             }
-            if round % 40 == 0 {
+            // one long run of links, then shorter ones: every link added checks
+            // the whole chain again
+            if round >= 40 && round % 5 == 0 {
                 a.checkpoint(root.signer(), &ring).unwrap();
                 let c = a.compacted();
                 assert!(c.valid(), "the chain from its checkpoint checks");

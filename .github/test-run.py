@@ -16,6 +16,7 @@ sys.path = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(
 # now, not at the first use: it imports queue, by whatever the path is then
 import concurrent.futures.thread  # noqa: E402
 import json  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
@@ -45,6 +46,16 @@ def rank(run):
         if n == first or n.split("/", 1)[1] == first:
             return i
     return len(FIRST)
+
+
+def memory():
+    """A folder in memory for the tests' own folders (None: too little of it).
+    Every flush to the disk is still asked for, and costs nothing: a test's
+    folder does not outlive the test"""
+    shm = "/dev/shm"
+    if os.path.isdir(shm) and os.access(shm, os.W_OK) and shutil.disk_usage(shm).free >= 4 << 30:
+        return shm
+    return None
 
 
 def one(run):
@@ -80,10 +91,12 @@ def main(args):
         code = subprocess.call(["cargo", "test", *args], env=env)
         with open(listed) as f:
             runs = [json.loads(line) for line in f]
-    for r in runs:
-        r["env"].pop(runner, None)
     start = time.monotonic()
-    failed = run_all(runs)
+    with tempfile.TemporaryDirectory(dir=memory()) as tmp:
+        for r in runs:
+            r["env"].pop(runner, None)
+            r["env"]["TMPDIR"] = tmp
+        failed = run_all(runs)
     print(f"test-run: {len(runs)} test binaries, {JOBS} at a time, {time.monotonic() - start:.0f} s")
     for f in failed:
         print(f"test-run: FAILED {f}")
