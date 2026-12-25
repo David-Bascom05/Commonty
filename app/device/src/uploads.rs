@@ -6,7 +6,6 @@
 use crate::device::Device;
 use crate::files::{free, make, names_taken};
 use crate::sitting::{OfSitting, Sitting};
-use commonty_app_core::names;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
@@ -320,7 +319,7 @@ impl Device {
     /// Files and folders of this computer, picked or dropped by the person,
     /// into the folder `to` ("" the top)
     pub fn upload(&self, paths: Vec<PathBuf>, to: &str) -> Result<Value, String> {
-        own(self, to)?;
+        own(self)?;
         queue(self, |q| {
             q.fresh();
             for p in paths {
@@ -335,7 +334,7 @@ impl Device {
 
     /// The same for files a phone's picker gave
     pub fn upload_bytes(&self, files: Vec<(String, Vec<u8>)>, to: &str) -> Result<Value, String> {
-        own(self, to)?;
+        own(self)?;
         queue(self, |q| {
             q.fresh();
             for (name, bytes) in files {
@@ -405,12 +404,9 @@ fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.into() } else { format!("{}/{name}", folder.trim_end_matches('/')) }
 }
 
-fn own(d: &Device, to: &str) -> Result<(), String> {
+fn own(d: &Device) -> Result<(), String> {
     if d.settings().space.is_some() {
         return Err("Only in your own files".into());
-    }
-    if !to.is_empty() && names::keeper(&names::place(&join(to, "x"))).is_some() {
-        return Err("Not a folder of yours".into());
     }
     Ok(())
 }
@@ -471,6 +467,53 @@ mod tests {
         quiet(&d);
         assert_eq!(text(&d, "photos/state").as_deref(), Some("mine"));
         assert!(d.get_file("photos/state").is_err());
+    }
+
+    // folder n goes in where another device's file n has come meanwhile, and
+    // a file where its folder has: both are there after, on both devices
+    #[test]
+    fn a_folder_goes_in_beside_a_file_of_its_name_from_another_device() {
+        for known in [true, false] {
+            for folder in [true, false] {
+                let case = format!("folder {folder}, known {known}");
+                let tmp = tempfile::tempdir().unwrap();
+                let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+                let sync = |b: &mut commonty_storage::client::Client| for _ in 0..3 {
+                    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                    b.sync().unwrap();
+                };
+                let body = |s: &str| s.repeat(100_000).into_bytes();
+                let from = tmp.path().join("n");
+                let (ours, theirs): (&[&str], &[&str]) = if folder { (&["In/n/a.txt", "In/n/deep/b.txt"], &["In/n"]) } else { (&["In/n"], &["In/n/a.txt", "In/n/deep/b.txt"]) };
+                if folder {
+                    std::fs::create_dir_all(from.join("deep")).unwrap();
+                    std::fs::write(from.join("a.txt"), body("In/n/a.txt")).unwrap();
+                    std::fs::write(from.join("deep/b.txt"), body("In/n/deep/b.txt")).unwrap();
+                } else {
+                    std::fs::write(&from, body("In/n")).unwrap();
+                }
+                for n in theirs { b.put(n, &body(&format!("their {n}"))).unwrap(); }
+                if known { sync(&mut b); }
+                d.upload(vec![from], "In").unwrap();
+                let u = quiet(&d);
+                // a name it knows to be taken is asked about; kept beside, then
+                if u["asks"].as_u64() != Some(0) { d.upload_answer(None, How::Both).unwrap(); }
+                assert_eq!(quiet(&d)["items"], json!([]), "{case}");
+                sync(&mut b);
+                let mut want: Vec<Vec<u8>> = ours.iter().map(|n| body(n)).chain(theirs.iter().map(|n| body(&format!("their {n}")))).collect();
+                want.sort();
+                let whole = |c: &commonty_storage::client::Client| {
+                    let all = crate::device::persons_files(c).into_iter().filter(|l| l.name.starts_with("In/")).map(|l| l.name).collect::<Vec<_>>();
+                    let mut got: Vec<Vec<u8>> = all.iter().map(|n| c.get(n).unwrap()).collect();
+                    got.sort();
+                    assert!(got == want, "{case}: {all:?}");
+                    all
+                };
+                let names = whole(&d.read_copy().unwrap());
+                assert_eq!(whole(&b), names, "{case}");
+                println!("{case}: {names:?}");
+            }
+        }
     }
 
     // it asks in its row, holds up none of the others, and does as answered
