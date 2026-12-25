@@ -1296,6 +1296,51 @@ Home, so it holds alone; `NEEDS` names the one that relies on another
 splits them over up to three machines of about equal time (`shards`); each
 walks the shell and its share, one of them also the agent test.
 
+## Two devices
+
+`tests/devices` uses Commonty as two people with two devices would (app.yml,
+`two-devices`), on the real services: the users service (its native build),
+the storage and mail Workers under node, three boxes with their retention
+service and mail box, each in a network namespace of its own (they all take
+the same ports), and devices made of `app/device` and the apps' crates with no
+window, running the app's own loops (`app/device/src/run.rs`).
+
+**The rule.** A story does only what a person does: sign up with an invite,
+unlock, lock, save, open, quit and start again, wait. It never syncs, never
+hands over a key, never marks anything. Where a real timer is minutes or more,
+the story asserts the thing happens without it.
+
+**One world.** The stories share one set of services and boxes and run at
+once. Those of one person's two devices are one household's and take turns;
+others have members of their own, most signed up before the boxes started.
+The boxes are started again once all three are on the fleet's list, as boxes
+that have been up: a box asks for the list as it comes up and then hourly,
+and refuses those it has not heard of. The story that takes a box away runs
+last.
+
+**Marks.** A story that fails today says what failing looks like (`red`,
+tests/stories.rs). A marked story that passes, or fails some other way, fails
+the run, so marks go away. The marks are the list of what a person cannot do
+yet. The run prints the table.
+
+**Waits.** Every wait for something to happen has a bound. One is long: a new
+member's app is refused at its first opening and asks again at its next, so
+the person opens it again after 62 s (the relay allows 20 requests a minute
+a sender and 30 a box).
+
+**Not tried.** A week away is a device shut while the other goes on: the clock
+does not move. A removed member past the thirty-day export is not tried.
+
+**Network.** The run has a network namespace of its own with no way out (the
+app is built with the live `fleet.json`), and a default route that leads
+nowhere. It needs root:
+
+    cargo build -p commonty -p commonty-storage-net -p commonty-mail-box
+    sudo unshare --net sh -c 'ip link set lo up && exec "$0" "$@"' \
+        cargo test -p commonty-two-devices -- --nocapture
+
+On failure every part's log is kept (`TWO_DEVICES_LOGS`).
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented

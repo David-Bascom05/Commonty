@@ -39,12 +39,12 @@ mod nsstest;
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{crash, device, net};
+pub(crate) use commonty_app_device::{crash, device};
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::{feed, notify, signin};
 #[cfg(target_os = "linux")]
 pub(crate) use commonty_app_device::privnet;
-pub(crate) use commonty_app_photos::{map, photos, photos_backup};
+pub(crate) use commonty_app_photos::{map, photos};
 #[cfg(desktop)]
 pub(crate) use commonty_app_movies::movies;
 pub(crate) use commonty_app_movies::movies_convert;
@@ -57,6 +57,7 @@ use services::prelude::*;
 use commonty_app_core::lock::Why;
 use device::Device;
 use std::sync::Arc;
+#[cfg(target_os = "android")]
 use std::time::Duration;
 use tauri::{Manager, WindowEvent};
 
@@ -248,6 +249,97 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 }
 
 // one expansion per build, for run and for the audit's test (smoke.rs)
+// the window, as the device's loops see it
+pub(crate) struct AppShell {
+    app: tauri::AppHandle,
+    // no walk or test: the buckets' S3 address is served
+    #[cfg(desktop)]
+    serves_s3: bool,
+}
+
+impl AppShell {
+    pub(crate) fn new(app: tauri::AppHandle) -> AppShell {
+        AppShell {
+            app,
+            #[cfg(desktop)]
+            serves_s3: !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on(),
+        }
+    }
+}
+
+impl commonty_app_device::run::Shell for AppShell {
+    fn device(&self) -> &Device {
+        self.app.state::<Device>().inner()
+    }
+    fn feed(&self, p: &commonty_app_device::feed::Pending) {
+        tell::feed(&self.app, p);
+    }
+    fn signalled(&self, p: &commonty_app_device::feed::Pending) {
+        // programs that wait (git.md, Programs), now that the change is taken in
+        if p.services().contains(&"git") {
+            commonty_git::changes::tell();
+        }
+    }
+    fn new_mail(&self) {
+        new_mail(&self.app, self.device());
+    }
+    fn changed(&self, services: &[&'static str]) {
+        tell::changed(&self.app, services);
+    }
+    fn periodic(&self) -> bool {
+        !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on()
+    }
+    fn ticking(&self) {
+        // buckets' S3 address (buckets.rs): up while unlocked, so a
+        // program's key works with no screen open
+        #[cfg(desktop)]
+        if self.serves_s3 {
+            // locked, offline or the port taken: the screen says which
+            use commonty_app_device::buckets;
+            let _ = buckets::serve(&commands::Window(self.app.clone()), buckets::PORT);
+        }
+    }
+    fn ticked(&self) {
+        let device = self.device();
+        if device.with_client(|_| Ok(())).is_err() {
+            return;
+        }
+        map::weekly(device, device::now());
+        if !walk::on() && !doortest::on() {
+            let g = games::live();
+            let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live::new(device));
+            if g.load_for(&src).is_ok() && g.worlds_due(&*src) {
+                device.behind("games", move |_| g.worlds_pass(&src, None));
+            }
+        }
+    }
+    fn tick_done(&self, synced: bool, changed: &[&'static str]) {
+        if changed.contains(&"git") {
+            commonty_git::changes::tell();
+        }
+        // public CI: pull requests looked at with that sync; jobs already
+        // queued or sent moved on, off this loop
+        if self.device().with_client(|_| Ok(())).is_ok() && (commonty_app_git::ci::ci_due(device::now()) || synced) {
+            let app = self.app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = app.state::<Device>().ci_tick(synced) {
+                    eprintln!("public CI: {e}");
+                }
+                commonty_app_git::ci::ci_done();
+            });
+        }
+    }
+    fn account(&self) {
+        tell::account(&self.app);
+    }
+    fn online(&self, offline: bool) {
+        tell::online(&self.app, offline);
+    }
+    fn stopping(&self) -> bool {
+        testexit::stopping()
+    }
+}
+
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
 }
@@ -445,16 +537,6 @@ pub fn run() {
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(photos_backup::EVERY);
-                    let device = handle.state::<Device>();
-                    device.photos_backup_pass(device::now() as i64);
-                    device.photos_resume();
-                });
-            }
-
             #[cfg(desktop)]
             {
                 background::tray(app)?;
@@ -524,120 +606,11 @@ pub fn run() {
                 });
             }
             testexit::set(app.handle());
-            // the live change feed: a signal syncs what changed at once and
-            // tells the window (feed.rs); nothing runs while nothing changes
             let handle = app.handle().clone();
             let page = handle.clone();
             let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
-            std::thread::spawn(move || loop {
-                let device = handle.state::<Device>();
-                let p = device.feed.wait(Duration::from_secs(3600));
-                if testexit::stopping() {
-                    return;
-                }
-                // files and the rest drawn as soon as they are taken in, before
-                // the disk; mail and shared spaces once they are read in too
-                let early = !p.has(commonty_feed::Topic::Mail) && p.shared.is_empty();
-                let told = std::cell::Cell::new(false);
-                let taken = || if early && !told.replace(true) { tell::feed(&handle, &p) };
-                if device.sync_on_signal(&p, &taken) {
-                    if p.has(commonty_feed::Topic::Mail) {
-                        new_mail(&handle, &device);
-                        #[cfg(not(target_os = "android"))]
-                        if let Err(e) = device.take_in_mail() {
-                            eprintln!("mail not taken in: {e}");
-                        }
-                    }
-                    if !told.get() {
-                        tell::feed(&handle, &p);
-                    }
-                    // and programs that wait (git.md, Programs), now that the
-                    // change is taken in
-                    if p.services().contains(&"git") {
-                        commonty_git::changes::tell();
-                    }
-                    // what the signal's topics did not name (mail's files), and
-                    // Photos again now its library is read
-                    let named = p.services();
-                    let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner()))
-                        .into_iter()
-                        .filter(|s| *s == "photos" || !named.contains(s))
-                        .collect();
-                    if !changed.is_empty() {
-                        tell::changed(&handle, &changed);
-                    }
-                }
-            });
-            #[cfg(desktop)]
-            let serves_s3 = !walk::on() && !agenttest::on() && !livecheck::on() && !frametest::on();
-            let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(15));
-                // an ending app takes no new work here (testexit.rs)
-                if testexit::stopping() {
-                    return;
-                }
-                let device = handle.state::<Device>();
-                device.tick();
-                // buckets' S3 address (buckets.rs): up while unlocked, so a
-                // program's key works with no screen open
-                #[cfg(desktop)]
-                if serves_s3 {
-                    // locked, offline or the port taken: the screen says which
-                    use commonty_app_device::buckets;
-                    let _ = buckets::serve(&commands::Window(handle.clone()), buckets::PORT);
-                }
-                // the uploader, after a sign-in too (one runs at a time)
-                if device.with_client(|_| Ok(())).is_ok() && !device.uploading() {
-                    let h = handle.clone();
-                    std::thread::spawn(move || h.state::<Device>().upload_loop());
-                }
-                // a sync every ten minutes or so while in front, and at
-                // once on a new network (core::sync)
-                let synced = device.sync_if_due(net::network_now());
-                // the map's weekly check, on computers, while unlocked
-                if device.with_client(|_| Ok(())).is_ok() {
-                    map::weekly(&device, device::now());
-                }
-                // game servers' new backups into the owner's storage (games_worlds.rs)
-                if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
-                    let g = games::live();
-                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live::new(&device));
-                    if g.load_for(&src).is_ok() && g.worlds_due(&*src) {
-                        device.behind("games", move |_| g.worlds_pass(&src, None));
-                    }
-                }
-                if synced {
-                    new_mail(&handle, &device);
-                }
-                // what a sync (this one, or the one after an unlock) changed:
-                // each screen showing it reads it again, from the device
-                let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
-                if !changed.is_empty() {
-                    tell::changed(&handle, &changed);
-                }
-                if changed.contains(&"git") {
-                    commonty_git::changes::tell();
-                }
-                // public CI: pull requests looked at with that sync; jobs
-                // already queued or sent moved on, off this loop
-                if device.with_client(|_| Ok(())).is_ok() && (commonty_app_git::ci::ci_due(device::now()) || synced) {
-                    let h = handle.clone();
-                    std::thread::spawn(move || {
-                        if let Err(e) = h.state::<Device>().ci_tick(synced) {
-                            eprintln!("public CI: {e}");
-                        }
-                        commonty_app_git::ci::ci_done();
-                    });
-                }
-                // the page told when a service stops or starts answering,
-                // asked only while the window is in front
-                if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
-                    if let Some(offline) = device.check_online() {
-                        tell::online(&handle, offline);
-                    }
-                }
-            });
+            // the loops that keep the device in step (commonty_app_device::run)
+            commonty_app_device::run::start(Arc::new(AppShell::new(app.handle().clone())));
             Ok(())
         })
         .on_window_event(window_event)

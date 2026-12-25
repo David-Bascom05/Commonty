@@ -68,6 +68,7 @@ LAYERS = {
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
+    "tests/devices": TESTS,
     "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",

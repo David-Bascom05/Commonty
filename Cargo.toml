@@ -109,6 +109,7 @@ members = [
     "app/updater",
     "app/tauri",
     "app/agent",
+    "tests/devices",
     "tests/monty",
     "tests/monty/bench",
 ]
