@@ -656,8 +656,9 @@ impl PhotosExt for Device {
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
-                // [id, lat, lon, taken] each, for the map's clusters
-                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
+                // [id, lat, lon, taken, month] each, for the map's clusters and
+                // the month a photo opened from it stands in
+                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t, lib.get(i, false).map(|x| commonty_photos_core::library::entry(x).month())])).collect::<Vec<_>>())),
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len(),
                     "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
             };

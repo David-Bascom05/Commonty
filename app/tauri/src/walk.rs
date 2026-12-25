@@ -1734,6 +1734,11 @@ fn desktop() -> Vec<Step> {
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
         s("PhotoMap", "window.__mapErrors = window.__errors.length; __w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
+        // a photo opened from the map is the library's like any other: its
+        // month around it, and what is done to it is done
+        s("PhotoMapOpen", "(() => { const c = document.querySelector('.ph-map canvas'), r = c.getBoundingClientRect(), rad = Math.PI / 180, m = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * rad / 2)); const dx = (71.06 - 0.12) * rad, dy = m(51.5) - m(42.36), k = Math.min((r.width - 120) / dx, (r.height - 120) / dy); const at = { bubbles: true, cancelable: true, button: 0, clientX: r.left + r.width / 2 + dx * k / 2, clientY: r.top + r.height / 2 - dy * k / 2 }; for (const t of ['mousemove', 'mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(t, at)); })()", "=document.querySelector('.ph-viewer img, .ph-viewer canvas') && document.querySelector('.ph-facts')"),
+        s("PhotoMapChange", "window.__was = window.__errors.length; document.querySelector('.ph-act[aria-label=Favourite]').click()", "=(window.__note = window.__errors.slice(window.__was).join(' | ')) === '' && /avourite/.test(document.querySelector('.c-toasts')?.textContent ?? '')"),
+        s("PhotoMapBack", "document.querySelector('.ph-act[aria-label=Back]').click()", ".ph-nav button"),
         // no planet on the fleet and no photo with a place (David
         // 2026-12-14: a blank map in 0.13): the world built into the app,
         // land drawn, and it zooms
@@ -2855,6 +2860,7 @@ fn photos(action: &Value) -> Result<Value, String> {
                 while late.1 == came { late = MONTHS_LATE.1.wait(late).unwrap_or_else(|e| e.into_inner()); }
             }
             drop(late);
+            if action["month"].as_u64().is_none() { return Err("say which month".into()); }
             Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
         }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
@@ -2866,9 +2872,9 @@ fn photos(action: &Value) -> Result<Value, String> {
         // the map: five photos in Boston, close enough to cluster, and one in London
         "places" if PHOTOS_NO_PLACES.load(Ordering::SeqCst) => Ok(json!([])),
         "places" => Ok(json!((0..6).map(|i| if i < 5 {
-            json!([photo_id(202512, i), 42.36 + f64::from(i) * 0.001, -71.06, 1_764_000_000_i64 - i64::from(i)])
+            json!([photo_id(202512, i), 42.36 + f64::from(i) * 0.001, -71.06, 1_764_000_000_i64 - i64::from(i), 202_512])
         } else {
-            json!([photo_id(202512, i), 51.5, -0.12, 1_764_000_000_i64])
+            json!([photo_id(202512, i + 1), 51.5, -0.12, 1_764_000_000_i64, 202_512])
         }).collect::<Vec<_>>())),
         // no planet on the walk's fleet: the page draws the built-in world
         "mapStatus" => Ok(json!({ "check": null, "planet": false })),
