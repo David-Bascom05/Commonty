@@ -249,11 +249,13 @@ impl Computers {
     fn elsewhere_ok(&self, owner: &str, res: Res, chips: Res, except: Option<&str>, policy: &Policy) -> Result<(), String> {
         use commonty_compute_core::placement::pool;
         if self.games_elsewhere(owner, except) >= policy.games_elsewhere {
-            return Err(format!("{} game server{} at a time on other people's boxes: stop one, or run this on your own", policy.games_elsewhere, if policy.games_elsewhere == 1 { "" } else { "s" }));
+            let there: Vec<&str> = self.games_of(owner).filter(|(id, k)| Some(id.as_str()) != except && !k.ours && k.running && k.trashed == 0).map(|(_, k)| k.name.as_str()).collect();
+            let (most, s) = (policy.games_elsewhere, if policy.games_elsewhere == 1 { "" } else { "s" });
+            return Err(format!("you may run {most} game server{s} at a time on other people's boxes, and {} runs there now: stop it first", there.join(", ")));
         }
         let room = pool(self.free_elsewhere(owner, policy, except).core(), &[chips.core()]).map(Res::of).unwrap_or_default();
         if !res.within(room) {
-            return Err("past your allowance on other people's boxes, with what was chipped in".into());
+            return Err("past your allowance: all you run is at most what the boxes you added have, with what was chipped in".into());
         }
         Ok(())
     }
@@ -261,7 +263,8 @@ impl Computers {
     /// Where a member's new game server goes: as a computer (a box that
     /// hosts them, KVM, the games image, room, the half rule on their own
     /// boxes for My hardware only), and on other people's boxes within the
-    /// owner's free allowance and the one-elsewhere rule. Their own box
+    /// owner's allowance (the whole of every box they added) and the
+    /// one-elsewhere rule, which counts nothing on their own. Their own box
     /// first, then the most memory free.
     pub fn choose_game<'a>(&self, owner: &str, ask: &GameAsk, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
         let mine_only = ask.place == "myHardwareOnly";
@@ -404,6 +407,11 @@ impl Computers {
     /// charged meanwhile; the disks only grow), so no server stays resizing.
     /// Returns whether one was.
     pub fn settle_resizes(&mut self, now: u64) -> bool {
+        !self.settled_resizes(now).is_empty()
+    }
+
+    // the servers whose resize was settled
+    fn settled_resizes(&mut self, now: u64) -> Vec<String> {
         let ids: Vec<String> = self.kept.iter().filter(|(id, k)| k.resizing.is_some() && !self.game_order_waits(k, id, "resize", now)).map(|(id, _)| id.clone()).collect();
         for id in &ids {
             let k = self.kept.get_mut(id).expect("listed");
@@ -415,18 +423,23 @@ impl Computers {
                 k.failed = "its box never said whether it took the resize: kept at the larger size".into();
             }
         }
-        !ids.is_empty()
+        ids
     }
 
     /// After a box's outcomes: resizes no longer waited for are settled, and
-    /// each running game server on other people's boxes whose pool no
-    /// longer covers it stops. Returns whether anything changed.
+    /// each game server running on other people's boxes whose resize was
+    /// settled or refused now stops if its pool does not cover the size it
+    /// is left with. No other server is looked at: when a box of its
+    /// owner's stops counting, what runs is not stopped (compute.md,
+    /// Allowance). Returns whether anything changed.
     pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool {
-        let settled = self.settle_resizes(now);
-        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.kind == KIND_GAME && k.running && !k.ours && k.trashed == 0).map(|(id, _)| id.clone()).collect();
-        let mut any = settled;
-        for id in ids {
-            any |= self.stop_if_short(&id, policy, now);
+        let settled = self.settled_resizes(now);
+        let mut any = !settled.is_empty();
+        let refused = std::mem::take(&mut self.refused_resizes);
+        for id in refused.into_iter().chain(settled) {
+            if self.kept.get(&id).is_some_and(|k| k.kind == KIND_GAME) {
+                any |= self.stop_if_short(&id, policy, now);
+            }
         }
         any
     }
@@ -866,6 +879,73 @@ mod tests {
         assert!(c.kept["0123456789abcdef"].running);
         assert_eq!(c.games_elsewhere(&hex::encode(A), None), 1);
         assert!(c.choose_game(&hex::encode(A), &ask("1123456789abcdef", "two"), std::slice::from_ref(&fleet), &p).is_err());
+    }
+
+    /// Alice's allowance, from boxes of hers as big as `all`
+    fn added(c: &mut Computers, all: Res) {
+        c.allowances.insert(hex::encode(A), crate::compute::Counted { all, boxes: [6].into(), own: all });
+    }
+
+    const SATISFACTORY: Res = Res { cpu_millis: 4000, memory: 12 * GIB };
+
+    fn satisfactory(id: &str) -> GameAsk {
+        GameAsk { cpu_millis: SATISFACTORY.cpu_millis, memory: SATISFACTORY.memory, ..ask(id, "factory") }
+    }
+
+    // Any box: whoever added hardware of a game's size runs it on whichever
+    // box has the room, with nobody chipping in
+    #[test]
+    fn a_large_game_runs_on_the_one_box_with_room() {
+        let mut c = Computers::default();
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        let small = Candidate { capabilities: ["compute", "compute-cpu:8000", "compute-memory:3072"].map(String::from).into(), ..cand(6, true, true) };
+        let boxes = [small, cand(5, false, true)];
+        let game = satisfactory("0123456789abcdef");
+        added(&mut c, Res { memory: SATISFACTORY.memory - 1, ..SATISFACTORY });
+        assert!(c.choose_game(&owner, &game, &boxes, &p).unwrap_err().contains("allowance"));
+        added(&mut c, SATISFACTORY);
+        let on = c.choose_game(&owner, &game, &boxes, &p).unwrap().clone();
+        assert_eq!(on.id, 5);
+        c.create_game(&A, "alice", &game, &on, 100).unwrap();
+        assert!(c.kept[&game.id].running);
+    }
+
+    // one at a time on other people's boxes, said in those words; their own
+    // boxes' servers are never counted
+    #[test]
+    fn servers_on_ones_own_boxes_are_not_the_one_elsewhere() {
+        let mut c = Computers::default();
+        let (p, owner) = (Policy::default(), hex::encode(A));
+        added(&mut c, Res { cpu_millis: 32_000, memory: 128 * GIB });
+        let (mine, theirs) = (cand(6, true, true), cand(5, false, true));
+        for n in 1..=3 {
+            c.create_game(&A, "alice", &ask(&format!("{n}123456789abcdef"), &format!("home{n}")), &mine, 100).unwrap();
+        }
+        assert_eq!(c.games_elsewhere(&owner, None), 0);
+        let away = ask("4123456789abcdef", "away");
+        assert_eq!(c.choose_game(&owner, &away, std::slice::from_ref(&theirs), &p).unwrap().id, 5);
+        c.create_game(&A, "alice", &away, &theirs, 101).unwrap();
+        let next = ask("5123456789abcdef", "next");
+        assert_eq!(
+            c.choose_game(&owner, &next, std::slice::from_ref(&theirs), &p).unwrap_err(),
+            "you may run 1 game server at a time on other people's boxes, and away runs there now: stop it first"
+        );
+        assert_eq!(c.choose_game(&owner, &next, &[theirs, mine], &p).unwrap().id, 6, "their own still take more");
+    }
+
+    // when a box of its owner's stops counting, what runs stays running,
+    // whatever the boxes say meanwhile
+    #[test]
+    fn a_running_server_outlives_its_owners_allowance() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let game = satisfactory("0123456789abcdef");
+        added(&mut c, SATISFACTORY);
+        c.create_game(&A, "alice", &game, &cand(5, false, true), 100).unwrap();
+        c.allowances.clear();
+        ack(&mut c, 5);
+        assert!(!c.settle_games(&p, 101));
+        assert!(c.kept[&game.id].running);
     }
 
     #[test]

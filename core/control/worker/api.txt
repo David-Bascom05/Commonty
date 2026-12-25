@@ -122,6 +122,7 @@ crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub str
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub changed: BTreeSet<String>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub closed_seen: BTreeMap<String, (u64, u64)>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub kept: BTreeMap<String, Kept>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub refused_resizes: BTreeSet<String>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub seq: u64
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub waiting: Vec<Waiting>
@@ -179,6 +180,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: impl Ask
 crate::compute: impl Ask :: pub fn check(&self) -> Result<(), String>
 crate::compute: impl Ask :: pub fn os_word(&self) -> &str
+crate::compute: impl BoxOrders
 crate::compute: impl Candidate
 crate::compute: impl Candidate :: pub fn capacity(&self) -> Option<Res>
 crate::compute: impl Computers

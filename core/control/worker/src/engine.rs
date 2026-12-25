@@ -353,6 +353,7 @@ impl Engine {
                             // a refused resize put an old size back: a game
                             // server whose pool no longer covers it stops
                             let policy = engine.compute_policy.clone();
+                            engine.set_allowances(None, now, &tagger(signer));
                             engine.compute.settle_games(&policy, now);
                         }
                         let node = &engine.state.nodes[&id];

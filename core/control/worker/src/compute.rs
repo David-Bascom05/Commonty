@@ -291,6 +291,10 @@ pub struct Computers {
     /// count (the engine sets it before it asks). Not set: the least
     #[serde(skip)]
     pub allowances: BTreeMap<String, Counted>,
+    /// game servers whose box just refused a resize: their old size is
+    /// admitted again (`settle_games`)
+    #[serde(skip)]
+    pub refused_resizes: BTreeSet<String>,
     /// accounts closed by their owners, by account hex: the close's place
     /// in the users log and when this controller first saw it
     #[serde(default)]
@@ -835,6 +839,7 @@ impl Computers {
                                 k.home_bytes = b.home_bytes;
                             }
                             k.resize_failed = true;
+                            self.refused_resizes.insert(id.to_string());
                         }
                         _ => {}
                     }

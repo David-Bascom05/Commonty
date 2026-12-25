@@ -164,6 +164,12 @@ export async function find(q) {
   };
 }
 
+// the placement choice's line (docs/design/compute.md, Where things run)
+const RUNS_ON = {
+  any: "Your boxes first, then others",
+  mine: "Up to half of what yours have",
+};
+
 // the game opened over the library: a ribbon the width of the window, the
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
@@ -171,6 +177,10 @@ function ribbon(g, close) {
   const fields = el("div", { className: "fields" }, ...settingsFields(g));
   const where = el("c-select", { className: "where", bare: true, label: "Where it runs",
     options: [{ value: "any", label: "Any box" }, { value: "mine", label: "My hardware only" }] });
+  // what the choice means, by what is chosen
+  const runsOn = el("span", { className: "spec runs-on" });
+  const say = () => { runsOn.textContent = RUNS_ON[where.value] ?? ""; };
+  where.addEventListener("change", say);
   const start = el("c-button", { type: "submit", className: "start", label: "Start a server" });
   // why it was not made stays by the button, not in a passing word
   const refusal = el("p", { className: "spec refusal", role: "alert", hidden: true });
@@ -191,7 +201,8 @@ function ribbon(g, close) {
       fields),
     el("div", { className: "actions" }, start, refusal, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
-      el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
+      runsOn));
+  queueMicrotask(say);
   // no fade over the last setting once it is in view
   const fade = () => fields.classList.toggle("end", fields.scrollTop + fields.clientHeight >= fields.scrollHeight - 2);
   fields.addEventListener("scroll", fade, { passive: true });

@@ -20,8 +20,9 @@ look and logic are ported, nothing of their runtime is carried.
   join, with no router settings, no ports and no command line.
 - The library opens instantly and stays instant: the old Games page's look
   and its speed, in the app.
-- Most servers run on the members' own hardware; light games fit the free
-  allowance on other people's boxes.
+- A server runs on any box with room, the member's own first; a member may
+  run as much as all the hardware they added, anywhere (compute.md,
+  Allowance).
 - Nobody reaches a server they were not invited to. Someone invited can be
   cut off at once.
 - Worlds are never lost: every backup is kept with history, and an old world
@@ -262,13 +263,13 @@ its config like any other setting.
 
 Decided 2026-12-08 (David).
 
-- Mostly on the members' own hardware, where the allowance is unlimited
-  (compute.md, Allowance). The placement choice is the same as a remote
-  computer's: Any box, or My hardware only.
-- On other people's boxes, the free allowance (2 cores and 4 GB) fits light
-  games: Terraria, Factorio, vanilla Minecraft. Heavier games need the
-  member's own hardware or others chipping in (Chip in). The library says
-  which games fit the free allowance.
+- The placement choice is the same as a remote computer's: Any box (the
+  member's own first, else any with room), or My hardware only, which has the
+  half rule (compute.md, Where things run).
+- What a member may run is the whole of every box they added, wherever it
+  runs, and never less than 2 cores and 4 GB (compute.md, Allowance): with
+  as much hardware as a game needs, it runs on any box with nobody chipping
+  in. The line under the choice says what the one chosen means.
 - Auto-stop when empty (decided 2026-12-19, David): a server with no
   players for a while backs up its world and stops; it is then asleep. Each
   game has a default in the catalogue (on or off, and the delay), and each
@@ -571,11 +572,12 @@ Built:
   others'. Computers' requests never see a game server, nor Games' a
   computer.
 - The allowance on other people's boxes: a running server takes from its
-  owner's free allowance (fleet.json's `alwaysOn`, less what their other
-  things there take and what they gave away), and what members chipped in
-  to it adds to that; a stopped one takes nothing. One running server per
-  member there, fleet.json's `gamesElsewhere`. Starting one there again is
-  admitted again. A server the box put to sleep stays running in the
+  owner's allowance (all the hardware they added, at least fleet.json's
+  `alwaysOn`, less all they run and what they gave away), and what members
+  chipped in to it adds to that; a stopped one takes nothing. One running
+  server per member there, fleet.json's `gamesElsewhere`, which counts none
+  on their own boxes. A running server is not stopped because a box of its
+  owner's stops counting. Starting one there again is admitted again. A server the box put to sleep stays running in the
   controller's record, holding its place and room, so a wake needs no
   admission.
 - Chip in (`game-chip-in`): a member (never a guest: the names log's
