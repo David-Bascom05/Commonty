@@ -1,0 +1,150 @@
+// Projects in a real window (tests/window/look.mjs): each kind of page.
+//   node states/projects.mjs <app/web> <chromium> [folder for pictures]
+import { look } from "../look.mjs";
+
+const APP = `(() => {
+  const now = Math.floor(Date.now() / 1000), full = () => window.__mode === "full", some = (l) => (full() ? l : []);
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const project = (id, name, more) => ({ id, team: "T", teamName: "House", name, icon: null, lead: "ann", leadName: "Ann", members: ["ann"], description: "", state: "started", start: day(-20), target: day(40), initiative: "I", issues: 12, done: 5, health: "onTrack", ...more });
+  const projects = [project("P", "Move"), project("Q", "A project with a name that is longer than most of the others", { health: "atRisk", start: null, target: null })];
+  const statuses = [["s0", "Triage", "triage"], ["s1", "Backlog", "backlog"], ["s2", "Todo", "unstarted"], ["s3", "In progress", "started"], ["s4", "Done", "completed"]].map(([id, name, kind]) => ({ id, name, kind, wip: null }));
+  const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
+  const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { assignee: null, due: null, priority: 0, labels: [] })];
+  const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
+    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: [], roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
+  const home = () => ({ me: "ann", mine: some(issues).length, guest: false, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
+  // the parts of Projects under a team
+  const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
+  const report = (title, columns, rows, facts) => ({ title, chart: chart(["Left", "Ideal"]), table: { columns, rows }, facts });
+  const nothing = (title) => ({ title, chart: { x: [], series: [] }, table: { columns: [], rows: [] }, facts: [] });
+  const sched = (n, more) => issue(n, { mode: "automatic", duration: 3, notBefore: null, start: day(n * 2 - 6), finish: day(n * 2 - 1), spans: false, earliest: null, depth: 0, ...more });
+  const list = (a) => {
+    const all = window.__many ? Array.from({ length: window.__many }, (_, i) => issue(i + 1, { title: "Issue number " + (i + 1) + (i % 7 ? "" : ", with a title that is a good deal longer than the others are"), status: statuses[1 + i % 4].id, kind: statuses[1 + i % 4].kind, due: i % 3 ? day(i % 28) : null, labels: i % 2 ? ["l1"] : ["l1", "l2"] })) : some(issues);
+    const cols = statuses.map((s) => ({ key: s.id, name: s.name, rows: all.filter((i) => i.status === s.id).map((i) => [i.id, 0]) })).map((g) => ({ ...g, count: g.rows.length }));
+    return { rows: Object.fromEntries(all.map((i) => [i.id, i])), groups: cols, board: a.layout === "board" ? { columns: cols, lanes: [["", "", cols.map((c) => c.rows.map((r) => r[0]))]] } : null, count: all.length };
+  };
+  const extras = {
+    gantt: () => ({ rows: some([sched(1), sched(2, { title: issues[1].title, mode: "manual", spans: false }), sched(3, { depth: 1, start: null, finish: null }), sched(4, { spans: true })]), relations: some([{ id: "r1", from: "i2", to: "i1", lag: 0, aside: false }, { id: "r2", from: "i4", to: "i2", lag: 0, aside: true }]), warnings: some([{ issue: "i2", days: 2 }]), cross: some([{ issue: "i1", relation: "x", hidden: false, text: "Blocked, now late", by: "GD-4", byTitle: "Dig the pond" }]), today: day(0), extras: { gantt: true, time: true } }),
+    time: () => ({ entries: some([{ id: "e1", person: "ann", name: "Ann", issue: "i1", key: "HM-1", title: "Paint the door", date: day(-1), hours: 1.5, note: "First coat, and then the second one in the afternoon as it had dried by then", mine: true }, ...Array.from({ length: window.__times ?? 0 }, (_, n) => ({ id: "t" + n, person: "ann", name: "Ann", issue: "i2", key: "HM-2", title: "Hang it", date: day(-2), hours: 1, note: "", mine: false }))]), report: full() ? report("Hours", ["Person", "Hours"], [["Ann", "1.50"]], [["Hours", "1.50"]]) : nothing("Hours"), timer: full() ? { running: true, issue: "i1", key: "HM-1", seconds: 75 } : { running: false } }),
+    money: () => ({ rates: some([{ id: "r", person: "ann", name: "Ann", from: day(-30), perHour: 40 }]), costs: some([{ id: "k", project: "P", date: day(-3), amount: 120, what: "Paint, brushes and what else it takes to do a door" }]), budgets: full() ? { P: { hours: 20, labour: 800, other: 200 } } : {}, report: full() ? report("Costs", ["Project", "Hours", "Labour", "Other", "Total"], [["Move", "1.50", "60.00", "120.00", "180.00"]], [["Total", "180.00"]]) : nothing("Costs"), today: day(0), manage: true }),
+    workload: () => ({ grid: { weeks: Array.from({ length: 8 }, (_, i) => day(i * 7)), people: full() ? { ann: Array.from({ length: 8 }, (_, i) => ({ load: i * 6, capacity: 30, over: i > 5, issues: i ? [["i1", 3], ["i2", 3]] : [] })) } : {} }, issues: { i1: { key: "HM-1", title: "Paint the door" }, i2: { key: "HM-2", title: "Longer" } }, names: { ann: "Ann" }, unit: "points", capacity: full() ? { ann: { hours: 30, days_off: [] } } : {}, on: true }),
+    report: (a) => (full() ? report({ team: "House", cycle: "Cycle 2", project: "Move" }[a.kind], ["Day", "Left"], [[day(0), "2"]], [["Done", "4"], ["Left", "2"]]) : nothing("House")),
+    importRead: () => ({ pending: "p", format: "csv", issues: 2, people: ["Bo"], statuses: ["To do"], labels: ["paint"], projects: [], cycles: [], fields: [], columns: ["Name", "A column with a name longer than the others"], targets: ["", "title"], skipped: ["x"], sample: [{ key: "", title: "Paint the door" }], mapping: { columns: { Name: "title" }, statuses: {}, people: {}, labels: { paint: "new" }, projects: {}, cycles: {}, fields: {} } }),
+  };
+  const answers = {
+    status: () => ({ setUp: true, unlocked: true, username: "ann", apps: ["projects"], settings: {}, account: { username: "ann" } }),
+    apps: () => ({ apps: {}, running: {} }), org: () => [],
+    projects: (a) => ({ home, team,
+      list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
+      issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true }], activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
+      issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: [], pulls: [], rung: "owner", subscribed: true }),
+      project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
+      roadmap: () => ({ projects: some([projects[0], { ...projects[1], name: "Garden" }]), initiatives: some([{ id: "I", team: "T", name: "A new house", description: "By summer", target: day(90), rung: "owner" }]), today: day(0) }),
+      cycles: () => ({ cycles: some([{ id: "c1", number: 1, start: day(-28), end: day(-15), past: true, issues: 9, done: 7, carried: 2 }, { id: "c2", number: 2, start: day(-14), end: day(0), current: true, issues: 6, done: 2, carried: 0 }]), today: day(0) }),
+      inbox: () => ({ notes: some([{ id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
+      alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
+      notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      gitFollow: () => ({ pushed: true, review: true, merged: true }),
+    })[a.do]?.(),
+  };
+  window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
+    if (name === "projects") {
+      // "part": the teams are known, and nothing else is answered
+      if (window.__mode === "refused" || (window.__mode === "part" && args.action.do !== "home")) return Promise.reject("the disk does not answer");
+      if (window.__no && args.action.kind === window.__no) return Promise.reject("the disk does not answer");
+      if (window.__mode === "waiting") return new Promise(() => {});
+    }
+    return Promise.resolve(structuredClone(answers[name]?.(args?.action ?? {}) ?? null));
+  } } };
+})();`;
+
+const why = "the disk does not answer";
+const says = { empty: [["Start a team", true]], refused: [[why, true], ["Try again", true], ["Start a team", false]], waiting: [["Start a team", false]] };
+// the timeline and the workload, and on a phone the menu, are moved sideways
+const STRIP = `for (const e of document.querySelectorAll(".pj-nav, .pj-tl-scroll, .pj-load")) e.dataset.sideways = "";`;
+// `layout`: the layout picked there
+const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); setTimeout(() => { ${STRIP} }, 50);` : "");
+const at = (name, place, words, layout) => [name, "projects", { place }, pick(layout) + STRIP, { ...says, full: words.map((w) => [w, true]) }];
+const views = [
+  at("mine", { kind: "mine" }, ["HM-1", "In progress"]),
+  at("issues", { kind: "list", team: "T", scope: "" }, ["HM-2"]),
+  at("triage", { kind: "list", team: "T", scope: "triage" }, []),
+  at("issue", { kind: "issue", id: "i2" }, ["Bought the paint"]),
+  at("projects", { kind: "projects", team: "T" }, ["Move"]),
+  at("project", { kind: "project", team: "T", project: "Q" }, ["On the way"]),
+  at("cycles", { kind: "cycles", team: "T" }, ["Cycle 2"]),
+  at("roadmap", { kind: "roadmap" }, ["Move"]),
+  at("initiatives", { kind: "initiatives" }, ["A new house"]),
+  at("inbox", { kind: "inbox" }, ["commented"]),
+  at("notify", { kind: "notify" }, ["Assigned to me"]),
+  at("settings", { kind: "settings", team: "T" }, ["Statuses"]),
+  at("board", { kind: "list", team: "T", scope: "" }, ["In progress"], "Board"),
+  at("calendar", { kind: "list", team: "T", scope: "" }, ["Paint the door"], "Calendar"),
+  at("gantt", { kind: "gantt", team: "T" }, ["Set a start"]),
+  at("time", { kind: "time", team: "T" }, ["First coat"]),
+  at("money", { kind: "time", team: "T", tab: "money" }, ["40.00 an hour"]),
+  at("workload", { kind: "time", team: "T", tab: "workload" }, ["6 / 30"]),
+  at("reports", { kind: "reports", team: "T" }, ["BURNDOWN"]),
+  at("import", { kind: "import", team: "T" }, ["Nothing read yet"]),
+];
+// a card with a long title leaves the columns under their heads
+async function board(p, mode) {
+  if (mode !== "full") return [];
+  await p.run(`import("./app.js").then((m) => m.go("projects", ${JSON.stringify({ place: { kind: "list", team: "T", scope: "" } })}))`);
+  await p.run(`(async () => { await new Promise((r) => setTimeout(r, 200)); ${pick("Board")} await new Promise((r) => setTimeout(r, 200)); })()`);
+  const off = await p.run(`(() => { const x = (q) => [...document.querySelectorAll(q)].map((e) => Math.round(e.getBoundingClientRect().left)); const a = x(".pj-colhead"), b = x(".pj-cell-col"); const cards = [...document.querySelectorAll(".pj-card")].filter((c) => c.textContent.includes("HM-")).length; return a.length === 5 && a.join() === b.join() && cards === 3 ? "" : a + " over " + b + " with cards: " + cards; })()`);
+  return off ? [`the board's heads and columns stand at ${off}`] : [];
+}
+// a team with nothing in it yet: each part of it says so
+async function bare(p) {
+  const found = [];
+  for (const [name, place, words] of [["issues", { kind: "list", scope: "" }, "No issues here"], ["gantt", { kind: "gantt" }, "No projects yet"], ["time", { kind: "time" }, "No time logged"], ["money", { kind: "time", tab: "money" }, "RATES"],
+    ["workload", { kind: "time", tab: "workload" }, "No one in this team yet"], ["reports", { kind: "reports" }, "Cycles are off for this team"], ["import", { kind: "import" }, "Nothing read yet"], ["projects", { kind: "projects" }, "No projects"], ["cycles", { kind: "cycles" }, "Cycles"]]) {
+    await p.run(`window.__bare = true; import("./app.js").then(async (m) => { m.go("projects", ${JSON.stringify({ place: { team: "T", ...place } })}); return new Promise((r) => setTimeout(r, 200)); })`);
+    const said = await p.run("document.querySelector('.pj-main').innerText");
+    if (!said.includes(words)) found.push(`${name} of a new team says ${JSON.stringify(said.slice(0, 200))}`);
+  }
+  return found;
+}
+await look({
+  app: APP,
+  views,
+  also: async (p, mode) => {
+    if (mode === "full" || mode === "waiting") return board(p, mode);
+    if (mode === "empty") return bare(p);
+    const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
+    // the teams are known and the page's own answer is refused; Try again then shows it
+    for (const [name, , params, , { full }] of views.filter((v) => !["triage", "notify", "settings", "board", "calendar", "import"].includes(v[0]))) {
+      await p.run(`window.__mode = "part"; import("./app.js").then(async (m) => { m.go("home"); (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", ${JSON.stringify(params)}); return ${wait}; })`);
+      const said = await read();
+      if (!said.includes(why) || !said.includes("Try again")) found.push(`${name}, with the teams known, says ${JSON.stringify(said.slice(0, 80))}`);
+      await p.run(`window.__mode = "full"; [...document.querySelectorAll(".pj-main c-empty button")].find((b) => b.textContent === "Try again")?.click(); ${wait}`);
+      const then = await read();
+      if (!full.every(([w]) => then.includes(w))) found.push(`${name}: Try again shows ${JSON.stringify(then.slice(0, 80))}`);
+    }
+    // one report refused is not a team without cycles, nor money kept from it
+    await p.run(`window.__mode = "full"; window.__no = "cycle"; import("./app.js").then(async (m) => { (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "reports", team: "T" } }); return ${wait}; })`);
+    const reports = await read();
+    if (reports.includes("Cycles are off") || !reports.includes(why) || !reports.includes("PROGRESS")) found.push(`a refused cycle report says ${JSON.stringify(reports.slice(0, 200))}`);
+    // a long list of hours starts with the newest and shows the rest when asked
+    const hours = await p.run(`window.__no = ""; window.__times = 700; import("./app.js").then(async (m) => {
+      m.go("projects", { place: { kind: "time", team: "T" } }); await ${wait};
+      const count = () => document.querySelectorAll("button.pj-link").length, more = () => [...document.querySelectorAll(".pj-main button")].find((b) => b.textContent.startsWith("Show more"));
+      const said = [count(), more()?.textContent]; more()?.click(); said.push(count()); more()?.click(); return [...said, count(), !more()].join(); })`);
+    if (hours !== "300,Show more (401),600,701,true") found.push(`701 entries of time are shown as ${hours}`);
+    // a long list is as high as its rows before they are drawn, and a key press goes to one far down
+    const long = await p.run(`window.__times = 0; window.__many = 400; import("./app.js").then(async (m) => {
+      (await import("./screens/projects/projects.js")).forgetSession(); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await ${wait};
+      [...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "List")?.click(); await ${wait};
+      const all = [...document.querySelectorAll(".pj-list .pj-row")], heads = [...document.querySelectorAll(".pj-group")].reduce((n, g) => n + g.offsetHeight, 0);
+      const list = document.querySelector(".pj-list"), high = list.offsetHeight - parseFloat(getComputedStyle(list).paddingBottom) - heads;
+      const place = () => Math.round(document.querySelector(\`.pj-row[data-id="\${all.at(-2).dataset.id}"]\`).getBoundingClientRect().top);
+      all.at(-2).scrollIntoView({ block: "center" }); await ${wait}; const was = place();
+      all.at(-2).querySelector(".pj-pick-box").click(); await ${wait}; const moved = place() - was;
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })); await ${wait};
+      const at = document.querySelector(".pj-row.cursor"), r = at?.getBoundingClientRect();
+      return [all.length, Math.abs(high - 14400) < 3, moved, at?.dataset.id === all.at(-1).dataset.id, r?.height, r?.bottom < innerHeight + 1].join(); })`);
+    if (long !== "400,true,0,true,36,true") found.push(`a list of 400 says ${long}`);
+    return found;
+  },
+});
