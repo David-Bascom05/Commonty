@@ -6,6 +6,7 @@
 //! files at the boxes; revoking one cuts it off at both.
 mod add;
 pub use add::Offering;
+use crate::away;
 use crate::device::{now, Device};
 use crate::devkey::HeldKey;
 use crate::signin::{self, owner_key, read_bound, write_bound, Bound, Mailbox, Speak, Users};
@@ -1116,11 +1117,11 @@ impl Device {
             .filter_map(|b| parse_spec(&b.path).map(|(key, routes)| Arc::new(RemoteStore::new(key, access.signer.clone(), routes))))
             .collect();
         if boxes.is_empty() {
-            return Err("the users service cannot be reached, and no box is known".into());
+            return Err(away::no_answer("the users service cannot be reached, and no box is known"));
         }
         let users = self.users()?;
         let st = commonty_accounts::budget::wait(move || users.read_copy(&BoxesLog(boxes)))
-            .unwrap_or_else(|| Err("no box answered in time".into()))?;
+            .unwrap_or_else(|| Err(away::no_answer("no box answered in time")))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
     }
@@ -1142,7 +1143,7 @@ impl Device {
     // boxes' copy, read as `signer` (a device not in any account yet)
     fn state_for_sign_in(&self, signer: Arc<dyn KeySigner>) -> Result<State, String> {
         match self.fresh_state() {
-            Err(e) if e.contains("cannot be reached") => self.read_boxes_log(signer).map_err(|b| format!("{e}; {b}")),
+            Err(e) if e.contains("cannot be reached") => self.read_boxes_log(signer).map_err(|b| format!("{}; {b}", away::words(&e))),
             r => r,
         }
     }
@@ -1241,7 +1242,7 @@ impl Device {
                 return e;
             }
             eprintln!("sign-in: {e}");
-            NO_ANSWER.into()
+            away::no_answer(NO_ANSWER)
         })
     }
 

@@ -8,7 +8,7 @@
 import "../../kit/choice.js";
 import "../../kit/chips.js";
 import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, take, status, go, toast, fail } from "../../app.js";
 import { loadSpaces } from "../../space.js";
 
@@ -335,7 +335,7 @@ export function orgsTab(p) {
       badge: o.role ? roleLabel[o.role] : "Grants", badgeTone: roleTone[o.role] ?? "grey", action2: "Open" });
     row.onaction2 = () => go("settings", tabOf(o.id));
     // a record other than the one first seen: said, never opened
-    if (o.error) row.update({ meta: o.error, badge: undefined, action2: undefined });
+    if (o.error) row.update({ meta: String(failure(o.error)), badge: undefined, action2: undefined });
     return row;
   })), button("New", () => go("orgFound", { kind })));
   watch(box, () => {

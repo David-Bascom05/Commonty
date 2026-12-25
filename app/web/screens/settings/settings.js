@@ -3,7 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { says } from "../../kit/failure.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
@@ -427,7 +427,7 @@ function storageTab() {
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
   const drawUploads = ({ uploads: u, notOnBoxes, notOnBoxesUnknown }) => {
     const missing = u?.missing || notOnBoxes?.length || notOnBoxesUnknown;
-    uploads.update({ meta: u?.error ?? "",
+    uploads.update({ meta: u?.error ? String(failure(u.error)) : "",
       badge: u?.waiting ? `${u.waiting.toLocaleString()} waiting` : missing ? "Not complete" : "Up to date",
       badgeTone: u?.error || missing ? "amber" : u?.waiting ? "grey" : "green" });
   };
@@ -585,7 +585,7 @@ function developer() {
     left.hidden = !st.left.length;
     left.text = `Already taken by another program: ${st.left.join(", ")}`;
     // the remembered programs could not be read: said over what shows
-    const why = st.error ? el("div", { className: "empty", text: st.error }) : null;
+    const why = st.error ? says(el("div", { className: "empty" }), st.error) : null;
     if (!st.programs.length) {
       list.replaceChildren(why ?? el("div", { className: "empty", text: st.reading ? "Reading the remembered programs…" : "No program has used Commonty yet" }));
       return;
