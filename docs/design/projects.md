@@ -722,6 +722,9 @@ audit bans setting SVG attributes, so not SVG built by script).
   little of JQL: `assignee:me status:started label:bug priority:>=high
   due:<2w project:"House move" -label:blocked`. The parser takes only what
   the person types, and is fuzzed anyway.
+- The same by menu: Filter (F) lists what to filter by, then its values, each
+  picked or not. The menu writes the same text, shown as chips: is or is not,
+  the values, and a cross. A name with a space, comma or quote is quoted.
 
 ## Offline
 
