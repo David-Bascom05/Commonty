@@ -4407,6 +4407,82 @@ pub(crate) mod tests {
         assert!(!commonty_storage::boxes::PieceStore::list(slow.as_ref(), "index/").unwrap().is_empty(), "the box was told");
     }
 
+    // Turns: a call that asks again at once never goes before one that waits,
+    // and those that wait go in the order they asked
+    #[cfg(unix)]
+    #[test]
+    fn whoever_waits_for_the_client_goes_before_who_asks_later() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked_device(tmp.path());
+        for round in 0..100 {
+            let order = Mutex::new(Vec::new());
+            let turn = |who: &'static str| d.with_client_lent(|_| { order.lock().unwrap().push(who); Ok(()) }).unwrap();
+            let asked = d.client_waits.load(SeqCst);
+            std::thread::scope(|s| {
+                let (end, ends) = std::sync::mpsc::channel::<()>();
+                let (has, had) = std::sync::mpsc::channel();
+                let turn = &turn;
+                let d = &d;
+                s.spawn(move || {
+                    d.with_client_lent(|_| { has.send(()).unwrap(); ends.recv().unwrap(); Ok(()) }).unwrap();
+                    turn("again");
+                });
+                had.recv().unwrap();
+                for (n, who) in ["first", "second", "third"].into_iter().enumerate() {
+                    s.spawn(move || turn(who));
+                    while d.client_waits.load(SeqCst) <= asked + n {
+                        std::thread::yield_now();
+                    }
+                }
+                end.send(()).unwrap();
+            });
+            assert_eq!(order.into_inner().unwrap(), ["first", "second", "third", "again"], "round {round}");
+        }
+    }
+
+    // One app saves, a sync asks a box that says nothing, the others change
+    // something without pause and nothing locks: each save goes through, and
+    // so does the sync's own turn
+    #[cfg(unix)]
+    #[test]
+    fn a_save_and_a_sync_get_their_turn_among_others_that_never_pause() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let bound = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        slow.hold();
+        let stop = AtomicBool::new(false);
+        let (saves, synced) = std::thread::scope(|s| {
+            let (d, stop) = (&d, &stop);
+            for _ in 0..3 {
+                s.spawn(move || while !stop.load(SeqCst) {
+                    d.with_client_lent(|_| { std::thread::sleep(std::time::Duration::from_millis(3)); Ok(()) }).unwrap();
+                });
+            }
+            s.spawn(move || while !stop.load(SeqCst) { d.sync_now(); });
+            let saves: Vec<_> = (0..20).map(|n| {
+                let began = std::time::Instant::now();
+                d.with_client_mut(|c| c.put("mine", &[n]).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                began.elapsed()
+            }).collect();
+            // the others are under way by now
+            let turn = s.spawn(move || while !stop.load(SeqCst) && d.with_client_away(|_| ()).is_none() {});
+            let began = std::time::Instant::now();
+            while !turn.is_finished() && began.elapsed() < bound {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let got = turn.is_finished();
+            stop.store(true, SeqCst);
+            slow.release();
+            turn.join().unwrap();
+            (saves, got)
+        });
+        assert_eq!(d.get_file("mine").unwrap(), [19]);
+        assert!(saves.iter().all(|t| *t < bound), "a save waited: {saves:?}");
+        assert!(synced, "the sync never had its turn");
+    }
+
     // What a box did not say, or this device could not keep, is no whole
     // sync, and none of it is a reason to lock
     #[cfg(unix)]
