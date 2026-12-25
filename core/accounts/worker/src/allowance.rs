@@ -53,6 +53,73 @@ pub const ISSUED: &str = "~ti:";
 // `~ts:<month>:<hash hex>`: a token spent; the hash is of its input alone
 pub const SPENT: &str = "~ts:";
 
+// What is paid with such tokens. Each kind has a key, contexts and rows of
+// its own, so a token of one is worth nothing as the other
+#[derive(Debug)]
+pub struct Kind {
+    // where it answers: /v1/<path>/key, issue, check
+    pub path: &'static str,
+    key_info: &'static [u8],
+    issue: &'static [u8],
+    check: &'static [u8],
+    batch: &'static str,
+    entries: &'static str,
+    hash: &'static str,
+    issued: &'static str,
+    pub(crate) spent: &'static str,
+    // tokens given at once, and how often an account may ask a month: each of
+    // its devices asks for its own
+    pub units: u32,
+    pub batches: usize,
+    checks_an_hour: u32,
+    // the box a token was good for may ask again, when the answer was lost
+    asks_again: bool,
+}
+
+pub static ALLOWANCE: Kind = Kind {
+    path: "allowance",
+    key_info: KEY_INFO,
+    issue: ISSUE_CONTEXT,
+    check: CHECK_CONTEXT,
+    batch: "commonty allowance batch v1",
+    entries: "commonty allowance check entries v1",
+    hash: "commonty allowance spent v1",
+    issued: ISSUED,
+    spent: SPENT,
+    units: MONTH_UNITS,
+    batches: 1,
+    checks_an_hour: CHECKS_AN_HOUR,
+    asks_again: false,
+};
+
+// Stamps (docs/design/people.md): one pays for one request to be somebody's
+// friend, so asks are limited and nobody learns who asks whom. A box checks
+// them within the minute, at most this often an hour, whatever strangers send
+pub static STAMP: Kind = Kind {
+    path: "stamp",
+    key_info: b"commonty stamp key v1\0",
+    issue: b"commonty stamp issue v1\0",
+    check: b"commonty stamp check v1\0",
+    batch: "commonty stamp batch v1",
+    entries: "commonty stamp check entries v1",
+    hash: "commonty stamp spent v1",
+    // `~pi:<account hex>`, `~ps:<month>:<hash hex>`
+    issued: "~pi:",
+    spent: "~ps:",
+    units: 5,
+    batches: 6,
+    checks_an_hour: 60,
+    asks_again: true,
+};
+
+static KINDS: [&Kind; 2] = [&ALLOWANCE, &STAMP];
+
+// the kind whose endpoint `path` ("/v1/<kind>/<what>") is
+fn kind_at(path: &str, what: &str) -> Option<usize> {
+    let rest = path.strip_prefix("/v1/")?;
+    KINDS.iter().position(|k| rest.strip_prefix(k.path).and_then(|r| r.strip_prefix('/')) == Some(what))
+}
+
 // how many units a copy of this size takes a month, at least one
 pub fn units(cpu_millis: u64, memory: u64) -> u32 {
     let cpu = cpu_millis.div_ceil(UNIT_CPU);
@@ -144,9 +211,9 @@ impl Token {
     }
 
     // what the spent set keeps of it
-    pub fn spent_key(&self) -> String {
-        let h = blake3::derive_key("commonty allowance spent v1", &self.input);
-        format!("{SPENT}{}:{}", self.month, hex::encode(&h[..16]))
+    fn spent_key(&self, k: &Kind) -> String {
+        let h = blake3::derive_key(k.hash, &self.input);
+        format!("{}{}:{}", k.spent, self.month, hex::encode(&h[..16]))
     }
 }
 
@@ -156,28 +223,28 @@ impl std::fmt::Display for Token {
     }
 }
 
-fn server(seed: &[u8; 32], month: u32) -> Option<VoprfServer<Suite>> {
-    let mut info = KEY_INFO.to_vec();
+fn server(k: &Kind, seed: &[u8; 32], month: u32) -> Option<VoprfServer<Suite>> {
+    let mut info = k.key_info.to_vec();
     info.extend_from_slice(&month.to_be_bytes());
     VoprfServer::<Suite>::new_from_seed(seed, &info).ok()
 }
 
 // the month's public key, as published
-pub fn month_key(seed: &[u8; 32], month: u32) -> Option<[u8; 32]> {
-    let s = server(seed, month)?;
+pub fn month_key(k: &Kind, seed: &[u8; 32], month: u32) -> Option<[u8; 32]> {
+    let s = server(k, seed, month)?;
     Some(<Suite as Group>::serialize_elem(s.get_public_key()).into())
 }
 
 // whether the month's key made this token
-pub fn valid(seed: &[u8; 32], t: &Token) -> bool {
-    server(seed, t.month)
+pub fn valid(k: &Kind, seed: &[u8; 32], t: &Token) -> bool {
+    server(k, seed, t.month)
         .and_then(|s| s.evaluate(&t.input).ok())
         .is_some_and(|o| o.as_slice() == t.output)
 }
 
 // The month's batch evaluated, with its proof that the month's key did it
-pub fn evaluate<R: RngCore + CryptoRng>(seed: &[u8; 32], month: u32, blinded: &[[u8; 32]], rng: &mut R) -> Result<(Vec<[u8; 32]>, Vec<u8>), String> {
-    let s = server(seed, month).ok_or("no key for the month")?;
+pub fn evaluate<R: RngCore + CryptoRng>(k: &Kind, seed: &[u8; 32], month: u32, blinded: &[[u8; 32]], rng: &mut R) -> Result<(Vec<[u8; 32]>, Vec<u8>), String> {
+    let s = server(k, seed, month).ok_or("no key for the month")?;
     let elems: Vec<BlindedElement<Suite>> = blinded
         .iter()
         .map(|b| BlindedElement::<Suite>::deserialize(b).map_err(|_| "a blinded element is not a point".to_string()))
@@ -240,8 +307,8 @@ pub fn finish(p: &Pending, key: &[u8; 32], evaluated: &[[u8; 32]], proof: &[u8])
     Ok(tokens)
 }
 
-fn digest(blinded: &[[u8; 32]]) -> [u8; 32] {
-    let mut h = blake3::Hasher::new_derive_key("commonty allowance batch v1");
+fn digest(k: &Kind, blinded: &[[u8; 32]]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key(k.batch);
     for b in blinded {
         h.update(b);
     }
@@ -249,22 +316,22 @@ fn digest(blinded: &[[u8; 32]]) -> [u8; 32] {
 }
 
 // what a member's device signs to ask for its month
-pub fn issue_bytes(account: &[u8; 32], by: &[u8; 32], time: u64, month: u32, blinded: &[[u8; 32]]) -> Vec<u8> {
-    let mut m = ISSUE_CONTEXT.to_vec();
+pub fn issue_bytes(k: &Kind, account: &[u8; 32], by: &[u8; 32], time: u64, month: u32, blinded: &[[u8; 32]]) -> Vec<u8> {
+    let mut m = k.issue.to_vec();
     m.extend_from_slice(account);
     m.extend_from_slice(by);
     m.extend_from_slice(&time.to_be_bytes());
     m.extend_from_slice(&month.to_be_bytes());
-    m.extend_from_slice(&digest(blinded));
+    m.extend_from_slice(&digest(k, blinded));
     m
 }
 
 // what a box signs to have a batch checked
-pub fn check_bytes(box_key: &[u8; 32], time: u64, entries: &[String]) -> Vec<u8> {
-    let mut m = CHECK_CONTEXT.to_vec();
+pub fn check_bytes(k: &Kind, box_key: &[u8; 32], time: u64, entries: &[String]) -> Vec<u8> {
+    let mut m = k.check.to_vec();
     m.extend_from_slice(box_key);
     m.extend_from_slice(&time.to_be_bytes());
-    let mut h = blake3::Hasher::new_derive_key("commonty allowance check entries v1");
+    let mut h = blake3::Hasher::new_derive_key(k.entries);
     for e in entries {
         h.update(&(e.len() as u64).to_be_bytes());
         h.update(e.as_bytes());
@@ -324,15 +391,25 @@ pub fn fetch_boxes(url: &str) -> Option<String> {
 pub struct Allowance {
     pub(crate) seed: Option<[u8; 32]>,
     pub(crate) storage_key: Option<[u8; 32]>,
-    // `~ti:` rows read (absent ones too)
-    issued: BTreeMap<[u8; 32], Option<(u32, [u8; 32])>>,
-    // `~ts:` rows read: whether each is there
-    spent: BTreeMap<String, bool>,
+    // each kind's own, in the order of KINDS
+    desks: [Desk; 2],
     // where the storage Worker's boxes list is read (its base URL)
     pub(crate) storage_url: Option<String>,
     // the storage Worker's current boxes list, each entry as it signed it
     // (name, key, at), and when it was read; memory only
     boxes: Option<(u64, Listed)>,
+}
+
+// a month, and the digests of the batches an account had in it
+type Issued = (u32, Vec<[u8; 32]>);
+
+#[derive(Default, Debug)]
+struct Desk {
+    // rows of what was given read (absent ones too): the month, and the
+    // digest of each batch
+    issued: BTreeMap<[u8; 32], Option<Issued>>,
+    // spent rows read: what each says, if it is there
+    spent: BTreeMap<String, Option<String>>,
     // checks per box key, and per box name, this hour (hour, count)
     checks: BTreeMap<[u8; 32], (u64, u32)>,
     checks_by_name: BTreeMap<String, (u64, u32)>,
@@ -343,23 +420,26 @@ pub struct Allowance {
 
 impl Allowance {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if let Some(a) = key.strip_prefix(ISSUED).and_then(|a| hex32(a).ok()) {
-            let v = value.and_then(|v| {
-                let (m, d) = v.split_once(' ')?;
-                Some((m.parse().ok()?, hex32(d).ok()?))
-            });
-            self.issued.insert(a, v);
-        } else if key.starts_with(SPENT) {
-            self.spent.insert(key.to_string(), value.is_some());
+        for (k, desk) in KINDS.iter().zip(&mut self.desks) {
+            if let Some(a) = key.strip_prefix(k.issued).and_then(|a| hex32(a).ok()) {
+                let v = value.and_then(|v| {
+                    let (m, d) = v.split_once(' ')?;
+                    Some((m.parse().ok()?, d.split(',').map(|d| hex32(d).ok()).collect::<Option<_>>()?))
+                });
+                desk.issued.insert(a, v);
+                return;
+            }
+            if key.starts_with(k.spent) {
+                desk.spent.insert(key.to_string(), value);
+                return;
+            }
         }
     }
 
-    // a listing of the spent set, for the sweep
+    // a listing of a spent set, for the sweep
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) -> bool {
-        if prefix != SPENT {
-            return false;
-        }
-        self.listed = Some(keys);
+        let Some(at) = KINDS.iter().position(|k| k.spent == prefix) else { return false };
+        self.desks[at].listed = Some(keys);
         true
     }
 }
@@ -411,9 +491,7 @@ impl Service {
     // Whether a check now needs the storage Worker's boxes list read first:
     // the URL to read it from (POST {}), when it is due
     pub fn allowance_boxes_due(&self, path: &str, now: u64) -> Option<String> {
-        if path != "/v1/allowance/check" {
-            return None;
-        }
+        kind_at(path, "check")?;
         let url = self.allowance.storage_url.as_ref()?;
         let fresh = self.allowance.boxes.as_ref().is_some_and(|(at, _)| now.saturating_sub(*at) < BOXES_EVERY);
         (!fresh).then(|| format!("{}/storage/boxes", url.trim_end_matches('/')))
@@ -428,9 +506,26 @@ impl Service {
         }
     }
 
+    // GET /v1/{allowance,stamp}/key, POST .../issue and .../check; None for
+    // any other path (`route` as the service takes it, without "/v1/")
+    pub fn tokens_route<R: RngCore + CryptoRng>(&mut self, method: &str, route: &str, query: Option<&str>, body: &[u8], now: u64, rng: &mut R) -> Option<Reply> {
+        let path = format!("/v1/{route}");
+        let at = |what| kind_at(&path, what);
+        let r = match method {
+            "GET" => return at("key").map(|k| self.token_key(KINDS[k], query, now)),
+            "POST" => match (at("issue"), at("check")) {
+                (Some(k), _) => self.token_issue(k, body, now, rng),
+                (_, Some(k)) => self.token_check(k, body, now),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(r.unwrap_or_else(|f| Reply::error(f.status(), &f.message())))
+    }
+
     // GET /v1/allowance/key[?month=YYYYMM]: {month, key}, the month's
     // public key (this month's by default; only months whose tokens count)
-    pub fn allowance_key(&self, query: Option<&str>, now: u64) -> Reply {
+    fn token_key(&self, k: &Kind, query: Option<&str>, now: u64) -> Reply {
         let Some(seed) = self.allowance.seed else {
             return Reply::error(503, "no allowance key");
         };
@@ -442,21 +537,19 @@ impl Service {
         if !month_ok(month) || !accepted(month, now) {
             return Reply::error(404, "no key for that month");
         }
-        match month_key(&seed, month) {
+        match month_key(k, &seed, month) {
             Some(k) => Reply::json(json!({ "month": month, "key": hex::encode(k) })),
             None => Reply::error(500, "no key for that month"),
         }
     }
 
     // POST /v1/allowance/issue {account, by, time, month, blinded, signature}:
-    // {month, key, evaluated, proof}. Once an account a month; asked again
+    // {month, key, evaluated, proof}. Once an account a month
+    // (stamps: a few small batches); asked again
     // with the same blinded elements (a lost answer), evaluated again, which
     // makes the same tokens and no more.
-    pub fn allowance_issue<R: RngCore + CryptoRng>(&mut self, body: &[u8], now: u64, rng: &mut R) -> Reply {
-        self.allowance_issue_inner(body, now, rng).unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
-    }
-
-    fn allowance_issue_inner<R: RngCore + CryptoRng>(&mut self, body: &[u8], now: u64, rng: &mut R) -> Result<Reply, Failure> {
+    fn token_issue<R: RngCore + CryptoRng>(&mut self, at: usize, body: &[u8], now: u64, rng: &mut R) -> Result<Reply, Failure> {
+        let k = KINDS[at];
         let bad = || Failure::Malformed(Malformed::Json);
         let a: IssueAsk = serde_json::from_slice(body).map_err(|_| bad())?;
         let account = hex32(&a.account).map_err(Failure::Malformed)?;
@@ -472,10 +565,10 @@ impl Service {
         if a.month != month_of(now) {
             return Ok(Reply::error(400, "tokens are given for this month only"));
         }
-        if blinded.len() != MONTH_UNITS as usize {
-            return Ok(Reply::error(400, "a month is a fixed number of tokens"));
+        if blinded.len() != k.units as usize {
+            return Ok(Reply::error(400, "tokens are given a fixed number at a time"));
         }
-        if !crate::wire::ed_ok(&by, &issue_bytes(&account, &by, a.time, a.month, &blinded), &sig) {
+        if !crate::wire::ed_ok(&by, &issue_bytes(k, &account, &by, a.time, a.month, &blinded), &sig) {
             return Err(Failure::BadSignature);
         }
         let st = self.state();
@@ -489,26 +582,28 @@ impl Service {
             return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
         }
         self.permits(st, &account, &by, signin::Power::Use)?;
-        let key = format!("{ISSUED}{}", hex::encode(account));
-        let Some(held) = self.allowance.issued.get(&account).copied() else {
+        let key = format!("{}{}", k.issued, hex::encode(account));
+        let Some(held) = self.allowance.desks[at].issued.get(&account).cloned() else {
             let mut r = Reply::error(503, "reading");
             r.need.push(key);
             return Ok(r);
         };
-        let d = digest(&blinded);
-        if let Some((m, old)) = held {
-            if m == a.month && old != d {
+        let d = digest(k, &blinded);
+        let mut given = held.filter(|(m, _)| *m == a.month).map(|(_, d)| d).unwrap_or_default();
+        if !given.contains(&d) {
+            if given.len() >= k.batches {
                 return Ok(Reply::error(409, "this month's allowance was given already"));
             }
+            given.push(d);
         }
-        let (evaluated, proof) = match evaluate(&seed, a.month, &blinded, rng) {
+        let (evaluated, proof) = match evaluate(k, &seed, a.month, &blinded, rng) {
             Ok(x) => x,
             Err(e) => return Ok(Reply::error(400, &e)),
         };
-        let pk = month_key(&seed, a.month).ok_or_else(bad)?;
-        self.allowance.issued.insert(account, Some((a.month, d)));
+        let pk = month_key(k, &seed, a.month).ok_or_else(bad)?;
         let mut w = Writes::default();
-        w.put.insert(key, format!("{} {}", a.month, hex::encode(d)));
+        w.put.insert(key, format!("{} {}", a.month, given.iter().map(hex::encode).collect::<Vec<_>>().join(",")));
+        self.allowance.desks[at].issued.insert(account, Some((a.month, given)));
         let mut r = Reply::json(json!({
             "month": a.month,
             "key": hex::encode(pk),
@@ -523,11 +618,8 @@ impl Service {
     // signature}: {verdicts}, one per entry, true for a token the month's key
     // made that was not spent before (and now is). A box of the storage
     // Worker's signed list, by its network key; exactly BATCH entries.
-    pub fn allowance_check(&mut self, body: &[u8], now: u64) -> Reply {
-        self.allowance_check_inner(body, now).unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
-    }
-
-    fn allowance_check_inner(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    fn token_check(&mut self, at: usize, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let k = KINDS[at];
         let a: CheckAsk = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
         let (Some(seed), Some(storage)) = (self.allowance.seed, self.allowance.storage_key) else {
             return Ok(Reply::error(503, "no allowance key"));
@@ -554,7 +646,7 @@ impl Service {
             }
             _ => return Ok(Reply::error(503, "the storage Worker's boxes list is not at hand")),
         }
-        if !crate::wire::ed_ok(&box_key, &check_bytes(&box_key, a.time, &a.entries), &sig) {
+        if !crate::wire::ed_ok(&box_key, &check_bytes(k, &box_key, a.time, &a.entries), &sig) {
             return Err(Failure::BadSignature);
         }
         let tokens: Vec<Option<Token>> = a.entries.iter().map(|e| Token::parse(e)).collect();
@@ -562,19 +654,20 @@ impl Service {
             return Ok(Reply::error(400, "an entry is not a token"));
         }
         // what counts, and the rows it needs read first
+        let desk = &mut self.allowance.desks[at];
         let live: Vec<Option<(Token, String)>> = tokens
             .into_iter()
             .flatten()
-            .map(|t| (accepted(t.month, now) && valid(&seed, &t)).then(|| (t, t.spent_key())))
+            .map(|t| (accepted(t.month, now) && valid(k, &seed, &t)).then(|| (t, t.spent_key(k))))
             .collect();
-        let need: Vec<String> = live.iter().flatten().map(|(_, k)| k.clone()).filter(|k| !self.allowance.spent.contains_key(k)).collect();
+        let need: Vec<String> = live.iter().flatten().map(|(_, x)| x.clone()).filter(|x| !desk.spent.contains_key(x)).collect();
         let month = month_of(now);
-        let sweep = self.allowance.swept != month && self.allowance.listed.is_none();
+        let sweep = desk.swept != month && desk.listed.is_none();
         if !need.is_empty() || sweep {
             let mut r = Reply::error(503, "reading");
             r.need = need;
             if sweep {
-                r.list = Some(SPENT.to_string());
+                r.list = Some(k.spent.to_string());
             }
             return Ok(r);
         }
@@ -583,40 +676,43 @@ impl Service {
             Some((h, n)) if h == hour => n,
             _ => 0,
         };
-        let by_key = count(self.allowance.checks.get(&box_key).copied());
-        let by_name = count(self.allowance.checks_by_name.get(&a.by.name).copied());
-        if by_key >= CHECKS_AN_HOUR || by_name >= CHECKS_AN_HOUR {
+        let by_key = count(desk.checks.get(&box_key).copied());
+        let by_name = count(desk.checks_by_name.get(&a.by.name).copied());
+        if by_key >= k.checks_an_hour || by_name >= k.checks_an_hour {
             return Ok(Reply::error(429, "too many checks this hour"));
         }
-        self.allowance.checks.retain(|_, (h, _)| *h == hour);
-        self.allowance.checks_by_name.retain(|_, (h, _)| *h == hour);
-        self.allowance.checks.insert(box_key, (hour, by_key + 1));
-        self.allowance.checks_by_name.insert(a.by.name.clone(), (hour, by_name + 1));
+        desk.checks.retain(|_, (h, _)| *h == hour);
+        desk.checks_by_name.retain(|_, (h, _)| *h == hour);
+        desk.checks.insert(box_key, (hour, by_key + 1));
+        desk.checks_by_name.insert(a.by.name.clone(), (hour, by_name + 1));
+        // the row says which box had it only where that box may ask again
+        let mine = if k.asks_again { hex::encode(box_key) } else { "1".to_string() };
         let mut w = Writes::default();
         let mut verdicts = Vec::with_capacity(BATCH);
         let mut seen = BTreeSet::new();
         for e in &live {
             let ok = match e {
-                Some((_, k)) => !self.allowance.spent[k] && seen.insert(k.clone()),
+                Some((_, x)) => desk.spent[x].as_ref().is_none_or(|by| k.asks_again && *by == mine) && seen.insert(x.clone()),
                 None => false,
             };
-            if let (true, Some((_, k))) = (ok, e) {
-                self.allowance.spent.insert(k.clone(), true);
-                w.put.insert(k.clone(), "1".into());
+            if let (true, Some((_, x))) = (ok, e) {
+                if desk.spent.insert(x.clone(), Some(mine.clone())).flatten().is_none() {
+                    w.put.insert(x.clone(), mine.clone());
+                }
             }
             verdicts.push(ok);
         }
         // the months that ended: their spent tokens count no more
-        if let Some(keys) = self.allowance.listed.take() {
+        if let Some(keys) = desk.listed.take() {
             let keep = prev_month(month);
-            for k in keys {
-                let m = k.strip_prefix(SPENT).and_then(|r| r.split(':').next()).and_then(|m| m.parse::<u32>().ok());
+            for x in keys {
+                let m = x.strip_prefix(k.spent).and_then(|r| r.split(':').next()).and_then(|m| m.parse::<u32>().ok());
                 if m.is_none_or(|m| m < keep) {
-                    self.allowance.spent.remove(&k);
-                    w.delete.push(k);
+                    desk.spent.remove(&x);
+                    w.delete.push(x);
                 }
             }
-            self.allowance.swept = month;
+            desk.swept = month;
         }
         let mut r = Reply::json(json!({ "verdicts": verdicts }));
         r.writes = w;
@@ -662,12 +758,12 @@ mod tests {
     fn tokens_are_made_blind_and_check_only_under_their_months_key() {
         let month = 202612;
         let p = blind(month, MONTH_UNITS as usize, &mut OsRng).unwrap();
-        let (ev, proof) = evaluate(&SEED, month, &p.blinded, &mut OsRng).unwrap();
-        let key = month_key(&SEED, month).unwrap();
+        let (ev, proof) = evaluate(&ALLOWANCE, &SEED, month, &p.blinded, &mut OsRng).unwrap();
+        let key = month_key(&ALLOWANCE, &SEED, month).unwrap();
         let tokens = finish(&p, &key, &ev, &proof).unwrap();
         assert_eq!(tokens.len(), 8);
         for t in &tokens {
-            assert!(valid(&SEED, t));
+            assert!(valid(&ALLOWANCE, &SEED, t));
             assert_eq!(Token::parse(&t.to_string()), Some(*t));
         }
         // the input is never what the Worker saw
@@ -675,15 +771,18 @@ mod tests {
             assert_ne!(&t.input, b);
         }
         // another month's key, or another seed: the proof shows it
-        let other = month_key(&SEED, 202701).unwrap();
+        let other = month_key(&ALLOWANCE, &SEED, 202701).unwrap();
         assert!(finish(&p, &other, &ev, &proof).is_err());
-        let (ev2, proof2) = evaluate(&[8; 32], month, &p.blinded, &mut OsRng).unwrap();
+        let (ev2, proof2) = evaluate(&ALLOWANCE, &[8; 32], month, &p.blinded, &mut OsRng).unwrap();
         assert!(finish(&p, &key, &ev2, &proof2).is_err());
         // a token relabelled to another month is not valid
         let mut moved = tokens[0];
         moved.month = 202701;
-        assert!(!valid(&SEED, &moved));
-        assert!(!valid(&SEED, &Token::dummy(month, &mut OsRng)));
+        assert!(!valid(&ALLOWANCE, &SEED, &moved));
+        assert!(!valid(&ALLOWANCE, &SEED, &Token::dummy(month, &mut OsRng)));
+        // nor one of the other kind, under the same seed
+        assert!(!valid(&STAMP, &SEED, &tokens[0]));
+        assert_ne!(month_key(&STAMP, &SEED, month), month_key(&ALLOWANCE, &SEED, month));
         // a dummy is well formed
         let d = Token::dummy(month, &mut OsRng).to_string();
         assert!(Token::parse(&d).is_some());

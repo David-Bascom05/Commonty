@@ -88,7 +88,7 @@ fn whatever_the_users_service_answers_the_client_stands() {
             let _ = u.display_state();
             let _ = u.mailbox_get(&"ab".repeat(16));
             let _ = u.mail_key(&[2; 32]);
-            let _ = u.allowance_key(202612);
+            let _ = u.token_key(&commonty_accounts_worker::allowance::ALLOWANCE, 202612);
             let _ = u.open_invites(&[2; 32], &me, 1_800_000_000);
             let _ = u.tmdb_token(&[2; 32], &me, 1_800_000_000);
             let _ = u.git_current(&[2; 32], &me, &[3; 32]);

@@ -449,6 +449,20 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         org("hide", r#","apps":[]"#),
         org("open", r#","service":"files""#),
     ];
+    let one = |d: &str| format!(r#"{{"do":"{d}","person":"{key}"}}"#);
+    let mut people: Vec<String> = ["list", "count", "link", "scan"].iter().map(|d| format!(r#"{{"do":"{d}"}}"#)).collect();
+    people.extend(["ask", "accept", "decline", "withdraw", "remove", "block", "unblock"].iter().map(|d| one(d)));
+    people.extend(
+        [
+            r#"{"do":"find","name":"bo"}"#,
+            r#"{"do":"who","who":"nobody"}"#,
+            r#"{"do":"unlink","address":"https://commonty.org/friend#x"}"#,
+            r#"{"do":"look","link":"https://commonty.org/friend#x"}"#,
+            r#"{"do":"open","link":"https://commonty.org/friend#x"}"#,
+        ]
+        .map(String::from),
+    );
+    all.extend(people.iter().map(|a| ("people", json!({ "action": parsed(a) }))));
     all.extend(orgs.iter().map(|a| ("org", json!({ "action": parsed(a) }))));
     all
 }

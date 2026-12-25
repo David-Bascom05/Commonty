@@ -1,0 +1,57 @@
+# commonty-app-people: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Accept { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Ask { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Block { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Count
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Decline { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Find { name: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Link
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: List
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Look { link: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Open { link: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Remove { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Scan
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unblock { person: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Unlink { address: String }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Who { who: Who }
+crate: #[derive(Clone, Debug, PartialEq, Deserialize)] pub enum Ask :: Withdraw { person: String }
+crate: impl Maker for Device
+crate: impl OfSitting for Held
+crate: impl PeopleExt for Device
+crate: impl Read
+crate: impl Service for People
+crate: pub const APP: &str
+crate: pub fn register()
+crate: pub mod kept
+crate: pub mod prelude
+crate: pub trait PeopleExt
+crate: pub trait PeopleExt :: fn people(&self, ask: &Ask) -> Result<Value, String>
+crate: pub trait PeopleExt :: fn people_post(&self)
+crate: pub use commonty_app_device::device::now
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub link: Option<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub sealed: Option<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub send: Send
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub stamp: Option<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Out :: pub unknown: bool
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub links: Vec<Link>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub out: Vec<Out>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub people: BTreeMap<String, Record>
+crate::kept: #[derive(Clone, Default, Serialize, Deserialize)] pub struct Kept :: pub settings: Option<Settings>
+crate::kept: impl Kept
+crate::kept: impl Kept :: pub fn link(&mut self, l: Link)
+crate::kept: impl Kept :: pub fn of(&self, account: &Key) -> Record
+crate::kept: impl Kept :: pub fn person(&mut self, k: &str, r: &Record)
+crate::kept: impl Out
+crate::kept: impl Read
+crate::kept: impl Read :: pub fn end_unknown(&mut self, now: u64)
+crate::kept: pub const FOLDER: &str
+crate::kept: pub fn read(device: &Device) -> Result<Read, String>
+crate::kept: pub fn write(device: &Device, mine: &mut Kept, now: u64) -> Result<(), String>
+crate::kept: pub struct Read
+crate::kept: pub struct Read :: pub all: Kept
+crate::kept: pub struct Read :: pub mine: Kept
+crate::post: impl Facts for Log<'_>
+crate::prelude: pub use crate::PeopleExt

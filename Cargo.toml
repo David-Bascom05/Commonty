@@ -24,6 +24,7 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/people",
     "core/monty/api",
     "core/monty/all",
 
@@ -100,6 +101,7 @@ members = [
     "app/files",
     "app/music",
     "app/pages",
+    "app/people",
     "app/mail",
     "app/projects",
     "app/git",

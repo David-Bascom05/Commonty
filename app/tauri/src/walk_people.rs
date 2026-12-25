@@ -1,0 +1,71 @@
+// The walk's Friends (docs/design/people.md), made up: two friends, one who
+// asks, and people only an exact username finds
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+// (first byte of the id, name, how things stand)
+type Person = (&'static str, &'static str, &'static str);
+struct World {
+    people: Vec<Person>,
+    who: String,
+    links: Vec<String>,
+}
+
+static WORLD: Mutex<Option<World>> = Mutex::new(None);
+
+fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
+    f(WORLD.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| World {
+        people: vec![("aa", "ann", "friend"), ("cc", "cleo", "friend"), ("dd", "sam", "wants"), ("bb", "ben", "none"), ("ee", "lee", "none")],
+        who: "anyone".into(),
+        links: vec![],
+    }))
+}
+
+pub fn set(value: &Value) {
+    if value["friendAsks"] == true {
+        with(|w| stand(w, "ee", "wants"));
+    }
+}
+
+fn stand(w: &mut World, id: &str, state: &'static str) {
+    if let Some(p) = w.people.iter_mut().find(|p| id.starts_with(p.0)) {
+        p.2 = state;
+    }
+}
+
+fn list(w: &World) -> Value {
+    let at = commonty_app_people::now();
+    let of = |s: &str| -> Vec<Value> { w.people.iter().filter(|p| p.2 == s).map(|p| json!({ "id": p.0.repeat(32), "name": p.1, "at": at })).collect() };
+    json!({ "me": "david", "friends": of("friend"), "asks": of("wants"), "asked": of("asked"), "blocked": of("blocked"),
+        "links": w.links.iter().map(|a| json!({ "address": a, "until": at + 86_400 })).collect::<Vec<_>>(),
+        "who": w.who, "unsent": 0, "usedUp": false })
+}
+
+pub fn people(action: &Value) -> Result<Value, String> {
+    with(|w| {
+        let id = action["person"].as_str().unwrap_or("");
+        match action["do"].as_str().unwrap_or("") {
+            "list" => {}
+            "count" => return Ok(json!({ "count": w.people.iter().filter(|p| p.2 == "wants").count() })),
+            "find" => {
+                let p = w.people.iter().find(|p| action["name"] == p.1).ok_or("Nobody has that username.")?;
+                return Ok(json!({ "id": p.0.repeat(32), "name": p.1, "state": p.2, "me": false }));
+            }
+            "ask" => stand(w, id, "asked"),
+            "accept" => stand(w, id, "friend"),
+            "block" => stand(w, id, "blocked"),
+            "decline" | "withdraw" | "remove" | "unblock" => stand(w, id, "none"),
+            "who" => w.who = action["who"].as_str().unwrap_or("").into(),
+            "link" => {
+                let a = format!("https://commonty.org/friend#{}", "x7Kd".repeat(22));
+                w.links.push(a.clone());
+                let mut v = list(w);
+                v["made"] = json!({ "address": a, "until": commonty_app_people::now() + 86_400, "qr": commonty_app_device::signin::qr(&a) });
+                return Ok(v);
+            }
+            "unlink" => w.links.retain(|a| action["address"] != a.as_str()),
+            other => return Err(format!("no action {other}")),
+        }
+        Ok(list(w))
+    })
+}

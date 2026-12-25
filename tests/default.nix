@@ -974,6 +974,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # friends: the list, and what travels between two people
+  people = pkgs.callPackage ../core/people/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet

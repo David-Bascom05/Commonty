@@ -18,6 +18,7 @@ crate: pub mod mine
 crate: pub mod network
 crate: pub mod noise
 crate: pub mod observe
+crate: pub mod people
 crate: pub mod public
 crate: pub mod public_fetch
 crate: pub mod reach
@@ -510,6 +511,45 @@ crate::observe: impl Observer :: pub fn note(&self, key: Key, addr: SocketAddr, 
 crate::observe: impl Observer :: pub fn statements(&self, t: u64, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Vec<Statement>
 crate::observe: pub const SEEN_FOR: u64
 crate::observe: pub struct Observer
+crate::people: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Door
+crate::people: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Door :: Link = 3
+crate::people: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Door :: Pass = 2
+crate::people: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Door :: Stamp = 1
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Gone
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Later(String)
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Taken
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Left :: Unknown
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub at: u64
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub door: Door
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub from: String
+crate::people: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub which: String
+crate::people: impl Door
+crate::people: impl Inboxes
+crate::people: impl Inboxes :: pub fn answer(&self, owner: &Key, req: &Request, t: u64) -> Answer
+crate::people: impl Inboxes :: pub fn at(dir: &Path, store: Arc<DirStore>) -> Result<Inboxes, String>
+crate::people: impl Inboxes :: pub fn check_due(&self, users: &str, key: &SigningKey, entry: &dyn Fn() -> Option<BoxEntry>) -> Result<(), String>
+crate::people: impl Inboxes :: pub fn check_with(&self, t: u64, key: &SigningKey, entry: &BoxEntry, send: &mut dyn FnMut(Vec<u8>) -> Result<(u16, String), String>) -> Result<(), String>
+crate::people: impl Inboxes :: pub fn may_ask_key(&self, t: u64) -> bool
+crate::people: impl Inboxes :: pub fn month_key(&self, month: u32) -> Option<Key>
+crate::people: impl Inboxes :: pub fn set_feed(&self, hub: Arc<commonty_feed::Hub>)
+crate::people: impl Inboxes :: pub fn take_key(&self, month: u32, key: Key, t: u64) -> Result<(), String>
+crate::people: impl Named
+crate::people: impl Named :: pub fn file(&self) -> String
+crate::people: impl Named :: pub fn parse(name: &str) -> Option<Named>
+crate::people: pub const EVERY: u64
+crate::people: pub const FILE: &str
+crate::people: pub const INBOX: &str
+crate::people: pub const LINKS: &str
+crate::people: pub const MOST_ASKS: usize
+crate::people: pub const MOST_A_PASS: usize
+crate::people: pub const MOST_UNCHECKED: usize
+crate::people: pub const PASSES: &str
+crate::people: pub fn body(door: Door, stamp: Option<&str>, sealed: &[u8]) -> Vec<u8>
+crate::people: pub fn leave(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key, body: &[u8]) -> Left
+crate::people: pub fn stamp_key(boxes: &[Reached], link: Option<&Arc<crate::link::Link>>, by: &SigningKey, owner: &Key) -> Option<Key>
+crate::people: pub struct Inboxes
 crate::public: impl PieceStore for Gated
 crate::public: impl PublicGate
 crate::public: impl PublicGate :: pub fn answer(&self, req: &Request, role: Role, store: &DirStore) -> Answer
@@ -959,6 +999,7 @@ crate::server: pub fn spot_answer(body: &[u8]) -> Option<spot::Answer>
 crate::server: pub fn spot_body(a: &spot::Answer) -> Vec<u8>
 crate::server: pub struct PieceServer
 crate::server: pub struct PieceServer :: pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>
+crate::server: pub struct PieceServer :: pub people: std::sync::OnceLock<Arc<crate::people::Inboxes>>
 crate::server: pub struct PieceServer :: pub store: Arc<DirStore>
 crate::service: impl Frames for Shared
 crate::service: impl Repairer
@@ -1076,6 +1117,7 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum O
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Home = 28
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: List = 6
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ListPage = 26
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: People = 30
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Place = 29
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ProtectionLatch = 15
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: ProtectionReceipt = 25

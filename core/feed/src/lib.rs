@@ -135,6 +135,9 @@ pub fn topic_of(name: &str) -> Option<(&str, Topic)> {
             "ci" => Topic::Ci,
             "account" | "account-head" => Topic::Account,
             "notice" => Topic::Notice,
+            // something another person left (docs/design/people.md); the
+            // owner's own lists beside it are no news
+            "people" if inner.starts_with("people/in/") => Topic::Notice,
             _ => return None,
         }
     };
@@ -209,6 +212,8 @@ mod tests {
         assert_eq!(topic_of(&format!("{o}index/dev.1")), Some((o.as_str(), Topic::Files)));
         assert_eq!(topic_of(&format!("{o}mail/x")), Some((o.as_str(), Topic::Mail)));
         assert_eq!(topic_of(&format!("{o}repos/r/tip")), Some((o.as_str(), Topic::Git)));
+        assert_eq!(topic_of(&format!("{o}people/in/a.x")), Some((o.as_str(), Topic::Notice)));
+        assert_eq!(topic_of(&format!("{o}people/passes")), None);
         assert_eq!(topic_of(&format!("{o}pieces/ab/x.2-1.0")), None);
         assert_eq!(topic_of(&format!("{o}stripes/x")), None);
         assert_eq!(topic_of("o/AB/index/x"), None);

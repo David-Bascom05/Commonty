@@ -478,6 +478,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "guests" => crate::walk_games::guests(&args["action"]),
         "projects" => crate::walk_projects::projects(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "people" => crate::walk_people::people(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
@@ -1009,6 +1010,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_music::set(&value);
         crate::walk_projects::set(&value);
         crate::walk_games::set(&value);
+        crate::walk_people::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
@@ -1832,6 +1834,20 @@ fn desktop() -> Vec<Step> {
         s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
+        // Friends, from the account menu: an ask waits there, counted
+        s("FriendsMenu", "__w.click('c-header .me')", "=document.querySelector('c-header .me .dot') && [...document.querySelectorAll('c-header [role=menuitem]')].filter((b) => !b.hidden).slice(0, 3).map((b) => b.textContent).join() === 'Friends1,Settings,Docs'"),
+        s("Friends", "__w.click('c-header [role=menuitem]', 'Friends')", "=document.querySelector('.friends [data-part=asks] .name')?.textContent === 'sam' && document.querySelectorAll('.friends [data-part=friends] .who-row').length === 2"),
+        s("FriendsAccept", "__w.click('.friends [data-part=asks] c-button button', 'Accept')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length === 3 && !document.querySelector('.friends [data-part=asks]') && !document.querySelector('c-header .me .dot')"),
+        // only a whole username finds somebody
+        s("FriendsNoList", "__w.type('#friend-name input', 'be'); __w.click('.friends .add c-button button', 'Find')", "=document.querySelector('.c-toast.error:last-child .words')?.textContent === 'Nobody has that username.' && document.querySelector('.friends .found').hidden"),
+        s("FriendsFind", "__w.type('#friend-name input', 'ben'); __w.click('.friends .add c-button button', 'Find')", "=document.querySelector('.friends .found .name')?.textContent === 'ben'"),
+        s("FriendsAsk", "__w.click('.friends .found c-button button', 'Ask to be friends')", "=document.querySelector('.friends [data-part=asked] .name')?.textContent === 'ben' && document.querySelector('.friends .found').hidden"),
+        s("FriendsLink", "__w.click('.friends .more c-button button', 'Make a link')", "=document.querySelector('.friend-link code')?.textContent.startsWith('https://commonty.org/friend#') && document.querySelector('.friend-link canvas').width > 0"),
+        s("FriendsUnlink", "__w.click('.c-popup-x'); __w.click('.friends [data-part=links] .act', 'Take back')", "=!document.querySelector('.c-popup') && !document.querySelector('.friends [data-part=links]')"),
+        s("FriendsWho", "document.querySelector('.friends c-choice input[value=link]').click()", "=document.querySelector('.friends c-choice input[value=link]').checked && document.querySelector('.c-toast:last-child')?.textContent === 'Saved'"),
+        s("FriendsBlock", "__w.click('.friends [data-person^=aa] c-button button', 'Block'); setTimeout(() => __w.click('.c-popup .c-btn.danger', 'Block'), 200)", "=document.querySelector('.friends [data-part=blocked] .blocked-more')?.textContent === 'Blocked (1)' && document.querySelectorAll('.friends [data-part=friends] .who-row').length === 2"),
+        // an ask that comes while the list is open is drawn, and what is being typed stays
+        s("FriendsComes", "__w.type('#friend-name input', 'half a na'); __w.world({ friendAsks: true }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['people'] } })))", "=document.querySelector('.friends [data-part=asks] .name')?.textContent === 'lee' && document.querySelector('#friend-name input').value === 'half a na' && document.querySelector('c-header .me .dot')"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
         s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
@@ -2417,6 +2433,7 @@ fn phone() -> Vec<Step> {
         s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
+        s("PhoneFriends", "__w.menu('Friends')", "=document.querySelectorAll('.friends [data-part=friends] .who-row').length > 0 && [...document.querySelectorAll('.friends c-button, .friends .card')].every((e) => e.getBoundingClientRect().right <= 390)"),
     ]
 }
 

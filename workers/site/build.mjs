@@ -207,6 +207,10 @@ export function build(out, rel, { root = ROOT } = {}) {
   // where a signed-in device's QR code leads when the app did not open it
   page("/add/", "add", { title: "Add a device · Commonty", description: "Add this device to your Commonty.", theme: "#070D18" });
 
+  // where a friend link leads: the app takes the link, this page never sees
+  // what is after its #
+  page("/friend/", "friend", { title: "A friend link · Commonty", description: "Somebody wants to be your friend on Commonty.", theme: "#070D18" });
+
   // the policy
   const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
   const pol = frontMatter(policySrc);

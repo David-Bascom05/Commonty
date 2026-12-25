@@ -1500,6 +1500,7 @@ dependencies = [
  "commonty-app-org",
  "commonty-app-pages",
  "commonty-app-passwords",
+ "commonty-app-people",
  "commonty-app-photos",
  "commonty-app-projects",
  "commonty-app-updater",
@@ -1906,6 +1907,30 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-app-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-people",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2749,6 +2774,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-people"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -2944,6 +2984,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-network",
+ "commonty-people",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",
