@@ -549,12 +549,17 @@ impl Pages {
             // refused before and nothing it could wait on has changed: not asked again
             .filter(|p| self.sync.refused_at.get(p).is_none_or(|c| *c != now) || other(p))
             .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
-            .filter(|f| self.sync.waits.get(&f.4).is_none_or(|v| self.doc_ref(&f.0).is_none_or(|d| d.version() != *v)))
+            .filter(|f| !self.sync.waits.contains_key(&f.4) || self.moved_on(&f.0, &f.4))
             .collect();
         // the sidebar first (it says what each other document is), snapshots
         // before the updates after them
         found.sort_by(|a, b| ((a.0 != side), &a.0, (a.1 == Put::Update), &a.2, a.3).cmp(&((b.0 != side), &b.0, (b.1 == Put::Update), &b.2, b.3)));
         found
+    }
+
+    // whether a document has changed since an object of it was found to wait
+    fn moved_on(&self, id: &DocId, path: &str) -> bool {
+        self.sync.waits.get(path).is_some_and(|v| self.doc_ref(id).is_none_or(|d| d.version() != *v))
     }
 
     /// The objects the next pull asks for, in its order: read beforehand,
@@ -634,13 +639,15 @@ impl Pages {
         let mut taken = 0;
         let mut given = HashSet::new();
         // a second pass: what was refused for want of the page list or the account, which this
-        // pull itself may have brought, is tried again once
+        // pull itself may have brought, is tried again once, and so is what waited for a change
+        // that this pull read after it
         for pass in 0..2 {
             if pass == 1 {
                 let now = self.context(&chain);
                 found = o.list(ROOT).into_iter()
-                    .filter(|p| !self.sync.seen.contains(p) && self.sync.refused_at.get(p).is_some_and(|c| *c != now))
+                    .filter(|p| !self.sync.seen.contains(p))
                     .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
+                    .filter(|f| self.sync.refused_at.get(&f.4).is_some_and(|c| *c != now) || self.moved_on(&f.0, &f.4))
                     .collect();
                 found.sort_by(|a, b| ((a.0 != side), &a.0, (a.1 == Put::Update), &a.2, a.3).cmp(&((b.0 != side), &b.0, (b.1 == Put::Update), &b.2, b.3)));
                 if found.is_empty() { break; }

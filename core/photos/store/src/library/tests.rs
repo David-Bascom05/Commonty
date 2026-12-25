@@ -759,3 +759,47 @@ fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
     assert_eq!(two.unread(), 0);
     two.gc(&b, T + GRACE).unwrap();
 }
+
+// A store that takes `left` more writes and then no more, as a full disk
+struct Fills<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicUsize }
+impl<'a> Fills<'a> {
+    fn after(mem: &'a Mem, n: usize) -> Fills<'a> { Fills { mem, left: n.into() } }
+    #[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
+    fn room(&self) -> Result<(), String> {
+        self.left.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).map(drop).map_err(|_| "no storage space".into())
+    }
+}
+impl Blobs for Fills<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.room()?; self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.room()?; self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+fn in_packs(b: &Mem, id: &[u8; 32]) -> usize {
+    b.list("photos/p/").unwrap().iter().filter(|(n, _)| pack::table(&b.get(n).unwrap()).unwrap().iter().any(|(i, _)| i == id)).count()
+}
+fn has(b: &Mem, name: &str) -> bool { b.list(name).unwrap().iter().any(|(n, _)| n == name) }
+
+// Whichever write finds no room, each file of a batch is told for itself: one
+// said to be stored is there with its thumbnails, one said to have failed has
+// no entry
+#[test]
+fn a_batch_says_which_were_stored_wherever_the_disk_fills() {
+    for n in 0.. {
+        let b = Mem::default();
+        let d = tempfile::tempdir().unwrap();
+        let mut p = device(d.path());
+        let full = Fills::after(&b, n);
+        let added = p.add(&full, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T), up("c.jpg", jpeg(3), T)], T).unwrap_or_else(|e| panic!("the whole batch failed at write {n}: {e}"));
+        let stored: Vec<[u8; 32]> = added.iter().filter_map(|a| match a { Added::Entry { id, .. } => Some(*id), Added::Failed(_) => None }).collect();
+        let entries = b.list("photos/e/").unwrap();
+        assert_eq!(entries.len(), stored.len(), "write {n}: {added:?}");
+        for id in &stored {
+            assert!(has(&b, &entry_name(id)), "write {n}");
+            assert_eq!(in_packs(&b, id), 2, "stored without its thumbnails, write {n}");
+        }
+        if stored.len() == 3 { break; }
+    }
+}

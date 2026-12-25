@@ -5792,7 +5792,9 @@ impl Client {
         if self.keeps_current(&context, now) {
             return;
         }
-        let due = self.keeps_due();
+        // the boxes this sync has just heard from: not asked again
+        let there = self.stores.iter().filter(|(p, _)| self.answered.contains(*p)).map(|(p, s)| (*p, s.clone())).collect();
+        let due = self.keeps_among(there);
         let until = due.none_until();
         self.sign_all(due);
         if let Some(until) = until {
@@ -6255,7 +6257,7 @@ impl Client {
                 None => {
                     self.cat.seen.insert(*place, now);
                 }
-                Some(at) if now >= at.saturating_add(SEEN_STEP) => {
+                Some(at) if now.abs_diff(*at) >= SEEN_STEP => {
                     self.cat.times_mut().insert(*place, now);
                 }
                 Some(_) => {}
