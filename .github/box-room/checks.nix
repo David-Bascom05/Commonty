@@ -2,8 +2,10 @@
 # the update to it, the released one's (`old`)
 let
   at = rev: builtins.getFlake "git+file://${toString ../..}?shallow=1&rev=${rev}";
-  new = at "6c1e67d3d80e3b1a2447f986cd5353030c35afb0";
-  old = at "302794400baac32168fbb350642fe3d4c8d29245";
+  sides = { new = "499a8ddc4fa2fa7e31505c3e05991dc36f2093c1"; old = "302794400baac32168fbb350642fe3d4c8d29245"; };
+  first = "print('BOTH SIDES: released ${sides.old}, new ${sides.new}; no client used')\n";
+  new = at sides.new;
+  old = at sides.old;
   system = "x86_64-linux";
   inherit (old.inputs.nixpkgs) lib;
   # a box installed from `old`, whose releases are `new`'s
@@ -30,7 +32,7 @@ let
               assert lib.hasInfix (builtins.unsafeDiscardStringContext theirs) (
                 builtins.unsafeDiscardStringContext script
               );
-              lib.mkForce (back.${check} (
+              lib.mkForce (first + back.${check} (
                 builtins.replaceStrings [ theirs ] [ (builtins.toJSON (builtins.toJSON systems)) ] script
               ));
             globalTimeout = lib.mkForce 3600;
@@ -111,7 +113,7 @@ in
       modules = [
         {
           name = lib.mkForce "rehearsal";
-          testScript = lib.mkForce (builtins.head parts + builtins.readFile ./rehearsal.py);
+          testScript = lib.mkForce (first + builtins.head parts + builtins.readFile ./rehearsal.py);
         }
       ];
     };
