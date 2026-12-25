@@ -130,7 +130,7 @@ export function open(root, of) {
         size.textContent = a === b ? b : `${a} → ${b}`;
         offer([["beside", "Side by side"], ...(of.text ? [["text", "Text"]] : [])]);
         show("beside");
-      } else {
+      } else if (data.over) {
         models.over = data.over;
         offer([["beside", "Side by side"], ["over", "Overlay"], ...(of.text ? [["text", "Text"]] : [])]);
         if (way) show(way);

@@ -127,6 +127,50 @@ test("3MF: damaged and hostile packages are refused in words", async () => {
   await refused(() => threemf(packed(one, (f) => ({ ...f, how: 14 }))), /can't be shown/);
 });
 
+// a refusal that came soon, and made at most `most` bytes for corners
+async function cheap(f, why, most) {
+  const began = performance.now(), real = globalThis.Float64Array;
+  let made = 0;
+  globalThis.Float64Array = class extends real { constructor(...a) { super(...a); made += this.byteLength; } };
+  try { await refused(f, why); } finally { globalThis.Float64Array = real; }
+  assert.ok(performance.now() - began < 5000, "too long");
+  assert.ok(made <= most, `${made} bytes made`);
+}
+
+test("a part placed again and again counts each time", async () => {
+  const many = mesh(ball([0, 0, 0], 5, 48)), uses = (n) => '<item objectid="1"/>'.repeat(n);
+  const of = (n) => package3mf(`<resources><object id="1">${many}</object></resources><build>${uses(n)}</build>`);
+  // 9,024 triangles: 443 times is just within four million
+  assert.equal(ready(await threemf(of(443))).triangles, 443 * 9024);
+  await refused(() => threemf(of(444)), /more triangles/);
+  await refused(() => threemf(of(20000)), /more triangles/);
+  await refused(() => threemf(of(20001)), /more parts/);
+  // the same through components, and for a reader that did not count
+  const nested = package3mf(`<resources><object id="1">${many}</object><object id="2"><components>${'<component objectid="1"/>'.repeat(100)}</components></object></resources><build>${'<item objectid="2"/>'.repeat(100)}</build>`);
+  await refused(() => threemf(nested), /more triangles/);
+  const part = { name: "", ...stl(binary(ball([0, 0, 0], 5, 48))).parts[0] }, here = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+  await refused(() => gathered({ parts: [part], placed: Array.from({ length: 444 }, () => ({ part: 0, m: here })) }), /more triangles/);
+  await refused(() => gathered({ parts: Array.from({ length: 444 }, () => part) }), /more triangles/);
+  await refused(() => gathered({ parts: Array.from({ length: 10001 }, () => part) }), /more parts/);
+});
+
+test("objects spread over many files count together, and an empty one takes no memory", async () => {
+  const objects = '<object id="1"/>'.repeat(6000);
+  const of = (inside, n) => packed([["_rels/.rels", RELS], ["3D/3dmodel.model", model(`<resources/><build>${Array.from({ length: n }, (_, i) => `<item p:path="/3D/${i}.model" objectid="1"/>`).join("")}</build>`)],
+    ...Array.from({ length: n }, (_, i) => [`3D/${i}.model`, model(`<resources>${inside}</resources>`)])]);
+  await cheap(() => threemf(of(objects, 2)), /more parts/, 0);
+  await cheap(() => threemf(of("<object id='1'><mesh><vertices/></mesh></object>", 1999)), /no 3D model/, 0);
+  // corners alone, no triangle: twelve million and a few, no file near it
+  const corners = `<object id="1"><mesh><vertices>${"<vertex/>".repeat(250000)}</vertices></mesh></object>`;
+  await refused(() => threemf(of(corners, 49)), /more triangles/);
+  await refused(() => threemf(of(`<basematerials id="9">${'<base displaycolor="#FFFFFF"/>'.repeat(60000)}</basematerials><object id="1"/>`, 2)), /more colours/);
+});
+
+test("a change too large to lay over is refused by the overlay alone", async () => {
+  const g = gathered(stl(binary(ball([0, 0, 0], 5, 48))));
+  await refused(() => apart({ ...g, all: Array.from({ length: 200 }, () => g.all[0]) }, g, [0, 0, 0], new Float32Array(0)), /more triangles/);
+});
+
 test("XML: entities of a file's own mean nothing, so none can grow", async () => {
   assert.equal(unescaped("a&amp;b&#65;&#x42;&lol;&#0;&#xD800;"), "a&bAB&lol;");
   const t = new Tags(Buffer.from(`<?xml version="1.0"?><!-- <x/> --><p:x n="1 &amp; 2"/><y></y>`), ["x"]);

@@ -4,9 +4,13 @@
 // pieces are one or the other.
 "use strict";
 
-import { shaded } from "./mesh.js";
+import { Bad, TOO_MANY } from "./bytes.js";
 
 const MOST_PIECES = 600_000;
+// what is compared, and how often its triangles are noted in the grid: past
+// these there is no overlay, and before and after are shown all the same
+const MOST_COMPARED = 1_500_000;
+const MOST_NOTED = 40_000_000;
 
 // a model's surface in one piece: nine numbers a triangle, about `middle`
 export function flat(g, middle) {
@@ -69,7 +73,8 @@ export function surface(s, near) {
       }
     }
   };
-  each((c) => { first[c + 1]++; });
+  let noted = 0;
+  each((c) => { if (++noted > MOST_NOTED) throw new Bad(TOO_MANY); first[c + 1]++; });
   for (let i = 1; i < first.length; i++) first[i] += first[i - 1];
   const fill = first.slice(), held = new Uint32Array(first[first.length - 1]);
   each((c, t) => { held[fill[c]++] = t * 9; });
@@ -140,6 +145,8 @@ export function edgesOf({ parts, placed }) {
 // one model of three parts: what both have, what is new, what is gone; `edges`
 // the newer's, which are the picture's lines
 export function apart(old, now, middle, edges) {
+  const count = (g) => g.all.reduce((n, p) => n + g.welded[p.part].tri.length / 3, 0);
+  if (count(old) + count(now) > MOST_COMPARED) throw new Bad(TOO_MANY);
   const a = flat(old, middle), b = flat(now, middle);
   const span = Math.max(...[0, 1, 2].map((k) => Math.max(old.max[k], now.max[k]) - Math.min(old.min[k], now.min[k])));
   // finer than any print or cut, coarser than two exports' roundings

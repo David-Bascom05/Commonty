@@ -53,8 +53,10 @@ self.onmessage = async ({ data }) => {
     const [old, now] = [await read(data.kind, data.old), await read(data.kind, data.now)];
     const middle = middleOf({ min: old.min.map((v, k) => Math.min(v, now.min[k])), max: old.max.map((v, k) => Math.max(v, now.max[k])) });
     const pair = { is: "pair", old: ready(old, middle), now: ready(now, middle) };
-    const over = apart(old, now, middle, edgesOf(pair.now));
+    const edges = edgesOf(pair.now);
     send(pair);
+    let over = null;
+    try { over = apart(old, now, middle, edges); } catch (e) { if (!(e instanceof Bad || e instanceof RangeError)) throw e; }
     send({ is: "over", over });
   } catch (e) {
     if (!(e instanceof Bad)) console.error("preview:", e);

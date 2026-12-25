@@ -7,7 +7,10 @@ export class Bad extends Error {}
 
 export const MOST_BYTES = 64 << 20; // of a file
 export const MOST_OPEN = 256 << 20; // of what a packed file holds, unpacked
+// of a whole file, and of what is drawn of it: a part placed twice counts twice
 export const MOST_TRIANGLES = 4_000_000;
+export const MOST_PARTS = 10_000;
+export const MOST_PLACED = 20_000;
 
 const POW = Array.from({ length: 23 }, (_, i) => 10 ** i);
 export const space = (c) => c === 32 || (c >= 9 && c <= 13);
@@ -60,3 +63,11 @@ export class Grow {
 }
 
 export const TOO_MANY = "This model has more triangles than can be shown here.";
+export const TOO_MANY_PARTS = "This model has more parts than can be shown here.";
+
+// What is left of a limit for a whole file, however many files, objects or
+// repeats it is spread over: `take` before anything is made of it
+export class Budget {
+  constructor(most, why) { this.left = most; this.why = why; }
+  take(n = 1) { this.left -= n; if (!(this.left >= 0)) throw new Bad(this.why); }
+}

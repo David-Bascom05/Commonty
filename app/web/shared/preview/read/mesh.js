@@ -9,7 +9,7 @@
 // about `middle`
 "use strict";
 
-import { Bad } from "./bytes.js";
+import { Bad, Budget, MOST_PARTS, MOST_PLACED, MOST_TRIANGLES, TOO_MANY, TOO_MANY_PARTS } from "./bytes.js";
 
 const CREASE = Math.cos((30 * Math.PI) / 180);
 const FAR = 1e12;
@@ -149,8 +149,15 @@ function lines(at, tri, face, long, first, round) {
 const box = () => ({ min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
 const HERE = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
-// a reader's parts with their corners shared, placed, and how large the whole is
+// a reader's parts with their corners shared, placed, and how large the whole
+// is. The limits hold here for every reader, before anything is made of the
+// parts: what is held, and what is drawn with every repeat of it
 export function gathered({ parts, placed }) {
+  if (parts.length > MOST_PARTS || placed?.length > MOST_PLACED) throw new Bad(TOO_MANY_PARTS);
+  const count = (p) => (p.tri ? p.tri.length / 3 : p.soup.length / 9);
+  const held = new Budget(MOST_TRIANGLES, TOO_MANY), drawn = new Budget(MOST_TRIANGLES, TOO_MANY);
+  for (const p of parts) held.take(count(p));
+  for (const p of placed ?? []) drawn.take(count(parts[p.part]));
   const welded = parts.map(weld);
   const all = [];
   const b = box();

@@ -3,7 +3,7 @@
 // millimetres, and where the build places them.
 "use strict";
 
-import { Bad, Grow, MOST_TRIANGLES, TOO_MANY } from "./bytes.js";
+import { Bad, Budget, Grow, MOST_PARTS, MOST_PLACED, MOST_TRIANGLES, TOO_MANY, TOO_MANY_PARTS } from "./bytes.js";
 import { Tags } from "./xml.js";
 import { Zip } from "./zip.js";
 
@@ -11,7 +11,6 @@ const START = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
 const UNITS = { micron: 1e-3, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
 const NOT_IT = "This 3MF file holds no 3D model.";
 const DAMAGED = "This 3MF file is damaged.";
-const MOST_PLACED = 20_000;
 const DEEPEST = 32;
 export const HERE = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
@@ -33,7 +32,8 @@ function matrix(s, scale) {
 }
 const colour = (s) => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(s ?? ""); return m ? [1, 2, 3].map((i) => parseInt(m[i], 16)) : null; };
 
-// one model file's objects, by id, and its build's items
+// One model file's objects, by id, and its build's items. `left` is the whole
+// package's: a file more gives no more of anything
 function model(b, left) {
   const t = new Tags(b, ["triangle", "vertex", "object", "component", "item", "base", "color", "basematerials", "colorgroup", "model"]);
   const objects = new Map(), groups = new Map(), items = [];
@@ -47,15 +47,18 @@ function model(b, left) {
     switch (t.name) {
       case "vertex": {
         if (!now) throw new Bad(DAMAGED);
+        left.corners.take();
+        now.at ??= new Grow(Float64Array, MOST_TRIANGLES * 9, TOO_MANY);
         const x = t.num("x"), y = t.num("y"), z = t.num("z");
         now.at.push3(x * scale, y * scale, z * scale);
         break;
       }
       case "triangle": {
         if (!now) throw new Bad(DAMAGED);
-        const n = now.at.n / 3, v1 = t.num("v1"), v2 = t.num("v2"), v3 = t.num("v3");
+        const n = now.at ? now.at.n / 3 : 0, v1 = t.num("v1"), v2 = t.num("v2"), v3 = t.num("v3");
         if (!(v1 >= 0 && v1 < n && v2 >= 0 && v2 < n && v3 >= 0 && v3 < n)) throw new Bad(DAMAGED);
-        if (--left.triangles < 0) throw new Bad(TOO_MANY);
+        left.triangles.take();
+        now.tri ??= new Grow(Uint32Array, MOST_TRIANGLES * 3, TOO_MANY);
         now.tri.push3(v1, v2, v3);
         // a colour of its own: its group's and its first corner's
         const own = t.attr("p1") >= 0;
@@ -70,24 +73,25 @@ function model(b, left) {
         if (!scale) throw new Bad(DAMAGED);
         break;
       }
-      case "basematerials": case "colorgroup": groups.set(t.text("id"), group = []); break;
-      case "base": group?.push(colour(t.text("displaycolor"))); break;
-      case "color": group?.push(colour(t.text("color"))); break;
+      case "basematerials": case "colorgroup": left.parts.take(); groups.set(t.text("id"), group = []); break;
+      case "base": left.colours.take(); group?.push(colour(t.text("displaycolor"))); break;
+      case "color": left.colours.take(); group?.push(colour(t.text("color"))); break;
       case "object": {
-        if (objects.size >= 10_000) throw new Bad("This model has more parts than can be shown here.");
+        left.parts.take();
         const pid = t.text("pid");
         now = { name: (t.text("name") ?? "").slice(0, 200), pid, colour: groups.get(pid)?.[t.num("pindex")] ?? null,
-          at: new Grow(Float64Array, MOST_TRIANGLES * 9, TOO_MANY), tri: new Grow(Uint32Array, MOST_TRIANGLES * 3, TOO_MANY), paint: null, made: [] };
+          at: null, tri: null, paint: null, made: [] };
         objects.set(t.text("id"), now);
         if (t.empty) now = null;
         break;
       }
       case "component": {
         if (!now) throw new Bad(DAMAGED);
+        left.uses.take();
         now.made.push({ file: t.text("path"), id: t.text("objectid"), m: matrix(t.text("transform"), scale) });
         break;
       }
-      case "item": items.push({ file: t.text("path"), id: t.text("objectid"), m: matrix(t.text("transform"), scale) }); break;
+      case "item": left.uses.take(); items.push({ file: t.text("path"), id: t.text("objectid"), m: matrix(t.text("transform"), scale) }); break;
       default:
     }
   }
@@ -105,7 +109,10 @@ export async function threemf(b) {
   }
   first ??= "3D/3dmodel.model";
   if (!zip.has(first)) throw new Bad(NOT_IT);
-  const left = { triangles: MOST_TRIANGLES };
+  const left = {
+    triangles: new Budget(MOST_TRIANGLES, TOO_MANY), corners: new Budget(MOST_TRIANGLES * 3, TOO_MANY), drawn: new Budget(MOST_TRIANGLES, TOO_MANY),
+    parts: new Budget(MOST_PARTS, TOO_MANY_PARTS), uses: new Budget(MOST_PLACED, TOO_MANY_PARTS), placed: new Budget(MOST_PLACED, TOO_MANY_PARTS), colours: new Budget(100_000, "This model has more colours than can be shown here."),
+  };
   const key = (f) => f.replace(/^\/+/, "").toLowerCase();
   const files = new Map();
   const open = async (f) => {
@@ -122,9 +129,10 @@ export async function threemf(b) {
     const o = (await open(file)).objects.get(id);
     if (!o) throw new Bad(DAMAGED);
     const called = o.name || name;
-    if (o.tri.n) {
+    if (o.tri) {
+      left.placed.take();
+      left.drawn.take(o.tri.n / 3);
       if (!at.has(o)) { at.set(o, parts.length); parts.push({ name: called, colour: o.colour, at: o.at.done(), tri: o.tri.done(), paint: o.paint }); }
-      if (placed.length >= MOST_PLACED) throw new Bad("This model has more parts than can be shown here.");
       placed.push({ part: at.get(o), m, name: called });
     }
     for (const c of o.made) await place(c.file ?? file, c.id, then(c.m, m), called, deep + 1);

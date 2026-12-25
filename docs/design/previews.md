@@ -42,6 +42,7 @@ and `tests/window/previews.mjs` (a real browser).
 |---|---|---|
 | a file made to crash or hang the page | read in a worker, ended after 20 s; any failure shows a line and the text | spoiled files of every kind; a damaged file shows its text |
 | a file that asks for more memory than there is | 64 MiB a file, 256 MiB unpacked and counted as it comes out, 4 million triangles, 10 000 parts, 20 000 places; a size stated is never believed | damaged and hostile packages |
+| limits got round by spreading or repeating | one budget for the whole file: over all files of a package, and a part counts each time it is placed; checked again where every reader's parts meet (`gathered`) | a part placed again and again; objects spread over many files |
 | parts made of parts without end | depth 32, places counted | an object made of itself; ten to the thirtieth parts |
 | XML that grows or fetches | no document type, no entities of a file's own, nothing is fetched | entities of a file's own mean nothing |
 | a name that is markup | names are set as text only | the frame makes every element with the kit's `el` |
