@@ -3,7 +3,10 @@ mod upload;
 pub use upload::{Prepared, Upload};
 #[path = "take.rs"]
 mod take;
-pub use take::{take_reader, take_reader_on, Held, TakeStep, STEP};
+pub use take::{take_reader, take_reader_on, take_reader_noted, Held, TakeStep, CLEANED_UP, STEP};
+#[path = "parts.rs"]
+mod parts;
+pub use parts::Parts;
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
@@ -230,6 +233,8 @@ pub struct GcReport {
     pub deleted: usize,
     pub waiting_for_devices: usize,
     pub worth_repacking: usize,
+    // unused and seen by every device, for the next turn (parts.rs)
+    pub left: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -6562,6 +6567,12 @@ impl Client {
     // seen the mark. A bundle mostly unused is repacked first: its live chunks
     // go up in a new bundle, and once that is stored the old one is unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
+        self.clean(None)
+    }
+
+    // `only`: nothing but bundles made up of these chunks alone, at most so
+    // many deleted, and nothing is repacked for it (parts.rs)
+    fn clean(&mut self, only: Option<(&HashSet<Hash>, usize)>) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
         self.sync()?;
         let mut report = GcReport::default();
@@ -6570,7 +6581,7 @@ impl Client {
             .cat
             .bundles
             .values()
-            .filter(|b| b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
+            .filter(|b| only.is_none() && b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
             .filter_map(|b| match self.fate_of(b, &live) {
                 (BundleFate::Repack, here) => Some((b.id, here)),
                 _ => None,
@@ -6595,7 +6606,7 @@ impl Client {
             .cat
             .bundles
             .values()
-            .filter(|b| b.state == BundleState::Stored)
+            .filter(|b| b.state == BundleState::Stored && only.is_none_or(|(of, _)| parts::all_of(b, of)))
             .cloned()
             .collect();
         let mut unused = Vec::new();
@@ -6617,6 +6628,10 @@ impl Client {
                 BundleFate::Keep | BundleFate::Delete => {}
             }
         }
+        if let Some((_, most)) = only {
+            report.left = unused.len().saturating_sub(most);
+            unused.truncate(most);
+        }
         // The catalog that needs none of them is on this disk and on every
         // box before anything goes: a crash here, or a device that has only
         // some of the boxes to go by, never looks for a file where it was
@@ -6637,7 +6652,9 @@ impl Client {
             let _ = self.dir.remove(self.cache_path(&b.id));
             report.deleted += 1;
         }
-        report.strays = self.clean_strays();
+        if only.is_none() {
+            report.strays = self.clean_strays();
+        }
         self.save()?;
         // the marks made here reach the other devices at their next sync
         self.publish()?;

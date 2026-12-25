@@ -6,7 +6,7 @@
 use crate::device::Device;
 use crate::files::{free, make, names_taken};
 use crate::sitting::{OfSitting, Sitting};
-use commonty_storage::client::ALLOWANCE_FULL;
+use commonty_storage::client::{Parts, ALLOWANCE_FULL, CLEANED_UP};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
@@ -52,6 +52,8 @@ struct Item {
     sent: u64,
     state: State,
     how: Option<How>,
+    // what its tries have entered so far
+    parts: Option<Parts>,
     // told that it is larger than the room left: gone on with, it is tried
     told: bool,
 }
@@ -100,6 +102,8 @@ struct Queue {
     sent: u64,
     pace: VecDeque<(Instant, u64)>,
     dropped: Vec<PathBuf>,
+    // of files that will not come in after all: the storage lets go of them
+    given_up: Vec<Parts>,
 }
 
 impl OfSitting for Queue {
@@ -124,7 +128,7 @@ impl Queue {
         self.next += 1;
         self.count += 1;
         self.total += size;
-        self.items.push_back(Item { id: self.next, source, name, size, sent: 0, state: State::Waiting, how: None, told: false });
+        self.items.push_back(Item { id: self.next, source, name, size, sent: 0, state: State::Waiting, how: None, parts: None, told: false });
     }
 
     fn active(&self) -> bool {
@@ -147,8 +151,14 @@ impl Queue {
             if let Some(i) = self.items.remove(at) {
                 self.count -= 1;
                 self.total = self.total.saturating_sub(i.size);
+                self.give_up(i);
             }
         }
+    }
+
+    // one under way hands its own over once it has ended (`run`)
+    fn give_up(&mut self, i: Item) {
+        self.given_up.extend(i.parts.filter(|_| i.state != State::Sending));
     }
 
     fn view(&mut self) -> Value {
@@ -281,7 +291,7 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
 }
 
 // one file: whether it is in, or asks
-fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, taken: &mut Taken) -> Result<bool, Not> {
+fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, parts: &Parts, taken: &mut Taken) -> Result<bool, Not> {
     let d = s.device();
     let there = taken.has(d, name)?;
     let to = match how {
@@ -313,7 +323,7 @@ fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, tak
     let refused = d.refused_for_room();
     // the names were read before the sync this may wait for: one that comes
     // in with it is not the one a new version was asked for
-    let done = if how == Some(How::Version) { by.take_file(&at, from) } else { by.take_new_file(&at, from) };
+    let done = by.take_noted(&at, how != Some(How::Version), parts, from);
     done.map_err(|why| match () {
         _ if why.ends_with(ALLOWANCE_FULL) => Not::Full(json!({ "of": "account" })),
         _ if d.refused_for_room() > refused => Not::Full(json!({ "of": "disk" })),
@@ -363,6 +373,12 @@ impl Taken {
 fn run(s: &Sitting) {
     let mut taken = Taken { names: BTreeSet::new(), read: None, took: Duration::ZERO };
     loop {
+        for p in s.memory(|q: &mut Queue| std::mem::take(&mut q.given_up)).unwrap_or_default() {
+            match s.device().by("files").with_client_mut_bg(|c| c.give_up(&p).map_err(|e| e.to_string())) {
+                Ok(()) => s.device().let_go_soon(),
+                Err(e) => eprintln!("uploads: the parts of one that was stopped stay for a day: {e}"),
+            }
+        }
         // the first of what is left; none: the next `go` begins again
         let root = s.memory(|q: &mut Queue| q.roots.first().cloned()).flatten();
         if let Some((n, at, name)) = root {
@@ -375,19 +391,34 @@ fn run(s: &Sitting) {
             let next = i.map(|i| {
                 i.state = State::Sending;
                 i.sent = 0;
-                (i.id, i.source.clone(), i.name.clone(), i.how)
+                if i.parts.is_none() { i.parts = Parts::new().ok(); }
+                (i.id, i.source.clone(), i.name.clone(), i.how, i.parts.clone())
             });
-            q.running = next.is_some() || !q.roots.is_empty();
+            q.running = next.is_some() || !q.roots.is_empty() || !q.given_up.is_empty();
             (next, q.running)
         });
-        let (id, source, name, how) = match next {
+        let (id, source, name, how, parts) = match next {
             Some((Some(next), _)) => next,
             Some((None, true)) => continue,
             _ => return,
         };
-        let did = take(s, id, &source, &name, how, &mut taken);
+        let did = loop {
+            let Some(parts) = &parts else { break Err(Not::Failed("no random numbers from this computer".into())) };
+            match take(s, id, &source, &name, how, parts, &mut taken) {
+                // another device's cleanup took a part of it: read again, from
+                // its start, by itself. What is still there is not stored twice
+                Err(Not::Failed(why)) if why.ends_with(CLEANED_UP) => {
+                    s.memory(|q: &mut Queue| if let Some(i) = q.items.iter_mut().find(|i| i.id == id) { i.sent = 0 });
+                }
+                did => break did,
+            }
+        };
         s.memory(|q: &mut Queue| {
-            let Some(at) = q.items.iter().position(|i| i.id == id) else { return };
+            let Some(at) = q.items.iter().position(|i| i.id == id) else {
+                // stopped meanwhile; or in all the same, and then none are noted
+                q.given_up.extend(parts);
+                return;
+            };
             match did {
                 Ok(true) => {
                     q.done += 1;
@@ -497,17 +528,18 @@ impl Device {
 
     /// One not added after all, or everything not in yet; what is in stays
     pub fn upload_stop(&self, id: Option<u64>) -> Result<Value, String> {
-        queue(self, |q| match id {
-            Some(id) => q.drop_item(id),
+        let more = queue(self, |q| match id {
+            Some(id) => { q.drop_item(id); !q.given_up.is_empty() }
             None => {
-                q.items.clear();
+                for i in std::mem::take(&mut q.items) { q.give_up(i); }
                 q.roots.clear();
                 q.count = q.done;
                 q.total = q.sent;
                 (q.paused, q.full) = (false, None);
+                !q.given_up.is_empty()
             }
         })?;
-        self.uploads()
+        if more { self.uploads_go() } else { self.uploads() }
     }
 }
 
@@ -749,6 +781,83 @@ mod tests {
         until("gone on with", || d.uploads().unwrap()["items"][0]["sent"].as_u64() > Some(0));
         d.upload_stop(None).unwrap();
         until("ended", || queue(&d, |q| !q.running).unwrap());
+    }
+
+    // more than a read ahead (64 MB), none of it alike
+    fn film(at: &Path) -> Vec<u8> {
+        let mut bytes = vec![0u8; 80 << 20];
+        blake3::Hasher::new().finalize_xof().fill(&mut bytes);
+        std::fs::write(at, &bytes).unwrap();
+        bytes
+    }
+
+    // stopped, or failed and then taken off the list: what came in of it is
+    // let go of by itself, and what was there before stays
+    #[test]
+    fn what_a_stopped_upload_left_goes_by_itself() {
+        for failed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+            d.save_file("keep.txt", &vec![7; 100_000]).unwrap();
+            let at = tmp.path().join("film.mkv");
+            film(&at);
+            let kept = || d.read_copy().unwrap().kept_bytes();
+            let before = kept();
+            // its last steps wait, so that it is stopped with parts in
+            let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let (h, limit) = (hold.clone(), before + (30 << 20));
+            *d.in_step.lock().unwrap() = Some(Box::new(move |c| {
+                if failed { c.limit = Some(limit); return; }
+                while c.kept_bytes() > limit && h.load(std::sync::atomic::Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(5)); }
+            }));
+            d.upload(vec![at], "").unwrap();
+            until("parts are in", || kept() > before + (16 << 20) && (!failed || !d.uploads().unwrap()["full"].is_null()));
+            let began = Instant::now();
+            d.upload_stop(None).unwrap();
+            assert!(began.elapsed() < Duration::from_secs(1), "Stop waits for nothing");
+            hold.store(false, std::sync::atomic::Ordering::SeqCst);
+            until("ended", || queue(&d, |q| !q.running && q.given_up.is_empty()).unwrap());
+            *d.in_step.lock().unwrap() = None;
+            assert!(d.read_copy().unwrap().parts_due(), "failed {failed}");
+            // as the syncs of both go on: all comes free but the bundle it
+            // shares with keep.txt (16 MiB, and the chunk that goes past it)
+            d.with_client_mut(|c| { c.limit = None; Ok(()) }).unwrap();
+            let full = kept();
+            for _ in 0..4 {
+                d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                d.let_go_soon();
+                d.let_go_parts();
+                b.sync().unwrap();
+            }
+            assert!(kept() < full && kept() < before + (20 << 20), "failed {failed}: {before}, {full}, now {}", kept());
+            assert_eq!(d.get_file("keep.txt").unwrap(), vec![7; 100_000]);
+            assert!(d.get_file("film.mkv").is_err());
+        }
+    }
+
+    // another device's cleanup marks every part while it comes in, and then
+    // takes them: it goes in all the same, and nobody presses anything
+    #[test]
+    fn a_part_cleaned_up_meanwhile_is_read_again_by_itself() {
+        for taken in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = opened(tmp.path());
+            let at = tmp.path().join("film.mkv");
+            let bytes = film(&at);
+            let mut left = 1;
+            *d.in_step.lock().unwrap() = Some(Box::new(move |c| {
+                if left == 0 || c.kept_bytes() < 60 << 20 { return; }
+                left -= 1;
+                let all: Vec<_> = c.cat.bundles.keys().copied().collect();
+                for id in all {
+                    if taken { c.cat.bundles.remove(&id); c.cat.chunks.retain(|_, l| l.bundle != id); } else { c.cat.condemned.entry(id).or_default(); }
+                }
+            }));
+            d.upload(vec![at], "").unwrap();
+            assert_eq!(quiet(&d)["items"], json!([]), "taken {taken}");
+            *d.in_step.lock().unwrap() = None;
+            assert!(d.get_file("film.mkv").unwrap() == bytes);
+        }
     }
 
     // written to while it is read: not some of the old and some of the new

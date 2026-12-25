@@ -231,6 +231,7 @@ crate::device: impl By<'_>
 crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
+crate::device: impl By<'_> :: pub fn take_noted(&self, name: &str, new: bool, parts: &commonty_storage::client::Parts, reader: &mut dyn std::io::Read) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>

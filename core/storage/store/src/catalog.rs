@@ -528,8 +528,9 @@ impl Catalog {
                 u64::MAX - g
             };
             match self.chunks.get(id) {
+                // (a place in a bundle that is gone is none)
                 Some(mine)
-                    if (doomed(&mine.bundle), older(&mine.bundle), mine.bundle)
+                    if !self.gone.contains_key(&mine.bundle) && (doomed(&mine.bundle), older(&mine.bundle), mine.bundle)
                         <= (doomed(&loc.bundle), older(&loc.bundle), loc.bundle) => {}
                 _ => {
                     self.chunks.insert(*id, *loc);

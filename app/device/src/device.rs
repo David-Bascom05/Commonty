@@ -181,7 +181,7 @@ impl std::ops::Deref for Device {
 
 /// run inside each step of `take_file`, given the client it holds
 #[cfg(test)]
-pub(crate) type InStep = Box<dyn FnMut(&Client) + Send>;
+pub(crate) type InStep = Box<dyn FnMut(&mut Client) + Send>;
 
 pub struct Parts {
     pub dir: PathBuf,
@@ -229,6 +229,8 @@ pub struct Parts {
     // run inside each step of `take_file`, with the client held
     #[cfg(test)]
     pub(crate) in_step: Mutex<Option<InStep>>,
+    // when parts of uploads given up were last let go of (`let_go_parts`)
+    parts_at: std::sync::atomic::AtomicU64,
     // writes this device had no room for (`refused_for_room`)
     no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
@@ -348,13 +350,19 @@ impl By<'_> {
     }
 
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.device.take_file_by(Some(self.app), name, false, reader)
+        self.device.take_file_by(Some(self.app), name, false, None, reader)
     }
 
     /// A new file, never a new version of one: what has the name by the time
     /// it is in, brought by a sync it waited for, stays beside it
     pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.device.take_file_by(Some(self.app), name, true, reader)
+        self.device.take_file_by(Some(self.app), name, true, None, reader)
+    }
+
+    /// Either of the two, with what it enters noted under `parts`: given up,
+    /// the storage lets go of it (`Client::give_up`)
+    pub fn take_noted(&self, name: &str, new: bool, parts: &commonty_storage::client::Parts, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.device.take_file_by(Some(self.app), name, new, Some(parts), reader)
     }
 }
 
@@ -563,6 +571,7 @@ impl Device {
             arranges: std::sync::atomic::AtomicBool::new(crate::files::ARRANGES),
             #[cfg(test)]
             in_step: Mutex::new(None),
+            parts_at: std::sync::atomic::AtomicU64::new(0),
             no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
@@ -1306,8 +1315,37 @@ impl Device {
         steps.done("services");
         if after.is_ok() {
             self.sign_keeps_behind();
+            if whole {
+                self.let_go_parts();
+            }
         }
+        steps.done("uploads given up");
         Some(after.map(|_| whole))
+    }
+
+    // What uploads that never became a file left (storage.md, Taking in a
+    // large file). A few bundles a turn, so what a person does meanwhile waits
+    // for one short turn at most; while other devices have not seen the mark,
+    // looked at again every ten minutes
+    pub(crate) fn let_go_parts(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        const A_TURN: usize = 4;
+        const AGAIN: u64 = 600;
+        if now().saturating_sub(self.parts_at.load(SeqCst)) < AGAIN || !self.read_copy().is_ok_and(|c| c.parts_due()) {
+            return;
+        }
+        self.parts_at.store(now(), SeqCst);
+        match self.with_client_away(|c| c.let_go(A_TURN)) {
+            Some(Ok(true)) => self.let_go_soon(),
+            Some(Err(e)) => eprintln!("sync: parts of uploads given up stay for now: {e}"),
+            Some(Ok(false)) | None => {}
+        }
+    }
+
+    /// At the next look of the sync loop, not in ten minutes
+    pub(crate) fn let_go_soon(&self) {
+        self.parts_at.store(0, std::sync::atomic::Ordering::SeqCst);
+        self.sync_soon();
     }
 
     // the keep records due since, on the read copy and threads of their own:
@@ -1607,11 +1645,11 @@ impl Device {
     /// one step at most. A lock ends it with no file; the same file given
     /// again is not stored or sent a second time
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.take_file_by(None, name, false, reader)
+        self.take_file_by(None, name, false, None, reader)
     }
 
-    fn take_file_by(&self, by: Option<&'static str>, name: &str, new: bool, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        use commonty_storage::client::{take_reader, take_reader_on, TakeStep};
+    fn take_file_by(&self, by: Option<&'static str>, name: &str, new: bool, parts: Option<&commonty_storage::client::Parts>, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        use commonty_storage::client::{take_reader, take_reader_noted, take_reader_on, TakeStep};
         let sitting = self.sitting();
         let mut held = |step: &mut TakeStep<'_>| {
             // whoever waits for the client goes first
@@ -1634,7 +1672,11 @@ impl Device {
             })
             .map_err(commonty_storage::Error::Refused)
         };
-        let done = if new { take_reader_on(name, reader, None, &mut held) } else { take_reader(name, reader, &mut held) };
+        let done = match parts {
+            Some(parts) => take_reader_noted(name, reader, new, parts, &mut held),
+            None if new => take_reader_on(name, reader, None, &mut held),
+            None => take_reader(name, reader, &mut held),
+        };
         done.map(|_| ())
         // for lack of room outside a step (the copy it reads ahead)
         .map_err(|e| self.write_failed(e))

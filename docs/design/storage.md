@@ -181,10 +181,18 @@ first, so a save, a sync and a lock wait for one step at most.
 
 - A lock or a crash leaves no file. The same file given again finds what was
   stored of it: none of that is stored or sent twice.
+- What an upload enters itself is noted on this device's disk before it is
+  there (`store/src/parts.rs`). Given up, or not tried again for a day, those
+  chunks are let go of by cleanup's own rules (marked, then deleted once every
+  device has seen the mark), and only bundles made up of such chunks alone:
+  none in use, none pinned, nothing else unused, and nothing repacked. A few
+  bundles a turn, after a whole sync. So up to a bundle at each end of an
+  upload stays for cleanup, and what is not sent yet waits until it is.
 - Each chunk is pinned for a day from when it is entered. Pins are written
   with the whole catalog and not with the log, so a crash can lose them, and an
-  error lets go of them at once. So a file that takes longer than a day, or is
-  paused longer, may be refused at its end and must then be given again.
+  error lets go of them at once. A chunk that cleanup marked meanwhile goes
+  into another bundle at the file's end. One that is gone altogether refuses
+  the file (`CLEANED_UP`), and Files' uploads then read it again by themselves.
 - A save of the same name made meanwhile stays beside the file. One taken in
   as a new file (`take_reader_on`) goes beside whatever has its name by its
   end, also what a sync brought in between two steps.
