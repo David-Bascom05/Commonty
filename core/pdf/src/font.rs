@@ -20,13 +20,21 @@ pub struct Glyph {
     pub space: bool,
 }
 
+/// How a stand-in is made to look like the bold or slanted font a PDF names, when the library has no cut of
+/// its own (the one variable font has a weight axis; a slant is a shear of its outlines)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Style {
+    pub bold: bool,
+    pub oblique: bool,
+}
+
 /// Where a font's outlines come from
 #[derive(Clone, Debug)]
 pub enum Face {
     /// the file's own TrueType or OpenType program
     Embedded(Arc<Vec<u8>>),
     /// one of the library's fonts, standing in for a font the file does not carry
-    Stand(&'static [u8]),
+    Stand(&'static [u8], Style),
     /// a Type 1 program (FontFile), its charstrings run by `type1.rs`
     Type1(Arc<crate::type1::Type1>),
     /// a font with no stand-in (Symbol, Zapf Dingbats): its place is left empty
@@ -253,10 +261,11 @@ impl Font {
     /// A character's advance in the stand-in font, in thousandths of the size
     fn face_advance(&self, ch: Option<char>) -> Option<f64> {
         let data = match &self.face {
-            Face::Stand(d) => *d,
+            Face::Stand(d, _) => *d,
             _ => return None,
         };
-        let face = ttf_parser::Face::parse(data, 0).ok()?;
+        let style = match &self.face { Face::Stand(_, s) => *s, _ => Style::default() };
+        let face = crate::glyph::open(data, style)?;
         let g = face.glyph_index(ch?)?;
         Some(face.glyph_hor_advance(g)? as f64 * 1000.0 / face.units_per_em() as f64)
     }
@@ -339,8 +348,8 @@ pub fn stand_in(base_font: &str) -> Face {
     let italic = name.contains("italic") || name.contains("oblique");
     let serif = ["times", "georgia", "garamond", "palatino", "minion", "cambria", "bookman", "century", "serif"].iter().any(|k| name.contains(k)) && !name.contains("sans");
     if serif {
-        Face::Stand(crate::fonts::times(bold, italic))
+        Face::Stand(crate::fonts::times(bold, italic), Style::default())
     } else {
-        Face::Stand(crate::fonts::PUBLIC_SANS)
+        Face::Stand(crate::fonts::PUBLIC_SANS, Style { bold, oblique: italic })
     }
 }

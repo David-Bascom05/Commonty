@@ -647,3 +647,263 @@ fn tiling_patterns_repeat_their_cell_over_the_shape() {
     assert_eq!(g.pixel(5, 95), [0, 0, 255, 255]);
     assert_eq!(g.pixel(15, 95), WHITE);
 }
+
+#[test]
+fn colour_spaces_set_by_cs_paint_in_their_own_components() {
+    let page = |res_cs: &str, content: &str| {
+        let cc = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ColorSpace << {res_cs} >> >> >>")),
+            (4, cc),
+            (5, "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".into()),
+            (6, "<< /N 1 /Length 0 >>\nstream\n\nendstream".into()),
+            (7, "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>".into()),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs)).pixel(50, 50)
+    };
+    // a tint of 1 in a Separation is the darkest the alternate has (here a gray that goes to black)
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S cs 1 scn 0 0 100 100 re f"), [0, 0, 0, 255]);
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S cs 0 scn 0 0 100 100 re f"), WHITE);
+    // the same for the stroke operators
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S CS 1 SCN 0 0 100 100 re f /S cs 1 scn 0 0 100 100 re f"), [0, 0, 0, 255]);
+    // a spot colour that goes through CMYK
+    assert_eq!(page("/S [/Separation /Cyan /DeviceCMYK 7 0 R]", "/S cs 1 scn 0 0 100 100 re f"), [0, 255, 255, 255]);
+    // ICCBased with one component is a gray: 1 is white; with three, RGB
+    assert_eq!(page("/I [/ICCBased 6 0 R]", "/I cs 0.2 sc 0 0 100 100 re f"), [51, 51, 51, 255]);
+    // Indexed: component 1 is the second entry of the table
+    assert_eq!(page("/X [/Indexed /DeviceRGB 1 <ff0000 0000ff>]", "/X cs 1 sc 0 0 100 100 re f"), [0, 0, 255, 255]);
+    // the starting colour of Indexed is its first entry, and of a Separation the full tint
+    assert_eq!(page("/X [/Indexed /DeviceRGB 1 <ff0000 0000ff>]", "/X cs 0 0 100 100 re f"), [255, 0, 0, 255]);
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S cs 0 0 100 100 re f"), [0, 0, 0, 255]);
+}
+
+// a TrueType font whose only character table is the Macintosh one, by the code itself (what many
+// subsetters write): Tinos with its `cmap` replaced
+fn mac_only(font: &[u8], codes: &[(u8, u16)]) -> Vec<u8> {
+    let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let mut tables: Vec<([u8; 4], Vec<u8>)> = vec![];
+    for i in 0..n {
+        let e = 12 + 16 * i;
+        let tag: [u8; 4] = font[e..e + 4].try_into().unwrap();
+        let (off, len) = (u32::from_be_bytes(font[e + 8..e + 12].try_into().unwrap()) as usize, u32::from_be_bytes(font[e + 12..e + 16].try_into().unwrap()) as usize);
+        if &tag == b"cmap" {
+            let mut sub = vec![0u8, 0, 1, 6, 0, 0, 0, 0]; // format 0, length 262, language 0
+            sub.splice(2..4, 262u16.to_be_bytes());
+            let mut ids = vec![0u8; 256];
+            for (c, g) in codes { ids[*c as usize] = *g as u8; }
+            sub.extend_from_slice(&ids);
+            let mut t = vec![0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 12];
+            t.extend_from_slice(&sub);
+            tables.push((tag, t));
+        } else {
+            tables.push((tag, font[off..off + len].to_vec()));
+        }
+    }
+    let mut out = font[..12].to_vec();
+    let mut at = 12 + 16 * n;
+    for (tag, data) in &tables {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&(at as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        at += data.len().div_ceil(4) * 4;
+    }
+    for (_, data) in &tables {
+        out.extend_from_slice(data);
+        out.extend(std::iter::repeat_n(0, data.len().div_ceil(4) * 4 - data.len()));
+    }
+    out
+}
+
+#[test]
+fn a_truetype_font_with_only_a_macintosh_table_is_drawn_by_the_code() {
+    let tinos = commonty_pdf::fonts::times(false, false);
+    let face = ttf_parser::Face::parse(tinos, 0).unwrap();
+    let gid = face.glyph_index('R').unwrap().0;
+    let font_file = mac_only(tinos, &[(82, gid)]);
+    // no Unicode table is left: the glyph can only come from the code
+    assert!(ttf_parser::Face::parse(&font_file, 0).unwrap().glyph_index('R').is_none());
+    let draw_with = |enc: &str| {
+        let mut prog = format!("6 0 obj\n<< /Length {} /Length1 {} >>\nstream\n", font_file.len(), font_file.len()).into_bytes();
+        prog.extend_from_slice(&font_file);
+        prog.extend_from_slice(b"\nendstream\nendobj\n7 0 obj\n<< /Type /FontDescriptor /FontName /AAAAAA+Foo /Flags 32 /FontFile2 6 0 R >>\nendobj\n");
+        let font = format!("<< /Type /Font /Subtype /TrueType /BaseFont /AAAAAA+Foo {enc} /FirstChar 82 /LastChar 82 /Widths [600] /FontDescriptor 7 0 R >>");
+        draw(text_page(&font, "BT /F1 50 Tf 10 20 Td (R) Tj ET", prog))
+    };
+    let mac = draw_with("/Encoding /MacRomanEncoding");
+    assert!(!ink(&mac).is_empty());
+    // symbolic fonts without an encoding take the same way
+    assert_eq!(mac, draw_with(""));
+}
+
+#[test]
+fn a_sans_stand_in_follows_the_weight_and_slant_the_name_asks_for() {
+    let draw_named = |name: &str| {
+        let font = format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>");
+        ink(&draw(text_page(&font, "BT /F1 40 Tf 5 30 Td (Hxl) Tj ET", vec![])))
+    };
+    let (regular, bold, oblique) = (draw_named("Helvetica"), draw_named("Helvetica-Bold"), draw_named("Helvetica-Oblique"));
+    // heavier strokes: clearly more ink
+    assert!(bold.len() * 100 > regular.len() * 115, "{} vs {}", bold.len(), regular.len());
+    // the same glyphs slanted: the top moves right, the baseline stays
+    let top = |v: &[(usize, usize)]| { let y0 = v.iter().map(|p| p.1).min().unwrap(); v.iter().filter(|p| p.1 == y0).map(|p| p.0).sum::<usize>() / v.iter().filter(|p| p.1 == y0).count() };
+    assert!(top(&oblique) > top(&regular) + 3, "{} vs {}", top(&oblique), top(&regular));
+}
+
+#[test]
+fn text_modes_four_to_seven_paint_like_zero_to_three_and_clip() {
+    let helv = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    let ink_of = |c: &str| ink(&draw(text_page(helv, c, vec![]))).len();
+    let plain = ink_of("BT /F1 60 Tf 10 20 Td (H) Tj ET");
+    assert!(plain > 200);
+    // 4: fill and clip; the clip closes at ET, a later fill shows only inside the glyph
+    assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 4 Tr (H) Tj ET"), plain);
+    // 7: only the clip: nothing yet, then the page painted through the letter
+    assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 7 Tr (H) Tj ET"), 0);
+    let through = ink_of("BT /F1 60 Tf 10 20 Td 7 Tr (H) Tj ET 0 0 100 100 re f");
+    assert!(through.abs_diff(plain) * 50 < plain, "{through} vs {plain}");
+    // 3: invisible, and no clip
+    assert_eq!(ink_of("BT /F1 60 Tf 10 20 Td 3 Tr (H) Tj ET"), 0);
+    assert!(ink_of("BT /F1 60 Tf 10 20 Td 3 Tr (H) Tj ET 0 0 100 100 re f") > 9000);
+}
+
+#[test]
+fn annotations_are_drawn_by_their_appearance_stream_fitted_into_their_rectangle() {
+    let page = |annot: &str| {
+        let ap = "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 25 >>\nstream\n1 0 0 rg 0 0 10 10 re f\nendstream";
+        let off = "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 25 >>\nstream\n0 0 1 rg 0 0 10 10 re f\nendstream";
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [6 0 R] >>".into()),
+            (5, ap.into()),
+            (6, annot.into()),
+            (7, off.into()),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs))
+    };
+    // a 10 x 10 form stretched into a 40 x 20 rectangle at (30, 60): page y runs up, the bitmap's down
+    let b = page("<< /Type /Annot /Subtype /Stamp /Rect [30 60 70 80] /AP << /N 5 0 R >> >>");
+    assert_eq!(b.pixel(50, 30), [255, 0, 0, 255]);
+    assert_eq!(b.pixel(32, 21), [255, 0, 0, 255]);
+    assert_eq!(b.pixel(75, 30), WHITE);
+    assert_eq!(b.pixel(50, 50), WHITE);
+    // states: the one /AS names
+    let on = page("<< /Type /Annot /Subtype /Widget /Rect [30 60 70 80] /AS /On /AP << /N << /On 5 0 R /Off 7 0 R >> >> >>");
+    assert_eq!(on.pixel(50, 30), [255, 0, 0, 255]);
+    let off = page("<< /Type /Annot /Subtype /Widget /Rect [30 60 70 80] /AS /Off /AP << /N << /On 5 0 R /Off 7 0 R >> >> >>");
+    assert_eq!(off.pixel(50, 30), [0, 0, 255, 255]);
+    // hidden, and with no appearance, they draw nothing
+    assert_eq!(page("<< /Type /Annot /Subtype /Stamp /F 2 /Rect [30 60 70 80] /AP << /N 5 0 R >> >>").pixel(50, 30), WHITE);
+    assert_eq!(page("<< /Type /Annot /Subtype /Link /Rect [30 60 70 80] >>").pixel(50, 30), WHITE);
+}
+
+#[test]
+fn an_ext_g_state_sets_the_line_cap_join_miter_and_dash() {
+    let page = |gs: &str| {
+        let c = "/G gs 10 w 10 50 m 90 50 l S";
+        let cc = format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /G << {gs} >> >> >> >>")),
+            (4, cc),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs))
+    };
+    // zero-length dashes with round caps are dots, every 20 units
+    let dots = page("/LC 1 /D [[0 20] 0]");
+    assert_eq!(dots.pixel(30, 50), [0, 0, 0, 255]);
+    assert_eq!(dots.pixel(20, 50), WHITE);
+    assert_eq!(dots.pixel(50, 50), [0, 0, 0, 255]);
+    // a butt cap ends the line at its end point; a square one 5 units past it
+    assert_eq!(page("/LC 0").pixel(93, 50), WHITE);
+    assert_eq!(page("/LC 2").pixel(93, 50), [0, 0, 0, 255]);
+}
+
+#[test]
+fn the_rest_of_the_blend_modes_mix_with_what_is_under() {
+    let page = |bm: &str| {
+        let c = "1 1 0 rg 0 0 100 100 re f /G2 gs 0 1 1 rg 0 0 100 100 re f";
+        let ext = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /G2 << /BM /{bm} >> >> >> >>");
+        let cc = format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, ext),
+            (4, cc),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs)).pixel(50, 50)
+    };
+    // backdrop yellow (1 1 0), source cyan (0 1 1), channel by channel (11.3.5)
+    assert_eq!(page("HardLight"), [0, 255, 255, 255]);
+    assert_eq!(page("SoftLight"), [255, 255, 0, 255]);
+    assert_eq!(page("ColorDodge"), [255, 255, 0, 255]);
+    assert_eq!(page("ColorBurn"), [255, 255, 0, 255]);
+    // the non-separable ones: luminosity of the source on the colour of the backdrop (0.89 to 0.7, clipped back into range)
+    let l = page("Luminosity");
+    assert!((l[0] as i32 - 201).abs() <= 1 && l[0] == l[1] && l[2] == 0, "{l:?}");
+    // a gray source changes the saturation and keeps the hue's luminosity: no colour left of the yellow
+    let page_gray = |bm: &str| {
+        let c = "1 1 0 rg 0 0 100 100 re f /G2 gs 0.5 g 0 0 100 100 re f";
+        let ext = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /G2 << /BM /{bm} >> >> >> >>");
+        let cc = format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, ext),
+            (4, cc),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs)).pixel(50, 50)
+    };
+    let s = page_gray("Saturation");
+    assert!(s[0] == s[1] && s[1] == s[2], "{s:?}");
+    let c = page_gray("Color");
+    assert!(c[0] == c[1] && c[1] == c[2], "{c:?}");
+    // Hue of a gray source over yellow: no hue to take, so the backdrop's luminosity stands as a gray
+    let h = page_gray("Hue");
+    assert!(h[0] == h[1] && h[1] == h[2], "{h:?}");
+}
+
+// what a hostile file may cost: the time of a page and the memory of its bitmap are limits of the crate
+#[test]
+fn a_page_that_would_take_for_ever_stops_at_its_time_limit() {
+    // two million fills of a 4000 x 4000 page: seconds of work at the least
+    let content = "0 0 4000 4000 re f ".repeat(2_000_000);
+    let cc = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let objs: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 4000 4000] /Contents 4 0 R >>".into()),
+        (4, cc),
+    ];
+    let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let limits = Limits { page_ms: 300, ..Limits::default() };
+    let d = Document::open(support::classic(&refs), limits, &Cancel::new()).unwrap();
+    let p = d.pages(&Cancel::new()).unwrap();
+    let t = std::time::Instant::now();
+    let r = d.render_page(&p[0], 1.0, &Cancel::new());
+    assert!(matches!(r, Err(commonty_pdf::Error::Limit(_))), "{:?}", r.err());
+    assert!(t.elapsed().as_millis() < 2000, "{} ms", t.elapsed().as_millis());
+}
+
+#[test]
+fn a_page_of_a_size_no_bitmap_could_hold_is_refused_before_it_is_drawn() {
+    let objs: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200000 200000] >>".into()),
+    ];
+    let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let d = Document::open(support::classic(&refs), Limits::default(), &Cancel::new()).unwrap();
+    let p = d.pages(&Cancel::new()).unwrap();
+    let r = d.render_page(&p[0], 2.0, &Cancel::new());
+    assert!(matches!(r, Err(commonty_pdf::Error::Limit(_))));
+}

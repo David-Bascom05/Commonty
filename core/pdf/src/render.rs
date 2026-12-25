@@ -11,9 +11,9 @@ use crate::function::Function;
 use crate::image::{space, Space};
 use crate::glyph::{outline, Cmd};
 use crate::object::{Dict, Name, ObjId, Object};
+use crate::page::Page;
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::page::Page;
 use crate::raster::{coverage, stroke, Bitmap, Blend, Cap, Join, Mask, Path, Poly, Rule, Stroke};
 use crate::text::Mat;
 
@@ -51,6 +51,8 @@ struct Gs {
     mode: i64,
     pat: Option<Arc<(Shading, Mat)>>,
     tile: Option<Arc<Tile>>,
+    fill_cs: Cs,
+    stroke_cs: Cs,
     blend: Blend,
     /// the clip as it was before a soft mask was folded into it
     smask_from: Option<Option<Mask>>,
@@ -70,6 +72,76 @@ fn gray(g: f64) -> [u8; 3] {
 fn rgb(r: f64, g: f64, b: f64) -> [u8; 3] {
     let f = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     [f(r), f(g), f(b)]
+}
+
+/// A colour space the content paints in (8.6): the device ones, and the others as what they reduce to
+#[derive(Clone)]
+enum Cs {
+    Gray,
+    Rgb,
+    Cmyk,
+    Lab,
+    /// Separation and DeviceN: tints through a function to the alternate space
+    Tint(Box<Cs>, Option<Arc<Function>>, usize),
+    Indexed(Box<Cs>, Arc<Vec<u8>>),
+    Pattern,
+}
+
+impl Cs {
+    fn comps(&self) -> usize {
+        match self {
+            Cs::Gray | Cs::Indexed(..) => 1,
+            Cs::Rgb | Cs::Lab => 3,
+            Cs::Cmyk => 4,
+            Cs::Tint(_, _, n) => *n,
+            Cs::Pattern => 0,
+        }
+    }
+
+    /// The colour of `v` components; the starting colour of a space has all of them at their default
+    fn colour(&self, v: &[f64]) -> [u8; 3] {
+        let g = |i: usize| v.get(i).copied().unwrap_or(0.0);
+        match self {
+            Cs::Gray => gray(g(0)),
+            Cs::Rgb => rgb(g(0), g(1), g(2)),
+            Cs::Cmyk => cmyk(g(0), g(1), g(2), g(3)),
+            Cs::Lab => lab(g(0), g(1), g(2)),
+            Cs::Tint(alt, f, n) => {
+                let out = f.as_ref().filter(|_| *n == 1).map(|f| f.eval(g(0)));
+                match out {
+                    Some(o) if !o.is_empty() => alt.colour(&o),
+                    // no function this can run: a tint is a darkness
+                    _ => gray(1.0 - v.iter().copied().fold(0.0f64, f64::max)),
+                }
+            }
+            Cs::Indexed(base, table) => {
+                let n = base.comps().max(1);
+                let i = (g(0).max(0.0) as usize).min(table.len() / n - 1);
+                let c: Vec<f64> = table[i * n..i * n + n].iter().map(|b| *b as f64 / 255.0).collect();
+                base.colour(&c)
+            }
+            Cs::Pattern => [0; 3],
+        }
+    }
+
+    fn start(&self) -> [u8; 3] {
+        match self {
+            Cs::Tint(_, _, n) => self.colour(&vec![1.0; *n]),
+            Cs::Cmyk => cmyk(0.0, 0.0, 0.0, 1.0),
+            _ => self.colour(&[0.0, 0.0, 0.0]),
+        }
+    }
+}
+
+/// CIE L*a*b* (D50) to sRGB
+fn lab(l: f64, a: f64, b: f64) -> [u8; 3] {
+    let fy = (l + 16.0) / 116.0;
+    let (fx, fz) = (fy + a / 500.0, fy - b / 200.0);
+    let f = |t: f64| if t * t * t > 0.008856 { t * t * t } else { (t - 16.0 / 116.0) / 7.787 };
+    let (x, y, z) = (0.9642 * f(fx), f(fy), 0.8249 * f(fz));
+    let lin = [3.1339 * x - 1.6169 * y - 0.4906 * z, -0.9788 * x + 1.9161 * y + 0.0335 * z, 0.0720 * x - 0.2290 * y + 1.4057 * z];
+    let c = |v: f64| { let v = v.clamp(0.0, 1.0); if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 } };
+    rgb(c(lin[0]), c(lin[1]), c(lin[2]))
 }
 
 /// The colour a number of components stands for: 1 gray, 3 RGB, 4 CMYK
@@ -175,11 +247,14 @@ struct R<'a> {
     base: Mat,
     t3_depth: usize,
     sm_depth: usize,
+    text_clip: Vec<Poly>,
 }
 
 impl Document {
     /// Draws `page` at `scale` pixels to the point (1.0 is 72 dpi): white paper and what the page paints
     pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap> {
+        // one page takes `Limits::page_ms` at most, whoever asks
+        let cancel = &cancel.within(self.limits().page_ms);
         let (w, h) = page.size();
         let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         let (pw, ph) = ((w * scale).ceil().max(1.0), (h * scale).ceil().max(1.0));
@@ -191,11 +266,12 @@ impl Document {
         // the matrix from user space to the bitmap: where the origin and the two unit steps go
         let (o, ux, uy) = (page.to_view(0.0, 0.0), page.to_view(1.0, 0.0), page.to_view(0.0, 1.0));
         let base = Mat([(ux.0 - o.0) * scale, (ux.1 - o.1) * scale, (uy.0 - o.0) * scale, (uy.1 - o.1) * scale, o.0 * scale, o.1 * scale]);
-        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0 };
+        let mut r = R { doc: self, cancel, bm, ops_left: self.limits().operators, fonts: HashMap::new(), base, t3_depth: 0, sm_depth: 0, text_clip: vec![] };
         let data = self.page_content(page, cancel)?;
         let res = self.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
-        let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, blend: Blend::Normal, smask_from: None };
-        r.run(&data, &res, gs, 0)?;
+        let gs = Gs { ctm: base, fill: [0; 3], stroke: [0; 3], fa: 1.0, sa: 1.0, width: 1.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: vec![], phase: 0.0, clip: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, mode: 0, pat: None, tile: None, fill_cs: Cs::Gray, stroke_cs: Cs::Gray, blend: Blend::Normal, smask_from: None };
+        r.run(&data, &res, gs.clone(), 0)?;
+        r.annotations(page, &gs)?;
         Ok(r.bm)
     }
 }
@@ -213,7 +289,7 @@ impl R<'_> {
         let mut n = 0u64;
         for op in &ops {
             n += 1;
-            if n % 2048 == 0 {
+            if n % 16 == 0 {
                 self.cancel.check()?;
             }
             self.bm.blend = gs.blend;
@@ -231,33 +307,50 @@ impl R<'_> {
                     gs.dash = op.operands.first().and_then(Object::as_array).map(|a| a.iter().take(64).filter_map(Object::as_f64).collect()).unwrap_or_default();
                     gs.phase = op.num(1);
                 }
-                b"g" => { gs.fill = gray(op.num(0)); gs.pat = None; gs.tile = None }
-                b"G" => gs.stroke = gray(op.num(0)),
-                b"rg" => { gs.fill = rgb(op.num(0), op.num(1), op.num(2)); gs.pat = None; gs.tile = None }
-                b"RG" => gs.stroke = rgb(op.num(0), op.num(1), op.num(2)),
-                b"k" => { gs.fill = cmyk(op.num(0), op.num(1), op.num(2), op.num(3)); gs.pat = None; gs.tile = None }
-                b"K" => gs.stroke = cmyk(op.num(0), op.num(1), op.num(2), op.num(3)),
+                b"g" => { gs.fill = gray(op.num(0)); gs.fill_cs = Cs::Gray; gs.pat = None; gs.tile = None }
+                b"G" => { gs.stroke = gray(op.num(0)); gs.stroke_cs = Cs::Gray }
+                b"rg" => { gs.fill = rgb(op.num(0), op.num(1), op.num(2)); gs.fill_cs = Cs::Rgb; gs.pat = None; gs.tile = None }
+                b"RG" => { gs.stroke = rgb(op.num(0), op.num(1), op.num(2)); gs.stroke_cs = Cs::Rgb }
+                b"k" => { gs.fill = cmyk(op.num(0), op.num(1), op.num(2), op.num(3)); gs.fill_cs = Cs::Cmyk; gs.pat = None; gs.tile = None }
+                b"K" => { gs.stroke = cmyk(op.num(0), op.num(1), op.num(2), op.num(3)); gs.stroke_cs = Cs::Cmyk }
                 b"cs" | b"CS" => {
-                    // a name sets the starting colour of the space: black for all the device spaces
-                    let c = [0; 3];
-                    if op.is("cs") { gs.fill = c } else { gs.stroke = c }
+                    // the space by name or from the page's resources, painted in its starting colour
+                    let sp = op.operands.first().map(|o| self.cs_of(res, o, 0)).unwrap_or(Cs::Gray);
+                    let c = sp.start();
+                    if op.is("cs") { gs.fill = c; gs.fill_cs = sp; gs.pat = None; gs.tile = None } else { gs.stroke = c; gs.stroke_cs = sp }
                 }
                 b"sc" | b"scn" => {
+                    let comps: Vec<f64> = op.operands.iter().filter_map(Object::as_f64).collect();
                     if let Some(Object::Name(n)) = op.operands.last() {
                         gs.pat = self.pattern(res, n);
-                        gs.tile = if gs.pat.is_none() { self.tile_pattern(res, n, by_count(op)) } else { None };
-                    } else if let Some(c) = by_count(op) {
-                        gs.fill = c;
+                        gs.tile = if gs.pat.is_none() { self.tile_pattern(res, n, if comps.is_empty() { None } else { Some(by_count(op).unwrap_or([0; 3])) }) } else { None };
+                    } else if !comps.is_empty() {
+                        gs.fill = if comps.len() == gs.fill_cs.comps() { gs.fill_cs.colour(&comps) } else { by_count(op).unwrap_or(gs.fill) };
                         gs.pat = None; gs.tile = None;
                     }
                 }
-                b"SC" | b"SCN" => { if let Some(c) = by_count(op) { gs.stroke = c } }
+                b"SC" | b"SCN" => {
+                    let comps: Vec<f64> = op.operands.iter().filter_map(Object::as_f64).collect();
+                    if !comps.is_empty() && !matches!(op.operands.last(), Some(Object::Name(_))) {
+                        gs.stroke = if comps.len() == gs.stroke_cs.comps() { gs.stroke_cs.colour(&comps) } else { by_count(op).unwrap_or(gs.stroke) };
+                    }
+                }
                 b"gs" => {
                     if let Some(d) = op.operands.first().and_then(Object::as_name).and_then(|n| self.doc.dict_get(res, "ExtGState").and_then(|e| e.as_dict().and_then(|d| d.get(n).map(|o| self.doc.resolve(o))))) {
                         if let Some(d) = d.as_dict() {
                             if let Some(a) = self.doc.dict_get(d, "ca").and_then(|o| o.as_f64()) { gs.fa = a.clamp(0.0, 1.0) }
                             if let Some(a) = self.doc.dict_get(d, "CA").and_then(|o| o.as_f64()) { gs.sa = a.clamp(0.0, 1.0) }
                             if let Some(w) = self.doc.dict_get(d, "LW").and_then(|o| o.as_f64()) { gs.width = w.abs() }
+                            if let Some(c) = self.doc.dict_get(d, "LC").and_then(|o| o.as_i64()) { gs.cap = match c { 1 => Cap::Round, 2 => Cap::Square, _ => Cap::Butt } }
+                            if let Some(j) = self.doc.dict_get(d, "LJ").and_then(|o| o.as_i64()) { gs.join = match j { 1 => Join::Round, 2 => Join::Bevel, _ => Join::Miter } }
+                            if let Some(m) = self.doc.dict_get(d, "ML").and_then(|o| o.as_f64()) { gs.miter = m.max(1.0) }
+                            // the dash is an array of the array and the phase
+                            if let Some(dd) = self.doc.dict_get(d, "D").and_then(|o| o.as_array().map(|a| a.to_vec())) {
+                                if let Some(arr) = dd.first().map(|x| self.doc.resolve(x)).and_then(|x| x.as_array().map(|a| a.iter().take(64).filter_map(|v| self.doc.resolve(v).as_f64()).collect::<Vec<f64>>())) {
+                                    gs.dash = arr;
+                                    gs.phase = dd.get(1).and_then(|x| self.doc.resolve(x).as_f64()).unwrap_or(0.0);
+                                }
+                            }
                             if let Some(sm) = self.doc.dict_get(d, "SMask") {
                                 if let Some(sd) = sm.as_dict() {
                                     let prior = gs.smask_from.take().unwrap_or_else(|| gs.clip.clone());
@@ -285,7 +378,18 @@ impl R<'_> {
                         }
                     }
                 }
-                b"BT" => { tm = Mat::ID; tlm = Mat::ID }
+                b"BT" => { tm = Mat::ID; tlm = Mat::ID; self.text_clip.clear() }
+                b"ET" => {
+                    // the glyphs of the clip modes become the clip
+                    if !self.text_clip.is_empty() {
+                        let m = Mask::from_fill(self.bm.width, self.bm.height, &self.text_clip, Rule::NonZero);
+                        match gs.clip.as_mut() {
+                            Some(c) => c.intersect(&m),
+                            None => gs.clip = Some(m),
+                        }
+                        self.text_clip.clear();
+                    }
+                }
                 b"Tf" => {
                     if let Some(n) = op.operands.first().and_then(Object::as_name) { gs.font = self.font(res, n) }
                     gs.size = op.num(1);
@@ -432,6 +536,9 @@ impl R<'_> {
             [pic.rgba[o] as f64, pic.rgba[o + 1] as f64, pic.rgba[o + 2] as f64, pic.rgba[o + 3] as f64]
         };
         for py in by0..by1 {
+            if py % 64 == 0 && self.cancel.stopped() {
+                return;
+            }
             for px in bx0..bx1 {
                 let (u, v) = inv(px as f64 + 0.5, py as f64 + 0.5);
                 if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
@@ -488,6 +595,106 @@ impl R<'_> {
                 let o = i * 4;
                 self.bm.put(o, [rgb[0] as f64, rgb[1] as f64, rgb[2] as f64], k);
             }
+        }
+    }
+
+    /// What the page's annotations look like (12.5.5): each one's normal appearance stream, fitted into its rectangle
+    fn annotations(&mut self, page: &Page, gs: &Gs) -> Result<()> {
+        let Some(list) = self.doc.dict_get(&page.dict, "Annots") else { return Ok(()) };
+        let Some(list) = list.as_array() else { return Ok(()) };
+        for a in list.iter().take(5000) {
+            self.cancel.check()?;
+            let a = self.doc.resolve(a);
+            let Some(ad) = a.as_dict() else { continue };
+            let flags = self.doc.dict_get(ad, "F").and_then(|o| o.as_i64()).unwrap_or(0);
+            // hidden (2) and not for the screen (32); a popup is its parent's
+            if flags & (2 | 32) != 0 || self.doc.dict_get(ad, "Subtype").and_then(|o| o.as_name().map(|n| n == "Popup")) == Some(true) {
+                continue;
+            }
+            let nums = |o: Option<Arc<Object>>| -> Option<Vec<f64>> {
+                let v: Vec<f64> = o?.as_array()?.iter().take(6).filter_map(|x| self.doc.resolve(x).as_f64()).collect();
+                Some(v)
+            };
+            let Some(rect) = nums(self.doc.dict_get(ad, "Rect")).filter(|r| r.len() == 4 && r.iter().all(|x| x.is_finite())) else { continue };
+            let Some(ap) = self.doc.dict_get(ad, "AP") else { continue };
+            let Some(n) = ap.as_dict().and_then(|d| self.doc.dict_get(d, "N")) else { continue };
+            // a stream, or states of one: the one /AS names
+            let form = match &*n {
+                Object::Stream(_) => n.clone(),
+                Object::Dict(states) => {
+                    let Some(state) = self.doc.dict_get(ad, "AS").and_then(|o| o.as_name().cloned()) else { continue };
+                    let Some(f) = states.get(&state) else { continue };
+                    self.doc.resolve(f)
+                }
+                _ => continue,
+            };
+            let Object::Stream(st) = &*form else { continue };
+            let bbox = nums(self.doc.dict_get(&st.dict, "BBox")).filter(|b| b.len() == 4).unwrap_or_else(|| vec![0.0, 0.0, 1.0, 1.0]);
+            let m = nums(self.doc.dict_get(&st.dict, "Matrix")).filter(|m| m.len() == 6).map(|v| Mat([v[0], v[1], v[2], v[3], v[4], v[5]])).unwrap_or(Mat::ID);
+            // the box of the form's corners through its matrix, fitted into the rectangle (algorithm 8.1)
+            let corners = [m.apply(bbox[0], bbox[1]), m.apply(bbox[2], bbox[1]), m.apply(bbox[2], bbox[3]), m.apply(bbox[0], bbox[3])];
+            let (x0, x1) = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min), corners.iter().map(|c| c.0).fold(f64::MIN, f64::max));
+            let (y0, y1) = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min), corners.iter().map(|c| c.1).fold(f64::MIN, f64::max));
+            let (rx0, rx1, ry0, ry1) = (rect[0].min(rect[2]), rect[0].max(rect[2]), rect[1].min(rect[3]), rect[1].max(rect[3]));
+            let sx = if x1 - x0 > 1e-9 { (rx1 - rx0) / (x1 - x0) } else { 1.0 };
+            let sy = if y1 - y0 > 1e-9 { (ry1 - ry0) / (y1 - y0) } else { 1.0 };
+            let fit = Mat([sx, 0.0, 0.0, sy, rx0 - x0 * sx, ry0 - y0 * sy]);
+            let mut g = gs.clone();
+            g.ctm = fit.then(self.base);
+            let res = self.doc.dict_get(&page.dict, "Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+            let _ = self.form_obj(&res, &form, &g, 0);
+        }
+        Ok(())
+    }
+
+    /// The colour space a `cs` names or an array gives (8.6.3 to 8.6.8)
+    fn cs_of(&self, res: &Dict, o: &Object, depth: usize) -> Cs {
+        if depth > 4 {
+            return Cs::Gray;
+        }
+        let o = self.doc.resolve(o);
+        match &*o {
+            Object::Name(n) => match n.as_str().unwrap_or("") {
+                "DeviceGray" | "G" | "CalGray" => Cs::Gray,
+                "DeviceRGB" | "RGB" | "CalRGB" => Cs::Rgb,
+                "DeviceCMYK" | "CMYK" => Cs::Cmyk,
+                "Pattern" => Cs::Pattern,
+                other => match self.doc.dict_get(res, "ColorSpace").and_then(|d| d.as_dict().and_then(|d| d.get(&Name::new(other)).cloned())) {
+                    Some(e) => self.cs_of(res, &e, depth + 1),
+                    None => Cs::Gray,
+                },
+            },
+            Object::Array(a) => {
+                let kind = a.first().map(|x| self.doc.resolve(x)).and_then(|x| x.as_name().and_then(|n| n.as_str().map(String::from))).unwrap_or_default();
+                let at = |i: usize| a.get(i).cloned();
+                match kind.as_str() {
+                    "CalGray" => Cs::Gray,
+                    "CalRGB" => Cs::Rgb,
+                    "Lab" => Cs::Lab,
+                    "ICCBased" => {
+                        let n = at(1).map(|x| self.doc.resolve(&x)).and_then(|x| match &*x { Object::Stream(s) => self.doc.dict_get(&s.dict, "N").and_then(|n| n.as_i64()), _ => None }).unwrap_or(3);
+                        match n { 1 => Cs::Gray, 4 => Cs::Cmyk, _ => Cs::Rgb }
+                    }
+                    "Separation" | "DeviceN" => {
+                        let n = if kind == "Separation" { 1 } else { at(1).map(|x| self.doc.resolve(&x)).and_then(|x| x.as_array().map(|v| v.len())).unwrap_or(1) };
+                        let alt = at(2).map(|x| self.cs_of(res, &x, depth + 1)).unwrap_or(Cs::Gray);
+                        let f = at(3).and_then(|x| Function::load(self.doc, &x, 0)).map(Arc::new);
+                        Cs::Tint(Box::new(alt), f, n.max(1))
+                    }
+                    "Indexed" | "I" => {
+                        let base = at(1).map(|x| self.cs_of(res, &x, depth + 1)).unwrap_or(Cs::Rgb);
+                        let table = at(3).map(|x| self.doc.resolve(&x)).and_then(|x| match &*x {
+                            Object::String(s) => Some(s.bytes.clone()),
+                            Object::Stream(_) => self.doc.stream_data(&x, self.cancel).ok(),
+                            _ => None,
+                        }).unwrap_or_default();
+                        if table.len() < base.comps().max(1) { Cs::Gray } else { Cs::Indexed(Box::new(base), Arc::new(table)) }
+                    }
+                    "Pattern" => Cs::Pattern,
+                    _ => Cs::Gray,
+                }
+            }
+            _ => Cs::Gray,
         }
     }
 
@@ -644,8 +851,8 @@ impl R<'_> {
                 *tm = Mat([1.0, 0.0, 0.0, 1.0, tx, 0.0]).then(*tm);
                 continue;
             }
-            // invisible text (mode 3) and clip modes draw nothing here
-            if matches!(gs.mode, 0..=2) {
+            // modes 0 to 2 paint, 3 is invisible, and 4 to 7 do the same and add the glyphs to the clip at the end of the text object
+            if (0..=7).contains(&gs.mode) {
                 // a font with no stand-in (Symbol, Zapf Dingbats) leaves its place: a thin box as wide as the glyph
                 if matches!(font.face, crate::font::Face::Nothing) && !g.space && g.width > 0.0 && !g.text.trim().is_empty() {
                     let m = Mat([gs.size * gs.th, 0.0, 0.0, gs.size, 0.0, gs.rise]).then(*tm).then(gs.ctm);
@@ -679,10 +886,13 @@ impl R<'_> {
                     }
                     let subs = p.polys();
                     let polys: Vec<Poly> = subs.iter().map(|s| s.0.clone()).collect();
-                    if gs.mode == 0 || gs.mode == 2 {
+                    if gs.mode >= 4 && self.text_clip.len() < 1 << 20 {
+                        self.text_clip.extend(polys.iter().cloned());
+                    }
+                    if matches!(gs.mode & 3, 0 | 2) {
                         self.bm.fill(&polys, Rule::NonZero, gs.fill, gs.fa, gs.clip.as_ref());
                     }
-                    if gs.mode == 1 || gs.mode == 2 {
+                    if matches!(gs.mode & 3, 1 | 2) {
                         let k = gs.ctm.scale();
                         let st = Stroke { width: gs.width * k, cap: gs.cap, join: gs.join, miter_limit: gs.miter, dash: vec![], phase: 0.0 };
                         self.bm.fill(&stroke(&subs, &st), Rule::NonZero, gs.stroke, gs.sa, gs.clip.as_ref());
@@ -749,7 +959,7 @@ impl R<'_> {
             for px in bm.data.chunks_mut(4) {
                 px[..3].fill(backdrop);
             }
-            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1 };
+            let mut sub = R { doc: me.doc, cancel: me.cancel, bm, ops_left: me.ops_left, fonts: HashMap::new(), base: me.base, t3_depth: me.t3_depth, sm_depth: me.sm_depth + 1, text_clip: vec![] };
             let mut g = gs.clone();
             g.clip = None;
             g.smask_from = None;
