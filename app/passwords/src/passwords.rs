@@ -263,17 +263,8 @@ impl Store for DeviceStore {
         }
         self.with(|d| {
             d.by("passwords").with_client_lent(|c| {
-                for (path, bytes) in &todo {
-                    match bytes {
-                        Some(b) => {
-                            c.put(path, b).map_err(|e| e.to_string())?;
-                        }
-                        None => {
-                            c.delete(path).map_err(|e| e.to_string())?;
-                        }
-                    }
-                }
-                c.save().map_err(|e| e.to_string())
+                let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+                c.put_all(&all).map_err(|e| e.to_string())
             })
         })
     }
@@ -369,7 +360,26 @@ impl PasswordsExt for Device {
                 follow(p);
                 view(p, on)
             }
-            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("turn Passwords on first".into()),
+            // the first use of Passwords on this device, in the app itself: the PIN step as ever, and only
+            // when it passes is Passwords on here and open. A wrong PIN leaves it as it was, off, with
+            // nothing running
+            Some("start") => {
+                if self.settings().passwords {
+                    self.passwords_unlock(action["pin"].as_str())?;
+                    return view(p, true);
+                }
+                self.change_settings(|s| s.passwords = true)?;
+                p.start_if_set_up();
+                follow(p);
+                if let Err(e) = self.passwords_unlock(action["pin"].as_str()) {
+                    let _ = self.change_settings(|s| s.passwords = false);
+                    p.stop();
+                    follow(p);
+                    return Err(e);
+                }
+                view(p, true)
+            }
+            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
                 p.set_up()?;
                 follow(p);
