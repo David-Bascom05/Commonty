@@ -37,7 +37,8 @@ def device(d):
 
 
 def pieces(name):
-    return set(named[name].succeed(f"cd /data/storage/o/{owner} && find pieces -type f").split())
+    # none yet: no folder
+    return set(named[name].succeed(f"cd /data/storage/o/{owner} 2>/dev/null && find pieces -type f 2>/dev/null || true").split())
 
 
 def alive():
@@ -103,7 +104,13 @@ def lose(name):
         return set().union(*(pieces(n) for n in others))
 
     def lost_it():
-        lost = pieces(name) - elsewhere()
+        # pieces of files whose upload has ended by the time the box goes
+        until = time.time() + 120
+        while len(held := pieces(name)) < 8:
+            assert time.time() < until, f"{name} was sent {len(held)} pieces in two minutes"
+            time.sleep(2)
+        time.sleep(20)
+        lost = (held & pieces(name)) - elsewhere()
         assert lost
         named[name].succeed("systemctl stop commonty-storage")
         at = time.time()

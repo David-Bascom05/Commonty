@@ -18,25 +18,18 @@ let
           { config, ... }:
           {
             nodes.worker.virtualisation.additionalPaths = lib.attrValues systems;
-            testScript = lib.mkForce (
-              "nix = ${
-                builtins.toJSON (
-                  {
-                    protects = "";
-                  }
-                  // config.passthru.scriptEnv
-                  // {
-                    releases = builtins.toJSON systems;
-                  }
-                )
-              }\n"
-              + lib.concatMapStrings (f: builtins.readFile "${old}/tests/${f}") [
-                "lib/installed.py"
-                "lib/restore.py"
-                "updates/releases.py"
-                "updates/${check}.py"
-              ]
-            );
+            # its own script and values, but for the releases it takes
+            testScript =
+              let
+                script = old.checks.${system}.${check}.config.testScript;
+                theirs = builtins.toJSON config.passthru.scriptEnv.releases;
+              in
+              assert lib.hasInfix (builtins.unsafeDiscardStringContext theirs) (
+                builtins.unsafeDiscardStringContext script
+              );
+              lib.mkForce (
+                builtins.replaceStrings [ theirs ] [ (builtins.toJSON (builtins.toJSON systems)) ] script
+              );
           }
         )
       ];
@@ -68,30 +61,43 @@ in
         {
           name = lib.mkForce "room-load";
           globalTimeout = lib.mkForce 2400;
-          nodes = lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: { virtualisation.emptyDiskImages = lib.mkForce [ 8192 ]; }) // {
-            a1 =
-              { pkgs, ... }:
-              {
-                virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
-                virtualisation.memorySize = lib.mkForce (memoryGiB * 1024);
-                virtualisation.cores = 4;
-                # the ZFS cache such a box has (os/base/system/memory.nix), not the tests'
-                boot.kernelParams = lib.mkAfter [
-                  "zfs.zfs_arc_min=234881024"
-                  "zfs.zfs_arc_max=469762048"
-                ];
-                environment.etc."computer.py".source = ./computer.py;
+          nodes =
+            lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: {
+              virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
+            })
+            // {
+              a1 =
+                { pkgs, ... }:
+                {
+                  virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
+                  virtualisation.memorySize = lib.mkForce (memoryGiB * 1024);
+                  virtualisation.cores = 4;
+                  # the ZFS cache such a box has (os/base/system/memory.nix), not the tests'
+                  boot.kernelParams = lib.mkAfter [
+                    "zfs.zfs_arc_min=234881024"
+                    "zfs.zfs_arc_max=469762048"
+                  ];
+                  environment.etc."computer.py".source = ./computer.py;
+                };
+              cloud.virtualisation.memorySize = lib.mkForce 1024;
+              laptop = {
+                virtualisation.memorySize = lib.mkForce 1536;
+                virtualisation.cores = 2;
+                environment.etc."load.py".source = ./load.py;
+                environment.systemPackages = [ new.inputs.nixpkgs.legacyPackages.${system}.python3 ];
               };
-            cloud.virtualisation.memorySize = lib.mkForce 1024;
-            laptop = {
-              virtualisation.memorySize = lib.mkForce 1536;
-              virtualisation.cores = 2;
-              environment.etc."load.py".source = ./load.py;
-              environment.systemPackages = [ new.inputs.nixpkgs.legacyPackages.${system}.python3 ];
             };
-          };
           testScript = lib.mkForce (
-            "nix = ${builtins.toJSON ({ protects = ""; inherit room; } // config.passthru.scriptEnv)}\n" + builtins.readFile ./room-load.py
+            "nix = ${
+              builtins.toJSON (
+                {
+                  protects = "";
+                  inherit room;
+                }
+                // config.passthru.scriptEnv
+              )
+            }\n"
+            + builtins.readFile ./room-load.py
           );
         }
       )
