@@ -1,9 +1,24 @@
 ---
-title: Change a PDF's pages
+title: Mark and change a PDF
 section: Files
 order: 1
-description: Move, turn and delete the pages of a PDF in Files.
+description: Highlight text in a PDF in Files, and move, turn and delete its pages.
 ---
+
+## Highlight
+
+Open a PDF in Files and choose **Mark**.
+
+- **Highlight**: drag over the words, or click one. On a scanned page, drag a box.
+- **Change**: click a highlight, then a colour or **Delete**.
+- **Undo** takes back one step at a time.
+- **Save** keeps your changes. You stay in the marks; **Done** goes back to reading. **Cancel** leaves without
+  saving.
+
+Highlights are part of the PDF, so other programs show them too. Highlights made in other programs show here;
+notes and drawings do not yet.
+
+## Pages
 
 Open a PDF in Files and choose **Pages**.
 

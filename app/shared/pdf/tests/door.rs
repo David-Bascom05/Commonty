@@ -144,6 +144,28 @@ fn a_pdf_arranged_is_another_one_in_its_place() {
 }
 
 #[test]
+fn marks_the_window_draws_are_put_on_and_read_again() {
+    let s = Sessions::new();
+    let id = s.open(text_file(), &Cancel::new()).unwrap();
+    let ask = |id: u64, what: &str| s.handle(&json!({ "do": what, "session": id, "page": 0 })).unwrap()[what].clone();
+    assert_eq!(ask(id, "marks"), json!([]));
+    let words = ask(id, "words");
+    assert_eq!(words.as_array().unwrap().iter().map(|w| w[4].clone()).collect::<Vec<_>>(), [json!(0), json!(0), json!(1), json!(1)]);
+    let mark = json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] });
+    let v = s.get(id).unwrap();
+    let put = |marks: serde_json::Value| v.changed(&json!({ "marks": marks }), &Cancel::new());
+    let new = put(json!({ "gone": [], "new": [mark] })).unwrap();
+    assert_eq!(new.marks(0).unwrap(), json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "boxes": [[10.0, 20.0, 30.0, 40.0]] }]));
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
+    for (k, bad) in [("page", json!(-1)), ("page", json!(7)), ("kind", json!("stamp")), ("color", json!("red")), ("color", json!("#+12345")), ("boxes", json!([[1, 2, 3]])), ("boxes", json!([["a", 2, 3, 4]])), ("boxes", json!([]))] {
+        let mut m = mark.clone();
+        m[k] = bad;
+        assert!(matches!(put(json!({ "gone": [], "new": [m] })), Err(Failure::Fixed(_))), "{m}");
+    }
+    assert!(put(json!({ "new": [mark] })).is_err() && put(json!({ "gone": [[0]], "new": [] })).is_err());
+}
+
+#[test]
 fn pages_that_are_not_the_files_are_refused() {
     let v = commonty_shared_pdf::Viewer::open(file(), &Cancel::new()).unwrap();
     for pages in [json!([]), json!([{ "page": 1, "turn": 0 }]), json!([{ "page": 0, "turn": 4 }]), json!([{ "page": 0, "turn": 0 }, { "page": 0, "turn": 1 }])] {

@@ -13,9 +13,9 @@
 // - title: the name to show (the file's name); the file's own title is used when none
 // - actions: what the person may do here, `[{ label, onclick }]`, each a button
 //   in the bar (download, save a copy, put in a page...): the app's, not the viewer's
-// - arrange: true where the app can save the PDF with its pages changed (the
-//   shell's `save` action knows the file); the bar then has Pages (arrange.js)
-// - holds(): whether pages were changed and not saved: the app asks before it leaves
+// - arrange: true where the app can save the PDF changed (the shell's `save`
+//   action knows the file); the bar then has Mark (marks.js) and Pages (arrange.js)
+// - holds(): whether something was changed and not saved: the app asks before it leaves
 // - onClose: called when the person closes the viewer (the app leaves its screen)
 //
 // A PDF that cannot be shown is the app's file card, never this: the app asks
@@ -24,6 +24,7 @@
 
 import { el } from "../../kit/dom.js";
 import { arrangePages } from "./arrange.js";
+import { pdfMarks } from "./marks.js";
 
 const NEAR = 1.5;        // screens either side of the view that keep their picture
 const STEP = 0.25;       // pictures are asked for at steps of this scale, so a resize does not ask again
@@ -37,6 +38,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   const bar = el("div", { className: "pdfv-bar" }, name,
     el("span", { className: "pdfv-acts" },
       // the kit's button, never one made here
+      ...(arrange ? [el("c-button", { label: "Mark", variant: "quiet", size: "small", onclick: openMarks })] : []),
       ...(arrange ? [el("c-button", { label: "Pages", variant: "quiet", size: "small", onclick: openPages })] : []),
       ...actions.map((a) => el("c-button", { label: a.label, variant: "quiet", size: "small", onclick: a.onclick })),
       ...(onClose ? [el("c-button", { label: "Close", variant: "quiet", size: "small", onclick: () => { close(); onClose(); } })] : [])));
@@ -60,6 +62,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   }
 
   function load(box, i) {
+    marks.load(box, i, sizes[i]);
     if (!tileUrl) return;
     const sc = scaleFor(box, i);
     let st = state.get(i);
@@ -96,6 +99,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
   }
 
   function unload(box, i) {
+    marks.unload(i);
     const st = state.get(i);
     if (!st) return;
     st.img?.remove();
@@ -166,21 +170,45 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     found.textContent = "";
     find._last = null;
     state.clear();
+    marks.lay();
     pages.replaceChildren(...sizes.map((p, i) => el("div", { className: "pdfv-page", role: "listitem", ariaLabel: `Page ${i + 1}`,
       style: `aspect-ratio: ${p.w} / ${p.h}; max-width: ${Math.round(p.w * 1.5)}px`, dataset: { page: String(i + 1) } })));
     watch();
   }
 
-  // the Pages view over this one, which stays as it was under it
-  let arranging = null;
+  // the person changes this PDF, if it can be: one way at a time
   let asking = false;
-  async function openPages() {
-    if (arranging || asking || !sizes.length) return;
+  async function begin(how) {
+    if (asking || !sizes.length) return;
     asking = true;
     try {
       await ask({ do: "arrange" });
       if (closed) return;
       why.replaceChildren();
+      how();
+    } catch (e) {
+      if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) }));
+    } finally { asking = false; }
+  }
+
+  const reading = (is) => [bar, searchbar].forEach((n) => { n.hidden = !is; });
+  const marks = pdfMarks(root, pages, {
+    ask,
+    onSaved: (id) => {
+      session = id;
+      // a picture asked of the session before is asked for again
+      state.forEach((st, i) => {
+        if (st.img && !(st.img.complete && st.img.naturalWidth)) { st.scale = 0; load(pages.children[i], i); }
+      });
+    },
+    onDone: () => reading(true),
+  });
+  function openMarks() { begin(() => { reading(false); marks.open(); }); }
+
+  // the Pages view over this one, which stays as it was under it
+  let arranging = null;
+  function openPages() {
+    begin(() => {
       let changed = false;
       const under = [bar, searchbar, pages];
       under.forEach((n) => { n.hidden = true; });
@@ -199,9 +227,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
           if (changed) lay();
         },
       });
-    } catch (e) {
-      if (!closed) why.replaceChildren(el("c-notice", { tone: "warn", text: String(e) }));
-    } finally { asking = false; }
+    });
   }
 
   ask({ do: "info" }).then((info) => {
@@ -216,9 +242,10 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     closed = true;
     observer?.disconnect();
     arranging?.close();
+    marks.close();
     state.clear();
     ask({ do: "close" }).catch(() => {});
     root.remove();
   }
-  return { close, holds: () => Boolean(arranging?.holds()) };
+  return { close, holds: () => Boolean(arranging?.holds() || marks.holds()) };
 }

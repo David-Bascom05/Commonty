@@ -1,7 +1,7 @@
 //! The walk's PDF: lease.pdf in Files, four pages made here, behind the
 //! viewer's own rules (`Sessions`). A save changes the open one alone:
 //! storage is not here, pdf.rs's own test has it
-use commonty_shared_pdf::{placed, Sessions};
+use commonty_shared_pdf::Sessions;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -44,7 +44,7 @@ pub fn handle(action: &Value) -> Result<Value, String> {
     }
     let id = action["session"].as_u64().ok_or("no session")?;
     let viewer = sessions().get(id).ok_or("this PDF is not open")?;
-    let new = viewer.arranged(placed(&action["pages"]).ok_or("no pages")?, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
+    let new = viewer.changed(action, &commonty_pdf::Cancel::new()).map_err(|e| e.to_string())?;
     let pages = new.info().sizes();
     Ok(json!({ "session": sessions().replace(id, new), "pages": pages, "beside": false }))
 }
