@@ -17,17 +17,25 @@ let
     ) members
   );
   # A crate's one source, whoever builds it: its folder without the files Nix
-  # and the reviewer read, other members under it, and `but`. A second source
-  # for a crate compiles it and everything on it a second time
+  # and the reviewer read, other members under it and, for what ships, its
+  # tests: a changed test leaves the boxes as they were. A second source for
+  # a crate compiles it and everything on it a second time
   source =
-    dir: but:
+    dir: ships:
     lib.fileset.toSource {
       root = dir;
       fileset = lib.fileset.difference dir (
         lib.fileset.unions (
           [ (lib.fileset.fileFilter (f: f.hasExt "nix" || f.name == "api.txt") dir) ]
           ++ lib.filter (d: d != dir && lib.path.hasPrefix dir d) (lib.attrValues dirs)
-          ++ map (f: lib.fileset.maybeMissing (dir + "/${f}")) but
+          ++ lib.optionals ships (
+            [ (lib.fileset.fileFilter (f: f.name == "tests.rs") dir) ]
+            ++ map (f: lib.fileset.maybeMissing (dir + "/${f}")) [
+              "tests"
+              "benches"
+              "examples"
+            ]
+          )
         )
       );
     };
@@ -94,12 +102,7 @@ in
         // lib.mapAttrs (
           name: dir: attrs:
           {
-            src =
-              sources.${name} or (source dir [
-                "tests"
-                "benches"
-                "examples"
-              ]);
+            src = sources.${name} or (source dir true);
           }
           # a Worker's crate without its entry points, which only wasm has
           // lib.optionalAttrs (lib.hasSuffix "-worker" name) {
@@ -141,7 +144,7 @@ in
         // {
           build = beside name;
           alone = member.build;
-          testSource = sources.${name} or (source dirs.${name} [ ]);
+          testSource = sources.${name} or (source dirs.${name} false);
         }
       ) cargo.workspaceMembers;
     };

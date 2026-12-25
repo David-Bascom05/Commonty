@@ -303,7 +303,8 @@ tests of home-loss protection, which is off in what ships, build the few
 crates that know the feature a second time.
 
 Each of our crates has one source, set in [core/rust.nix](../../core/rust.nix):
-its folder without tests, benches and Nix files. A package never names
+its folder without tests (`tests.rs` files too), benches and Nix files. A
+package never names
 another, which would compile the crate, and every crate on it, once more.
 
 A library has one set of features for all the box's programs, as Cargo gives
