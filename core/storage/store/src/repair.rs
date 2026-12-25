@@ -201,6 +201,8 @@ pub trait Arbiter: Send + Sync {
     // the rebuilt copy is written to the target bound at the claim: the
     // signed receipt, or None if the lease was lost
     fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>;
+    // the holder gives its claim back: nothing came of it
+    fn release(&self, _lease: &Lease, _by: u64) {}
     // a receipt this arbiter signed
     fn trusts(&self, r: &Receipt) -> bool;
 }
@@ -285,6 +287,13 @@ impl Arbiter for LocalArbiter {
                 .to_bytes(),
             stripe: None,
         })
+    }
+
+    fn release(&self, lease: &Lease, by: u64) {
+        let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = t.get_mut(lease).filter(|e| e.holder == by) {
+            e.until = 0;
+        }
     }
 
     fn trusts(&self, r: &Receipt) -> bool {
@@ -730,6 +739,22 @@ pub struct Quiet {
     // holder -> (first unanswered, last unanswered), in the caller's clock
     since: Mutex<BTreeMap<String, (u64, u64)>>,
     dirty: std::sync::atomic::AtomicBool,
+    // the pieces a box refused, and why: each is said once, not every round
+    refused: Mutex<BTreeMap<String, String>>,
+}
+
+// Another box's words as they may be kept and printed: on one line, nothing in
+// them a terminal acts on, at most 200 bytes
+fn said(words: &str) -> String {
+    let mut out = String::new();
+    for c in words.chars() {
+        let c = if matches!(c, '\'' | '"') { c.to_string() } else { c.escape_debug().to_string() };
+        if out.len() + c.len() > 200 {
+            break;
+        }
+        out += &c;
+    }
+    out
 }
 
 // a holder not asked about for this long has gone (rebuilt elsewhere, or its
@@ -745,7 +770,7 @@ impl Default for Quiet {
 
 impl Quiet {
     fn new(file: Option<(std::path::PathBuf, String)>, scale: u64) -> Quiet {
-        Quiet { file, scale: scale.max(1), since: Mutex::new(BTreeMap::new()), dirty: false.into() }
+        Quiet { file, scale: scale.max(1), since: Mutex::new(BTreeMap::new()), dirty: false.into(), refused: Mutex::default() }
     }
 
     // the clocks kept in `dir`/`name`; an unreadable file starts them again
@@ -790,6 +815,15 @@ impl Quiet {
     fn standing(&self, key: &str) -> u64 {
         let m = self.since.lock().unwrap_or_else(|e| e.into_inner());
         m.get(key).map_or(0, |(first, last)| last.saturating_sub(*first).saturating_mul(self.scale))
+    }
+
+    // whether this refusal of a stripe's piece is news; `why` as `said` made it
+    fn refused(&self, stripe: String, why: String) -> bool {
+        let mut m = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() >= 4096 && !m.contains_key(&stripe) {
+            m.clear();
+        }
+        m.insert(stripe, why.clone()) != Some(why)
     }
 
     // the holder answered for its piece (it serves it, or said it is gone)
@@ -1261,7 +1295,12 @@ pub fn run_box_names(
                         Word::Holds => { quiet.answered(&key); heard.push(*h); 0 }
                         Word::Lost => { quiet.answered(&key); LOST }
                         Word::Silent => silence(h.place).max(quiet.unanswered(key, now)),
-                        Word::NotAsked => silence(h.place).max(quiet.standing(&key)),
+                        // a box that answers now is asked before an old clock
+                        // of this piece there counts
+                        Word::NotAsked => match silence(h.place) {
+                            0 => 0,
+                            s => s.max(quiet.standing(&key)),
+                        },
                         Word::Away => {
                             // nor is it a place for a piece
                             places.iter_mut().filter(|p| p.id == h.place).for_each(|p| p.up = false);
@@ -1441,17 +1480,27 @@ pub fn run_box_names(
                     if reconstructed.is_none() {
                         reconstructed = gather(fleet, &st, &seen, mine.as_ref(), not_asked);
                     }
-                    let Some(all) = reconstructed.as_ref() else { continue };
-                    let data = &all[t.piece as usize];
-                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
-                    if st.fingerprints.get(t.piece as usize) != Some(&fp) { continue; }
-                    let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
-                    if target.put(&pname, &file).is_err() {
-                        continue;
-                    }
-                    let committed = arbiter
-                        .commit(&lease, my_place, now)
+                    let written = reconstructed.as_ref().is_some_and(|all| {
+                        let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, &all[t.piece as usize]);
+                        let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
+                        if st.fingerprints.get(t.piece as usize) != Some(&fp) {
+                            return false;
+                        }
+                        target.put(&pname, &file).inspect_err(|e| {
+                            let why = said(&e.to_string());
+                            if e.kind() == std::io::ErrorKind::PermissionDenied && quiet.refused(Quiet::key(&owner.owner, 0, &st, 0), why.clone()) {
+                                eprintln!("commonty-storage: place {} refused {pname}: {why}", t.target);
+                            }
+                        }).is_ok()
+                    });
+                    let committed = written
+                        .then(|| arbiter.commit(&lease, my_place, now))
+                        .flatten()
                         .filter(|r| r.place == t.target);
+                    if committed.is_none() {
+                        // or this box's claim keeps the others from it
+                        arbiter.release(&lease, my_place);
+                    }
                     if let Some(receipt) = committed {
                         // the receipt goes beside the new copy, and here
                         let rname = receipt_name(&st.bundle, st.k, st.m, t.piece);
@@ -2160,6 +2209,28 @@ mod tests {
                 assert!(sum <= 6000 + 100 * g.0, "budget broken at {}: {sum}", g.0);
             }
         }
+    }
+
+    #[test]
+    fn another_boxs_words_are_short_and_on_one_line() {
+        use super::said;
+        assert_eq!(said("this box's room is \"full\": é"), "this box's room is \"full\": é");
+        assert_eq!(said("a\nb\r\x1b[2J\0\u{202e}"), "a\\nb\\r\\u{1b}[2J\\0\\u{202e}");
+        assert_eq!(said(&"x".repeat(1 << 20)), "x".repeat(200));
+        // cut between two characters, not inside one or its escape
+        assert_eq!(said(&"é".repeat(300)), "é".repeat(100));
+        assert_eq!(said(&"\n".repeat(300)), "\\n".repeat(100));
+        assert_eq!(said(&("x".repeat(199) + "é")).len(), 199);
+        assert_eq!(said(&("x".repeat(197) + "\x1b")).len(), 197);
+    }
+
+    #[test]
+    fn a_refusal_is_said_once_for_each_stripe_and_reason() {
+        let q = super::Quiet::default();
+        let news = |s: &str, why: &str| q.refused(s.into(), why.into());
+        assert!(news("a", "full") && news("b", "full"));
+        assert!(!news("a", "full") && !news("b", "full"));
+        assert!(news("a", "takes another") && !news("a", "takes another"));
     }
 
     #[test]

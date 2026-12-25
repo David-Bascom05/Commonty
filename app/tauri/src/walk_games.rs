@@ -56,7 +56,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
 fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     json!({
         "id": id, "name": name, "game": game, "cpuMillis": 2000, "memory": memory_mib << 20, "running": true, "trashed": 0,
-        "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
+        "rootBytes": 8u64 << 30, "homeBytes": 24u64 << 30, "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
         "address": format!("{name}.david.internal"), "thing": commonty_accounts_guests::game_thing(&ME, name),
         "chipIns": [{ "account": hex::encode(ANA), "cpuMillis": 0, "memory": 2048u64 << 20 }],
         "chipped": { "cpuMillis": 0, "memory": 2048u64 << 20 },
@@ -115,6 +115,12 @@ fn shown(s: &Server) -> Value {
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }
 
+// whether a server by that name is there: the records hold nobody of one that is not
+fn there(thing: &str) -> bool {
+    let name = thing.rsplit(':').next().unwrap_or_default();
+    name == "craft" || world().games.iter().any(|g| g["name"] == name)
+}
+
 impl Source for Stand {
     fn me(&self) -> Result<(String, [u8; 32]), String> {
         Ok(("david".into(), ME))
@@ -143,6 +149,7 @@ impl Source for Stand {
                 let what = p["do"].as_str().unwrap_or_default();
                 let e = w.games.iter_mut().find(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
                 match what {
+                    "resize" => e["memory"] = p["memory"].clone(),
                     "start" | "restart" | "restore" => {
                         e["running"] = json!(true);
                         e["trashed"] = json!(0);
@@ -252,8 +259,10 @@ impl Source for Stand {
             let names = self.members();
             let added = world().added.iter().map(|k| (hex::encode(k), names.get(&hex::encode(k)).cloned().unwrap_or_default(), false)).collect::<Vec<_>>();
             [vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)], added].concat()
-        } else {
+        } else if there(thing) {
             vec![(hex::encode(ME), "david".into(), false)]
+        } else {
+            vec![]
         }
     }
 
@@ -269,7 +278,10 @@ impl Source for Stand {
         m
     }
 
-    fn invites(&self, _: &str) -> Option<Value> {
+    fn invites(&self, thing: &str) -> Option<Value> {
+        if !there(thing) {
+            return None;
+        }
         let body = json!({ "thing": "walk", "version": 1, "managers": [], "invited": [hex::encode(ANA)] }).to_string();
         Some(json!({ "body": body, "by": hex::encode(SAM), "sig": "00" }))
     }

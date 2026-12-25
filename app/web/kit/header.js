@@ -11,7 +11,8 @@ import { Kit, el, icon, prop } from "./dom.js";
 // `friends`: how many asks to be friends wait (docs/design/people.md): the
 // menu's Friends with that count, and a dot on the initial; without it (a
 // guest, no account) the menu has no Friends.
-// Fires: friends, home, search (detail: the text), settings, lock, space (detail: an id)
+// `wrong()`: whether there are errors to look at again, for the menu.
+// Fires: friends, home, search (detail: the text), settings, docs, errors, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -41,7 +42,7 @@ class Header extends Kit {
     const has = typeof asks === "number";
     const friends = has ? item("Friends", "friends") : null;
     if (asks) friends.append(el("span", { className: "count", text: String(asks), ariaLabel: `${asks} waiting` }));
-    this.menu = el("div", { role: "menu", hidden: true }, friends, item("Settings", "settings"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, friends, item("Settings", "settings"), item("Docs", "docs"), this.errors = item("Recent errors", "errors"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: `${this.opt("name", "Account")}${asks ? `, ${asks} waiting in Friends` : ""}`, ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
@@ -95,6 +96,7 @@ class Header extends Kit {
   }
   open() {
     this.closeSpaces();
+    this.errors.hidden = !this.wrong?.();
     this.menu.hidden = false;
     this.meButton.ariaExpanded = "true";
     this.menu.querySelector("button").focus();

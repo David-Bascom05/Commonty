@@ -4,6 +4,7 @@
 // username. There is no list of all users to pick from, and typing part of a
 // name offers nobody new.
 //   const who = picker({ label: "Person", known: [{ id, name }], without: [id] });
+// `value` and `onType(text)` keep what is typed when the page is drawn again.
 //   const { id, name } = await who.pick();   // throws words to show
 "use strict";
 
@@ -15,11 +16,11 @@ const people = (action) => invoke("people", { action });
 // so many are offered before anything is typed
 const MOST = 8;
 
-export function picker({ id, label = "Person", known = [], without = [], autofocus = false }) {
+export function picker({ id, label = "Person", known = [], without = [], autofocus = false, value = "", onType = () => {} }) {
   const out = new Set(without);
   let friends = [];
   let picked = null;
-  const field = el("c-field", { id, label, placeholder: "Username", autofocus });
+  const field = el("c-field", { id, label, placeholder: "Username", autofocus, value });
   const offers = el("div", { className: "people-offers", role: "group", ariaLabel: "People you know" });
   const box = el("div", { className: "people-picker" }, field, offers);
   const typed = () => field.value.trim().replace(/^@/u, "").toLowerCase();
@@ -34,11 +35,11 @@ export function picker({ id, label = "Person", known = [], without = [], autofoc
     offers.hidden = !list.length;
     offers.replaceChildren(...list.slice(0, MOST).map((p) => el("button", {
       type: "button", ariaPressed: String(picked?.id === p.id), dataset: { id: p.id },
-      onclick: () => { picked = p; field.value = p.name; draw(); },
+      onclick: () => { picked = p; field.value = p.name; onType(p.name); draw(); },
     }, el("span", { className: "avatar", text: p.name.slice(0, 1).toUpperCase(), ariaHidden: "true" }),
     el("span", { className: "pname", text: p.name }), p.friend ? el("span", { className: "tag", text: "Friend" }) : null)));
   };
-  field.addEventListener("input", () => { picked = null; draw(); });
+  field.addEventListener("input", () => { picked = null; onType(field.value); draw(); });
   draw();
   // a guest has no friends and finds nobody (games.md, Guests)
   if (!status?.guest) people({ do: "list" }).then((l) => { friends = l.friends; draw(); }).catch(() => {});

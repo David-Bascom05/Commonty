@@ -75,9 +75,14 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
     }
 }
 
-// the app registered under the first folder of `name`
+// the app registered under the first folder of `name`. A folder named projects
+// or music may be the person's own: only the app's own files there are its
 fn own(name: &str) -> Option<&'static str> {
-    name.split_once('/').and_then(|(folder, _)| crate::hooks::registered(folder))
+    let (folder, _) = name.split_once('/')?;
+    if ["projects", "music"].contains(&folder) && !commonty_app_core::apps::own_file(name) {
+        return None;
+    }
+    crate::hooks::registered(folder)
 }
 
 /// What the window is told of a change to `name`: those above, and the app
@@ -211,6 +216,10 @@ mod tests {
             (commonty_app_core::apps::FILE, &["home", "settings"]),
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),
+            ("projects/you", &["projects"]),
+            ("projects/house/plan.pdf", &["files", "home"]),
+            ("music/settings", &["music"]),
+            ("music/song.mp3", &["files", "home"]),
             ("notes.txt", &["files", "home"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");

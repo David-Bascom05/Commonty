@@ -24,6 +24,7 @@ WALKED = {
     "commonty-app": ["shell"],
     "commonty-app-core": SECTIONS,
     "commonty-app-device": ["settings", "files"],
+    "commonty-app-files": ["files"],
     "commonty-app-photos": ["photos"],
     "commonty-app-movies": ["movies"],
     "commonty-app-mail": ["mail"],
@@ -58,7 +59,6 @@ SCREENS = {
     "app/web/screens/settings/movies.js": ["settings", "movies"],
     "app/web/screens/settings/pages.js": ["settings", "pages"],
     "app/web/screens/settings/music.js": ["settings", "music"],
-    "app/web/screens/settings/projects.js": ["settings", "projects"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/people": ["shell"],
     "app/web/screens/signin": ["shell"],
@@ -90,6 +90,10 @@ READ_BY = {
     # the app's version (the device's and the updater's build scripts)
     "app/tauri/Cargo.toml": ["app/device", "app/updater"],
 }
+
+# files outside a crate whose change starts that crate's tests, but not its
+# walk: app/core's page audits (tests/config.rs) read the window's pages
+TESTS_READ = {"app/web": ["app/core"], "app/isolation": ["app/core"]}
 
 # what else a unit's tests read, for whether an earlier pass still stands
 # (reads, below); a change here alone does not start them in the queue
@@ -181,6 +185,7 @@ def reads(d, deps):
             todo += deps.get(x, ())
     more = [p for x in all_of for p in ALSO_READ.get(x, [])]
     more += [p for p, ds in READ_BY.items() if all_of & set(ds)]
+    more += [p for p, ds in TESTS_READ.items() if all_of & set(ds)]
     return sorted(all_of) + more + EVERYTHING
 
 
@@ -204,11 +209,14 @@ def plan(files, names, deps):
     """What a change runs. files None: everything (main, tags, an unknown range)"""
     dirs = sorted(deps)
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
-        return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [],
+        return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
     files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
-    touched, promised, sections = set(), set(), set()
+    touched, promised, sections, tested = set(), set(), set(), set()
     for f in files:
+        for p, ds in TESTS_READ.items():
+            if matches(f, p):
+                tested.update(x for x in ds if x in deps)
         for p, ds in READ_BY.items():
             if matches(f, p):
                 touched.update(x for x in ds if x in deps)
@@ -221,6 +229,10 @@ def plan(files, names, deps):
     run = touched | up(promised, rev)
     for d in run:
         sections.update(WALKED.get(names[d], []))
+    # started only for their audits of what they read: apart, so they never
+    # stand in for the units a change touches (changes.py's desktop fallback)
+    audits = tested - run
+    run |= tested
     # the window's own code, beyond the walk's fixtures: every section
     for f in files:
         if matches(f, "app/tauri") and f not in WALK_FILES and f not in WALK_ALL:
@@ -243,6 +255,7 @@ def plan(files, names, deps):
         "units": sorted(names[d] for d in run),
         "touched": sorted(names[d] for d in touched),
         "promised": sorted(names[d] for d in promised),
+        "audits": sorted(names[d] for d in audits),
         "sections": [s for s in SECTIONS if s in sections],
         "walk": walk,
         "every_section": every,

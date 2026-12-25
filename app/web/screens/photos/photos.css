@@ -1,7 +1,7 @@
 /* Photos: the timeline, viewer, editor, albums and settings */
-.ph-page { display: flex; flex-wrap: wrap; min-height: calc(100vh - var(--header)); }
+.ph-page { display: flex; min-height: calc(100vh - var(--header)); }
 .ph-nav { flex: 0 0 240px; padding: 20px 12px; background: var(--paper); border-right: 1px solid var(--line); }
-.ph-main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; }
+.ph-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; }
 .ph-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ph-head h1 { font-size: 22px; }
 .ph-count { color: var(--ink-4); font-size: 14px; }
@@ -80,12 +80,15 @@
   .ph-page.ph-full { height: auto; overflow: visible; }
   .ph-full .ph-main { height: auto; }
   .ph-cards, .ph-cards.backup, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .ph-nav { flex-basis: 100%; padding: 8px; border-right: 0; }
-  .ph-main { padding: 12px 4px 0; }
-  .ph-page.ph-timeline { height: auto; overflow: visible; }
+  /* the menu is one row above the page, moved sideways */
+  .ph-page { flex-direction: column; }
+  .ph-page .ph-nav { flex: none; flex-direction: row; gap: 20px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .ph-page .ph-nav button { flex: none; gap: 0; min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; font: 500 var(--t) var(--sans); color: var(--ink-4); }
+  .ph-page .ph-nav button[aria-selected="true"] { border-bottom-color: var(--green); font-weight: 600; color: var(--navy); }
+  .ph-page .ph-nav .icon { display: none; }
+  .ph-main { flex: 1; min-height: 0; padding: 12px 4px 0; }
   .ph-timeline .ph-main { height: auto; padding-right: 4px; }
   .ph-timeline .ph-head { padding-right: 0; }
-  .ph-timeline .ph-scroll { height: calc(100vh - var(--header) - 90px); }
   .ph-timeline .ph-sizer { margin-right: 0; }
   .ph-edit { flex-direction: column; }
   .ph-edit-panel { width: auto; }

@@ -397,3 +397,4 @@ a.tile:hover { border-color: rgba(156,195,234,.5); transform: translateY(-3px); 
   .rec { padding: 22px; }
   .policy { padding: 36px 20px 70px; }
 }
+.article img { max-width: 100%; height: auto; border: 1px solid #D5DEE9; border-radius: 8px; }

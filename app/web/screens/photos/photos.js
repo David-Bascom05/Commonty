@@ -10,6 +10,9 @@ import { picker } from "../../shared/people/picker.js";
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
+
+// a shared change that is made and seen, of which this device kept no copy
+const saidUnkept = (v) => { if (v?.unkept) toast(`Done. This device could not keep its copy: ${v.unkept}`, "long"); };
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
@@ -375,6 +378,8 @@ export function side(at) {
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
   });
+  // on a phone the menu is a row wider than the window
+  requestAnimationFrame(() => { const b = nav.querySelector('[aria-selected="true"]'); if (b) nav.scrollLeft = b.offsetLeft - nav.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2; });
   return nav;
 }
 
@@ -733,6 +738,7 @@ export const photoAlbums = {
       shareGo.disabled = true;
       try {
         const v = await invoke("photos", { action: { do: "sharedNew", org: shareOrg.value, name } });
+        saidUnkept(v);
         sharedViews.set(v.album, v);
         sharedList = null;
         go("photoShared", { album: v.album });
@@ -817,6 +823,7 @@ export const photoShared = {
     const send = async (what, extra) => {
       try {
         v = await invoke("photos", { action: { do: what, album, ...extra } });
+        saidUnkept(v);
         sharedViews.set(album, v);
         sharedList = null;
         mode = "grid";
@@ -901,7 +908,7 @@ export const photoShared = {
       const removeCell = (x) => {
         const cell = el("span", { className: "act" });
         const remove = async (pin) => {
-          try { m = await invoke("photos", { action: { do: "sharedUninvite", album, person: x.key, pin } }); paint(); } catch (e) { fail(e); }
+          try { changed(await invoke("photos", { action: { do: "sharedUninvite", album, person: x.key, pin } })); } catch (e) { fail(e); }
         };
         cell.append(act("Remove", () => {
           if (!status.needsPin) { remove(null); return; }
@@ -918,9 +925,11 @@ export const photoShared = {
           el("div", { className: "ph-line" }, rung,
           ...(status.needsPin ? [el("c-pin", { id: "album-pin", label: "Device PIN" })] : []),
           act("Add", async () => {
-            try { m = await invoke("photos", { action: { do: "sharedInvite", album, person: (await who.pick()).id, rung: rung.value, pin: status.needsPin ? take("album-pin") : null } }); paint(); } catch (e) { fail(e); }
+            try { changed(await invoke("photos", { action: { do: "sharedInvite", album, person: (await who.pick()).id, rung: rung.value, pin: status.needsPin ? take("album-pin") : null } })); } catch (e) { fail(e); }
           }, true)));
       };
+      // who sees it now; the list as it was when this device could not read it
+      const changed = (now) => { saidUnkept(now); if (now.members) { m = now; paint(); } };
       const paint = () => list.replaceChildren(...[el("h2", { text: `${m.members.length} ${m.members.length === 1 ? "person sees" : "people see"} this album` }), ...m.members.map(row), invite()].filter(Boolean));
       paint();
     }

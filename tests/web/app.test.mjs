@@ -4,7 +4,7 @@
 //   node --test tests/web/app.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const text = readFileSync(new URL("../../app/web/app.js", import.meta.url), "utf8");
 function cut(from, to) {
@@ -19,13 +19,33 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
 
 const settleCode = cut("function settle() {", "function settle() {");
 // the page is told of a lock (Pages hands over what it holds): a window that takes the event
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "window",
-  `${settleCode}; settle(); return current;`);
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "musicScreens", "projectsScreens", "passwordsScreens", "games", "window", "clear", "forgetErrors",
+  "opened", `${settleCode}; settle(); return opened;`);
 // every app whose page keeps what it read, forgotten at a lock
 const APPS = ["photos", "movies", "music", "projects", "passwords", "games"];
+// what the page said of what went wrong goes too, once for each time the app was open
+const SAID = ["toasts", "errors"];
 // counts the events it is told (Pages forgets on "commonty-locked")
 const told = [];
 const page = { dispatchEvent: (e) => told.push(e.type) };
+
+// a new thing Projects' pages hold is cleared at a lock, or named here: how a
+// list is laid out, and what is the page's own
+test("a lock empties all that Projects' pages keep", () => {
+  const STAYS = ["shapes", "keysOn", "cardTemplate", "rev", "made", "ctx", "x", "waiting"];
+  const dir = new URL("../../app/web/screens/", import.meta.url);
+  let seen = 0;
+  for (const f of readdirSync(new URL("projects/", dir)).filter((n) => n.endsWith(".js")).map((n) => `projects/${n}`)) {
+    const code = readFileSync(new URL(f, dir), "utf8");
+    const forget = [...code.matchAll(/^export function forget\w*\(\) \{(?:.*\}\n|[^]*?\n\}\n)/gm)].map((m) => m[0]).join("");
+    for (const [, name] of code.matchAll(/^(?:export )?(?:let|const(?= \w+ = new (?:Weak)?(?:Map|Set)\())\s+(\w+)/gm)) {
+      if (STAYS.includes(name)) continue;
+      seen++;
+      assert.match(forget, new RegExp(`\\b${name}(\\.clear\\(\\)| = )`), `${f}: a lock leaves ${name}`);
+    }
+  }
+  assert.ok(seen > 25, `${seen} found`);
+});
 
 test("no state leaves what the app holds on a locked screen", () => {
   const flags = ["needsLock", "setUp", "unlocked", "joining", "holding", "canScan", "closed"];
@@ -43,23 +63,23 @@ test("no state leaves what the app holds on a locked screen", () => {
           now = { name: to, screen: { frame: FRAMES[to] }, params };
         };
         const session = (app) => ({ forgetSession: () => forgot.push(app) });
-        settle(status, name ? current : undefined, go, ...APPS.map(session), page);
+        settle(status, name ? current : undefined, go, ...APPS.map(session), page, ...SAID.map((x) => () => forgot.push(x)), true);
         const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
         if (has.needsLock) {
           assert.equal(now.name, "screenLock", what);
-          assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+          assert.deepEqual(forgot.sort(), [...APPS, ...SAID].sort(), what);
           assert.deepEqual(told, ["commonty-locked"], what);
         } else if (!has.setUp) {
           // no account here: every page starts empty
           assert.equal(now.screen.frame, "gate", what);
-          assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+          assert.deepEqual(forgot.sort(), [...APPS, ...SAID].sort(), what);
           assert.deepEqual(told, ["commonty-locked"], what);
         }
         else if (!has.unlocked) {
           assert.notEqual(now.screen.frame, "app", what);
           // signing in once more, and approving a join, are left where they are
           if (!(frame === "gate" && (again || (has.joining && name === "approve")))) {
-            assert.deepEqual(forgot.sort(), [...APPS].sort(), what);
+            assert.deepEqual(forgot.sort(), [...APPS, ...SAID].sort(), what);
             assert.deepEqual(told, ["commonty-locked"], what);
           }
         } else if (has.closed) assert.equal(now.name, "closedAccount", what);
@@ -67,6 +87,18 @@ test("no state leaves what the app holds on a locked screen", () => {
       }
     }
   }
+});
+
+test("what the lock screen says itself stands through the next status", () => {
+  const said = [];
+  const run = (status, opened) => settle(status, { name: "locked", screen: { frame: "locked" } }, () => 0, ...APPS.map(() => ({ forgetSession: () => 0 })), page,
+    () => said.push("toasts"), () => said.push("errors"), opened);
+  const lock = { setUp: true, unlocked: false };
+  assert.equal(run(lock, true), false);
+  assert.deepEqual(said, SAID);
+  assert.equal(run(lock, false), false);
+  assert.deepEqual(said, SAID);
+  assert.equal(run({ setUp: true, unlocked: true, account: {} }, false), true);
 });
 
 const writeCode = cut("let writeGen = 0;", "async function readStatus()");

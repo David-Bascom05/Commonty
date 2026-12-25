@@ -48,6 +48,7 @@ pub const COMMANDS: &[&str] = &[
     "projects",
     "passwords",
     "people",
+    "explain",
 ];
 
 /// The commands a locked window may call: unlocking, signing in or
@@ -168,6 +169,9 @@ pub struct Status {
     /// crash reports waiting for the person to send or not (crash reports
     /// on and Always send off; docs/design/app.md, Crash reports)
     pub crash_waiting: usize,
+    /// Files in the system's file manager (docs/design/files-drive.md), where
+    /// this system has it: its path, whether it is there, and why not
+    pub files_folder: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
