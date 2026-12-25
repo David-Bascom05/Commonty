@@ -10,6 +10,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+#[path = "support/first_past.rs"]
+mod first_past;
+
 // the recovery keys of the owners these tests made, by owner key
 static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
     std::sync::Mutex::new(Vec::new());
@@ -147,11 +150,10 @@ fn crash_run(steps: u64) -> bool {
 
 #[test]
 fn a_crash_at_any_write_step_corrupts_nothing() {
-    let mut steps = 0;
-    while crash_run(steps) {
-        steps += 1;
-        assert!(steps < 500, "the save never finished");
-    }
+    let steps = first_past::first_past(0, |step| {
+        assert!(step < 500, "the save never finished");
+        crash_run(step as u64)
+    });
     // the clean run went through every step a crash was tried at
     assert!(
         steps > 30,

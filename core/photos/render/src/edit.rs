@@ -10,10 +10,8 @@ use image::{imageops, Rgb, RgbImage};
 // a stroke's piece: from, to, in pixels
 type Segment = ((f32, f32), (f32, f32));
 
-/// The edited picture as a JPEG, or why it cannot be made here: a file this
-/// device does not draw
-pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
-    recipe.check()?;
+/// A file's picture, whole and upright, or why this device does not draw it
+pub fn source(original: &[u8]) -> Result<RgbImage, String> {
     let kind = commonty_photos_core::kept::sniff(original);
     let details = commonty_photos_core::exif::read(original);
     let source: &[u8] = match kind {
@@ -23,7 +21,14 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
         _ => return Err("not a picture this device draws".into()),
     };
     let orientation = details.orientation.unwrap_or(1);
-    let mut img = crate::upright(crate::decode(source)?, orientation).into_rgb8();
+    Ok(crate::upright(crate::decode(source)?, orientation).into_rgb8())
+}
+
+/// The edited picture as a JPEG, or why it cannot be made here: a file this
+/// device does not draw
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
+    recipe.check()?;
+    let mut img = source(original)?;
     if recipe.flip {
         imageops::flip_horizontal_in_place(&mut img);
     }

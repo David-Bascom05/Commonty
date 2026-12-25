@@ -7,6 +7,7 @@ fleet:
     "${modulesPath}/installer/cd-dvd/installation-cd-minimal.nix"
     ./proof.nix
     ./firmware.nix
+    ../base/system/kernel.nix
   ];
   # the boot menus' pictures, made by app/logo/generate.py; NixOS's theme
   # would draw its own logo over the UEFI one

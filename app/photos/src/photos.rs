@@ -39,6 +39,15 @@ struct Opened {
     lib: Arc<RwLock<Photos>>,
     token: String,
     fitted: Arc<Fitted>,
+    // the one photo zoomed into, its original decoded (render's Deep)
+    deep: Arc<Mutex<Zoomed>>,
+}
+// which photo the window is zoomed into, and its pixels once they are here;
+// never held while they are read, so leaving it never waits for a box
+#[derive(Default)]
+struct Zoomed { id: Option<[u8; 32]>, deep: Option<Arc<commonty_photos_render::Deep>> }
+impl Opened {
+    fn zoomed(&self) -> std::sync::MutexGuard<'_, Zoomed> { self.deep.lock().unwrap_or_else(|e| e.into_inner()) }
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
@@ -156,8 +165,7 @@ impl Blobs for Store<'_> {
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -337,7 +345,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -430,7 +438,10 @@ impl PhotosExt for Device {
 
     /// Hidden locked again (the person left it): its next opening asks again.
     fn photos_close_hidden(&self) -> Result<Value, String> {
-        if let Some(s) = self.this_sitting() { s.memory(|h: &mut HiddenUntil| h.0 = 0); }
+        if let Some(s) = self.this_sitting() {
+            s.memory(|h: &mut HiddenUntil| h.0 = 0);
+            if let Some(o) = open(&s) { *o.zoomed() = Zoomed::default(); }
+        }
         Ok(json!({ "ok": true }))
     }
 
@@ -439,6 +450,8 @@ impl PhotosExt for Device {
     /// storage's state, only for a person who has used Photos on this device.
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        // it frees originals: only on what the others wrote, taken in lately
+        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
@@ -599,6 +612,40 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
+        if what == "deep" {
+            // the person zoomed in: the original, from this device or read
+            // from the boxes, decoded for its pieces ("/<token>/d/...")
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            let o = opened(self)?;
+            let had = {
+                let mut z = o.zoomed();
+                // the last one's memory goes before this one's is taken
+                if z.id != Some(i) { *z = Zoomed { id: Some(i), deep: None }; }
+                z.deep.clone()
+            };
+            let deep = match had {
+                Some(d) => d,
+                None => {
+                    let made = Arc::new(commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?)?);
+                    let mut z = o.zoomed();
+                    // left meanwhile, or Hidden closed: nothing is kept
+                    if z.id != Some(i) { return Err("no longer shown".into()); }
+                    z.deep = Some(made.clone());
+                    made
+                }
+            };
+            let (width, height) = deep.size();
+            return Ok(json!({ "width": width, "height": height }));
+        }
+        if what == "deepDone" {
+            // left, or another photo shown: its memory is let go
+            let i = id(action)?;
+            let o = opened(self)?;
+            let mut z = o.zoomed();
+            if z.id == Some(i) { *z = Zoomed::default(); }
+            return Ok(json!({ "ok": true }));
+        }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
@@ -693,6 +740,16 @@ impl PhotosExt for Device {
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
         if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
+        if kind == "d" {
+            // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
+            let mut at = rest.splitn(3, '/');
+            let level = at.next().and_then(|l| l.parse().ok()).ok_or("no such picture")?;
+            let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
+            let i = at.next().and_then(commonty_photos_core::fingerprint::parse).ok_or("no such picture")?;
+            o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open())?;
+            let held = { let z = o.zoomed(); z.deep.clone().filter(|_| z.id == Some(i)) }.ok_or("no such picture")?;
+            return Ok((held.piece(level, c, r)?, "image/jpeg", false));
+        }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),

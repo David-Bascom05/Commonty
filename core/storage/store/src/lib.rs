@@ -20,6 +20,7 @@ pub mod folder;
 pub mod health;
 pub mod homes;
 pub mod inbox;
+pub mod keeps;
 pub mod kept;
 pub mod keys;
 pub mod lists;
