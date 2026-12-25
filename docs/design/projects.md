@@ -328,6 +328,16 @@ links         Git links, page links, attachments (Integrations)
   crossed, never enforced), calendar (by due date), and with the extras on,
   Gantt and workload. Each view keeps its filter, grouping, ordering and
   shown fields; a view is personal until shared with the team.
+- Above a list is one row: its name, its tabs, Filter, a field to find in
+  it, and Display, which holds the layout, grouping, order, shown fields and
+  saving it as a view. Filters in use are a row of chips under it. On a
+  phone or in a narrow window the tools wrap under the name.
+- What is pressed opens there: a property, a button of the bar for picked
+  issues, or a cell of a row (status, priority, project, labels, due date,
+  assignee) opens a small list at itself, with a field to narrow it and the
+  value it has now ticked. A key opens it at the same place. Only the command
+  menu, and forms of several fields, are popups in the middle. On a touch
+  screen a row is one button and opens the issue.
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
   column on the right, as Linear has them (David, 2026-12-20).
@@ -343,8 +353,8 @@ links         Git links, page links, attachments (Integrations)
 - The command menu (Ctrl+K, Cmd+K on a Mac) runs every action on the
   selection by name.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
-  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
-  copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
+  `P` priority, `L` labels, `E` estimate, `Shift+D` due date,
+  `Shift+P` project, `Shift+C` cycle, `Ctrl+B` copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
   `Enter` open, `Esc` back, `G` then `I` inbox, `G` then `M` my issues,
   `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
   a selection of many issues.

@@ -289,11 +289,11 @@ fn a_view_is_the_persons_own_until_shared() {
     let mut w = ws();
     let t = team(&mut w);
     let views = |w: &mut Workspace| ask(w, json!({ "do": "home" }))["teams"][0]["views"].as_array().unwrap().clone();
-    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "nonsense"], "mine": true });
+    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "project", "nonsense"], "mine": true });
     let id = ask(&mut w, v.clone())["id"].as_str().unwrap().to_string();
     assert!(w.teams[0].team.views().is_empty(), "the team is not told of it");
     let own = views(&mut w);
-    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due"])));
+    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due", "project"])));
     // shared: the same view, the team's now, there once
     v["id"] = json!(id);
     v["mine"] = json!(false);
