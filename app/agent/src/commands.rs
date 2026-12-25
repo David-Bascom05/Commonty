@@ -210,6 +210,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command { group: "site", verb: "previews", usage: "<repo> on | off", note: "(asked in the app first)", about: "Gives pull requests' previews public addresses, or takes them away.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "mine-only", usage: "<repo> on | off", note: "(asked in the app first)", about: "Keeps the site on your own boxes only, or lets other members' boxes hold it too.", opts: &[], does: Does::Asks, prints: SITE },
+    Command { group: "site", verb: "let-back", usage: "<repo>", note: "(asked in the app first)", about: "Lets boxes that were taken out for a wrong answer hold the site again.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "forget", usage: "<repo> <deployment>", note: "(asked in the app first)", about: "Deletes a deployment that is not live, and its files.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "remove", usage: "<repo>", note: "(asked in the app first)", about: "Takes the site down and deletes its deployments. The repository stays.", opts: &[], does: Does::Asks, prints: SITE },
     // pull requests

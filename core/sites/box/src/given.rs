@@ -34,16 +34,18 @@ fn placement<'a>(boxes: impl IntoIterator<Item = &'a OnBox>, label: &str, signer
     found.max_by_key(|p| p.gen)
 }
 
-/// Whether a placement still does: as many boxes as asked, all there.
-fn stands(p: &Placement, ask: &Ask, there: impl Fn(&[u8; 32]) -> bool) -> bool {
-    p.ask() == *ask && p.boxes.len() >= ask.want && p.boxes.iter().all(there)
+/// Whether a placement still does: as many boxes as asked, all there and none
+/// of them taken out.
+fn stands(p: &Placement, ask: &Ask, out: &BTreeSet<[u8; 32]>, there: impl Fn(&[u8; 32]) -> bool) -> bool {
+    p.ask() == *ask && p.boxes.len() >= ask.want && p.boxes.iter().all(|b| there(b) && !out.contains(b))
 }
 
 /// What a member's device does for a site, by box key: how it is reached,
 /// how it places a service and how it gives a box the site's files.
 pub struct Ways<'a> {
     pub there: &'a dyn Fn(&[u8; 32]) -> bool,
-    /// The boxes chosen and how many homes they are in.
+    /// The boxes chosen, none that was taken out, and how many homes they are
+    /// in.
     #[allow(clippy::type_complexity)]
     pub place: &'a mut dyn FnMut(&Ask, u64, &[[u8; 32]]) -> Result<(Placement, usize), String>,
     pub tell: &'a mut dyn FnMut(&OnBox) -> Result<(), String>,
@@ -52,10 +54,10 @@ pub struct Ways<'a> {
 /// Brings `boxes` up to a site: placed anew only when its placement no longer
 /// does, its files given, every box told who holds it. What came of it, for a
 /// person.
-pub fn bring_up(label: &str, mine_only: bool, signers: &Signers, now: u64, boxes: &HashMap<[u8; 32], OnBox>, ways: Ways) -> Result<String, String> {
+pub fn bring_up(label: &str, mine_only: bool, out: &BTreeSet<[u8; 32]>, signers: &Signers, now: u64, boxes: &HashMap<[u8; 32], OnBox>, ways: Ways) -> Result<String, String> {
     let wanted = ask(label, mine_only);
     let (placed, homes) = match placement(boxes.values(), label, signers) {
-        Some(p) if stands(&p, &wanted, ways.there) => (p, None),
+        Some(p) if stands(&p, &wanted, out, ways.there) => (p, None),
         was => {
             let held = was.as_ref().map(|p| p.boxes.clone()).unwrap_or_default();
             // later than any before, whatever this device's clock says
