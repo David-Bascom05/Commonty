@@ -1248,7 +1248,10 @@ One job (`build`) evaluates and builds every test the run needs, and hands on
 what nixpkgs' cache does not have as the run's own artifact, each path once.
 Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
 takes its part of it, held against its checksums, and runs it, away from the
-network: it evaluates and builds nothing (`.github/vm-plan.py`). The artifact needs no secret, no other run reads it,
+network: it evaluates and builds nothing (`.github/vm-plan.py`). A test whose
+cases need nothing of each other lists them (`passthru.parts`): each is a job,
+`vm (<name>) (<part>)`, on a machine of its own, and the test passed only if
+every one did. The artifact needs no secret, no other run reads it,
 and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
 in [repository-ci.md](repository-ci.md), VM tests.
 
