@@ -47,7 +47,7 @@ jobs:
         run: python3 -B .github/changes.py storage
 
   storage-required:
-    if: always() && needs.changes.outputs.mode != 'cache'
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'cache' }}
     needs: [changes, tests]
     runs-on: ubuntu-24.04
     steps:
@@ -97,7 +97,7 @@ jobs:
           python3 -B .github/test-run.py --locked $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
       - name: Clippy
         if: "!matrix.protection"
-        run: cargo clippy --locked --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -- -D warnings
+        run: cargo clippy --locked --keep-going --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -- -D warnings
       # Git's tests over this storage, stock git included; app.yml's linux job
       # runs them as released
       - name: Git over this storage, protected

@@ -254,6 +254,39 @@ fn only_a_repository_that_is_there_is_cloned() {
     assert!(w.p("d/.git").is_dir());
 }
 
+// A program waits for a change and asks again only then (git.md, Programs)
+#[test]
+fn a_waiting_program_is_woken_by_a_push() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "main.txt", b"main branch\n");
+    let at = w.ask("laptop", Request::GitWait { since: None, seconds: 60 }).unwrap();
+    assert_eq!(at["changed"], false);
+    let since = at["at"].as_u64();
+    let address = w.agent("laptop");
+    // as a program does: look, and if it is not there yet, wait and look again
+    let program = std::thread::spawn(move || {
+        let ask = |req: Request| Agent::connect_at(&address, Service::Git, false).unwrap().0.call(&req);
+        let mut since = since;
+        loop {
+            if let Ok(listed) = ask(Request::GitList { repo: "waited".into() }) {
+                if listed["refs"].as_array().is_some_and(|r| !r.is_empty()) {
+                    return since;
+                }
+            }
+            let woken = ask(Request::GitWait { since, seconds: 600 }).unwrap();
+            assert_eq!(woken["changed"], true);
+            assert!(woken["at"].as_u64() > since);
+            since = woken["at"].as_u64();
+        }
+    });
+    w.git("laptop", "a", &["push", "-q", "commonty://ann/waited", "main"]);
+    program.join().unwrap();
+    assert!(w.ask("laptop", Request::GitWait { since, seconds: 0 }).is_err());
+}
+
 #[test]
 fn stock_git_end_to_end() {
     let w = World::new();

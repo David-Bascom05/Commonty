@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-projects = { path = "../../core/projects" }
 commonty-storage = { path = "../../core/storage/store" }
@@ -19,7 +20,6 @@ zeroize = "1"
 
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }
-commonty-app-core = { path = "../core" }
 commonty-app-authn = { path = "../authn" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-storage-net = { path = "../../core/storage/net" }
