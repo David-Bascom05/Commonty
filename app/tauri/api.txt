@@ -77,6 +77,7 @@ crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<Str
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn drawn(app: tauri::AppHandle)
 crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
@@ -117,12 +118,38 @@ crate::doortest: pub fn said(name: &str, value: &Value) -> bool
 crate::doortest: pub fn seen_status()
 crate::doortest: pub fn start()
 crate::explain: pub fn answer(text: &str) -> Value
+crate::first_window: #[cfg(desktop)] pub fn hide_until_drawn<R: tauri::Runtime>(context: &mut tauri::Context<R>)
+crate::first_window: #[cfg(desktop)] pub fn keep(app: &AppHandle)
+crate::first_window: #[cfg(desktop)] pub fn moved(window: &tauri::Window)
+crate::first_window: #[cfg(desktop)] pub fn restore(app: &AppHandle, dir: &std::path::Path, plain: bool)
+crate::first_window: #[derive(Clone, Copy)] pub struct Seen
+crate::first_window: #[derive(Clone, Copy)] pub struct Seen :: pub at: Option<(i32, i32)>
+crate::first_window: #[derive(Clone, Copy)] pub struct Seen :: pub away: bool
+crate::first_window: #[derive(Clone, Copy)] pub struct Seen :: pub maximized: bool
+crate::first_window: #[derive(Clone, Copy)] pub struct Seen :: pub size: (f64, f64)
+crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place
+crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub at: Option<(i32, i32)>
+crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub height: f64
+crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub maximized: bool
+crate::first_window: #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)] pub struct Place :: pub width: f64
+crate::first_window: #[derive(Default)] pub struct Before(Mutex<Vec<String>>)
+crate::first_window: impl Default for Place
+crate::first_window: impl Place
+crate::first_window: impl Place :: pub fn after(self, seen: Seen) -> Place
+crate::first_window: pub const AT_LATEST: Duration
+crate::first_window: pub const DRAWN: &str
+crate::first_window: pub fn asked(before: Option<&Before>, command: &str) -> bool
+crate::first_window: pub fn before_the_first_picture(before: &Before) -> Vec<String>
+crate::first_window: pub fn on_a_screen(at: (i32, i32), screens: &[(i32, i32, u32, u32)]) -> bool
+crate::first_window: pub fn show(app: &AppHandle)
+crate::first_window: pub fn stay_hidden()
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)
 crate::frametest: pub fn seen_status()
 crate::frametest: pub fn start()
 crate::frametest: pub fn verdict(name: &str, value: &serde_json::Value) -> bool
+crate::gst: pub fn stable_plugins(identifier: &str)
 crate::headless: pub fn display_number(display: &str) -> Option<u32>
 crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
@@ -192,6 +219,7 @@ crate::titlebar: #[cfg(target_os = "linux")] pub fn buttons()
 crate::walk: #[cfg(target_os = "android")] pub fn start_android()
 crate::walk: impl commonty_photos_store::Blobs for MemBlobs
 crate::walk: pub const SECTIONS: &[&str]
+crate::walk: pub fn first_picture(before: &[String])
 crate::walk: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::walk: pub fn on() -> bool
 crate::walk: pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
@@ -225,4 +253,5 @@ crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn set(value: &Value)
 crate::webdata: pub const CAP: u64
-crate::webdata: pub fn tidy(identifier: &str)
+crate::webdata: pub fn behind(dir: &Path)
+crate::webdata: pub fn tidy(identifier: &str) -> Option<PathBuf>

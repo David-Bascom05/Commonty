@@ -10,6 +10,12 @@ use commonty_app_core::settings::Settings;
 use tauri::{Manager, State};
 use zeroize::Zeroizing;
 
+/// The page's first screen is drawn: the window shows, once
+#[tauri::command]
+pub fn drawn(app: tauri::AppHandle) {
+    crate::first_window::show(&app);
+}
+
 // Every command but those a locked window may call answers only in the
 // sitting it was asked in (`Device::in_one_sitting`): `gated` (lib.rs) has
 // refused it while locked, and this refuses it when a lock came while it ran.

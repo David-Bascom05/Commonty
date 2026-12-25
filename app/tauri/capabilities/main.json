@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-status",
+    "allow-drawn",
     "allow-list-things",
     "allow-open-thing",
     "allow-unlock",

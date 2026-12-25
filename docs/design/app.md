@@ -85,6 +85,18 @@ people's homes, so private things open only in code installed on the device.
   one's window up and ends (`app/device`'s `instance.rs`). When the first
   does not answer within 2 s, the second says so in a window and offers to
   end it, only for a process of this same program.
+- On a computer the window opens maximised, and afterwards as it was left:
+  its size, its place and whether it was maximised (`window.json` in the
+  app's folder). It is made hidden and shown when the page says its first
+  screen is drawn, so it never shows an empty page; typing works as it
+  appears. A page that never says so is shown after 4 s. Before the first
+  picture the page waits for the device's `status` and nothing else (the
+  walk holds it to that), and WebKit's caches are measured behind it.
+- WebKit starts GStreamer to draw the first icon, and GStreamer reads every
+  plugin again when their paths are new. An AppImage is mounted at a new
+  path each start, so GStreamer is given a link in the app's folder that
+  stays the same, and a list of plugins of the app's own (`gst.rs`). The
+  first start after installing or updating still reads them all.
 
 ## Spaces
 

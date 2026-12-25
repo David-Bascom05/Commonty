@@ -2467,6 +2467,16 @@ fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
     if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
+/// The first picture waits for the device's state and for nothing else: any
+/// other command asked before it is one more wait at every start
+pub fn first_picture(before: &[String]) {
+    if before != ["status"] {
+        eprintln!("walk: the first picture waited for {before:?}, not the status alone");
+        crate::testexit::end(1);
+    }
+    println!("walk: the first picture, after status alone");
+}
+
 /// After the window is set up: the steps, then the page's report
 pub fn run(app: tauri::AppHandle) {
     if !on() {

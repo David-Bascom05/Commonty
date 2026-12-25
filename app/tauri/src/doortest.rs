@@ -162,6 +162,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     let mut all = vec![
         ("status", json!({})),
         ("explain", json!({ "text": "x" })),
+        ("drawn", json!({})),
         ("buckets", json!({ "action": { "do": "list" } })),
         ("buckets", json!({ "action": { "do": "make", "name": "my-backups" } })),
         ("buckets", json!({ "action": { "do": "forget", "name": "my-backups" } })),

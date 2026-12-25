@@ -1,9 +1,10 @@
 //! The window's own website data on Linux (WebKitGTK), kept small: its disk
-//! cache is cut back past CAP before the window starts (nothing the app
-//! serves through `photo:` is cached there: those answers say no-store, as
-//! the app's own capped caches hold them), and data of origins that are not
-//! the app's (the old system's pages, from before) is let go. Checked at
-//! every start, only by the one copy of the app that holds the lock.
+//! cache found past CAP is moved away before the next start's window
+//! (nothing the app serves through `photo:` is cached there: those answers
+//! say no-store, as the app's own capped caches hold them), and data of
+//! origins that are not the app's (the old system's pages, from before) is
+//! let go. The folders are measured and cleared behind the first screen,
+//! only by the one copy of the app that holds the lock.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ pub const CAP: u64 = 100 << 20;
 
 // WebKitGTK's folder for the app: Tauri gives the window the app's data
 // folder ($XDG_DATA_HOME/<identifier>)
-fn folder(identifier: &str) -> Option<PathBuf> {
+pub(crate) fn folder(identifier: &str) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()).map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
     Some(base.join(identifier))
@@ -31,22 +32,35 @@ fn foreign(file: &str) -> bool {
     (file.starts_with("http_") || file.starts_with("https_")) && !file.contains("tauri.localhost")
 }
 
-/// Before the window starts: WebKit's disk cache past CAP goes, and the
-/// CacheStorage and local storage of other origins. Quiet on any error.
-pub fn tidy(identifier: &str) {
-    let Some(dir) = folder(identifier) else { return };
-    if !dir.is_dir() { return; }
+/// Before the window starts: WebKit's disk cache found past CAP is moved
+/// away. The folder to give `behind` once the first screen is up; none where
+/// there is none or another copy of the app holds it. Quiet on any error.
+pub fn tidy(identifier: &str) -> Option<PathBuf> {
+    let dir = folder(identifier)?;
+    if !dir.is_dir() { return None; }
     // another copy of the app running uses these folders now: left alone
-    let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("webdata.lock")) else { return };
-    if lock.try_lock().is_err() { return; }
+    let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("webdata.lock")) else { return None };
+    if lock.try_lock().is_err() { return None; }
     // held while this copy runs
     std::mem::forget(lock);
-    tidy_in(&dir);
+    before_window(&dir);
+    Some(dir)
 }
 
-fn tidy_in(dir: &Path) {
-    let cache = dir.join("WebKitCache");
-    if size(&cache) > CAP { let _ = std::fs::remove_dir_all(&cache); }
+/// Before the window: a cache found too large last time is moved out of
+/// WebKit's way, one rename. Nothing is walked
+fn before_window(dir: &Path) {
+    let over = dir.join("webcache.over");
+    if std::fs::remove_file(&over).is_ok() {
+        let _ = std::fs::rename(dir.join("WebKitCache"), dir.join("WebKitCache.old"));
+    }
+}
+
+/// Behind the first screen, when none of it is in use: what was moved away
+/// goes, and the cache is measured for the next start
+pub fn behind(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir.join("WebKitCache.old"));
+    if size(&dir.join("WebKitCache")) > CAP { let _ = std::fs::write(dir.join("webcache.over"), b""); }
     // the app's page uses no CacheStorage: what is there is the old system's
     let _ = std::fs::remove_dir_all(dir.join("CacheStorage"));
     if let Ok(d) = std::fs::read_dir(dir.join("localstorage")) {
@@ -60,6 +74,12 @@ fn tidy_in(dir: &Path) {
 mod tests {
     use super::*;
 
+    // one start of the app: before the window, then behind it
+    fn start(dir: &Path) {
+        before_window(dir);
+        behind(dir);
+    }
+
     #[test]
     fn a_large_cache_and_other_origins_go_the_apps_own_stay() {
         let d = tempfile::tempdir().unwrap();
@@ -71,14 +91,16 @@ mod tests {
         for f in ["tauri_localhost_0.localstorage", "commonty_localhost_0.localstorage", "http_127.0.0.1_8096.localstorage", "https_photos.commonty.org_0.localstorage-wal", "https_tauri.localhost_0.localstorage"] {
             std::fs::write(p.join("localstorage").join(f), b"x").unwrap();
         }
-        tidy_in(p);
+        start(p);
         assert!(p.join("WebKitCache").exists(), "a small cache stays");
         assert!(!p.join("CacheStorage").exists());
         let mut left: Vec<String> = std::fs::read_dir(p.join("localstorage")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["commonty_localhost_0.localstorage", "https_tauri.localhost_0.localstorage", "tauri_localhost_0.localstorage"]);
         std::fs::write(p.join("WebKitCache/Version 17/Blobs/b"), vec![0u8; (CAP + 1) as usize]).unwrap();
-        tidy_in(p);
-        assert!(!p.join("WebKitCache").exists(), "past the cap it goes");
+        start(p);
+        assert!(p.join("WebKitCache").exists(), "found large behind the window, not moved under it");
+        start(p);
+        assert!(!p.join("WebKitCache").exists(), "past the cap it goes, at the next start");
     }
 }

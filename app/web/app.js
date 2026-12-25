@@ -589,4 +589,7 @@ async function openedByCode() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
 
-refresh().then(agentChanged).then(openedByCode).catch(fail);
+// the window is hidden until this says the first screen is drawn, so it opens
+// on it (app/tauri/src/first_window.rs)
+refresh().finally(() => invoke("drawn").catch(() => {})) // untold, the window shows itself after 4 s
+  .then(agentChanged).then(openedByCode).catch(fail);
