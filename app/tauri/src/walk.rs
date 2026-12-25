@@ -2127,8 +2127,15 @@ fn desktop() -> Vec<Step> {
         s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=document.querySelector('.pw-first h1')?.textContent === 'Your passwords start here' && document.querySelectorAll('.pw-act').length === 3 && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !/\\b(Items|Sends|Emergency)\\b/.test(document.querySelector('.pw').innerText) && !document.querySelector('.locked.over')"),
         s("PasswordsAddLogin", "__w.click('.pw-act c-button', 'Add a login')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSaved", "__w.type('.pw-name-input', 'Bank'); __w.click('.pw-ihead c-button', 'Save')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelector('c-sidenav [aria-selected=true] .count')?.textContent === '1'"),
-        s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('.pw-none p')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('.pw-none c-button')"),
-        s("PasswordsSearchClear", "__w.click('.pw-none c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('.pw-none')"),
+        s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('c-empty b')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('c-empty c-button')"),
+        s("PasswordsSearchClear", "__w.click('c-empty c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('c-empty')"),
+        // edit in place, the generator beside the password: its popover holds a generated password, Use this
+        // puts it in the field (20 characters), and Cancel leaves the item as it was
+        s("PasswordsPick", "__w.click('c-listitem')", "=document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=document.querySelectorAll('.pw-form c-field').length >= 5 && !!document.querySelector('.pw-pwrow c-button') && !document.querySelector('.c-popover')"),
+        s("PasswordsGenerate", "__w.click('.pw-pwrow c-button')", "=document.querySelector('.c-popover .pw-gen')?.textContent.length === 20 && !!document.querySelector('.c-popover c-slider') && !!document.querySelector('.c-popover c-meter')"),
+        s("PasswordsUse", "__w.click('.c-popover c-button', 'Use this')", "=!document.querySelector('.c-popover') && document.querySelector('.pw-pwrow c-field').value.length === 20"),
+        s("PasswordsCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=!document.querySelector('.pw-form') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank'"),
         s("PasswordsSlash", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))", "=!!document.activeElement?.closest('#pw-search')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
