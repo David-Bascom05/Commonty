@@ -383,6 +383,7 @@ crate::crash: pub fn source_path(file: &str) -> String
 crate::crash: pub struct Waiting
 crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: About { repo: String, at: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionUpdate { repo: String, uses: String, to: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionUpdates { repo: String }
@@ -398,6 +399,11 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Crea
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Delete { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: DeleteBranch { repo: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Describe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: EnvironmentApprove { repo: String, run: String, environment: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: EnvironmentDelete { repo: String, name: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: EnvironmentSet { repo: String, name: String, branches: Vec<String>, approve: bool}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: EnvironmentWaiting { repo: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Environments { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Fork { owner: String, repo: String, name: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Images { repo: String, at: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Issue { owner: Option<String>, repo: String, number: u64}
@@ -439,20 +445,25 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Repo
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Repos
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Review { owner: Option<String>, repo: String, number: u64, verdict: String, text: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Revise { repo: String, number: u64 }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RulesetDelete { repo: String, name: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RulesetSave { repo: String, set: serde_json::Value }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Rulesets { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunDelete { repo: String, run: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSave { repo: String, run: String, name: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunSummary { repo: String, run: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: RunWorkflow { repo: String, workflow: String, at: Option<String>, inputs: std::collections::BTreeMap<String, String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Runs { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Search { q: String, page: Option<u32>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SearchCode { q: String, page: Option<u32>, repo: Option<String>}
-crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SecretDelete { repo: String, name: String }
-crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SecretDelete { repo: String, name: String, environment: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>, environment: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Secrets { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: SetIssue { owner: Option<String>, repo: String, number: u64, field: String, key: String, value: String}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Tags { repo: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Tree { repo: String, at: Option<String>, path: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Visibility { repo: String, public: bool }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Watch { owner: Option<String>, repo: String, level: Option<String>}
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Workflows { repo: String, at: Option<String>}
 crate::git: impl Git
 crate::git: impl Git :: pub fn check(&self) -> Result<(), String>
 crate::git: pub const MOST_DESCRIPTION: usize
