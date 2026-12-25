@@ -102,6 +102,12 @@ impl World {
     /// seconds while a walk sat on a repository (10 Worker requests a
     /// minute, 404s); other members' public repositories are the walk's
     /// own (walk.rs)
+    /// The key of the made-up names counter that signs openings' tickets
+    #[cfg(test)]
+    pub fn names_key(&self) -> [u8; 32] {
+        Counter::world().key.verifying_key().to_bytes()
+    }
+
     pub fn local(&self) -> commonty_git::app::Local {
         commonty_git::app::Local::new(&self.root.join("git"), &self.username)
     }
