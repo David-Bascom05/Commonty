@@ -544,15 +544,19 @@ impl<'scope> Actions<'scope, '_> {
         })?;
         slow.hold();
         self.boxes.push(slow.clone());
-        let sync = self.scope.spawn(move || drop(d.sync_now()));
-        while !(d.inner().away && slow.waiting() > 0) {
-            if sync.is_finished() {
-                return Err("no sync came to wait for the box".into());
+        // one that finds another already under way ends without coming to the
+        // box, as behind the action before: the next one does
+        for _ in 0..100 {
+            let sync = self.scope.spawn(move || drop(d.sync_now()));
+            while !(d.inner().away && slow.waiting() > 0) && !sync.is_finished() {
+                std::thread::yield_now();
             }
-            std::thread::yield_now();
+            if !sync.is_finished() {
+                self.sync = Some(sync);
+                return Ok(());
+            }
         }
-        self.sync = Some(sync);
-        Ok(())
+        Err("no sync came to wait for the box".into())
     }
 
     /// Does `action`, listed in app/actions.tsv under `command`
