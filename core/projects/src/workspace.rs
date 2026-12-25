@@ -620,7 +620,50 @@ impl Workspace {
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
-        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now) })
+        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now), "favourites": self.favourites() })
+    }
+
+    // kept among what the person follows, under a name no project has: a
+    // device with an older app keeps what it reads there, and would drop a
+    // field it does not know
+    const FAVOURITE: &str = "favourite:";
+
+    pub(crate) fn favourite(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let id = s(a, "id");
+        let on = a.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+        if on && self.favourite_of(&id).is_none() {
+            return Err("no such issue, project or view".into());
+        }
+        let key = format!("{}{id}", Self::FAVOURITE);
+        let at = self.personal.projects.get(&key).map_or(now, |f| now.max(f.at + 1));
+        self.personal.set_project_sub(&key, on, at);
+        self.save_personal()?;
+        Ok(json!({}))
+    }
+
+    // what an id names today, or none once it is gone
+    fn favourite_of(&self, id: &str) -> Option<Value> {
+        for t in 0..self.teams.len() {
+            let team = &self.teams[t].team;
+            let made = |kind: &str, name: &str| Some(json!({ "id": id, "team": team.id, "kind": kind, "name": name }));
+            if let Some(i) = team.issue(id).filter(|i| !i.deleted) {
+                return made("issue", &format!("{} {}", self.key(t, &i), i.title));
+            }
+            if let Some(p) = team.projects().into_iter().find(|p| p.id == id) {
+                return made("project", &p.name);
+            }
+            if let Some(v) = self.views(t).into_iter().find(|v| v["id"] == json!(id)) {
+                return made("view", v["name"].as_str().unwrap_or(""));
+            }
+        }
+        None
+    }
+
+    /// The person's favourites, by name
+    fn favourites(&self) -> Vec<Value> {
+        let mut out: Vec<Value> = self.personal.projects.iter().filter(|(_, f)| f.on).filter_map(|(k, _)| self.favourite_of(k.strip_prefix(Self::FAVOURITE)?)).collect();
+        out.sort_by_key(|f| f["name"].as_str().unwrap_or("").to_lowercase());
+        out
     }
 
     fn list(&mut self, a: &Value, now: i64) -> Result<Value, String> {

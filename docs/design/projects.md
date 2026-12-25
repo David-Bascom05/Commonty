@@ -359,6 +359,8 @@ links         Git links, page links, attachments (Integrations)
   Settings, chosen in New issue, where all they hold can still be changed.
   What a template leaves open stays as it was. A recurring issue is another
   thing: it makes issues by itself.
+- Favourites are each person's own: issues, projects and views with their
+  star on, listed in the sidebar by name. One deleted is left out while it is.
 - Issues are picked with X or the box beside each. A bar then holds what can
   be done to all of them; a right click offers the same, for the picked ones
   or for the one pressed.

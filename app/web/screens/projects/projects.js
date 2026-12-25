@@ -237,6 +237,19 @@ function navItem(label, p, { count, ic, sub } = {}) {
   ic ? icon(ic, 16) : null, el("span", { className: "label", text: label }), count ? el("span", { className: "count", text: String(count) }) : null);
 }
 
+// a favourite's place, and the button that makes one of what a page shows
+const favouritePlace = (f) => (f.kind === "issue" ? { kind: "issue", id: f.id } : f.kind === "project" ? { kind: "project", team: f.team, project: f.id }
+  : { kind: "list", team: f.team, scope: "", view: f.id });
+
+function starButton(kind, id, team, name) {
+  const on = home?.favourites.some((f) => f.id === id);
+  return el("c-iconbutton", { className: "pj-star", icon: "star", label: "Favourite", size: "small", pressed: Boolean(on), onclick: () => {
+    home.favourites = on ? home.favourites.filter((f) => f.id !== id) : [...home.favourites, { id, kind, team, name }].sort((a, b) => a.name.localeCompare(b.name));
+    draw();
+    behindPage(ask({ do: "favourite", id, on: !on }));
+  } });
+}
+
 function drawNav() {
   const nav = el("nav", { className: "pj-nav", ariaLabel: "Projects" });
   // a guest sees the projects it was added to, and nothing else of a team
@@ -251,6 +264,10 @@ function drawNav() {
     navItem("My issues", { kind: "mine" }, { ic: "person", count: home?.mine }),
     navItem("Roadmap", { kind: "roadmap" }, { ic: "clock" }),
   );
+  if (home?.favourites.length) {
+    nav.append(el("div", { className: "pj-team", text: "Favourites" }),
+      ...home.favourites.map((f) => navItem(f.name, favouritePlace(f), { ic: { issue: "issue", project: "repo", view: "filter" }[f.kind], sub: true })));
+  }
   for (const t of home?.teams ?? []) {
     nav.append(el("div", { className: "pj-team", text: t.name, title: `${t.name} (${t.prefix})` }),
       navItem("Triage", { kind: "list", team: t.id, scope: "triage" }, { ic: "inbox", count: t.triage, sub: true }),
@@ -422,7 +439,7 @@ function viewButtons(s) {
   const v = viewNow();
   const b = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick });
   if (!v) return [b("Save view", () => saveView(s))];
-  return [b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
+  return [starButton("view", v.id, place.team, v.name), b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
     b("Delete view", () => {
       const { team } = place;
       const t = teamHome(team);
@@ -1262,6 +1279,7 @@ function drawIssue() {
     backTo(),
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
     v.parentIssue ? act(`Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}`, () => openIssue(v.parentIssue.id), { cls: "pj-parent" }) : null,
+    starButton("issue", r.id, m.id, `${r.key} ${r.title}`),
     act(v.branch, () => copyBranch(), { ic: "branch", cls: "pj-branch", title: "Copy branch name (Ctrl B)" }),
     ...links.issueButtons(r.id));
   const notes = [];
@@ -1483,7 +1501,7 @@ function drawProject() {
   const head = el("div", { className: "pj-bar" },
     backTo(),
     el("c-iconbutton", { className: "pj-project-icon", icon: projectIcon(p), label: "Icon", size: "small", onclick: () => pickProjectIcon(p) }),
-    el("h1", { className: "pj-title", text: p.name }), stateSel, dateIn("start", "Start"), dateIn("target", "Target"), progress(p.done, p.issues),
+    el("h1", { className: "pj-title", text: p.name }), starButton("project", p.id, m.id, p.name), stateSel, dateIn("start", "Start"), dateIn("target", "Target"), progress(p.done, p.issues),
     el("c-button", { label: "New issue", size: "small", onclick: () => createIssue({ team: m.id, project: p.id }) }));
   const miles = el("section", { className: "pj-miles" }, el("h3", { text: "Milestones" }),
     ...v.milestones.map((x) => el("button", { type: "button", className: "pj-mile", title: "Change milestone", onclick: () => { if (x.id !== "new") addMilestone(v, x); } }, el("span", { className: "name", text: x.name }), el("span", { className: "date", text: x.date ? shortDate(x.date) : "" }), progress(x.done, x.issues))), // the whole line is the button

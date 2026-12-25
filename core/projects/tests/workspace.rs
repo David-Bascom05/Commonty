@@ -140,6 +140,31 @@ fn a_teams_templates_are_kept_changed_and_deleted() {
 }
 
 #[test]
+fn favourites_are_the_persons_own_and_go_with_what_they_name() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let id = |v: Value| v["id"].as_str().unwrap().to_string();
+    let issue = id(ask(&mut w, json!({ "do": "create", "team": t, "title": "Boxes" })));
+    let project = id(ask(&mut w, json!({ "do": "newProject", "team": t, "name": "House move" })));
+    let view = id(ask(&mut w, json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "", "group": "status", "order": "manual", "layout": "list" })));
+    let names = |w: &mut Workspace| ask(w, json!({ "do": "home" }))["favourites"].as_array().unwrap().iter().map(|f| format!("{} {}", f["kind"].as_str().unwrap(), f["name"].as_str().unwrap())).collect::<Vec<_>>();
+    for x in [&project, &issue, &view] {
+        ask(&mut w, json!({ "do": "favourite", "id": x, "on": true }));
+    }
+    assert_eq!(names(&mut w), ["issue HOME-1 Boxes", "project House move", "view Mine"]);
+    assert!(w.handle(&json!({ "do": "favourite", "id": "nothing", "on": true }), NOW).is_err());
+    // nobody is told more of the project for it
+    let page = ask(&mut w, json!({ "do": "projectLinks", "id": project }));
+    assert_eq!(page["subscribed"], json!(false), "{page}");
+    ask(&mut w, json!({ "do": "delete", "ids": [issue] }));
+    assert_eq!(names(&mut w), ["project House move", "view Mine"]);
+    ask(&mut w, json!({ "do": "favourite", "id": project, "on": false }));
+    assert_eq!(names(&mut w), ["view Mine"]);
+    ask(&mut w, json!({ "do": "undo" }));
+    assert_eq!(names(&mut w), ["project House move", "view Mine"]);
+}
+
+#[test]
 fn triage_projects_cycles_and_views() {
     let mut w = ws();
     let t = team(&mut w);
