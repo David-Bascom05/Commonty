@@ -213,7 +213,6 @@ pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], cancel: &Cancel) -
     for (i, page) in pages.iter().enumerate() {
         cancel.check()?;
         let boxes = on.remove(&i).unwrap_or_default();
-        let marked = !boxes.is_empty();
         r.on = Where { boxes, page: Some(page.crop_box), scans: None };
         let here = |e: Refused| match e {
             Refused::Cannot(why) => Refused::CannotOn(i, why),
@@ -223,9 +222,7 @@ pub fn redact(doc: &Document, boxes: &[(usize, Vec<Bounds>)], cancel: &Cancel) -
         links.push(own_links);
         kids.push(d);
         went.append(&mut r.words);
-        if marked {
-            looks.push((i, r.on.boxes.clone(), std::mem::take(&mut r.holes), std::mem::take(&mut r.layers_went)));
-        }
+        looks.push((i, r.on.boxes.clone(), std::mem::take(&mut r.holes), std::mem::take(&mut r.layers_went)));
     }
     r.rest()?;
     let gone = phrases(&went);
@@ -325,7 +322,13 @@ impl<'a> Redact<'a> {
         for a in annotations(self.new.doc, page).iter().take(MOST) {
             self.new.cancel.check()?;
             self.new.sure(a)?;
-            let Some((look, m)) = self.look(a) else { continue };
+            let Some((look, m)) = self.look(a) else {
+                // a note's sign goes with its words: the page looks other there
+                if let Some([x0, y0, x1, y1]) = self.doc().resolve(a).as_dict().map(|d| numbers(self.doc(), d, "Rect")).as_deref() {
+                    self.holes.push(around(&[(*x0, *y0), (*x1, *y1)]));
+                }
+                continue;
+            };
             let Some((o, d)) = self.form(&look, Some(&res), m, &Txt::start(), 0)? else { continue };
             drawn.unseen |= d;
             let n = used.put("XObject", &key("Look"), o);

@@ -2,7 +2,7 @@
 //! rest stays. The saved file is read by other programs too (`others`)
 mod support;
 use commonty_pdf::{Cancel, Document, Limits, Object};
-use commonty_pdf_edit::{redact, Redacted, Refused};
+use commonty_pdf_edit::{mark, redact, Change, Mark, Redacted, Refused, Shape};
 use std::io::Write;
 use std::process::Command;
 use support::{open, shown, stream, table};
@@ -252,11 +252,36 @@ fn turned_pages_and_boxes_drawn_from_any_corner() {
 #[test]
 fn words_that_run_up_the_page_go_and_those_beside_them_stay() {
     let mut o = objects();
+    o[4].1 = "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>".into();
     o[7].1 = streamed("", "BT /F1 12 Tf 0 1 -1 0 100 50 Tm (KEEP ) Tj (SECRET) Tj ( KEEP) Tj ET BT /F1 12 Tf 0 1 -1 0 120 50 Tm (KEEP other line) Tj ET");
-    // "KEEP " is 5 letters of 12 points: 39.3 wide, and SECRET 52 after it
-    let new = done(&table(&o), &[(0, vec![at([85.0, 89.0, 105.0, 141.5])])]);
-    let says = &shown(&new.doc)[0].0;
-    assert!(!all_of(&new.doc).contains(SECRET) && says.matches("KEEP").count() >= 3 && says.contains("other line"), "{says}");
+    // by the letters' widths "KEEP " is 35.4 long, and SECRET 48.7 after it
+    let new = done(&table(&o), &[(0, vec![at([85.0, 84.0, 105.0, 135.0])])]);
+    let (all, says) = (all_of(&new.doc), &shown(&new.doc)[0].0);
+    assert!(!all.contains(SECRET) && all.contains("(KEEP other line)"), "{all}");
+    // read sideways its letters come in another order: none of SECRET, all of the others
+    let count = |c: char| says.matches(c).count();
+    assert_eq!((count('S') + count('C') + count('R') + count('T'), count('K'), count('P')), (0, 3, 3), "{says}");
+}
+
+#[test]
+fn marks_put_on_here_stay_on_the_page_as_they_look() {
+    let shapes = [
+        ("highlight", Shape::Highlight(vec![at([38.0, 296.0, 110.0, 312.0])])),
+        ("note", Shape::Note([200.0, 200.0])),
+        ("draw", Shape::Draw { lines: vec![vec![[150.0, 200.0], [220.0, 240.0], [260.0, 200.0]]], width: 2.0 }),
+        ("text", Shape::Text { at: [150.0, 250.0], size: 12.0, wide: 90.0 }),
+    ];
+    for (kind, shape) in shapes {
+        let text = if kind == "text" { "KEEP mine" } else if kind == "draw" { "" } else { "SECRET remark" };
+        let on = Mark { color: [200, 30, 30], shape, text: text.into() };
+        let d = mark(&open(table(&objects())), &[(0, Change::On(on))], &Cancel::new()).unwrap();
+        let new = redact(&d, &boxes(), &Cancel::new()).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+        assert!(!all_of(&new.doc).contains(SECRET), "{kind}");
+        assert_eq!(shown(&new.doc)[0].0.contains("KEEP mine"), kind == "text");
+        // and with nothing covered on their page
+        let new = redact(&d, &[(1, vec![at([38.0, 296.0, 110.0, 312.0])])], &Cancel::new()).unwrap_or_else(|e| panic!("{kind}, on another page: {e:?}"));
+        assert!(!all_of(&new.doc).contains("remark"), "{kind}");
+    }
 }
 
 #[test]
