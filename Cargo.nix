@@ -11137,6 +11137,10 @@ rec {
             packageId = "commonty-network";
           }
           {
+            name = "commonty-people";
+            packageId = "commonty-people";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

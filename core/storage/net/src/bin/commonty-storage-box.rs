@@ -391,6 +391,42 @@ fn run(cli: Cli) -> Result<(), Error> {
                 });
                 copies
             });
+            // members' inboxes for what other people send them (people.rs), on
+            // the first disk; an ask's stamp is checked with the users Worker
+            // while one waits, once a minute at most
+            let people = match (disk_servers.first(), cfg.users.clone(), cfg.key_file.parent().map(PathBuf::from)) {
+                (Some(first), Some(users), Some(dir)) => {
+                    let p = commonty_storage_net::people::Inboxes::at(&dir, first.store.clone());
+                    if let Err(e) = &p {
+                        eprintln!("people: no inboxes on this box: {e}");
+                    }
+                    p.ok().map(|p| {
+                        let p = Arc::new(p);
+                        let _ = first.people.set(p.clone());
+                        let (signing, again) = (key.clone(), p.clone());
+                        std::thread::spawn(move || {
+                            let me = signing.verifying_key().to_bytes();
+                            // this box's entry in the storage Worker's signed list
+                            let entry = || {
+                                let text = String::from_utf8(commonty_storage::kept::read(&dir.join(commonty_storage_net::listed::FILE)).ok()??).ok()?;
+                                commonty_storage_net::allowance::own_entry(text.split_once('\n')?.1, &me)
+                            };
+                            loop {
+                                let wait = match again.check_due(&users, &signing, &entry) {
+                                    Ok(()) => 5,
+                                    Err(e) => {
+                                        eprintln!("people: stamps not checked: {e}");
+                                        60
+                                    }
+                                };
+                                std::thread::sleep(Duration::from_secs(wait));
+                            }
+                        });
+                        p
+                    })
+                }
+                _ => None,
+            };
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
             let mut named: Vec<(String, [u8; 32])> = cfg
@@ -458,6 +494,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             let net_trust = commonty_network::NetTrust::new();
             for s in &disk_servers {
                 s.set_feed(feed.clone());
+            }
+            if let Some(p) = &people {
+                p.set_feed(feed.clone());
             }
             if let Some(b) = batcher {
                 rt.spawn(b.run());

@@ -10,6 +10,7 @@ use base64::Engine;
 use commonty_accounts_core::log::{last_seq, Action, Entry, Key, HEARTBEAT_GAP};
 use commonty_accounts_core::signin::{self, Change, Step, Way, PASSWORD};
 use commonty_accounts_core::username::Name;
+use commonty_accounts_worker::allowance::Kind;
 use commonty_accounts_worker::password;
 use commonty_accounts_worker::service::{check_more, Failure, State, PAGE};
 use commonty_accounts_worker::wire::{
@@ -1371,33 +1372,33 @@ impl Users {
         Ok((n, t))
     }
 
-    // The month's allowance key as the Worker publishes it to anyone
-    // (commonty_accounts_worker::allowance)
-    pub fn allowance_key(&self, month: u32) -> Result<[u8; 32], String> {
-        let v = self.call("GET", &format!("/v1/allowance/key?month={month}"), b"")?;
+    // The month's key for a kind of token as the Worker publishes it to
+    // anyone (commonty_accounts_worker::allowance)
+    pub fn token_key(&self, kind: &Kind, month: u32) -> Result<[u8; 32], String> {
+        let v = self.call("GET", &format!("/v1/{}/key?month={month}", kind.path), b"")?;
         let mut k = [0u8; 32];
-        hex::decode_to_slice(v["key"].as_str().unwrap_or(""), &mut k).map_err(|_| "the users service gave no allowance key")?;
+        hex::decode_to_slice(v["key"].as_str().unwrap_or(""), &mut k).map_err(|_| "the users service gave no key for these tokens")?;
         Ok(k)
     }
 
-    // The account's month of allowance tokens, asked with `pending`'s blinded
+    // The account's month of tokens (or a part of it), asked with `pending`'s blinded
     // elements and signed by one of its devices. `witness` is the month's key
     // as a box of the fleet read it (commonty-storage-net allowance.rs): the
     // Worker could hand each account a key of its own and so tell its tokens
     // apart, but not without the boxes seeing another. Tokens are made only
     // when the key the Worker publishes here, the key it answers with and
     // the witness are one, and its proof shows that key made them.
-    pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
+    pub fn token_issue(&self, kind: &Kind, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
         use commonty_accounts_worker::allowance as al;
-        let published = self.allowance_key(pending.month)?;
+        let published = self.token_key(kind, pending.month)?;
         if &published != witness {
-            return Err("the users service publishes another allowance key to this device than the boxes saw".into());
+            return Err("the users service publishes another key for these tokens to this device than the boxes saw".into());
         }
         let v = self.timed(&|time| {
-            let sig = by.sign(&al::issue_bytes(account, &by.public(), time, pending.month, &pending.blinded));
+            let sig = by.sign(&al::issue_bytes(kind, account, &by.public(), time, pending.month, &pending.blinded));
             self.call(
                 "POST",
-                "/v1/allowance/issue",
+                &format!("/v1/{}/issue", kind.path),
                 json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "month": pending.month,
                         "blinded": pending.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig) })
                 .to_string()

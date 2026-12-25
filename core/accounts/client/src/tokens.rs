@@ -1,4 +1,5 @@
-// A device's allowance tokens (docs/design/addresses.md, Copies across
+// A device's blind tokens of one kind: stamps (docs/design/people.md), of
+// which a device asks for a few at a time, and allowance (docs/design/addresses.md, Copies across
 // homes): the account's month, asked for once in one blind batch, kept on
 // the device, and handed out a few at a time with a placement of a copy on
 // a box that is not the member's own.
@@ -8,7 +9,7 @@
 // an account one month's tokens, and the same batch again gives the same
 // tokens, never more.
 use crate::users::{Speaker, Users};
-use commonty_accounts_worker::allowance::{self as al, Pending, Token};
+use commonty_accounts_worker::allowance::{self as al, Kind, Pending, Token};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -70,6 +71,7 @@ impl Kept {
 }
 
 pub struct Wallet {
+    kind: &'static Kind,
     path: PathBuf,
     kept: Mutex<Kept>,
 }
@@ -82,7 +84,7 @@ impl Wallet {
     // kept at `path` (beside the device's other files). The service gives a
     // month's tokens once, so a wallet that cannot be read now is an error,
     // not an empty one; a damaged one is copied beside (`.bad`)
-    pub fn at(path: PathBuf) -> Result<Wallet, String> {
+    pub fn at(path: PathBuf, kind: &'static Kind) -> Result<Wallet, String> {
         let told = |e: std::io::Error| format!("this month's tokens cannot be read now: {e}");
         let kept = match std::fs::read(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Kept::default(),
@@ -96,7 +98,7 @@ impl Wallet {
                 }
             },
         };
-        Ok(Wallet { path, kept: Mutex::new(kept) })
+        Ok(Wallet { kind, path, kept: Mutex::new(kept) })
     }
 
     fn save(&self, k: &Kept) -> Result<(), String> {
@@ -114,16 +116,17 @@ impl Wallet {
 
     // This month's tokens, asked for when the wallet has none for it yet:
     // how many it holds afterwards. `witness`: the month's key as a box of
-    // the fleet read it (Users::allowance_issue)
+    // the fleet read it (Users::token_issue)
     pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker, witness: &[u8; 32]) -> Result<usize, String> {
-        self.refill_with(now(), &mut |p| users.allowance_issue(account, by, p, witness))
+        self.refill_with(now(), &mut |p| users.token_issue(self.kind, account, by, p, witness))
     }
 
     // the same, asking through `issue` (tests)
     pub fn refill_with(&self, t: u64, issue: &mut dyn FnMut(&Pending) -> Result<Vec<Token>, String>) -> Result<usize, String> {
         let month = al::month_of(t);
         let mut k = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        if k.month == month {
+        // a month's one batch, or part of a month while some are left
+        if k.month == month && (self.kind.batches == 1 || !k.tokens.is_empty()) {
             return Ok(k.tokens.len());
         }
         // a batch of an earlier month that was never answered is no use
@@ -131,7 +134,7 @@ impl Wallet {
             k.pending = None;
         }
         if k.pending.is_none() {
-            k.pending = Some(al::blind(month, al::MONTH_UNITS as usize, &mut rand_core::OsRng)?);
+            k.pending = Some(al::blind(month, self.kind.units as usize, &mut rand_core::OsRng)?);
             self.save(&k)?;
         }
         let pending = k.pending.clone().ok_or("no batch")?;
@@ -182,8 +185,8 @@ mod tests {
     const SEED: [u8; 32] = [6; 32];
 
     fn worker(p: &Pending) -> Result<Vec<Token>, String> {
-        let (ev, proof) = al::evaluate(&SEED, p.month, &p.blinded, &mut rand_core::OsRng)?;
-        al::finish(p, &al::month_key(&SEED, p.month).unwrap(), &ev, &proof)
+        let (ev, proof) = al::evaluate(&al::ALLOWANCE, &SEED, p.month, &p.blinded, &mut rand_core::OsRng)?;
+        al::finish(p, &al::month_key(&al::ALLOWANCE, &SEED, p.month).unwrap(), &ev, &proof)
     }
 
     #[test]
@@ -191,12 +194,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tokens.json");
         let t = 1_797_724_800;
-        let w = Wallet::at(path.clone()).unwrap();
+        let w = Wallet::at(path.clone(), &al::ALLOWANCE).unwrap();
         // the answer is lost: the batch stays written down
         assert!(w.refill_with(t, &mut |_| Err("unreachable".into())).is_err());
-        let first = Wallet::at(path.clone()).unwrap().kept.lock().unwrap().pending.clone().unwrap();
+        let first = Wallet::at(path.clone(), &al::ALLOWANCE).unwrap().kept.lock().unwrap().pending.clone().unwrap();
         // after a restart, the same batch is asked for again
-        let w = Wallet::at(path.clone()).unwrap();
+        let w = Wallet::at(path.clone(), &al::ALLOWANCE).unwrap();
         let mut asked = vec![];
         assert_eq!(w.refill_with(t, &mut |p| { asked.push(p.blinded.clone()); worker(p) }).unwrap(), al::MONTH_UNITS as usize);
         assert_eq!(asked, vec![first.blinded]);
@@ -205,10 +208,10 @@ mod tests {
         let got = w.take_tokens_at(3, t);
         assert_eq!(got.len(), 3);
         for s in &got {
-            assert!(al::valid(&SEED, &Token::parse(s).unwrap()));
+            assert!(al::valid(&al::ALLOWANCE, &SEED, &Token::parse(s).unwrap()));
         }
         // handed out once: kept across a restart without them
-        let w = Wallet::at(path.clone()).unwrap();
+        let w = Wallet::at(path.clone(), &al::ALLOWANCE).unwrap();
         let rest = w.take_tokens_at(10, t);
         assert_eq!(rest.len(), 5);
         assert!(got.iter().all(|g| !rest.contains(g)));
@@ -230,16 +233,16 @@ mod tests {
         *local.now.lock().unwrap() = 1_797_724_800;
         let users = Users::new(Box::new(local), [1; 32], vec![]);
         let month = al::month_of(1_797_724_800);
-        let key = al::month_key(&SEED, month).unwrap();
-        assert_eq!(users.allowance_key(month).unwrap(), key);
+        let key = al::month_key(&al::ALLOWANCE, &SEED, month).unwrap();
+        assert_eq!(users.token_key(&al::ALLOWANCE, month).unwrap(), key);
         let device = ed25519_dalek::SigningKey::from_bytes(&[2; 32]);
         let p = al::blind(month, al::MONTH_UNITS as usize, &mut rand_core::OsRng).unwrap();
-        let told = al::month_key(&[7; 32], month).unwrap();
-        let e = users.allowance_issue(&[3; 32], &device, &p, &told).unwrap_err();
-        assert!(e.contains("another allowance key"), "{e}");
+        let told = al::month_key(&al::ALLOWANCE, &[7; 32], month).unwrap();
+        let e = users.token_issue(&al::ALLOWANCE, &[3; 32], &device, &p, &told).unwrap_err();
+        assert!(e.contains("another key for these tokens"), "{e}");
         // with the key the boxes saw it goes on to the Worker (which refuses
         // an account it does not hold, for another reason)
-        let e = users.allowance_issue(&[3; 32], &device, &p, &key).unwrap_err();
-        assert!(!e.contains("another allowance key"), "{e}");
+        let e = users.token_issue(&al::ALLOWANCE, &[3; 32], &device, &p, &key).unwrap_err();
+        assert!(!e.contains("another key for these tokens"), "{e}");
     }
 }

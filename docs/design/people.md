@@ -1,7 +1,8 @@
 # Friends
 
 Status: decided 2026-12-25, being built. The list and what travels between two
-people: `core/people`. The boxes, the screen and the picker follow.
+people: `core/people`; the inbox on the boxes: `core/storage/net/src/people.rs`; the
+stamps: `core/accounts/worker/src/allowance.rs`. The screen and the picker follow.
 
 ## What it is
 
@@ -41,8 +42,10 @@ a **pass**, a key that writes to its inbox and does nothing else. Remove and Blo
 take the pass off the list the box keeps, which is padded, so it counts nobody. A
 link opens one slot in its maker's inbox for one answer.
 
-What can still be inferred: a box sees the network address that wrote to an inbox,
-so one that keeps notes could guess pairs. Usernames are public (accounts.md,
+What can still be inferred: a box sees where an item came from. On a shared network
+that is an address; over the internet it is the device that connected, so a box that
+keeps notes could work out pairs (never what was said). The direct way is tried
+first, and the Cloudflare relay never carries an item. Usernames are public (accounts.md,
 Names); the app only refuses to be a directory.
 
 ## Threats, each with a test

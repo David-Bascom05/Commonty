@@ -2942,6 +2942,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-network",
+ "commonty-people",
  "commonty-storage",
  "commonty-storage-convert",
  "commonty-storage-core",
