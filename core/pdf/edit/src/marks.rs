@@ -3,6 +3,7 @@
 //! Places are those of the page as shown: points from its top left.
 use crate::append::{append, check, may_append, Clean, MOST_NUMBER};
 use crate::arrange::{dict_of, whole_tree, Placed};
+use crate::lines::{code, lines, width, PAD, PITCH, RISE};
 use crate::rewrite::{may_delete, rewrite};
 use crate::Refused;
 use commonty_pdf::{text_string, Cancel, Dict, Document, Name, ObjId, Object, Page, PageText, PdfString, Stream, StreamData};
@@ -14,6 +15,8 @@ pub const MOST: usize = 10_000;
 pub const MOST_TEXT: usize = 20_000;
 /// The most points in one drawing
 pub const MOST_POINTS: usize = 50_000;
+// what dresses a text box beyond its letters' size and colour
+const DRESS: [&str; 12] = ["C", "RC", "DS", "BS", "BE", "Border", "CL", "LE", "IT", "RD", "Q", "Rotate"];
 /// How wide and high a note's sign is on the page
 pub const SIGN: f64 = 20.0;
 // what a reader neither shows nor prints: hidden, and not to be viewed (12.5.3)
@@ -60,6 +63,9 @@ pub enum Shape {
     Note([f64; 2]),
     /// lines drawn by hand, each through its points, and how wide
     Draw { lines: Vec<Vec<[f64; 2]>>, width: f64 },
+    /// the mark's words on the page itself: the left and top of their box, how
+    /// large the letters are, and how wide the box is
+    Text { at: [f64; 2], size: f64, wide: f64 },
 }
 
 /// A word of a page, to be marked. Words of one line that follow one another have the same `run`
@@ -214,6 +220,16 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
         let [l, t, ..] = to_view(page, [x, y, x, y]);
         return made(Shape::Note([l, t]));
     }
+    if kind.as_name()? == "FreeText" {
+        // dressed by another program: the page's picture shows it as it looks
+        if d.contains_key(&key("AP")) && DRESS.iter().any(|k| d.contains_key(&key(k))) {
+            return None;
+        }
+        let [l, t, r, _] = rect()?;
+        let (size, rgb) = dressed(doc, d);
+        let shape = Shape::Text { at: [l, t], size, wide: r - l };
+        return Some(Mark { color: rgb, shape, text: text(doc, d, "Contents") }).filter(|m| !m.text.trim().is_empty());
+    }
     if kind.as_name()? == "Ink" {
         let list = doc.dict_get(d, "InkList")?;
         let mut left = MOST_POINTS;
@@ -243,6 +259,28 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
 }
 
 // a mark's colour on white paper: grey, RGB or CMYK, made lighter by its opacity
+// how large and in what colour a text box writes (12.7.4.3): operators, of
+// which the last of each kind counts
+fn dressed(doc: &Document, d: &Dict) -> (f64, [u8; 3]) {
+    let da = text(doc, d, "DA");
+    let (mut size, mut rgb, mut nums) = (12.0, [0.0; 3], vec![]);
+    for word in da.split_ascii_whitespace().take(1000) {
+        if let Some(n) = word.parse::<f64>().ok().filter(|n| n.is_finite()) {
+            nums.push(n);
+            continue;
+        }
+        match (word, &nums[..]) {
+            ("Tf", [.., s]) if *s > 0.0 => size = s.min(1000.0),
+            ("g", [.., g]) => rgb = [*g; 3],
+            ("rg", [.., r, g, b]) => rgb = [*r, *g, *b],
+            ("k", [.., c, m, y, k]) => rgb = [c, m, y].map(|x| (1.0 - x) * (1.0 - k)),
+            _ => {}
+        }
+        nums.clear();
+    }
+    (size, rgb.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
 fn color(doc: &Document, d: &Dict) -> [u8; 3] {
     let c: Vec<f64> = numbers(doc, d, "C").iter().map(|x| x.clamp(0.0, 1.0)).collect();
     let rgb = match c[..] {
@@ -329,6 +367,12 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
                     d.insert(key("Contents"), said(&m.text));
                 }
             }
+            // how another program dressed its text box is not how this one does
+            if matches!(m.shape, Shape::Text { .. }) {
+                for k in DRESS {
+                    d.remove(&key(k));
+                }
+            }
             d.extend(made);
             d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
             match was.map(|at| (at, list[at].as_ref())) {
@@ -396,6 +440,7 @@ fn written(m: &Mark, page: &Page) -> Result<(Dict, Stream), Refused> {
         Shape::Highlight(boxes) => highlight(m.color, boxes, page),
         Shape::Note(at) => note(m.color, *at, page),
         Shape::Draw { lines, width } => drawing(m.color, lines, *width, page),
+        Shape::Text { at, size, wide } => text_box(m, *at, *size, *wide, page),
     }
 }
 
@@ -439,6 +484,63 @@ fn note(color: [u8; 3], [x, y]: [f64; 2], page: &Page) -> Result<(Dict, Stream),
     // printed, and neither turned nor made larger with the page
     d.insert(key("F"), Object::Int(4 + 8 + 16));
     Ok((d, form(look, &[0.0, 0.0, SIGN, SIGN], Dict::new())))
+}
+
+/// How high a box is around so many lines
+pub fn tall(lines: usize, size: f64) -> f64 {
+    lines as f64 * size * PITCH + 2.0 * PAD
+}
+
+/// Text for a box that begins at `x` on a page `page_wide` wide: its lines, and how wide the box then is
+pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String>, f64), Refused> {
+    if text.chars().count() > MOST_TEXT || !(1.0..=1000.0).contains(&size) || !x.is_finite() {
+        return Err(Refused::TooMuch);
+    }
+    if let Some(c) = text.chars().find(|c| *c != '\n' && code(*c).is_none()) {
+        return Err(Refused::Letter(c));
+    }
+    let lines = lines(text, size, (page_wide - x - 2.0 * PAD).max(size));
+    let wide = lines.iter().map(|l| width(l, size)).fold(0.0, f64::max) + 2.0 * PAD;
+    Ok((lines, wide))
+}
+
+fn text_box(m: &Mark, [x, y]: [f64; 2], size: f64, wide: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
+    let (w, h) = page.size();
+    if !y.is_finite() || !(0.0..=1e6).contains(&wide) || m.text.trim().is_empty() {
+        return Err(Refused::TooMuch);
+    }
+    // checked as if anew; the box is as wide as it was said to be
+    laid(&m.text, size, x, w)?;
+    let lines = lines(&m.text, size, (wide - 2.0 * PAD).max(size));
+    let high = tall(lines.len(), size);
+    if x >= w || y >= h || x + wide <= 0.0 || y + high <= 0.0 {
+        return Err(Refused::OffPage);
+    }
+    let rect = bounds(from_view(page, x, y), from_view(page, x + wide, y + high));
+    let rgb = rgb(m.color);
+    let paint = format!("{:.3} {:.3} {:.3} rg /Helv {size:.2} Tf", rgb[0], rgb[1], rgb[2]);
+    let mut look = format!("BT {paint}\n");
+    for (i, l) in lines.iter().enumerate() {
+        let hex: String = l.chars().filter_map(code).map(|b| format!("{b:02x}")).collect();
+        look += &format!("1 0 0 1 {PAD} {:.2} Tm <{hex}> Tj\n", high - PAD - size * (RISE + i as f64 * PITCH));
+    }
+    look += "ET\n";
+    let font = Dict::from([(key("Type"), name("Font")), (key("Subtype"), name("Type1")), (key("BaseFont"), name("Helvetica")), (key("Encoding"), name("WinAnsiEncoding"))]);
+    let fonts = Object::Dict(Dict::from([(key("Helv"), Object::Dict(font))]));
+    let mut more = Dict::from([(key("Resources"), Object::Dict(Dict::from([(key("Font"), fonts)])))]);
+    // upright on the page as it is turned
+    let turn = match page.rotate {
+        90 => [0.0, 1.0, -1.0, 0.0, 0.0, 0.0],
+        180 => [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0],
+        270 => [0.0, -1.0, 1.0, 0.0, 0.0, 0.0],
+        _ => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    };
+    more.insert(key("Matrix"), reals(&turn));
+    let mut d = annotation("FreeText", &rect, rgb, page);
+    // that would be the colour behind the text
+    d.remove(&key("C"));
+    d.insert(key("DA"), Object::String(PdfString { bytes: paint.into_bytes(), hex: false }));
+    Ok((d, form(look, &[0.0, 0.0, wide, high], more)))
 }
 
 fn drawing(color: [u8; 3], lines: &[Vec<[f64; 2]>], width: f64, page: &Page) -> Result<(Dict, Stream), Refused> {

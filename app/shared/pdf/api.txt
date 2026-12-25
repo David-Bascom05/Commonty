@@ -17,6 +17,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Crashed
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Encrypted
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Fixed(&'static str)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Letter(char)
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: NotPdf
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Stopped
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: TooMany
