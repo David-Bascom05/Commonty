@@ -6,6 +6,9 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { rows } from "../../kit/rows.js";
+import "../../kit/empty.js";
+import "../../kit/select.js";
+import "../../kit/tip.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -37,6 +40,8 @@ const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
 const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", sent: "Sent", spam: "Spam" }[view.folder];
 
+const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
+
 function cmd(label, name, onclick, extra = {}) {
   return el("button", { type: "button", className: "cmd", onclick, ...extra }, icon(name), label ? el("span", { text: label }) : null);
 }
@@ -61,29 +66,28 @@ export const mail = {
     const toggle = cmd("", "menu", () => { view.pane = !view.pane; drawFolders(); toggle.ariaExpanded = String(view.pane); },
       { ariaLabel: "Show or hide folders", ariaExpanded: String(view.pane) });
     toggle.classList.add("square");
-    const write = el("button", { type: "button", className: "cmd new", dataset: { monty: "mail.compose-button" }, onclick: () => go("compose") }, icon("plus"), el("span", { text: "New email" }));
+    const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
     screen.spam = cmd("Spam", "spam", () => mark({ spam: !screen.message.entry.spam }), { disabled: true });
     screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
-    screen.labelField = el("input", { className: "label-field", placeholder: "Label", ariaLabel: "Label", hidden: true,
+    screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label", hidden: true,
       onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") screen.labelField.hidden = true; } });
     screen.label = cmd("Label", "label", () => { screen.labelField.hidden = !screen.labelField.hidden; screen.labelField.focus(); }, { disabled: true });
     screen.reply = cmd("Reply", "reply", reply, { disabled: true });
-    screen.replyTip = el("span", { className: "tip", tabIndex: -1 }, screen.reply);
+    screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
       toggle, write, el("span", { className: "rule" }), screen.spam, screen.read, screen.label, screen.labelField,
       el("span", { className: "grow" }), screen.replyTip);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
     screen.title = el("h1");
-    const show = el("select", { ariaLabel: "Show", onchange: () => { view.show = show.value; load(); } },
-      el("option", { value: "all", text: "All" }), el("option", { value: "unread", text: "Unread" }), el("option", { value: "members", text: "From members" }));
-    show.value = view.show;
+    const show = el("c-select", { bare: true, size: "small", label: "Show", value: view.show, dataset: { monty: "mail.filters" }, onchange: () => { view.show = show.value; load(); },
+      options: [{ value: "all", label: "All" }, { value: "unread", label: "Unread" }, { value: "members", label: "From members" }] });
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.items = el("div", { className: "items" });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
-      el("div", { className: "list-head" }, screen.title, el("label", { className: "show", dataset: { monty: "mail.filters" } }, icon("filter", 16), show, icon("down", 14))),
+      el("div", { className: "list-head" }, screen.title, show),
       el("div", { className: "phone-tabs" }, screen.tabs),
       screen.protection, screen.items);
     screen.reader = el("article", { className: "reader" });
@@ -151,7 +155,7 @@ async function read() {
   if (!screen) return;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
-  screen.protection.textContent = l.protectionWarning || "";
+  screen.protection.text = l.protectionWarning || "";
   screen.unread = l.unread;
   screen.addresses = l.addresses;
   for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
@@ -169,7 +173,7 @@ async function takeIn() {
     const t = await invoke("mail", { action: { do: "takeIn" } });
     if (!screen) return;
     if (t.changed) await read();
-    if (screen && t.warning) { screen.protection.hidden = false; screen.protection.textContent = t.warning; }
+    if (screen && t.warning) { screen.protection.hidden = false; screen.protection.text = t.warning; }
   } catch {
     // offline or away: the list stands, and the next look takes it in
   } finally {
@@ -181,9 +185,8 @@ function drawList() {
   const items = screen.items;
   if (!screen.entries.length) {
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
-    items.replaceChildren(el("div", { className: "nothing" }, icon(view.folder === "sent" ? "sent" : "inbox", 40),
-      el("b", { text: empty ? "Inbox is empty" : "Nothing here" }),
-      empty ? el("span", {}, "Mail to ", el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), " lands here.") : null));
+    items.replaceChildren(el("c-empty", { className: "nothing", icon: view.folder === "sent" ? "sent" : "inbox", title: empty ? "Inbox is empty" : "Nothing here",
+      line: empty ? `Mail to ${status.username}@${status.mailDomain} lands here.` : "" }));
     return;
   }
   const list = [];
@@ -247,12 +250,12 @@ function askOpen(index) {
   const bar = el("div", { className: "ask-open", role: "alertdialog", ariaLabel: `Open ${host}?` },
     el("span", {}, "Open ", el("span", { className: "host", text: host }), "?"),
     el("span", { className: "grow" }),
-    el("button", { type: "button", text: "Cancel", onclick: () => bar.remove() }),
-    el("button", { type: "button", className: "go", text: "Open", autofocus: true, onclick: async () => {
+    btn("Cancel", () => bar.remove()),
+    btn("Open", async () => {
       bar.remove();
       try { await invoke("mail", { action: { do: "openLink", id, index } }); }
       catch (e) { fail(e); }
-    } }));
+    }, { className: "go", variant: "primary" }));
   screen.asking = bar;
   screen.reader.prepend(bar);
   bar.querySelector(".go").focus();
@@ -293,7 +296,6 @@ function drawReader() {
   screen.read.lastChild.textContent = e.read ? "Mark unread" : "Mark read";
   screen.reply.disabled = !e.canReply;
   screen.replyTip.dataset.tip = e.canReply ? "" : (m.noReply ?? "");
-  screen.replyTip.classList.toggle("tip", !e.canReply);
 
   const name = e.sent ? e.to : (e.member ? e.from : (e.from || e.fromAddress));
   const badges = [];
@@ -323,12 +325,12 @@ function drawReader() {
       el("c-badge", { text: a.ext ? a.ext.toUpperCase() : "No extension", tone: "grey" }),
       el("span", { className: "fname", text: a.name, title: `${a.name} (${a.mime})` }),
       el("span", { className: "fsize", text: size(a.size) }),
-      el("button", { type: "button", text: "Save", onclick: async () => {
+      btn("Save", async () => {
         try {
           const done = await invoke("mail", { action: { do: "save", id: e.id, index: a.index } });
           if (done?.ok) toast(`Saved ${a.name}`);
         } catch (err) { fail(err); }
-      } })))));
+      })))));
   }
   // HTML only in the mail frame, as the app cleaned it; else the text
   if (m.html !== null) {
@@ -405,7 +407,7 @@ export const compose = {
           try { drawAttached(await invoke("mail", { action: { do: "unattach", index: a.index } })); } catch (e) { fail(e); }
         } }, icon("x")))));
     };
-    const send = el("button", { type: "button", className: "send", text: "Send" });
+    const send = btn("Send", undefined, { className: "send", variant: "primary" });
     const sendAs = async (confirmed) => {
       problem.hidden = true;
       confirm.hidden = true;
@@ -436,17 +438,17 @@ export const compose = {
       if (!to.value.trim()) { problem.tone = "warn"; problem.text = "Who is it to? A member's username."; problem.hidden = false; to.focus(); return; }
       sendAs(null);
     });
-    const attach = el("button", { type: "button", className: "ghost", onclick: async () => {
+    const attach = btn("Attach", async () => {
       try { drawAttached(await invoke("mail", { action: { do: "attach" } })); } catch (e) { fail(e); }
-    } }, icon("clip"), el("span", { text: "Attach" }));
-    const discard = el("button", { type: "button", className: "ghost", onclick: async () => {
+    }, { icon: "clip" });
+    const discard = btn("Discard", async () => {
       // what was attached is let go
       try {
         let left = await invoke("mail", { action: { do: "unattach", index: 0 } }).catch(() => []);
         while (left?.length) left = await invoke("mail", { action: { do: "unattach", index: 0 } });
       } catch { /* nothing attached */ }
       go("mail");
-    } }, el("span", { text: "Discard" }));
+    });
     return el("div", { className: "compose" },
       el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : "New email" }),
         el("div", { className: "buttons" }, attach, discard, send)),
