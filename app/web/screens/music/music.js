@@ -194,6 +194,7 @@ function startPolling() {
 }
 
 export const music = {
+  settings: "musicSettings",
   frame: "app",
   service: "Music",
   search: true,
@@ -416,8 +417,7 @@ function libraryPanel() {
     el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
       round("New playlist or folder", "plus", (e) => lists.plus(e.currentTarget), "mu-plus")),
     el("div", { className: "mu-chips" }, ...chips), items,
-    el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
-    el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings"));
+    el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"));
   let shown = null;
   box.__again = (l) => {
     for (const c of chips) { const on = c.dataset.chip === chip; c.classList.toggle("on", on); c.ariaPressed = String(on); }

@@ -24,8 +24,8 @@
 .mu-item b, .mu-item small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mu-item b { font-size: var(--t-sm); font-weight: 600; }
 .mu-item small { font-size: 13px; }
-.mu-settings, .mu-add { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; background: none; color: var(--mu-muted); font: 600 var(--t-sm) var(--sans); cursor: pointer; text-align: left; }
-.mu-settings:hover, .mu-add:hover { color: var(--mu-ink); }
+.mu-add { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; background: none; color: var(--mu-muted); font: 600 var(--t-sm) var(--sans); cursor: pointer; text-align: left; }
+.mu-add:hover { color: var(--mu-ink); }
 
 /* a picture: its cover, or its own colour with initials */
 .mu-art { display: grid; width: 44px; height: 44px; flex-shrink: 0; overflow: hidden; border-radius: 4px; color: var(--mu-ink);

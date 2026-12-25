@@ -3,7 +3,7 @@ title: Movies settings
 description: Posters, subtitle language and size, and downloads.
 ---
 
-Open **Settings**, then **Movies**.
+In Movies, open the menu at the top right, then **Movies settings**.
 
 - **Look up posters and details**: asks TMDB with a title and its year only.
 - Subtitles: **Language** and **Size**.

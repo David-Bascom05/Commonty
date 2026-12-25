@@ -16,7 +16,7 @@ Select them, then use the [keys](shortcuts.md) for bold, italic, underline, code
 
 ## Typing shortcuts
 
-At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, checkbox or quote. Turn this off in **Settings**, then **Pages**, with **Markdown shortcuts**.
+At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, checkbox or quote. Turn this off in the menu at the top right, under **Pages settings**, with **Markdown shortcuts**.
 
 ## Related
 

@@ -788,8 +788,8 @@ A record opens with its cover, its songs, each with a play
 button at its left that is always there (pause for
 the one that plays), its maker, and at the foot
 its licence and where it is from. A press shows in the bar at once, and the
-newest press is the one that plays. Not yet:
-Music's own settings.
+newest press is the one that plays. Music's own settings are a page of
+Music, opened from the person menu as every app's are.
 
 Covers are everywhere a song or a list is named: each song's row, the queue,
 the suggestions. A playlist and an artist have the cover of their first song
