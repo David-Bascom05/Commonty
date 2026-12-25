@@ -88,6 +88,11 @@ impl Voice for Program {
             return Ok(Sound { pcm, state });
         }
     }
+
+    /// The next `say` names its language, which begins anew
+    fn stop(&mut self) {
+        self.open = false;
+    }
 }
 
 impl Drop for Program {

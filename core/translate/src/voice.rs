@@ -36,6 +36,9 @@ pub trait Voice: Send {
 
     /// At most `most` samples of what comes next
     fn pull(&mut self, most: usize) -> Result<Sound, Error>;
+
+    /// Gives up the utterance begun, if any: the next `say` begins one
+    fn stop(&mut self);
 }
 
 struct Line {
@@ -52,20 +55,22 @@ struct Line {
     ended: bool,
 }
 
-/// Follows a talk's events and speaks its translations in their order
+/// Follows one talk's events and speaks its translations in their order
 pub struct Mouth<V> {
     pub voice: V,
     lines: VecDeque<Line>,
+    /// lines below this have been spoken, or given up, and are not begun again
+    next: u64,
 }
 
 impl<V: Voice> Mouth<V> {
     pub fn new(voice: V) -> Self {
-        Mouth { voice, lines: VecDeque::new() }
+        Mouth { voice, lines: VecDeque::new(), next: 0 }
     }
 
     pub fn hear(&mut self, event: &Event) {
         match event {
-            Event::Translated { line, lang, solid, open } => {
+            Event::Translated { line, lang, solid, open } if *line >= self.next => {
                 let at = match self.lines.iter().position(|l| l.number == *line) {
                     Some(at) => at,
                     None => {
@@ -83,13 +88,31 @@ impl<V: Voice> Mouth<V> {
                     l.done = true;
                 }
             }
+            // the talk broke off: nothing more of it is said
+            Event::Failed { .. } => {
+                self.lines.clear();
+                self.voice.stop();
+            }
             _ => {}
+        }
+    }
+
+    fn spoken(&mut self) {
+        if let Some(l) = self.lines.pop_front() {
+            self.next = l.number + 1;
         }
     }
 
     /// Nothing is left to say
     pub fn is_quiet(&self) -> bool {
         self.lines.is_empty()
+    }
+
+    /// A line the voice fails at is left out, so the next can be said
+    fn give_up(&mut self, error: Error) -> Error {
+        self.spoken();
+        self.voice.stop();
+        error
     }
 
     /// At most `most` samples. None, when nothing can be said yet.
@@ -99,7 +122,7 @@ impl<V: Voice> Mouth<V> {
             let words = new.chars().any(char::is_alphanumeric);
             if l.given == 0 && !words {
                 if l.done {
-                    self.lines.pop_front(); // nothing in it to say
+                    self.spoken(); // nothing in it to say
                     continue;
                 }
                 break;
@@ -108,13 +131,18 @@ impl<V: Voice> Mouth<V> {
                 // Qwen3-TTS babbles on past Mandarin that just stops
                 let open_end = l.done && l.lang == Lang::Zh && !ends_clause(l.solid.get(..l.whole).unwrap_or_default());
                 let closed = if open_end { format!("{new}。") } else { new.to_string() };
-                self.voice.say(l.lang, &closed, l.done)?;
+                if let Err(error) = self.voice.say(l.lang, &closed, l.done) {
+                    return Err(self.give_up(error));
+                }
                 l.given = l.whole;
                 l.ended = l.done;
             }
-            let sound = self.voice.pull(most)?;
+            let sound = match self.voice.pull(most) {
+                Ok(sound) => sound,
+                Err(error) => return Err(self.give_up(error)),
+            };
             if sound.state == State::Over {
-                self.lines.pop_front();
+                self.spoken();
                 if sound.pcm.is_empty() {
                     continue;
                 }
@@ -144,10 +172,17 @@ mod tests {
         said: Vec<(String, bool)>,
         left: usize,
         last: bool,
+        /// ends the utterance by itself, as at its longest
+        ends_early: bool,
+        refuses: bool,
+        stopped: usize,
     }
 
     impl Voice for Told {
         fn say(&mut self, _: Lang, words: &str, last: bool) -> Result<(), Error> {
+            if std::mem::take(&mut self.refuses) {
+                return Err(Error::NotLoaded);
+            }
             self.said.push((words.to_string(), last));
             self.left += 4;
             self.last = last;
@@ -159,10 +194,16 @@ mod tests {
             self.left -= n;
             let state = match (self.left, self.last) {
                 (0, true) => State::Over,
+                (0, false) if self.ends_early => State::Over,
                 (0, false) => State::Waiting,
                 _ => State::Speaking,
             };
             Ok(Sound { pcm: vec![1; n], state })
+        }
+
+        fn stop(&mut self) {
+            self.stopped += 1;
+            self.left = 0;
         }
     }
 
@@ -223,6 +264,38 @@ mod tests {
         }
         drain(&mut mouth);
         assert_eq!(said(&mouth), [("联合国还希望。", true), ("最终成立。", true)]);
+    }
+
+    #[test]
+    fn a_line_the_voice_ended_itself_is_not_begun_again() {
+        let mut mouth = Mouth::new(Told { ends_early: true, ..Told::default() });
+        mouth.hear(&translated(0, "One", ""));
+        drain(&mut mouth);
+        mouth.hear(&translated(0, "One two", ""));
+        mouth.hear(&Event::Done { line: 0 });
+        drain(&mut mouth);
+        assert_eq!(said(&mouth), [("One", false)]);
+        assert!(mouth.is_quiet());
+    }
+
+    #[test]
+    fn a_line_the_voice_refuses_does_not_hold_up_the_next() {
+        let mut mouth = Mouth::new(Told { refuses: true, ..Told::default() });
+        mouth.hear(&translated(0, "One.", ""));
+        mouth.hear(&translated(1, "Two.", ""));
+        assert_eq!(mouth.pull(64), Err(Error::NotLoaded));
+        drain(&mut mouth);
+        assert_eq!((said(&mouth), mouth.voice.stopped), (vec![("Two.", false)], 1));
+    }
+
+    #[test]
+    fn a_talk_that_fails_is_spoken_no_further() {
+        let mut mouth = Mouth::new(Told::default());
+        mouth.hear(&translated(0, "One", ""));
+        assert!(!mouth.pull(2).unwrap().is_empty());
+        mouth.hear(&Event::Failed { error: Error::NotLoaded, say: String::new() });
+        assert_eq!(mouth.pull(64), Ok(Vec::new()));
+        assert_eq!((mouth.is_quiet(), mouth.voice.stopped), (true, 1));
     }
 
     #[test]

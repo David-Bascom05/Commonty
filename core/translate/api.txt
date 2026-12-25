@@ -147,3 +147,4 @@ crate::voice: pub struct Mouth<V> :: pub voice: V
 crate::voice: pub trait Voice: Send
 crate::voice: pub trait Voice: Send :: fn pull(&mut self, most: usize) -> Result<Sound, Error>
 crate::voice: pub trait Voice: Send :: fn say(&mut self, lang: Lang, words: &str, last: bool) -> Result<(), Error>
+crate::voice: pub trait Voice: Send :: fn stop(&mut self)
