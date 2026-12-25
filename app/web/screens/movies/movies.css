@@ -17,7 +17,6 @@
 .mv-btn.link { background: none; border: 0; color: var(--ink-3); font-weight: 500; }
 .mv-btn.link:hover { text-decoration: underline; }
 .mv-btn:disabled { opacity: .6; cursor: default; }
-.mv-empty { color: var(--ink-4); }
 .mv-status { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13.5px; color: var(--ink-4); }
 /* a family library not started yet */
 .mv-start { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; background: var(--paper); border-radius: var(--r); box-shadow: var(--shadow-card); }
@@ -222,16 +221,12 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 /* Add to Movies: a popup centred over the library (movies.js, openImport) */
 .mv-layer { position: fixed; inset: var(--header) 0 0 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .mv-layer > .mv-veil { position: absolute; inset: 0; z-index: 0; }
-.mv-pop { position: relative; z-index: 1; width: 700px; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; background: var(--paper); border-radius: var(--r-xl); box-shadow: 0 2px 4px rgba(22, 48, 79, .08), 0 24px 64px rgba(15, 31, 51, .35); overflow: hidden; }
-.mv-pop-head { display: flex; align-items: center; gap: 12px; padding: 20px 24px 12px; }
-.mv-pop-head h2 { flex: 1; font-size: 20px; font-weight: 700; }
-.mv-pop-close { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-2); cursor: pointer; }
-.mv-drop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 24px; padding: 20px 22px; border: 2px dashed var(--edge); border-radius: var(--r-md); background: var(--panel); color: var(--navy-2); }
+.mv-drop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 20px 22px; border: 2px dashed var(--edge); border-radius: var(--r-md); background: var(--panel); color: var(--navy-2); }
 .mv-drop .grow { flex: 1; min-width: 160px; font-size: 15px; color: var(--ink-2); }
 .mv-drop.over { border-color: var(--green); background: #E8F1EC; }
-.mv-pop .mv-import { margin: 16px 0 0; padding: 0 24px; overflow: auto; min-height: 0; }
-.mv-pop-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 18px 24px; border-top: 1px solid var(--line-soft); }
-.mv-pop-foot .grow { flex: 1; font-size: 13px; color: var(--ink-4); }
+.c-popup.mv-pop { width: min(700px, 100%); }
+.mv-pop .mv-import { margin: 16px 0 0; }
+.mv-pop .grow { font-size: var(--t-sm); color: var(--ink-4); }
 .mv-shelf.adding .mv-card { cursor: default; }
 .mv-import { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .mv-import[hidden] { display: none; }
@@ -247,13 +242,12 @@ body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidd
 .grow { flex: 1; }
 
 
-/* the downloads dialog */
-.mv-dialog { border: 0; border-radius: var(--r); padding: 20px 24px; min-width: min(560px, 92vw); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-card); font: 14px var(--sans); }
-.mv-dialog::backdrop { background: rgba(15, 31, 51, .45); }
+/* the downloads */
 .mv-dl-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
-.mv-num { width: 4em; }
+.mv-num { width: 64px; height: 40px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r); font: var(--t) var(--sans); color: var(--ink); background: var(--paper); }
+p.mv-spec { margin: 0; text-align: left; }
 
 /* the TVs found, to pick one */
 .mv-cast { display: inline-flex; gap: 8px; flex-wrap: wrap; }

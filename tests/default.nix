@@ -357,6 +357,8 @@ in
           pkgs.python3
           pkgs.curl
         ];
+        # a dropdown is measured in a system font, and Chromium ends without one
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
@@ -392,6 +394,22 @@ in
       ''
         bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
         cat log
+        mv log $out
+      '';
+
+  # every error the app shows can be copied, without what a person wrote
+  # (tests/errors/errors.sh)
+  app-errors =
+    pkgs.runCommand "app-errors"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        bash ${./errors/errors.sh} ${./errors} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
         mv log $out
       '';
 
@@ -432,7 +450,7 @@ in
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
-    shellcheck --shell=bash ${./git/site-test.sh} ${./kit/icon-lines.sh} ${./web/lists-test.sh}
+    shellcheck --shell=bash ${./git/site-test.sh} ${./errors/errors.sh} ${./kit/icon-lines.sh} ${./web/lists-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
