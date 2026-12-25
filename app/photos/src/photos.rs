@@ -168,10 +168,14 @@ impl Blobs for Store<'_> {
 struct Asked<'a>(Store<'a>);
 
 impl Asked<'_> {
-    fn with<T>(&self, name: &str, f: impl FnOnce(&mut commonty_storage::client::Client) -> Result<T, commonty_storage::Error>) -> Result<T, String> {
+    fn with<T>(&self, name: &str, f: impl FnOnce(&mut commonty_storage::client::Client) -> Result<T, commonty_storage::Error>) -> Result<(), String> {
         let d = self.0 .0;
         commonty_app_device::plans::changed(&d.dir, name);
-        d.by("photos").with_client_mut(|c| f(c).map_err(|e| d.write_failed(e)))
+        d.by("photos").with_client_mut(|c| {
+            f(c).map_err(|e| d.write_failed(e))?;
+            // on this disk, and seen by the reads beside the client
+            c.save().map_err(|e| d.write_failed(e))
+        })
     }
 }
 
