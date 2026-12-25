@@ -6,9 +6,6 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { rows } from "../../kit/rows.js";
-import "../../kit/empty.js";
-import "../../kit/select.js";
-import "../../kit/tip.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows

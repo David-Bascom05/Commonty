@@ -6,10 +6,6 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import "../../kit/check.js";
-import "../../kit/empty.js";
-import "../../kit/search.js";
-import "../../kit/select.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
 
 let library = null;

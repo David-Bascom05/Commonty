@@ -25,6 +25,8 @@ RULES = {
 }
 HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
 
+IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)
+
 
 def count(rule, text):
     return sum(1 for line in text.split("\n") if "/*" not in line and "//" not in re.sub(r"\w://", "", line) for _ in RULES[rule][1].finditer(line))
@@ -37,6 +39,18 @@ def screens(pattern):
             name = path.relative_to(ROOT).as_posix()
             if "/vendor/" not in name and "/kit/" not in name:
                 yield name, path.read_text()
+
+
+# the scripts the window reads before its first screen: app.js and all it
+# imports, but not what it asks for later, import("...")
+def at_start():
+    seen, todo = set(), [ROOT / "app/web/app.js"]
+    while todo:
+        path = todo.pop()
+        if path not in seen:
+            seen.add(path)
+            todo += [(path.parent / m).resolve() for m in IMPORT.findall(path.read_text())]
+    return seen
 
 
 class Web(unittest.TestCase):
@@ -62,6 +76,14 @@ class Web(unittest.TestCase):
 
     def test_musics_late_answers(self):
         self.run_node("tests/web/music.test.mjs")
+    def test_the_start_reads_no_late_part(self):
+        kit = ROOT / "app/web/kit"
+        late = {kit / m for m in ("late.js", "menu.js", "layer.js")}
+        late |= {(kit / m).resolve() for m in IMPORT.findall((kit / "late.js").read_text())}
+        read = at_start()
+        self.assertIn(kit / "button.js", read)
+        self.assertIn(kit / "select.js", late)
+        self.assertEqual(sorted(p.name for p in late & read), [], "read before login: leave it to kit/late.js, or import() it when it is needed")
 
     def test_a_screen_adds_nothing_the_kit_has(self):
         for rule, bad, good in (
