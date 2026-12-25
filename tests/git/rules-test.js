@@ -1,6 +1,7 @@
 // The page for branch and tag rules: a set with every rule, opened and saved
 // again unchanged, is the set that was read; a new one, and a delete, ask for
 // what they say. The app is made up; the verdict is the page's text
+import "./kit/late.js";
 import { render, to } from "./screens/git/git.js";
 
 const bad = [], asked = [];
@@ -30,6 +31,8 @@ const host = {
 };
 const settle = () => new Promise((r) => { setTimeout(r, 60); });
 const work = document.getElementById("work");
+const field = (label) => [...work.querySelectorAll("c-field")].find((f) => f.label === label);
+const edit = (name) => press("Edit", [...work.querySelectorAll(".rule-page .setting")].find((r) => r.querySelector("h3")?.textContent === name));
 const press = async (name, at = work) => {
   const b = [...at.querySelectorAll("button")].find((x) => (x.ariaLabel ?? x.textContent) === name);
   if (!b) throw new Error(`no "${name}" button`);
@@ -40,7 +43,7 @@ const press = async (name, at = work) => {
 try {
   work.append(render(to.settings("david", "garden", "rules"), host));
   await settle();
-  await press("Edit main");
+  await edit("main");
   is(work.querySelectorAll(".rule-list .rule h3").length, 20, "the rules shown");
   await press("Save");
   is(JSON.stringify(asked[0]), JSON.stringify(["save", all]), "saved unchanged");
@@ -49,17 +52,17 @@ try {
   await press("New rule");
   await press("Make the rule");
   is(asked.length, 1, "nothing saved without a name");
-  work.querySelector('[aria-label="Name"]').value = "main";
+  field("Name").value = "main";
   await press("Make the rule");
   is(asked.length, 1, "a name in use is refused");
-  work.querySelector('[aria-label="Name"]').value = "names";
+  field("Name").value = "names";
   const add = [...work.querySelectorAll("c-select")].find((s) => s.label === "Add a rule");
   add.value = "deletion";
   add.select.dispatchEvent(new Event("change", { bubbles: true }));
   await press("Make the rule");
   is(JSON.stringify(asked[1]?.[1]), JSON.stringify({ name: "names", tags: false, enforcement: "active", include: ["~DEFAULT_BRANCH"], exclude: [], rules: [{ type: "deletion" }], bypass: [] }), "a new set");
 
-  await press("Edit names");
+  await edit("names");
   await press("Delete");
   await press("Delete", document.querySelector(".c-popup"));
   is(JSON.stringify(asked[2]), JSON.stringify(["delete", "names"]), "deleted");

@@ -5,16 +5,16 @@
 
 import { el } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
-import "../../kit/select.js";
-import "../../kit/toggle.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
+import { says } from "../../kit/failure.js";
 
 const lines = (v) => v.split("\n").map((s) => s.trim()).filter(Boolean);
 
-// a switch with its words
+// a box with its words
 function opt(text, on) {
-  const t = el("c-toggle", { label: text });
-  t.checked = on;
-  return { node: el("label", { className: "rule-opt" }, t, el("span", { text })), get: () => t.checked };
+  const t = el("c-check", { label: text, checked: Boolean(on) });
+  return { node: t, get: () => t.checked };
 }
 function pick(text, options, value, changed) {
   const s = el("c-select", { label: text, bare: true, size: "small", value, options: options.map(([v, l]) => ({ value: v, label: l })) });
@@ -22,17 +22,17 @@ function pick(text, options, value, changed) {
   return { node: s, get: () => s.value };
 }
 function input(text, value, props = {}) {
-  const i = el("input", { ariaLabel: text, value: String(value ?? ""), autocomplete: "off", spellcheck: false, ...props });
-  return { node: el("label", { className: "rule-field" }, el("span", { text }), i), get: () => i.value.trim(), exact: () => i.value };
+  const i = el("c-field", { label: text, value: String(value ?? ""), ...props });
+  return { node: i, get: () => i.value.trim(), exact: () => i.value };
 }
 const number = (text, value, most) => {
-  const f = input(text, value, { type: "number", min: 0, max: most });
+  const f = input(text, value, { type: "number", min: "0", max: String(most) });
   return { node: f.node, get: () => Number(f.get()) };
 };
 // one a line: a check's name may hold a comma
 function list(text, value) {
-  const t = el("textarea", { ariaLabel: text, value: (value ?? []).join("\n"), rows: 3, spellcheck: false });
-  return { node: el("label", { className: "rule-field" }, el("span", { text: `${text}, one a line` }), t), get: () => lines(t.value) };
+  const t = input(`${text}, one a line`, (value ?? []).join("\n"), { lines: 3 });
+  return { node: t.node, get: () => lines(t.exact()) };
 }
 
 const OPS = [["startsWith", "starts with"], ["endsWith", "ends with"], ["contains", "contains"], ["glob", "matches"]];
@@ -81,7 +81,7 @@ const RULES = {
   pathLength: ["Limit path length", (r) => ({ most: number("Characters", r.most ?? 255, 65535) })],
   extension: ["Refuse file types", (r) => ({ exts: list("Extensions", r.exts) })],
   fileSize: ["Limit file size", (r) => {
-    const mb = input("Megabytes", (r.most ?? 100e6) / 1e6, { type: "number", min: 0, step: "any" });
+    const mb = input("Megabytes", (r.most ?? 100e6) / 1e6, { type: "number", min: "0", step: "any" });
     return { most: { node: mb.node, get: () => Math.round(Number(mb.get()) * 1e6) } };
   }],
   folder: ["Guard a folder", (r) => ({
@@ -97,7 +97,7 @@ function ruleBlock(r, gone) {
   const fields = build(r);
   const node = el("div", { className: "rule" },
     el("div", { className: "rule-head" }, el("h3", { text: words }),
-      el("button", { type: "button", className: "gbtn", text: "Remove", ariaLabel: `Remove: ${words}`, onclick: () => gone(node) })),
+      el("c-iconbutton", { icon: "trash", label: `Remove: ${words}`, size: "small", onclick: () => gone(node) })),
     Object.values(fields).map((f) => f.node));
   return { node, get: () => Object.fromEntries([["type", r.type], ...Object.entries(fields).map(([k, f]) => [k, f.get()])]) };
 }
@@ -110,7 +110,7 @@ function bypassBlock(b, gone) {
   shows(who.get());
   const pulls = opt("Only by a pull request", b.pullsOnly);
   const node = el("div", { className: "rule bypass" }, who.node, account.node, pulls.node,
-    el("button", { type: "button", className: "gbtn", text: "Remove", ariaLabel: "Remove who may bypass", onclick: () => gone(node) }));
+    el("c-iconbutton", { icon: "trash", label: "Remove who may bypass", size: "small", onclick: () => gone(node) }));
   // a bypass of one rule keeps naming that rule
   return { node, get: () => ({ ...(who.get() === "account" ? { account: account.get() } : { role: who.get() }), ...(b.rule === undefined ? {} : { rule: b.rule }), pullsOnly: pulls.get() }) };
 }
@@ -122,7 +122,7 @@ const WAYS = [["active", "Enforced"], ["evaluate", "Reported only"], ["disabled"
 function editor(host, repo, set, taken, done) {
   const fresh = !set;
   set ??= NEW;
-  const name = input("Name", set.name, { maxLength: 100, readOnly: !fresh });
+  const name = input("Name", set.name, { maxlength: "100", readonly: !fresh });
   const kind = pick("For", [["branches", "Branches"], ["tags", "Tags"]], set.tags ? "tags" : "branches");
   const way = pick("Enforcement", WAYS, set.enforcement);
   const include = list("Names covered (~DEFAULT_BRANCH, ~ALL or a pattern)", set.include);
@@ -147,9 +147,9 @@ function editor(host, repo, set, taken, done) {
   });
 
   const said = el("span", { className: "said", role: "alert" });
-  const go = el("button", { type: "submit", className: "gbtn primary big", text: fresh ? "Make the rule" : "Save" });
-  const gone = fresh ? null : el("button", { type: "button", className: "gbtn big danger", text: "Delete", onclick: () => confirmPopup({ title: `Delete ${set.name}?`, text: "What it refused is allowed again.", yes: "Delete",
-    onyes: () => host.data.rulesetDelete(repo, set.name).then(() => done(`${set.name} is deleted`)).catch((e) => { said.textContent = String(e); }) }) });
+  const go = el("c-button", { type: "submit", label: fresh ? "Make the rule" : "Save" });
+  const gone = fresh ? null : el("c-button", { variant: "danger", label: "Delete", onclick: () => confirmPopup({ title: `Delete ${set.name}?`, text: "What it refused is allowed again.", yes: "Delete",
+    onyes: () => host.data.rulesetDelete(repo, set.name).then(() => done(`${set.name} is deleted`)).catch((e) => { says(said, e); }) }) });
 
   return el("form", { className: "card rule-edit", onsubmit: (e) => {
     e.preventDefault();
@@ -158,16 +158,16 @@ function editor(host, repo, set, taken, done) {
     if (fresh && taken.includes(next.name)) { said.textContent = `There is already a rule called ${next.name}`; return; }
     go.disabled = true;
     said.textContent = "";
-    host.data.rulesetSave(repo, next).then(() => done("Saved")).catch((err) => { said.textContent = String(err); go.disabled = false; });
+    host.data.rulesetSave(repo, next).then(() => done("Saved")).catch((err) => { says(said, err); go.disabled = false; });
   } },
     name.node,
     el("div", { className: "rule-pair" }, el("span", {}, kind.node), el("span", {}, way.node)),
     include.node, exclude.node,
     el("h2", { text: "Rules" }), rules.box, adding,
     el("h2", { text: "Who may bypass" }), bypass.box,
-    el("button", { type: "button", className: "gbtn rule-add", text: "Add who may bypass", onclick: () => bypass.add({ role: "owner", pullsOnly: false }) }),
+    el("c-button", { className: "rule-add", variant: "secondary", label: "Add who may bypass", onclick: () => bypass.add({ role: "owner", pullsOnly: false }) }),
     said,
-    el("div", { className: "buttons" }, go, el("button", { type: "button", className: "gbtn big", text: "Cancel", onclick: () => done("") }), el("span", { className: "grow" }), gone));
+    el("div", { className: "buttons" }, go, el("c-button", { variant: "secondary", label: "Cancel", onclick: () => done("") }), el("span", { className: "grow" }), gone));
 }
 
 // the sets of a repository: the list, or one of them open
@@ -177,16 +177,16 @@ export function rulesPage(host, repo) {
     const open = (set) => body.replaceChildren(editor(host, repo, set, sets.map((s) => s.name), (said) => load(said)));
     body.replaceChildren(
       el("div", { className: "rule-bar" }, el("span", { className: "saved", role: "status", text: note }),
-        el("button", { type: "button", className: "gbtn primary", text: "New rule", onclick: () => open(null) })),
+        el("c-button", { label: "New rule", onclick: () => open(null) })),
       el("div", { className: "card" }, sets.length ? sets.map((s) => el("div", { className: "setting" },
         el("h3", { text: s.name }),
         el("span", { className: "note", text: `${s.tags ? "Tags" : "Branches"}: ${s.include.join(", ")}` }),
         el("c-badge", { text: WAYS.find(([v]) => v === s.enforcement)?.[1] ?? s.enforcement, tone: s.enforcement === "active" ? "green" : "grey" }),
-        el("button", { type: "button", className: "gbtn", text: "Edit", ariaLabel: `Edit ${s.name}`, onclick: () => open(s) })))
+        el("c-button", { variant: "secondary", label: "Edit", title: `Edit ${s.name}`, onclick: () => open(s) })))
         : el("div", { className: "setting" }, el("span", { className: "note", text: "No rules: every push you allow goes in." }))));
   };
   const load = (note = "") => host.data.rulesets(repo).then((r) => show(r.sets, note))
-    .catch((e) => body.replaceChildren(el("p", { className: "said", role: "alert", text: String(e) })));
+    .catch((e) => body.replaceChildren(says(el("p", { className: "said", role: "alert" }), e)));
   load();
   return body;
 }
