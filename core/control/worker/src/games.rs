@@ -27,6 +27,22 @@ const INVITES: &[u8] = b"commonty network invites v1\0";
 /// accounts one invite list names, at most (commonty-network's MOST_INVITED)
 const MOST_INVITED: usize = 1000;
 
+/// Why no box has room, in numbers: what the server needs, the most a box
+/// that may run it has free, and what helps. The app puts the game's name for
+/// "this server"
+fn no_room(need: Res, (free, ours, idle): (Res, bool, bool)) -> String {
+    let tenths = |n: u64, one: u64| (n.saturating_mul(10) / one) as f64 / 10.0;
+    format!(
+        "this server needs {} GB of memory and {} cores; the most free on {} is {} GB and {} cores. {}",
+        tenths(need.memory, 1 << 30),
+        tenths(need.cpu_millis, 1000),
+        if ours { "one of your boxes" } else { "a box you may use" },
+        tenths(free.memory, 1 << 30),
+        tenths(free.cpu_millis, 1000),
+        if idle { "Nothing else runs there: it gives no more than that." } else { "Stop something running there to free some." }
+    )
+}
+
 /// What a member asks for (the app's Start on a game)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -252,6 +268,10 @@ impl Computers {
         let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts game servers yet".to_string();
+        // the most any box that may run it has free, and another rule's
+        // refusal, which is said before it
+        let mut short: Option<(Res, bool, bool)> = None;
+        let mut rule = None;
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
             if !b.active {
@@ -269,16 +289,19 @@ impl Computers {
             }
             let used = self.running_on(b.id);
             if !used.add(need).within(cap) {
-                why = "no box that may run it has room for it now".into();
+                let free = cap.less(used).less(Res { cpu_millis: 0, memory: OVERHEAD });
+                if short.is_none_or(|(f, ..)| (free.memory, free.cpu_millis) > (f.memory, f.cpu_millis)) {
+                    short = Some((free, b.ours, used == Res::default()));
+                }
                 continue;
             }
             if mine_only && b.ours && !self.pin_ok(b, cap, ask.res(), None, policy) {
-                why = "your boxes keep their fleet share: no room for more on My hardware only".into();
+                rule = Some("your boxes keep their fleet share: no room for more on My hardware only".to_string());
                 continue;
             }
             if !b.ours {
                 if let Err(e) = self.elsewhere_ok(owner, ask.res(), Res::default(), None, policy) {
-                    why = e;
+                    rule = Some(e);
                     continue;
                 }
             }
@@ -287,7 +310,7 @@ impl Computers {
                 best = Some((b, b.ours, room));
             }
         }
-        best.map(|(b, _, _)| b).ok_or(why)
+        best.map(|(b, _, _)| b).ok_or_else(|| rule.or_else(|| short.map(|s| no_room(ask.res(), s))).unwrap_or(why))
     }
 
     /// The settings a game server's box is ordered with
@@ -821,6 +844,23 @@ mod tests {
         assert!(c.kept["0123456789abcdef"].running);
         assert_eq!(c.games_elsewhere(&hex::encode(A), None), 1);
         assert!(c.choose_game(&hex::encode(A), &ask("1123456789abcdef", "two"), std::slice::from_ref(&fleet), &p).is_err());
+    }
+
+    #[test]
+    fn a_server_no_box_has_room_for_is_refused_in_numbers() {
+        let c = Computers::default();
+        let p = Policy::default();
+        let owner = hex::encode(A);
+        let big = GameAsk { cpu_millis: 4000, memory: 12 * GIB, ..ask("0123456789abcdef", "big") };
+        let small = |id, ours, mib: u64| Candidate { capabilities: vec!["compute".into(), "compute-cpu:2000".into(), format!("compute-memory:{mib}")], ..cand(id, ours, true) };
+        // the box with the most free is the one named, whichever comes last
+        assert_eq!(
+            c.choose_game(&owner, &big, &[small(6, true, 3328), small(7, true, 2048)], &p).unwrap_err(),
+            "this server needs 12 GB of memory and 4 cores; the most free on one of your boxes is 3 GB and 2 cores. Nothing else runs there: it gives no more than that."
+        );
+        assert!(c.choose_game(&owner, &big, &[small(5, false, 3328)], &p).unwrap_err().contains("on a box you may use is 3 GB"));
+        // no box to speak of: the reason as before
+        assert_eq!(c.choose_game(&owner, &big, &[], &p).unwrap_err(), "no box hosts game servers yet");
     }
 
     #[test]
