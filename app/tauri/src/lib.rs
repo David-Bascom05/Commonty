@@ -445,6 +445,12 @@ pub fn run() {
             app.manage(agent::Agent::default());
             app.manage(monty::Monty::default());
             agent::start(app.handle());
+            // the walk and the tests turn the switch, and mount nothing
+            if walk::on() || agenttest::on() || livecheck::on() || doortest::on() || frametest::on() {
+                commonty_app_files::start_nowhere(&app.state::<Device>());
+            } else {
+                commonty_app_files::start(&app.state::<Device>());
+            }
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
@@ -637,6 +643,11 @@ pub fn run() {
         })
         .on_window_event(window_event)
         .invoke_handler(handler())
-        .run(context)
-        .expect("the app could not start");
+        .build(context)
+        .expect("the app could not start")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                commonty_app_files::stop();
+            }
+        });
 }

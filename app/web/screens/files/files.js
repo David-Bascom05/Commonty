@@ -3,7 +3,8 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, size, when } from "../../app.js";
+import { invoke, go, fail, size, when, status } from "../../app.js";
+export { filesSettings } from "./settings.js";
 import { mountPdf } from "../../shared/pdf/pdf.js";
 
 // where the `pdf:` scheme answers on this system (pdf://localhost/ on Linux and Mac, http://pdf.localhost/ on Windows and Android)
@@ -88,7 +89,8 @@ export const files = {
     } else crumbs.push("Files");
     return el("div", { className: "files-page" },
       el("div", { className: "files-top" }, el("h1", {}, ...crumbs), find,
-        ...(folder ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") })])),
+        ...(folder ? [] : [el("c-button", { label: "Buckets", variant: "secondary", size: "small", onclick: () => go("buckets") }),
+          status.filesFolder ? el("c-button", { label: "Files settings", variant: "secondary", size: "small", onclick: () => go("filesSettings") }) : null])),
       table);
   },
   back() { return false; },
