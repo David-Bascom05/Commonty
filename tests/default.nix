@@ -1039,9 +1039,9 @@ in
         cp ${../app/web/screens/pages/links.test.mjs} screens/links.test.mjs
         cp ${../app/web/screens/pages/files.js} screens/files.js
         cp ${../app/web/screens/pages/files.test.mjs} screens/files.test.mjs
-        cp ${../app/web/screens/pages/emoji.js} screens/emoji.js
-        cp ${../app/web/screens/pages/iconsearch.js} screens/iconsearch.js
-        cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
+        cp ${../app/web/shared/emoji/list.js} screens/list.js
+        cp ${../app/web/shared/emoji/search.js} screens/search.js
+        cp ${../app/web/shared/emoji/search.test.mjs} screens/search.test.mjs
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
@@ -1053,7 +1053,7 @@ in
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/marks.test.mjs screens/nest.test.mjs screens/table.test.mjs screens/take.test.mjs screens/undo.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/marks.test.mjs screens/nest.test.mjs screens/table.test.mjs screens/take.test.mjs screens/undo.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/search.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/icons.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation

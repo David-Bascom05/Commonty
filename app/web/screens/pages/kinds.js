@@ -20,6 +20,7 @@ export const KINDS = [
   { type: "toc", label: "Contents", hint: "", words: "table of contents outline toc index" },
   // (one that `writes` is no kind: it puts words in the line)
   { type: "today", label: "Today's date", hint: "", words: "date day now time", writes: () => new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) },
+  { type: "emoji", label: "Emoji", hint: ":", words: "smiley icon symbol face", writes: () => "" },
   { type: "database", label: "Database", hint: "", words: "table spreadsheet board calendar" },
   { type: "attach", label: "File", hint: "", words: "attachment attach document upload pdf" },
   { type: "link", label: "Link to a page", hint: "@", words: "page mention at", writes: () => "@" },

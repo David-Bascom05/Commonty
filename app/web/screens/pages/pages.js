@@ -16,10 +16,10 @@ import { hold, tell } from "../../leaving.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { files, isOwn } from "./files.js";
-import { iconButton } from "./icons.js";
+import { emojiFor, iconButton, pickEmoji } from "../../shared/emoji/picker.js";
 import { KINDS, LINES, found, shortcut } from "./kinds.js";
 import { carried, marked, runsOf, toTell, turned, typed } from "./marks.js";
-import { asked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
@@ -675,7 +675,7 @@ async function copyPage(page) {
 // the page's icon, kept with the page
 function iconPicker(page, current) {
   return iconButton({ current, used: () => [...new Set([...recent, ...tree.map((n) => n.icon).filter(Boolean)])], choose: (v) => {
-    if (v) { recent = [v, ...recent.filter((x) => x !== v)]; ask({ do: "prefs", icon: v }).catch(() => { /* only the order of the picker */ }); }
+    if (v) used(v);
     const n = tree.find((x) => x.id === page);
     if (n) n.icon = v;
     if (mirrors.has(page)) mirrors.get(page).icon = v;
@@ -1338,7 +1338,32 @@ function onInput(b, text, mirror) {
   if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else if (at) offerPages(text, b, mirror, at, value.startsWith("[[", at.from) ? 2 : 1);
+  else if (b.type !== "code" && emojiAsked(value, caret(text))) offerEmoji(text, b, mirror, emojiAsked(value, caret(text)));
   else closeSlash();
+}
+
+// an emoji by its name, behind ":"; the list is read the first time
+async function offerEmoji(text, b, mirror, { from, to, query }) {
+  const list = await emojiFor(query);
+  if (!text.isConnected || caret(text) !== to || b.text.slice(from, to).slice(1).replace(/[_-]/g, " ") !== query) return;
+  offer(text, b, mirror, list.map(([emoji, name]) => ({ emoji, label: `${emoji} ${name}`, hint: "", from, to })));
+}
+function putEmoji(b, from, to, emoji) {
+  const text = rowOf(b.id), was = b.text ?? "", value = was.slice(0, from) + emoji + was.slice(to), at = from + emoji.length;
+  // behind the word first, so that it looks as the word does, not as what is before it
+  const both = was.slice(0, to) + emoji + was.slice(to), { spans } = typed(runsOf(b), was, both, to + emoji.length);
+  used(emoji);
+  step.cut();
+  sendText(b, value, typed(runsOf({ ...b, text: both, spans }), both, value, from).spans);
+  step.cut();
+  if (!text) return;
+  paintText(text, b);
+  text.focus();
+  select(text, { start: at, end: at });
+}
+function used(v) {
+  recent = [v, ...recent.filter((x) => x !== v)];
+  ask({ do: "prefs", icon: v }).catch(() => { /* only the order of the picker */ });
 }
 
 function caret(text) {
@@ -1554,6 +1579,7 @@ function pick(k) {
   closeSlash();
   menuAt = 0;
   if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
+  if (k.emoji) { putEmoji(b, k.from, k.to, k.emoji); return; }
   if (k.type === "attach") { own.add(mirror, b); return; }
   if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return; }
   sendText(b, "");
@@ -1566,6 +1592,9 @@ function pick(k) {
     sendText(b, words);
     redrawBlocks(mirror, b.id, words.length);
     // (an "@" asks which page)
+    if (k.type === "emoji") {
+      pickEmoji({ anchor: rowOf(b.id), used: () => recent, choose: (v) => putEmoji(b, 0, 0, v) }).catch(fail);
+    }
     if (k.type === "link") offerPages(rowOf(b.id), b, mirror, { from: 0, query: "" });
     return;
   }

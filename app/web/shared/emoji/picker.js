@@ -1,8 +1,36 @@
-// A page's icon: the button that shows it, and the picker it opens
+// Choosing an emoji, in any app: the button that shows a thing's icon with the
+// picker it opens, and the picker alone beside a cursor (`pickEmoji`)
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { search } from "./iconsearch.js";
+import { adopt } from "../../kit/style.js";
+import { search } from "./search.js";
+
+adopt("emoji", `
+.picon-wrap { position: relative; z-index: 3; width: max-content; margin: 0 0 4px -6px; }
+button.picon { display: grid; place-items: center; min-width: 0; height: 60px; padding: 0 6px; border: 0; border-radius: var(--r); background: transparent; font: 40px/1 var(--sans); color: var(--ink); cursor: pointer; }
+button.picon.none { color: var(--ink-4); }
+button.picon:hover,
+button.picon[aria-expanded="true"] { background: var(--panel); }
+.picon-wrap .icopick { position: absolute; top: 100%; left: 6px; margin-top: 4px; }
+.icopick { display: flex; flex-direction: column; width: 356px; max-width: calc(100vw - 32px); height: 380px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); outline: 0; }
+.icohead { display: flex; gap: 8px; padding: 10px 10px 6px; }
+input.icofind { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
+/* the groups, quiet and in one tone, so that none of them looks like an icon to pick */
+.icotabs { display: flex; justify-content: space-between; padding: 4px 10px; border-top: 1px solid var(--line); }
+.icotabs[hidden] { display: none; }
+.icotabs button { min-width: 0; width: 34px; height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 15px; line-height: 1; filter: grayscale(1); opacity: .55; cursor: pointer; }
+.icotabs button:hover,
+.icotabs button[aria-selected="true"] { opacity: 1; background: var(--panel); }
+.icolist { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 10px; }
+/* a group out of sight is not laid out, and keeps the height it will have */
+.icolist section { content-visibility: auto; contain-intrinsic-size: auto calc(var(--rows) * 36px + 32px); }
+.icolist h3 { height: 32px; margin: 0; font: 600 12px/36px var(--sans); color: var(--ink-3); }
+.icogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
+button.ico { min-width: 0; height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 22px; line-height: 1; cursor: pointer; }
+button.ico:hover,
+button.ico:focus-visible { background: var(--panel); }
+`);
 
 // current: the page's icon; used(): the icons the person's pages have;
 // choose(emoji): "" takes the icon away; what: its name, where it is not the page's
@@ -26,7 +54,7 @@ export function iconButton({ current, used, choose, what = "Page icon" }) {
   const pick = (v) => { shut(); show(v); button.focus(); choose(v); };
   button.onclick = async () => {
     if (panel) { shut(); return; }
-    const { GROUPS } = await import("./emoji.js");
+    const { GROUPS } = await import("./list.js");
     if (panel || !button.isConnected) return;
     panel = picker(what, GROUPS, used(), pick, !button.classList.contains("none"));
     wrap.append(panel);
@@ -38,6 +66,21 @@ export function iconButton({ current, used, choose, what = "Page icon" }) {
   const wrap = el("div", { className: "picon-wrap", onkeydown: (e) => { if (panel && e.key === "Escape") { e.preventDefault(); shut(); button.focus(); } } }, button);
   wrap.show = show;
   return wrap;
+}
+
+// the picker beside `anchor`, an element, and with it when the window changes (a
+// phone's keyboard comes up); Esc or a press elsewhere closes it
+export async function pickEmoji({ anchor, used, choose, what = "Emoji" }) {
+  const [{ GROUPS }, { open }] = await Promise.all([import("./list.js"), import("../../kit/layer.js")]);
+  const panel = picker(what, GROUPS, used(), (v) => { shut(); choose(v); }, false);
+  const shut = open(panel, { anchor });
+  if (matchMedia("(pointer: fine)").matches) panel.querySelector("input").focus(); else panel.focus();
+}
+
+// those a word typed behind ":" may mean, best first: [emoji, its name]
+export async function emojiFor(word, most = 8) {
+  const { GROUPS } = await import("./list.js");
+  return search(GROUPS, word).slice(0, most).map(([e, words]) => [e, words.split(",")[0]]);
 }
 
 // for a person who has chosen none yet

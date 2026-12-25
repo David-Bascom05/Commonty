@@ -153,28 +153,6 @@
 .pages-screen .phit .what { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pages-screen .phit .what span { font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-screen .emoji { display: inline-grid; place-items: center; width: 16px; font-size: 14px; line-height: 1; }
-.pages-screen .picon-wrap { position: relative; z-index: 3; width: max-content; margin: 0 0 4px -6px; }
-.pages-screen .picon { display: grid; place-items: center; min-width: 0; height: 60px; padding: 0 6px; border: 0; border-radius: var(--r); background: transparent; font: 40px/1 var(--sans); color: var(--ink); cursor: pointer; }
-.pages-screen .picon.none { color: var(--ink-4); }
-.pages-screen .picon:hover,
-.pages-screen .picon[aria-expanded="true"] { background: var(--panel); }
-.pages-screen .icopick { position: absolute; top: 100%; left: 6px; display: flex; flex-direction: column; width: 356px; max-width: calc(100vw - 32px); height: 380px; margin-top: 4px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: 0 10px 28px rgba(22, 48, 79, .16); outline: 0; }
-.pages-screen .icohead { display: flex; gap: 8px; padding: 10px 10px 6px; }
-.pages-screen .icofind { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
-/* the groups, quiet and in one tone, so that none of them looks like an icon to pick */
-.pages-screen .icotabs { display: flex; justify-content: space-between; padding: 4px 10px; border-top: 1px solid var(--line); }
-.pages-screen .icotabs[hidden] { display: none; }
-.pages-screen .icotabs button { min-width: 0; width: 34px; height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 15px; line-height: 1; filter: grayscale(1); opacity: .55; cursor: pointer; }
-.pages-screen .icotabs button:hover,
-.pages-screen .icotabs button[aria-selected="true"] { opacity: 1; background: var(--panel); }
-.pages-screen .icolist { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 10px; }
-/* a group out of sight is not laid out, and keeps the height it will have */
-.pages-screen .icolist section { content-visibility: auto; contain-intrinsic-size: auto calc(var(--rows) * 36px + 32px); }
-.pages-screen .icolist h3 { height: 32px; margin: 0; font: 600 12px/36px var(--sans); color: var(--ink-3); }
-.pages-screen .icogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
-.pages-screen .ico { min-width: 0; height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 22px; line-height: 1; cursor: pointer; }
-.pages-screen .ico:hover,
-.pages-screen .ico:focus-visible { background: var(--panel); }
 .pages-screen .iconone { margin: 40px 0; text-align: center; color: var(--ink-3); font-size: 14px; }
 .pages-screen .pgacts { display: flex; }
 .pages-screen .pbody.pwide { max-width: none; padding-left: 40px; padding-right: 40px; }

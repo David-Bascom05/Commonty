@@ -679,6 +679,15 @@ the document model in JavaScript).
   and Put back find it. A copy of a page names the same file.
 - Adding one costs the size of the file, whatever else there is.
 
+## Emoji
+
+- The list, the search and the picker are `app/web/shared/emoji`, for every
+  app: `iconButton` for the icon of a thing, `pickEmoji` beside a cursor,
+  `emojiFor` for a word. The list is read when it is first needed.
+- ":" and a word in a text offers the emoji of that name; `/emoji` opens the
+  picker where the cursor is. One chosen is a letter of the text, so every
+  version of the app shows it, and it stands first in the picker next time.
+
 ## Links to pages
 
 - "@" or "[[" in a text, with what a page is called behind it, makes a link
