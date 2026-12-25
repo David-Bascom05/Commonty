@@ -126,6 +126,16 @@ impl FilePlan {
         Ok(out)
     }
 
+    /// Where the chunk that holds byte `offset` begins, and its length: a
+    /// `range` of exactly this opens one chunk. None past the end.
+    pub fn chunk_at(&self, offset: u64) -> Option<(u64, u64)> {
+        let mut at = 0;
+        self.chunks.iter().find_map(|c| {
+            at += c.len;
+            (at > offset).then_some((at - c.len, c.len))
+        })
+    }
+
     // `out`: exactly the chunk's length
     fn chunk(&self, c: &PlanChunk, out: &mut [u8]) -> Result<(), Error> {
         let mut sealed = match self.cached(c) {

@@ -30,6 +30,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("tauri build");
 
+    guides();
     let web = here().join("../web");
     println!("cargo:rerun-if-changed={}", web.display());
     let mut found = Vec::new();
@@ -42,6 +43,13 @@ fn main() {
     std::fs::write(out, format!("pub const SCRIPTS: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
     own_symbols();
     commit();
+    // our sources' texts, for an error's own words (core's phrases.rs)
+    let root = here().join("../..");
+    for dir in ["app", "core"] {
+        println!("cargo:rerun-if-changed={}", root.join(dir).display());
+    }
+    let phrases = commonty_app_core::phrases::collect(&root);
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("phrases.txt"), phrases).unwrap();
 }
 
 // The app carries its own SQLite, and the system's libraries it loads (NSS
@@ -51,6 +59,54 @@ fn main() {
 fn own_symbols() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-arg=-Wl,--exclude-libs,ALL");
+    }
+}
+
+// The guides (docs/guide) into the window's assets, from the one place they
+// are written: every page in pages.txt (its id and text, a NUL after each),
+// the rest (order.json, pictures) as files. Written only when changed: this
+// script runs again whenever something under app/web is newer
+fn guides() {
+    let (from, to) = (here().join("../../docs/guide"), here().join("../web/guide"));
+    println!("cargo:rerun-if-changed={}", from.display());
+    let mut files = Vec::new();
+    all_files(&from, &from, &mut files);
+    let mut pages = Vec::new();
+    let mut wanted = vec![to.join("pages.txt")];
+    for (name, path) in &files {
+        let bytes = std::fs::read(path).expect("a guide");
+        match name.strip_suffix(".md") {
+            Some(id) => pages.extend([id.as_bytes(), b"\0", &bytes, b"\0"].concat()),
+            None => {
+                write_changed(&to.join(name), &bytes);
+                wanted.push(to.join(name));
+            }
+        }
+    }
+    write_changed(&to.join("pages.txt"), &pages);
+    let mut there = Vec::new();
+    all_files(&to, &to, &mut there);
+    for (_, path) in there.into_iter().filter(|(_, p)| !wanted.contains(p)) {
+        std::fs::remove_file(path).expect("a guide that is gone");
+    }
+}
+
+fn all_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).expect("a folder of guides").map(|e| e.expect("a guide").path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            all_files(&p, base, out);
+        } else {
+            out.push((p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"), p));
+        }
+    }
+}
+
+fn write_changed(path: &Path, bytes: &[u8]) {
+    if !matches!(std::fs::read(path), Ok(old) if old == bytes) {
+        std::fs::create_dir_all(path.parent().unwrap()).expect("app/web/guide");
+        std::fs::write(path, bytes).expect("app/web/guide");
     }
 }
 
