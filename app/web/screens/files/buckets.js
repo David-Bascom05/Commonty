@@ -145,7 +145,8 @@ export const buckets = {
         ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
     };
-    page.replaceChildren(el("div", { className: "no-files" }, icon("folder"), el("b", { text: "Buckets" })));
+    import("../../kit/empty.js");
+    page.replaceChildren(el("c-empty", { icon: "folder", title: "Buckets" }));
     ask({ do: "list" }).then(draw).catch(fail);
     return page;
   },

@@ -203,6 +203,7 @@ crate::control: pub struct Control :: pub fleet: String
 crate::control: pub struct Control :: pub key: String
 crate::crash: #[cfg(any(target_os = "android", test))] pub fn java_report(v: &Value) -> Option<Report>
 crate::crash: impl Out
+crate::crash: pub fn about() -> (String, String, String)
 crate::crash: pub fn command(device: &Device, action: &Value) -> Result<Value, String>
 crate::crash: pub fn panic_report(payload: &(dyn std::any::Any + Send), at: Option<(&str, u32, u32)>, frames: Vec<String>) -> Report
 crate::crash: pub fn send(url: &str, r: &Report) -> Result<(), String>

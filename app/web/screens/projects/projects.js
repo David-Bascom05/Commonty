@@ -723,7 +723,7 @@ function pickProject(ids) {
 async function copyBranch() {
   const id = targets()[0];
   if (!id) return;
-  const v = issues.get(id) ?? await ask({ do: "issue", id }).catch(() => null);
+  const v = issues.get(id) ?? await ask({ do: "issue", id }).catch(fail);
   if (!v) return;
   try { await navigator.clipboard.writeText(v.branch); toast(`Copied ${v.branch}`); } catch { fail("Could not copy"); }
 }
