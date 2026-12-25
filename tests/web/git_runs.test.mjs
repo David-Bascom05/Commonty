@@ -11,7 +11,11 @@ class Node {
   addEventListener() {}
 }
 globalThis.HTMLElement = class {};
+// the kit takes its styles as it is read
+globalThis.CSSStyleSheet = class { replaceSync() {} };
+globalThis.customElements = { define() {} };
 globalThis.document = {
+  adoptedStyleSheets: [],
   createElement: (tag) => new Node(tag),
   createTextNode: (data) => Object.assign(new Node("#text"), { textContent: data }),
   createDocumentFragment: () => new Node("#fragment"),

@@ -464,7 +464,8 @@ impl Runs {
         for (workflow, why) in invalid {
             // a pull request of a branch already said to be wrong adds nothing
             if !all.iter().any(|m| m.repo == repo && m.commit == commit && &m.workflow == workflow) {
-                let why = why.chars().take(MOST_WHY).collect();
+                // the entry names the file already
+                let why = why.strip_prefix(&format!("{workflow}: ")).unwrap_or(why).chars().take(MOST_WHY).collect();
                 all.push(Mistake { repo: repo.into(), reference: reference.into(), commit: commit.into(), workflow: workflow.clone(), why });
             }
         }
@@ -603,7 +604,7 @@ jobs:
         let listed = |repo: &str| cards(tmp.path(), repo).iter().map(|c| (c["commit"].as_str().unwrap().to_string(), c["workflow"].as_str().unwrap().to_string())).collect::<Vec<_>>();
         let at = |c: &str, w: &str| (c.to_string(), w.to_string());
         runs.looked("tool", "refs/heads/main", "c1", &bad("ci.yml"));
-        runs.looked("tool", "refs/heads/fix", "c2", &bad("ci.yml"));
+        runs.looked("tool", "refs/heads/fix", "c2", &[("ci.yml".into(), "ci.yml: no jobs".into())]);
         runs.looked("other", "refs/heads/main", "c3", &[]);
         assert_eq!(listed("tool"), [at("c2", "ci.yml"), at("c1", "ci.yml")], "newest first");
         assert_eq!(cards(tmp.path(), "tool")[0]["why"], "no jobs");
