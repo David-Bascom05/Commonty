@@ -50,7 +50,7 @@ pub fn outline(font: &Font, g: &Glyph) -> Option<Vec<Cmd>> {
             face.glyph_index(ch).or_else(|| {
                 // a symbolic TrueType font keeps its glyphs in the private area
                 let c = g.code;
-                [0xF000u32, 0].iter().find_map(|base| char::from_u32(base + c).and_then(|ch| face.glyph_index(ch)))
+                [0xF000u32, 0].iter().find_map(|base| char::from_u32(base.saturating_add(c)).and_then(|ch| face.glyph_index(ch)))
             })?
         }
     };
