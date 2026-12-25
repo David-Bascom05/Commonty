@@ -83,12 +83,13 @@ impl Feeds for Web {
 }
 
 /// An episode's id for the player: the feed and the episode's own id, hashed.
-fn id_of(feed: &str, episode: &str) -> String {
+pub(crate) fn id_of(feed: &str, episode: &str) -> String {
     let h = blake3::hash(format!("{feed}\n{episode}").as_bytes());
     format!("p{}", &hex::encode(h.as_bytes())[..30])
 }
 
 /// What the player needs of an episode played: its address and its look.
+#[derive(Default)]
 pub(crate) struct Playing {
     pub feed: String,
     pub episode: String,
@@ -100,6 +101,16 @@ pub(crate) struct Playing {
     pub show: String,
     pub seconds: Option<u64>,
     pub mime: Option<String>,
+    /// a catalogue's song: its source, record and song
+    pub record: Option<Record>,
+}
+pub(crate) struct Record { pub source: String, pub id: String, pub song: String }
+
+/// What the window shows of one that plays or is queued.
+pub(crate) fn look(p: &Playing) -> Value {
+    let r = p.record.as_ref();
+    json!({ "title": p.title, "show": p.show, "feed": p.feed, "episode": p.episode, "key": p.key, "art": p.art,
+        "record": r.map(|r| json!({ "source": r.source, "id": r.id, "song": r.song })) })
 }
 
 
@@ -129,27 +140,26 @@ pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str
     let id = id_of(feed, episode);
     // the opened source is the one the queue's item reads
     ready.put(&id, Arc::new(Playing {
-        feed: feed.into(), episode: episode.into(), key: String::new(), art: None, title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(),
+        feed: feed.into(), episode: episode.into(), key: String::new(), art: None, title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(), record: None,
     }), remote.clone());
     Ok((TrackRef::new(SPACE, &id), remote))
 }
 
-/// A song of another server made ready to play: its look and its opened stream, registered under an id the queue holds.
 /// The id a stream made ready under `key` has.
 pub(crate) fn stream_id(key: &str) -> String { id_of("server", key) }
 
-pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, art: Option<String>, remote: Arc<Remote>, ready: &dyn Ready) -> String {
-    let id = id_of("server", key);
-    ready.put(&id, Arc::new(Playing {
-        feed: String::new(), episode: String::new(), key: key.into(), art, title: title.into(), show: show.into(), seconds, mime: mime.map(str::to_string),
-    }), remote);
+/// A song of another server made ready to play: its look and its opened
+/// stream, registered under an id the queue holds. `p` has its `key`.
+pub(crate) fn register_stream(p: Playing, remote: Arc<Remote>, ready: &dyn Ready) -> String {
+    let id = stream_id(&p.key);
+    ready.put(&id, Arc::new(p), remote);
     id
 }
 
 
 struct Web1(Arc<Remote>);
 impl FileHandle for Web1 {
-    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.clone()) }
+    fn open(&self) -> std::io::Result<Arc<dyn RangeSource>> { Ok(self.0.for_playing()) }
 }
 
 /// The player's item for an episode prepared: its look made up from the feed,

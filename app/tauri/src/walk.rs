@@ -1355,16 +1355,26 @@ fn desktop() -> Vec<Step> {
         s("MusicRowPlay", "{ const r = document.querySelectorAll('.mu-table tbody tr')[1]; r.focus(); window.__shown = getComputedStyle(r.querySelector('.mu-pc')).display; r.querySelector('.mu-pc').click(); window.__title = document.querySelector('.mu-now > span:last-child b').textContent; window.__row = r; }", "=window.__shown !== 'none' && window.__title === 'Rope and Rail' && window.__row.classList.contains('now') && window.__row.classList.contains('playing') && getComputedStyle(window.__row.querySelector('.mu-pc')).display !== 'none'"),
         s("MusicRowPause", "window.__row.querySelector('.mu-pc').click(); window.__after = window.__row.classList.contains('playing')", "=window.__after === false && window.__row.querySelector('.mu-pc').getAttribute('aria-label').startsWith('Play') && document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
         // the Internet Archive: pictures of its own, a press that shows at once
-        s("MusicArchive", "document.querySelector('.mu-plus').click(); [...document.querySelectorAll('.mu-pop button')].find((b) => b.textContent === 'Internet Archive…').click()", "=document.querySelector('.mu-podcast input[type=search]')"),
+        s("MusicArchive", "document.querySelector('.mu-plus').click(); [...document.querySelectorAll('.c-menu button')].find((b) => b.textContent === 'Internet Archive…').click()", "=document.querySelector('.mu-podcast input[type=search]')"),
         s("MusicArchiveSearch", "const i = document.querySelector('.mu-podcast input[type=search]'); i.value = 'ferry'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=document.querySelectorAll('.mu-podcast .mu-card .mu-art img').length === 2"),
-        s("MusicArchiveItem", "document.querySelector('.mu-podcast .mu-card').click()", "=document.querySelectorAll('.mu-table tbody tr').length === 3 && document.querySelectorAll('.mu-table .mu-art img').length === 3 && document.querySelector('.mu-hero .mu-art img')"),
+        s("MusicArchiveItem", "document.querySelector('.mu-podcast .mu-card').click()", "=document.querySelectorAll('.mu-table tbody tr').length === 3 && document.querySelectorAll('.mu-table .mu-art img').length === 3 && document.querySelector('.mu-hero .mu-art img')?.naturalWidth > 0"),
         s("MusicArchivePlay", "{ window.__row = null; const r = document.querySelectorAll('.mu-table tbody tr')[1]; r.dispatchEvent(new PointerEvent('pointerenter')); r.querySelector('.mu-pc').click(); window.__title = document.querySelector('.mu-now > span:last-child b').textContent; window.__row = r; }", "=window.__title === 'Fog at the pier' && window.__row.classList.contains('playing') && document.querySelector('.mu-now .mu-art img')"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
-        // a person's first look: nothing in the library, and the songs they add
-        s("MusicEmpty", "__w.world({ musicEmpty: true }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-start h2')?.textContent === 'Add your music' && !document.querySelector('.mu-card') && !document.querySelector('.mu-panel-over') && document.querySelector('.mu-prog').textContent === '' && document.querySelector('.mu-ctl.big').disabled && document.querySelector('.mu-ask button')?.getAttribute('aria-checked') === 'false'"),
-        s("MusicAddMenu", "document.querySelector('.mu-start .mu-play').click()", "=[...document.querySelectorAll('.mu-pop button')].map((b) => b.textContent)[0] === 'Add songs…'"),
-        s("MusicFirstSongs", "document.querySelector('.mu-pop button').click()", "=document.querySelectorAll('.mu-qt').length >= 2 && !document.querySelector('.mu-start') && !document.querySelector('.mu-pop')"),
+        // a person's first look: nothing in the library, and Home full of records all the same
+        s("MusicFirstLook", "__w.world({ musicEmpty: true }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=[...document.querySelectorAll('.mu-home h2')].map((h) => h.textContent).join() === 'Popular,New,Jazz' && document.querySelectorAll('.mu-card .mu-go').length >= 20 && document.querySelector('.mu-home .mu-art img')?.naturalWidth > 0 && !document.querySelector('.mu-start')"),
+        // a record opens with its songs, plays from the one pressed, and is in the queue by its names
+        s("MusicRecord", "document.querySelector('.mu-home .mu-open').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Rooftop Arithmetic' && document.querySelectorAll('.mu-table .mu-pc').length === 4"),
+        s("MusicRecordPlay", "document.querySelectorAll('.mu-table .mu-pc')[1].click()", "=document.querySelectorAll('.mu-table tbody tr')[1].classList.contains('now') && document.querySelectorAll('.mu-table tr.now').length === 1 && document.querySelector('.mu-now small')?.textContent === 'Kite Assembly' && document.querySelector('.mu-now .mu-art img')?.naturalWidth > 0"),
+        s("MusicRecordQueue", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Queue').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 4"),
+        s("MusicRecordJump", "document.querySelectorAll('.mu-panel-over .mu-q')[3].click()", "=document.querySelectorAll('.mu-table tbody tr')[3].classList.contains('now')"),
+        s("MusicMaker", "document.querySelector('.mu-hero .mu-link').click()", "=document.querySelector('.mu-h1')?.textContent === 'Kite Assembly' && document.querySelectorAll('.mu-main .mu-go').length === 8"),
+        s("MusicRowAll", "[...document.querySelectorAll('.mu-nav')][0].click(); setTimeout(() => document.querySelector('.mu-home .mu-link').click(), 100)", "=document.querySelector('.mu-h1')?.textContent === 'Popular' && document.querySelectorAll('.mu-main .mu-go').length === 8"),
+        s("MusicRecordEnd", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
+        // off the network the first time: the songs of this computer are what there is
+        s("MusicEmpty", "__w.world({ musicEmpty: true, musicOffline: true }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-start h2')?.textContent === 'Add your music' && !document.querySelector('.mu-card') && !document.querySelector('.mu-panel-over') && document.querySelector('.mu-prog').textContent === '' && document.querySelector('.mu-ctl.big').disabled && document.querySelector('.mu-ask button')?.getAttribute('aria-checked') === 'false'"),
+        s("MusicAddMenu", "document.querySelector('.mu-start .mu-play').click()", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent)[0] === 'Add songs…'"),
+        s("MusicFirstSongs", "if (!document.querySelector('.c-menu')) document.querySelector('.mu-start .mu-play').click(); document.querySelector('.c-menu button').click()", "=document.querySelectorAll('.mu-qt').length >= 2 && !document.querySelector('.mu-start') && !document.querySelector('.c-menu')"),
         s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
@@ -2872,6 +2882,8 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         // a shared album's tile or screen picture
         "a" if rest.contains("/t/") => Ok((walk_tiles(512)[n % 16].clone(), "image/jpeg", true)),
         "a" if rest.contains("/s/") => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
+        // a catalogue's record in Music, and an item of the Archive (walk_music.rs)
+        "mr" | "mu" => Ok((walk_tiles(512)[n % 16].clone(), "image/jpeg", true)),
         // Movies' posters, backdrops and stills
         "ma" => Ok((walk_screen(commonty_photos_core::pack::Size::Half).clone(), "image/jpeg", true)),
         "v" => {

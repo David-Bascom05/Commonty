@@ -80,6 +80,14 @@ pub fn file_url(id: &str, name: &str) -> Option<String> {
 
 fn number(v: &Value) -> Option<u64> { v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())) }
 
+/// A file's length as the Archive writes it: seconds ("269.4"), or clock time ("04:29", "1:04:29").
+pub fn seconds(v: &Value) -> Option<u64> {
+    let s = v.as_str()?.trim();
+    if !s.contains(':') { return s.parse::<f64>().ok().filter(|x| (0.0..1e7).contains(x)).map(|x| x as u64); }
+    let parts: Vec<u64> = s.split(':').map(|p| p.parse::<f64>().ok().filter(|x| (0.0..1e5).contains(x)).map(|x| x as u64)).collect::<Option<_>>()?;
+    (parts.len() <= 3).then(|| parts.iter().fold(0, |t, p| t * 60 + p))
+}
+
 /// The item's title and its audio files in track order (the originals the
 /// Archive kept and its MP3 and Ogg copies; its spectrograms, images and
 /// text are not audio).
@@ -93,7 +101,7 @@ pub fn read_item(answer: &str) -> Result<(Item, Vec<File>), String> {
         if !audio(&format) { return None; }
         let title = text(&f["title"]);
         Some(File { name: name.into(), title: if title.is_empty() { name.rsplit('/').next().unwrap_or(name).into() } else { title },
-            track: number(&f["track"]).map(|n| n as u32), seconds: f["length"].as_str().and_then(|s| s.trim().parse::<f64>().ok()).filter(|x| *x >= 0.0).map(|x| x as u64), bytes: number(&f["size"]), format })
+            track: number(&f["track"]).map(|n| n as u32), seconds: seconds(&f["length"]), bytes: number(&f["size"]), format })
     }).take(MOST_FILES).collect();
     // one copy of each recording: the best the Archive holds (lossless, then Ogg, then MP3)
     let rank = |f: &str| match f { "Flac" | "FLAC" | "24bit Flac" | "Apple Lossless Audio" | "AIFF" | "WAVE" => 0, "Ogg Vorbis" => 1, _ => 2 };

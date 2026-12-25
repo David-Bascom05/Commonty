@@ -51,6 +51,7 @@ crate::archive: pub fn ok_id(id: &str) -> bool
 crate::archive: pub fn read_item(answer: &str) -> Result<(Item, Vec<File>), String>
 crate::archive: pub fn read_search(answer: &str) -> Result<Vec<Item>, String>
 crate::archive: pub fn search_url(words: &str) -> String
+crate::archive: pub fn seconds(v: &Value) -> Option<u64>
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef :: pub id: String
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef :: pub space: String

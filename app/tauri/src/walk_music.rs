@@ -21,6 +21,8 @@ static ARCHIVE: Mutex<Option<(String, String, String, String)>> = Mutex::new(Non
 
 // a library with nothing in it, until songs are added (`musicEmpty`)
 static EMPTY: AtomicBool = AtomicBool::new(false);
+// off the network with no row kept (`musicOffline`)
+static OFFLINE: AtomicBool = AtomicBool::new(false);
 static LOOKUPS: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
@@ -29,6 +31,27 @@ pub fn set(value: &Value) {
         // nothing plays in a library with nothing in it
         if on { *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = None; *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     }
+    if let Some(on) = value["musicOffline"].as_bool() {
+        OFFLINE.store(on, Ordering::SeqCst);
+    }
+}
+
+// the catalogues' records, made up as the library is
+const RECORDS: [(&str, &str); 8] = [("Rooftop Arithmetic", "Kite Assembly"), ("Letters to a Lighthouse", "Paper Tides"), ("Mango Season", "Tamarind Club"), ("Relay", "Juno Static"),
+    ("Fence Line", "Copper Fields"), ("Snow on the Antenna", "Polar Post"), ("Kitchen Radio", "Otis Vale"), ("Half Past Blue", "Ines Marlow")];
+fn record(i: usize) -> Value {
+    let (title, by) = RECORDS[i % RECORDS.len()];
+    json!({ "kind": "album", "source": "made", "id": format!("r{i}"), "title": title, "by": by, "art": (i % 4 != 3).then(|| format!("mr/made/r{i}")), "licence": "CC BY", "link": format!("https://example.org/r{i}") })
+}
+fn at(id: &Value) -> Result<usize, String> { id.as_str().and_then(|s| s.strip_prefix('r')).and_then(|n| n.parse().ok()).filter(|n| *n < RECORDS.len()).ok_or_else(|| "that is not there any more".into()) }
+fn record_songs(i: usize) -> Vec<Value> { (1..=4).map(|n| json!({ "id": format!("{n}.mp3"), "title": format!("{} {n}", ["Morning", "Noon", "Dusk", "Night"][(i + n) % 4]), "by": RECORDS[i].1, "seconds": 150 + n * 20 })).collect() }
+
+// a song of a record, as the player's queue holds it: "r3/2.mp3"
+fn look(id: &str) -> Option<Value> {
+    let (r, song) = id.split_once('/')?;
+    let i = at(&json!(r)).ok()?;
+    let s = record_songs(i).into_iter().find(|s| s["id"] == song)?;
+    Some(json!({ "title": s["title"], "show": s["by"], "feed": "", "episode": "", "art": record(i)["art"], "record": { "source": "made", "id": r, "song": song } }))
 }
 
 fn library() -> Value {
@@ -60,7 +83,8 @@ fn status() -> Value {
     match PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         None => Value::Null,
         Some((queue, at, playing)) => json!({
-            "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art })),
+            "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
+                .or_else(|| queue.get(*at).and_then(|id| look(id))),
             "track": queue.get(*at), "at": at, "ms": 41_000, "length": 232_000, "playing": playing, "locked": false,
             "shuffle": false, "repeat": "off", "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
@@ -109,6 +133,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
                     Some("play") => p.2 = true,
                     Some("pause") => p.2 = false,
                     Some("next") => p.1 = (p.1 + 1).min(p.0.len() - 1),
+                    Some("jump") => { p.1 = (action["at"].as_u64().unwrap_or(0) as usize).min(p.0.len() - 1); p.2 = true; }
                     Some("previous") => p.1 = p.1.saturating_sub(1),
                     _ => {}
                 }
@@ -120,6 +145,22 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         "podcasts" => Ok(json!({ "feeds": [] })),
+        "catalogueHome" => {
+            let row = |key: &str, title: &str, from: usize| json!({ "source": "made", "key": key, "title": title, "items": (0..RECORDS.len()).map(|i| record((i + from) % RECORDS.len())).collect::<Vec<_>>() });
+            let rows = if OFFLINE.load(Ordering::SeqCst) { vec![] } else { vec![row("popular", "Popular", 0), row("new", "New", 3), row("jazz", "Jazz", 5)] };
+            Ok(json!({ "played": [], "rows": rows, "old": false, "asking": false }))
+        }
+        "catalogueRow" | "catalogueArtist" => Ok(json!({ "items": (0..RECORDS.len()).map(record).collect::<Vec<_>>(), "old": false })),
+        "catalogueAlbum" => { let i = at(&action["id"])?; Ok(json!({ "found": record(i), "songs": record_songs(i), "old": false })) }
+        "cataloguePlay" => {
+            let i = at(&action["id"])?;
+            let songs = record_songs(i);
+            *ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let start = songs.iter().position(|s| s["id"] == action["song"]).unwrap_or(0);
+            *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = Some((songs.iter().map(|s| format!("r{i}/{}", s["id"].as_str().unwrap_or(""))).collect(), start, true));
+            Ok(status())
+        }
+        "queued" => Ok(PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.0.iter().filter_map(|id| Some((id.clone(), look(id)?))).collect::<serde_json::Map<_, _>>()).unwrap_or_default().into()),
         "prefs" => {
             if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
             Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "songs": SONGS.len(), "trash": 0 }))
@@ -139,6 +180,9 @@ mod tests {
         let s = music(&json!({ "do": "play", "tracks": ["s1", "s2"], "start": 1 })).unwrap();
         assert_eq!(s["track"], "s2");
         assert_eq!(music(&json!({ "do": "control", "op": "toggle" })).unwrap()["playing"], false);
+        let s = music(&json!({ "do": "cataloguePlay", "source": "made", "id": "r3", "song": "2.mp3" })).unwrap();
+        assert_eq!((s["podcast"]["record"]["id"].as_str(), s["at"].as_u64()), (Some("r3"), Some(1)));
+        assert!(music(&json!({ "do": "catalogueAlbum", "id": "r99" })).is_err());
         assert!(music(&json!({ "do": "nonsense" })).is_err());
     }
 }

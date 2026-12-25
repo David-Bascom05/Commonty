@@ -40,13 +40,15 @@ pub struct Remote {
     direct: Mutex<String>,
     size: u64,
     allow_local: bool,
+    listed: bool,
     blocks: Mutex<VecDeque<(u64, Vec<u8>)>>,
 }
 
 // one agent for each file: its connections are kept while the file is read (a part after
 // the first costs no new handshake), and go with the file
-fn new_agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).max_redirects(5)
+// `https`: over https alone, wherever it is sent on to
+fn new_agent(https: bool) -> ureq::Agent {
+    ureq::Agent::config_builder().https_only(https).timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).max_redirects(5)
         .user_agent(commonty_music_core::lookup::USER_AGENT).build().into()
 }
 
@@ -75,7 +77,7 @@ impl Remote {
         if !(url.starts_with("https://") || url.starts_with("http://")) { return Err(io::Error::other("not a web address")); }
         if !allow_local && local_host(url) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         // the first part is asked for whole: it says the size and is the start the player reads
-        let agent = new_agent();
+        let agent = new_agent(false);
         let (status, total, body, at) = range(&agent, url, 0, BLOCK - 1)?;
         let size = match (status, total) {
             (206, Some(t)) if !body.is_empty() => t,
@@ -85,7 +87,21 @@ impl Remote {
         if body.len() as u64 != size.min(BLOCK) { return Err(io::Error::other("a part came back wrong")); }
         if !allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
         let blocks = Mutex::new(VecDeque::from([(0, body)]));
-        Ok(Remote { url: url.to_string(), agent, direct: Mutex::new(at), size, allow_local, blocks })
+        Ok(Remote { url: url.to_string(), agent, direct: Mutex::new(at), size, allow_local, listed: false, blocks })
+    }
+
+    /// A file whose size its source has listed: nothing is asked before it plays.
+    pub(crate) fn listed(url: &str, size: u64) -> io::Result<Remote> {
+        if !url.starts_with("https://") || local_host(url) || size == 0 || size > MOST_SIZE { return Err(io::Error::other("not a file we play")); }
+        Ok(Remote { url: url.to_string(), agent: new_agent(true), direct: Mutex::new(url.to_string()), size, allow_local: false, listed: true, blocks: Mutex::new(VecDeque::new()) })
+    }
+
+    /// For one playing of it. A listed file's parts go with the playing: an
+    /// album's songs do not pile up in memory behind the one heard.
+    pub(crate) fn for_playing(self: &std::sync::Arc<Remote>) -> std::sync::Arc<Remote> {
+        if !self.listed { return self.clone(); }
+        let direct = self.direct.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        std::sync::Arc::new(Remote { url: self.url.clone(), agent: self.agent.clone(), direct: Mutex::new(direct), size: self.size, allow_local: false, listed: true, blocks: Mutex::new(VecDeque::new()) })
     }
 
     /// The parts that cover the first `bytes` of the file, fetched now: what
@@ -101,11 +117,10 @@ impl Remote {
         let direct = self.direct.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut got = range(&self.agent, &direct, from, to);
         // the place the first answer came from no longer answers: ask the address given
-        if got.as_ref().map_or(true, |g| g.0 != 206) && direct != self.url {
-            got = range(&self.agent, &self.url, from, to);
-            if let Ok(g) = &got { *self.direct.lock().unwrap_or_else(|e| e.into_inner()) = g.3.clone(); }
-        }
-        let (status, _, body, _) = got?;
+        if got.as_ref().map_or(true, |g| g.0 != 206) && direct != self.url { got = range(&self.agent, &self.url, from, to); }
+        let (status, _, body, at) = got?;
+        if !self.allow_local && local_host(&at) { return Err(io::Error::other("an address on this computer's own network is not asked")); }
+        if status == 206 { *self.direct.lock().unwrap_or_else(|e| e.into_inner()) = at; }
         if status != 206 || body.len() as u64 != to - from + 1 { return Err(io::Error::other("a part came back wrong")); }
         let mut kept = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
         kept.push_back((i, body.clone()));
@@ -234,5 +249,16 @@ pub(crate) mod tests {
         for u in ["https://example.test/a.mp3", "http://93.184.216.34/a", "https://cdn.example.org:8443/x?y=127.0.0.1", "http://[2606:4700::1111]/a", "https://e.test/localhost"] {
             assert!(!local_host(u), "{u}");
         }
+    }
+
+    #[test]
+    fn a_listed_file_is_only_one_on_the_web_and_each_playing_has_its_own_parts() {
+        for (url, size) in [("http://a.test/1", 5), ("https://127.0.0.1/1", 5), ("https://a.test/1", 0), ("https://a.test/1", MOST_SIZE + 1)] { assert!(Remote::listed(url, size).is_err(), "{url} {size}"); }
+        let r = Arc::new(Remote::listed("https://a.test/1", 5).unwrap());
+        assert_eq!(r.size(), 5);
+        assert!(!Arc::ptr_eq(&r, &r.for_playing()));
+        let (url, _) = serve(vec![1; 50], true);
+        let opened = Arc::new(Remote::open_with(&url, true).unwrap());
+        assert!(Arc::ptr_eq(&opened, &opened.for_playing()));
     }
 }
