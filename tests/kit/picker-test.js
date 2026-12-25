@@ -57,7 +57,7 @@ async function keys() {
   check("more rows than the view needs", panel().querySelectorAll(".pick-line").length < 40);
   key("ArrowDown"); key("ArrowDown"); key("ArrowUp");
   check("the arrows", at() === "Person 701");
-  check("a screen reader is told which", document.getElementById(field().getAttribute("aria-activedescendant"))?.textContent.includes("Person 701"));
+  check("a screen reader is told which", field().ariaActiveDescendantElement?.textContent.includes("Person 701"));
   key("PageDown");
   const line = panel().querySelector(".pick-line.at").getBoundingClientRect(), box = panel().querySelector(".pick-list").getBoundingClientRect();
   check("the one it is at is in view", line.top >= box.top - 1 && line.bottom <= box.bottom + 1);
