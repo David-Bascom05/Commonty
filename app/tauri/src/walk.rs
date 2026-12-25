@@ -1517,6 +1517,9 @@ fn desktop() -> Vec<Step> {
         // closed with a turn not saved: asked first, and kept as it was
         s("PhotoClose", "__w.click('.ph-act[aria-label=\"Turn right\"]'); __w.click('.ph-act[aria-label=Close]')", "=document.querySelector('.ph-edit') && [...document.querySelectorAll('.c-popup-foot c-button')].map((b) => b.textContent).join() === 'Save,Discard,Keep editing'"),
         s("PhotoCloseKept", "__w.click('.c-popup-foot c-button button', 'Keep editing'); __w.click('.ph-act[aria-label=Undo]')", "=document.querySelector('.ph-edit') && !document.querySelector('.c-popup') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // its four sliders; the editor's controls are measured at each size
+        // (walk_layout.js): none is pressed flat
+        s("PhotoAdjust", "__w.click('.ph-ed-parts button', 'Adjust')", "=document.querySelectorAll('.ph-ed-strip c-slider input[type=range]').length === 4"),
         // the eyedropper's glass, and the colour it took
         s("PhotoDropper", "(async () => { __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && !document.querySelector('.ph-lens') && document.querySelector('.ph-mk [aria-pressed=true][aria-label^=Colour]')?.value === window.__glass"),
         // words placed in the editor export as the editor drew them: its own
@@ -2237,6 +2240,10 @@ fn total() -> usize {
 #[cfg(not(target_os = "android"))]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 
+// the steps that show the photo editor's controls
+#[cfg(not(target_os = "android"))]
+const EDITOR: [&str; 3] = ["PhotoEdit", "PhotoAdjust", "PhotoDropper"];
+
 // the window at `w`×`h`, then, once the page has that width and has laid
 // itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
@@ -2391,7 +2398,9 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
-                for &(sw, sh) in sizes {
+                // a small laptop's window too, for the photo editor
+                let low: &[(u32, u32)] = if !sizes.is_empty() && EDITOR.contains(&st.name) { &[(1280, 720)] } else { &[] };
+                for &(sw, sh) in low.iter().chain(sizes) {
                     layout_at(&w, st.name, sw, sh, true);
                 }
                 if sizes.last().is_some_and(|&last| last != home) {

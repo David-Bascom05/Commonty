@@ -144,7 +144,7 @@ export const photoEdit = {
 
     // the free angle: a dial dragged under its needle, or typed
     function angle() {
-      const number = el("input", { type: "number", min: -45, max: 45, step: 0.5, value: String(recipe.straighten), ariaLabel: "Angle in degrees",
+      const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.5, value: String(recipe.straighten), label: "Angle in degrees",
         onchange: () => { turnTo({ straighten: Math.min(45, Math.max(-45, Number(number.value) || 0)) }); ed.done(); } });
       const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Angle", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
       const show = () => { dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = String(recipe.straighten); dial.ariaValueText = `${recipe.straighten}°`; number.value = String(recipe.straighten); };
@@ -173,14 +173,10 @@ export const photoEdit = {
         resting = setTimeout(turning, 500);
       });
       show();
-      return el("div", { className: "ph-angle" }, el("span", { text: "Angle" }), dial, el("label", {}, number, "°"));
+      return el("div", { className: "ph-angle" }, el("span", { text: "Angle" }), dial, number, el("span", { className: "ph-degrees", text: "°" }));
     }
-    const slider = (label, key) => {
-      const out = el("output", { text: String(Math.round(recipe[key] * 100)) });
-      return el("label", { className: "ph-slider" }, el("span", { text: label }), out,
-        el("input", { type: "range", min: -100, max: 100, value: String(recipe[key] * 100), ariaLabel: label,
-          oninput: (e) => { recipe = { ...recipe, [key]: e.target.value / 100 }; out.textContent = e.target.value; draw(); }, onchange: () => ed.done() }));
-    };
+    const slider = (label, key) => el("c-slider", { label, min: -100, max: 100, from: 0, reset: 0, value: Math.round(recipe[key] * 100),
+      oninput: (e) => { recipe = { ...recipe, [key]: e.detail / 100 }; draw(); }, onchange: () => ed.done() });
     function controls() {
       stage.classList.toggle("marking", part === "Markup");
       if (part === "Rotate") {
@@ -242,14 +238,12 @@ export const photoEdit = {
         return answer === "discard";
       },
     };
-    const parts = el("div", { className: "ph-ed-parts", role: "tablist" }, ...["Rotate", "Adjust", "Markup"].map((name) =>
-      el("button", { type: "button", role: "tab", text: name, ariaSelected: String(name === part), onclick: (e) => {
-        part = name;
-        marks.let();
-        for (const b of parts.children) b.ariaSelected = String(b === e.currentTarget);
-        controls();
-        draw();
-      } })));
+    const parts = el("c-tabs", { className: "ph-ed-parts", tabs: ["Rotate", "Adjust", "Markup"].map((name) => ({ key: name, label: name })), active: part, onchange: (e) => {
+      part = e.detail;
+      marks.let();
+      controls();
+      draw();
+    } });
 
     const keys = (e) => {
       if (asking) return;
