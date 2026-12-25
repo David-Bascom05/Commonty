@@ -1847,7 +1847,7 @@ impl Local {
             && matches!(
                 parts.as_slice(),
                 ["repos", _, _]
-                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages"]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages"]
                     | ["repos", _, _, "commit", _]
                     | ["users", _, "repos"]
                     | ["search", "repos" | "code"]
@@ -1858,9 +1858,7 @@ impl Local {
         let mut url = format!("{site}/api/v1/{}", parts.join("/"));
         let known = ["ref", "path", "limit", "after", "q", "page", "owner", "repo"];
         let mut sep = '?';
-        // which piece of a file is this side's to give
-        let from = query.get("from").map_or(Ok(0), |f| f.parse::<u64>()).map_err(|_| "not a place in a file")?;
-        for (k, v) in query.iter().filter(|(k, _)| *k != "from") {
+        for (k, v) in query {
             if !known.contains(&k.as_str()) {
                 return Err(format!("{k} is not a question the site takes"));
             }
@@ -1882,15 +1880,6 @@ impl Local {
             .build()
             .into();
         crate::may_reach(&url)?;
-        if matches!(parts.as_slice(), ["repos", _, _, "raw"]) {
-            return self.piece(url.clone(), from, || {
-                let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
-                if r.status().as_u16() != 200 {
-                    return Err(format!("the site answered {}", r.status().as_u16()));
-                }
-                r.body_mut().with_config().limit(MOST_SHOWN).read_to_vec().map_err(|_| TOO_LARGE.to_string())
-            });
-        }
         let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
         let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;

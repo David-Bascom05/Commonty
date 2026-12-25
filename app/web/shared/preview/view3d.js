@@ -212,7 +212,7 @@ export function view3d({ gone, turned }) {
     const wide = Math.hypot(...[0, 1, 2].map((k) => model.max[k] - model.min[k])), mm = at.h / (2 * Math.tan(FIELD / 2) * camera.far);
     return Math.min(1, Math.max(0.08, (0.12 * wide * wide * mm) / Math.max(1e-9, model.long)));
   };
-  // What the shown models look like from here, on `frame`, `scale` pixels a
+  // What the shown models look like from here, on a framebuffer, `scale` pixels a
   // CSS pixel: a step of this is as much as is asked of the card at once
   function* painted(frame, scale, whole) {
     const [f, r, u] = camera.axes(), eye = camera.eye(), W = Math.round(box.w * scale), H = Math.round(box.h * scale);

@@ -3,7 +3,7 @@
 // draw is counted, repeats and all, and new drawings are written from the tree
 // with names of our own. The browser is given those, as images, and never the
 // file: there is nothing in them that was not read here, and only one way to
-// read them. As images they run nothing and fetch nothing.
+// read them. As images they run nothing and ask for nothing.
 //
 // A long drawing is written in slices, each some of it and the next over it,
 // so that it is drawn a little at a time and can be stopped (picture.js).

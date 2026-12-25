@@ -820,8 +820,9 @@ function file(p, host, root) {
         const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
         return b.truncated ? el("div", {}, view, el("c-notice", { text: "Only the start of this file is shown." })) : view;
       };
-      // a file with a viewer of its own (app/web/shared/preview)
-      body.replaceWith(host.preview?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.owner, p.repo, b.commit ?? ref, path) }) ?? plain());
+      // a file with a viewer of its own (app/web/shared/preview), in a
+      // repository of the member's own: the site's files are not read here
+      body.replaceWith((p.owner === host.me?.() ? host.preview : null)?.({ id: b.id, name: path, size: b.size, text, plain, link: (at) => to.blob(p.owner, p.repo, ref, at), bytes: () => host.data.bytes(p.repo, b.commit ?? ref, path) }) ?? plain());
     }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
@@ -896,8 +897,8 @@ function commit(p, host, root) {
         el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
           el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
         ...d.files.map((f) => {
-          const plain = () => el("c-diff", { file: f }), at = (id, path) => () => host.data.bytes(p.owner, p.repo, id, path);
-          return host.changed?.({ id: c.id, name: f.path, from: f.oldPath, text: !f.binary, plain,
+          const plain = () => el("c-diff", { file: f }), at = (id, path) => () => host.data.bytes(p.repo, id, path);
+          return (p.owner === host.me?.() ? host.changed : null)?.({ id: c.id, name: f.path, from: f.oldPath, text: !f.binary, plain,
             old: f.status === "added" || !c.parents?.[0] ? null : at(c.parents[0], f.oldPath ?? f.path), now: f.status === "deleted" ? null : at(c.id, f.path) }) ?? plain();
         }),
         ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
@@ -1833,8 +1834,7 @@ export function appData(call, me, onChange) {
   }).catch(() => {});
   // a write: what it touched is read again
   const wrote = (p) => p.finally(() => { cards.clear(); k.stale(); });
-  const site = (path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) });
-  const pub = publicData(site);
+  const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
   // a file in the pieces the app hands it over in
   const pieces = async (get) => {
     const out = [];
@@ -1903,8 +1903,8 @@ export function appData(call, me, onChange) {
     branches: (o, r, fresh) => (fresh ? k.readFresh : k.read)(at(o, r, "branches"), () => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r))),
     tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
     blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
-    // for a viewer, once: kept by none
-    bytes: (o, r, ref, path) => pick(o, () => pieces((from) => call({ do: "bytes", repo: r, ref: ref || null, path, from })), () => pieces((from) => site(`repos/${enc(o)}/${enc(r)}/raw`, { ref, path, from }))),
+    // a file of the member's own for a viewer, once: kept by none
+    bytes: (r, ref, path) => pieces((from) => call({ do: "bytes", repo: r, ref: ref || null, path, from })),
     readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
     commits: (o, r, ref, path, limit, after) => k.read(at(o, r, "commits", ref, path, limit, after), () => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
       () => pub.commits(o, r, ref, path, limit, after))),

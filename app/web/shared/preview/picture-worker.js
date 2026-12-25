@@ -26,7 +26,7 @@ async function read(kind, b, budget) {
   return { w: whole.width, h: whole.height, whole, small };
 }
 
-serve(async ({ kind, old, now }) => {
+serve(["image", "svg"], async ({ kind, old, now }) => {
   const budget = new Budget(MOST_PIXELS, "This picture is too large to be shown here."), out = { is: "done" };
   for (const [k, b] of [["old", old], ["now", now]]) if (b) out[k] = await read(kind, b, budget);
   postMessage(out, [out.old, out.now].flatMap((p) => [p?.whole, p?.small]).filter(Boolean));

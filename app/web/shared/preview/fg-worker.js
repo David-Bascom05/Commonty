@@ -4,4 +4,4 @@
 import { serve } from "./read/given.js";
 import { fg } from "./read/fg.js";
 
-serve(({ now }) => postMessage({ is: "done", ...fg(now) }));
+serve(["fg"], ({ now }) => postMessage({ is: "done", ...fg(now) }));

@@ -49,11 +49,11 @@ export function num(b, at, end) {
 
 // a list of numbers that grows: `most` of them, then the file is refused
 export class Grow {
-  constructor(type, most, why) { this.a = new type(1024); this.n = 0; this.most = most; this.why = why; }
+  constructor(type, most, why) { this.type = type; this.a = new type(1024); this.n = 0; this.most = most; this.why = why; }
   room(k) {
     if (this.n + k <= this.a.length) return;
     if (this.n + k > this.most) throw new Bad(this.why);
-    const next = new this.a.constructor(Math.min(this.most, Math.max(this.a.length * 2, this.n + k)));
+    const next = new this.type(Math.min(this.most, Math.max(this.a.length * 2, this.n + k)));
     next.set(this.a.subarray(0, this.n));
     this.a = next;
   }

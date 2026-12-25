@@ -13,9 +13,9 @@ function bytesOf(from) {
   return out;
 }
 
-// `read({ kind, old, now }, data)`: `old` and `now` the bytes, undefined where
-// there are none; `asked(data)` for what the page asks later
-export function serve(read, asked) {
+// `read({ kind, old, now })`: one of `kinds`, `old` and `now` the bytes,
+// undefined where there are none; `asked(data)` for what the page asks later
+export function serve(kinds, read, asked) {
   let pieces = {};
   self.onmessage = async ({ data }) => {
     if (data.piece !== undefined) { (pieces[data.of] ??= []).push(data.piece); return; }
@@ -23,6 +23,7 @@ export function serve(read, asked) {
       if (data.ask !== undefined) { await asked(data); return; }
       const all = { ...data, ...pieces }, file = { kind: data.kind };
       pieces = {};
+      if (!kinds.includes(file.kind)) throw new Bad("This file can't be read.");
       for (const k of ["old", "now"]) {
         if (all[k] === undefined) continue;
         file[k] = bytesOf(all[k]);
