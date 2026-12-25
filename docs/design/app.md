@@ -298,10 +298,6 @@ colour, a new font size and a new error dropped without a word. A real
 exception says why in a comment on its line. What stood before is counted in
 `.github/tests/web_had.json`, and a count only falls.
 
-Things in folders, in a sidebar, are `c-tree` (`kit/tree.js`): folders open and
-close in place, by press or by key, rows can be dragged into one another, and
-what was open stays open. Docs' pages and a repository's files are in it.
-
 Every script read before login makes the start slower. The parts no first
 screen needs are in `kit/late.js`, which `app.js` asks for once a screen is
 drawn; an element drawn before its part is there is built when it comes.
