@@ -81,6 +81,7 @@ crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Result<O
 crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
 crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
+crate::pages::sync_: pub trait Objects :: fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)>
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: impl Objects for Fetched<'_>

@@ -413,9 +413,12 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
 }
 
 fn good_file(store: &dyn PieceStore, name: &str, st: &Stripe, piece: u32) -> Option<Vec<u8>> {
-    let fp = st.fingerprints.get(piece as usize)?;
-    let file = store.get(name).ok()?;
-    let (head, data) = piece::verify(&file, fp).ok()?;
+    good_bytes(&store.get(name).ok()?, st, piece)
+}
+
+/// The data of a piece's file, checked whole against the signed fingerprint
+pub(crate) fn good_bytes(file: &[u8], st: &Stripe, piece: u32) -> Option<Vec<u8>> {
+    let (head, data) = piece::verify(file, st.fingerprints.get(piece as usize)?).ok()?;
     if head.len != st.piece_len || head.index != piece || head.bundle != st.bundle {
         return None;
     }

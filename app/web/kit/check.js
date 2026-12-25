@@ -26,6 +26,8 @@ class Check extends Kit {
       } });
     this.append(el("label", {}, this.input, el("span", {}, this.opt("label", ""), line ? el("span", { className: "line", text: line }) : null)));
   }
+  // what is ticked stays through a change to the rest (dom.js, update)
+  hold() { if (this.input) this._checked = this.input.checked; }
   // the browser unticks the others of a group by itself
   get checked() { return this.input ? this.input.checked : Boolean(this._checked); }
   set checked(v) { this._checked = v; this._some = false; if (this.input) { this.input.checked = Boolean(v); this.input.indeterminate = false; } }

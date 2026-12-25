@@ -1,0 +1,168 @@
+// The viewer (docs/design/photos.md, Browsing): one photo or video, its
+// details, and the way to the ones beside it. The pictures come decoded
+// from photos.js, which this file is only loaded by.
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { invoke, go, fail, toast, when } from "../../app.js";
+import { play as playVideo, takeHeld as takeVideo } from "./video.js";
+import { viewer } from "../../shared/photo/viewer.js";
+import { iconButton as act } from "../../shared/photo/parts.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+
+// A stored video played in `stage` (the viewer's, or a shared album's):
+// the player readied from the grid when there is one, else made now; one
+// this window cannot play says so and offers the original (`download`, the
+// download request's ids). `opened` is when it was asked for: the walk
+// times its start from it. Returns its stop.
+export function playIn(stage, url, id, opened, download) {
+  const got = takeVideo(url);
+  const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
+  const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
+  const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id } });
+  v.controls = true;
+  v.ariaLabel = "Video";
+  v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
+  stage.replaceChildren(v);
+  const cannot = (why) => {
+    if (stage.firstChild !== v) return;
+    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
+    stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
+    URL.revokeObjectURL(address);
+  };
+  if (!source) { cannot("this window has no MediaSource"); return null; }
+  // turned in the viewer when the window does not turn it: fitted to the
+  // stage the other way round
+  const turned = (deg) => {
+    const quarter = deg === 90 || deg === 270;
+    const pad = 32;
+    // fitted again whenever the stage changes size (a window made smaller)
+    const fit = () => {
+      if (!stage.isConnected) { seen.disconnect(); return; }
+      const box = stage.getBoundingClientRect();
+      const [w, h] = [v.videoWidth, v.videoHeight];
+      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
+      v.style.width = `${w * s}px`;
+      v.style.height = `${h * s}px`;
+    };
+    const seen = new ResizeObserver(fit);
+    v.style.maxWidth = v.style.maxHeight = "none";
+    fit();
+    seen.observe(stage);
+    v.style.transform = `rotate(${deg}deg)`;
+    v.dataset.turned = String(deg);
+    // the window's own controls would turn with the picture: these stay upright
+    v.controls = false;
+    const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    const toggle = act("Pause", "pause", () => (v.paused ? v.play() : v.pause()));
+    const shows = (what) => { toggle.ariaLabel = toggle.title = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
+    const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
+      oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
+    const time = el("span", { className: "ph-time", text: "0:00" });
+    v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
+    v.addEventListener("play", () => shows("pause"));
+    v.addEventListener("pause", () => shows("play"));
+    stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
+  };
+  return got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
+}
+
+// One photo: its screen picture, already decoded when it was opened from
+// the grid, in the shared viewer; neighbours decoded ahead.
+export const photo = {
+  frame: "app",
+  service: "Photos",
+  render(p) {
+    // from the tap that opened it, to the frame that shows its picture
+    const opened = p.tapped ?? performance.now();
+    window.__photoShown = -1;
+    window.__videoStarted = -1;
+    // where the time went, ms from the tap, for the walk's PhotoOpen note
+    const had = views.get(viewUrl(p.id));
+    const phases = (window.__photoPhases = { render: Math.round(performance.now() - opened),
+      had: had ? (had.done ? "decoded" : "decoding") : "none", views: views.size, size: viewUrl("").split("/").slice(-2)[0], aheadSize: window.__photos?.aheadSize });
+    const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
+    const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
+    const view = p.view ?? "timeline";
+    let list = [], at = 0;
+    // the stop of the video playing now, if one is
+    let stopVideo = null;
+    nowIn(view === "hidden");
+    const change = async (what, extra = {}) => {
+      try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
+    };
+    const eye = viewer({
+      actions: [
+        act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
+        el("span", { className: "grow" }),
+        "details",
+        act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
+        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
+        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
+          : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+      ],
+      step: (way) => { if (list[at + way]) show(at + way); },
+      again: picture,
+      original: (id) => invoke("photos", { action: { do: "deep", id } }).then((d) => ({ w: d.width, h: d.height, url: (level, c, r) => deepUrl(id, level, c, r) })),
+      letGo: (id) => { invoke("photos", { action: { do: "deepDone", id } }).catch(() => {}); }, // only tells the app its tiles may go
+    });
+    const { root, stage, info } = eye;
+    const noBar = () => root.querySelector(".ph-controls")?.remove();
+    photo.leave = () => { stopVideo?.(); eye.leave(); leftHidden(); };
+    // a video plays at once, at full quality, from where it was tapped
+    const play = (e) => {
+      stopVideo?.();
+      eye.empty();
+      noBar();
+      stopVideo = playIn(stage, videoUrl(e.id), e.id, opened, { id: e.id });
+    };
+    const size = (e) => (e.w ? { w: e.w, h: e.h } : undefined);
+    const show = (i) => {
+      at = i;
+      eye.ends(list[at - 1], list[at + 1]);
+      const e = list[i];
+      if (!e) return;
+      if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
+      if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
+      const had = views.has(viewUrl(e.id));
+      eye.fit(e.id);
+      picture(e.id).then((img) => {
+        phase(had ? "ready" : "decoded");
+        if (list[at] !== e) return;
+        if (img) { eye.show(e.id, img, size(e)); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
+      });
+      const next = [i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id);
+      fitAhead(next);
+      ahead(next);
+      details(e);
+    };
+    async function details(e) {
+      let d;
+      try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
+      if (list[at] !== e) return;
+      const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
+      const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      info.replaceChildren(el("div", { className: "ph-info-in" }, el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
+        el("div", { className: "ph-facts" }, ...[
+          row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
+          row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from)].filter(Boolean))));
+    }
+    // the picture first, from what was decoded on the way here
+    const first = { id: p.id, media: p.media ?? 0 };
+    if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img); shownNow(); } });
+    // the month around it, for swiping; one not in that month (moved, or just
+    // added) stays what is shown, alone, never replaced by another
+    ready().then(() => month(view, p.month)).then((entries) => {
+      const i = entries.findIndex((e) => e.id === p.id);
+      list = i >= 0 ? entries : [first];
+      show(Math.max(0, i));
+    });
+    // built: this function done; task: the opening's whole task done (the
+    // grid taken out, the viewer put in and laid out)
+    phase("built");
+    queueMicrotask(() => phase("task"));
+    return root;
+  },
+};

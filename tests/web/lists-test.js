@@ -98,6 +98,9 @@ async function run() {
   await until("the app", () => document.body.className === "frame-app");
   await list("Files", { row: "c-table .pick", scroller: "#view", count: FILES, last: `Report ${pad(FILES - 1)}`, open: () => go("files", { folder: "Work" }),
     change: () => { files = [{ namespace: null, name: `Work/A new one ${files.length}.txt`, size: 5, time: now }, ...files]; changed("files"); } });
+  // a line between every two rows, across the blocks they are in too
+  const bare = all("c-table .rows-block .c-at").filter((r) => getComputedStyle(r).borderTopWidth !== "1px").length;
+  check(`Files: ${bare} rows with no line above, not the first alone`, bare === 1);
   // searched, changed meanwhile: still searched
   const find = document.querySelector("c-search input");
   find.value = "0999";
