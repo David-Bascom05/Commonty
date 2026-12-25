@@ -21,6 +21,13 @@ let
       ];
     }).config.system.build.toplevel;
   param = name: { boot.kernelParams = [ "commonty.test=${name}" ]; };
+  # not the box's own kernel (os/base/system/kernel.nix), nor one with its fault
+  otherKernel = {
+    boot.kernelPackages = lib.mkForce (
+      pkgs.linuxPackagesFor inputs.kernel.legacyPackages.${pkgs.stdenv.hostPlatform.system}.linux_6_12
+    );
+    assertions = lib.mkForce [ ];
+  };
   # a part of the OS that must work, not working
   broken = {
     systemd.services.commonty-disk-check.serviceConfig.ExecStart =
@@ -62,7 +69,7 @@ let
         };
       };
     };
-    restart = release "restart" (param "restart");
+    restart = release "restart" (lib.recursiveUpdate otherKernel (param "restart"));
     restart-broken = release "restart-broken" (lib.recursiveUpdate broken (param "restart-broken"));
     never-boots = release "never-boots" {
       boot.initrd.systemd.services.sabotage = {
@@ -79,9 +86,10 @@ let
     # hours away whenever the test runs (tests/updates/releases-now.py)
     window-0 = release "window-0" { commonty.update.window = lib.mkForce "0-1"; };
     window-12 = release "window-12" { commonty.update.window = lib.mkForce "12-13"; };
-    # the kernel hangs in the early boot, once the disks are open: only the
-    # watchdog the early boot arms gets it back
+    # another kernel, which hangs in the early boot, once the disks are open:
+    # only the watchdog the early boot arms gets it back
     hangs-early = release "hangs-early" {
+      imports = [ otherKernel ];
       boot.initrd.systemd.services.hang = {
         wantedBy = [ "initrd.target" ];
         after = [ "sysroot.mount" ];

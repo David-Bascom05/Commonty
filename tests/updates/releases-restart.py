@@ -5,6 +5,10 @@ laptop.succeed(
 )
 
 
+def kernel(system):
+    return box.succeed(f"ls {system}/kernel-modules/lib/modules").strip()
+
+
 def stays_on(system):
     assert running() == system, running()
     assert default() == system, default()
@@ -12,7 +16,7 @@ def stays_on(system):
 
 def kept():
     with subtest("no restart while the disks could not be opened again"):
-        before = boot_id()
+        before, ran = boot_id(), box.succeed("uname -r")
         worker.succeed("systemctl kill -s STOP unlock.service")
         n = publish("restart", key="/tmp/spare")
         assert update() != 0
@@ -25,6 +29,8 @@ def kept():
         restart_into_release()
         settled()
         assert running() == RELEASES["restart"]
+        # another kernel, and the box opened its disks under it by itself
+        assert box.succeed("uname -r") != ran
         box.succeed("grep -F commonty.test=restart /proc/cmdline")
         assert state()["counter"] == n, state()
         box.wait_for_unit("systemd-bless-boot.service")
@@ -52,11 +58,15 @@ def unhealthy():
 
 def never_up(name):
     with subtest(f"{name}: the box comes back by itself, and gives it one more chance"):
-        before = running()
+        before, ran = running(), box.succeed("uname -r")
         n = publish(name)
         restart_into_release()
         settled()
         stays_on(before)
+        # its disks open, and under its own kernel again
+        assert box.succeed("uname -r") == ran
+        if name == "hangs-early":
+            assert kernel(RELEASES[name]) != ran.strip(), ran
         said(f"release {n} did not stay: this is another system")
         assert n not in state()["failed"], state()
         if name == "hangs-early":
