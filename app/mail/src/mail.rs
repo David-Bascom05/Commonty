@@ -29,9 +29,9 @@ use crate::lists::{self, filter_of, BEHIND};
 use commonty_accounts_worker::service::State;
 use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::keys::{mail_public, secret_for};
-use commonty_mail::member::seal_for_member;
+use commonty_mail::member::seal_for_member_as;
 use commonty_mail::open::{open_mail, Me, Opened, Origin};
-use commonty_mail::sealed::Sealed;
+use commonty_mail::sealed::{Id, Sealed};
 use commonty_mail::summary::{Summary, NO_REPLY};
 use commonty_mail_box::{signed, Answer, Hold, HttpHold};
 use commonty_storage::client::Client;
@@ -80,6 +80,28 @@ fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
     st.and_then(|st| rules::find(&st.signin, a).map(|i| (st, i)))
         .map(|(st, i)| st.signin.accounts[i].ways.iter().filter(|w| w.kind == DEVICE).map(|w| w.key).collect())
         .unwrap_or_default()
+}
+
+// The id of a draft's message: from the draft's own random id, which no one
+// else learns, and everything the message says
+fn send_id(what: &str, draft: &DraftRef, to: &Key, address: &str, subject: &str, body: &str, files: &[Attached]) -> Id {
+    let mut h = blake3::Hasher::new_derive_key("commonty mail 2026-12-24 the id of a draft's message");
+    let mut part = |p: &[u8]| {
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p);
+    };
+    for p in [what, &draft.id, address, subject, body] {
+        part(p.as_bytes());
+    }
+    part(to);
+    for f in files {
+        part(f.name.as_bytes());
+        part(&f.bytes);
+    }
+    let mut id = Id::default();
+    let n = id.len();
+    id.copy_from_slice(&h.finalize().as_bytes()[..n]);
+    id
 }
 
 // An opened message kept as a file of the account's own with its entry:
@@ -227,7 +249,8 @@ pub trait MailExt {
         files: &[Attached],
         draft: Option<&DraftRef>,
     ) -> Result<Sent, String>;
-    fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
+    #[allow(clippy::too_many_arguments)]
+    fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
     fn attach(&self, files: &[DraftFile], paths: &[PathBuf]) -> Result<Value, String>;
     fn attach_files(&self, files: &[DraftFile], picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>;
@@ -695,8 +718,16 @@ impl MailExt for Device {
             .map(|b| b.username)
             .unwrap_or_default();
         let date = commonty_app_device::device::now();
-        let mut id = [0u8; 16];
-        getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        // the same draft with the same words to the same member: the same
+        // message, however often it is sent (docs/design/email.md, Sending).
+        // Without a draft each send is its own
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
+        let of = |what: &str| match draft {
+            Some(draft) => send_id(what, draft, &to_account, &address, subject, body, files),
+            None => random,
+        };
+        let id = of("message-id");
         let raw = message::compose(
             &format!("{me}{domain}"),
             &format!("{address}{domain}"),
@@ -714,7 +745,7 @@ impl MailExt for Device {
             ..Summary::default()
         };
         let signer = Signer(key.clone());
-        let sealed = seal_for_member(&recipient, gen, account, &signer, summary.clone(), &raw)
+        let sealed = seal_for_member_as(of("message"), &recipient, gen, account, &signer, summary.clone(), &raw)
             .map_err(|e| format!("{e:?}"))?;
         let bytes = sealed.encode();
         let request = signed(
@@ -733,25 +764,29 @@ impl MailExt for Device {
             .header("content-type", "application/octet-stream")
             .send(&bytes[..])
             .map_err(|e| format!("the mail service: {e}"))?;
-        if a.status().as_u16() != 200 {
+        let status = a.status().as_u16();
+        let answer = if status == 200 { String::new() } else { a.body_mut().read_to_string().unwrap_or_default() };
+        // the hold has this very message: an earlier try arrived
+        let taken = status == 200 || (draft.is_some() && status == 409 && answer == "already here");
+        if !taken {
             // refused: it did not arrive. A server's own failure may be
             // after it took the message
             if let Some(draft) = draft.filter(|_| a.status().is_client_error()) {
                 crate::drafts::not_sent(self, &draft.id);
             }
-            return Err(format!(
-                "the mail service refused it: {}",
-                a.body_mut().read_to_string().unwrap_or_default()
-            ));
+            return Err(format!("the mail service refused it: {answer}"));
+        }
+        // the sender's copy: sent is sent, so a copy not kept is told, not an error
+        let copy_id = of("copy");
+        let copy = Summary { to: me.clone(), sent_to: address, ..summary };
+        // Before the draft is let go: a stop in between leaves the draft, and
+        // sending it again adds nothing and keeps the copy
+        let kept = self.keep_sent(copy_id, account, &signer, &me, &st, copy, &raw).err();
+        if let Some(e) = &kept {
+            eprintln!("sent mail, the copy not kept: {e}");
         }
         if let Some(draft) = draft {
             crate::drafts::delivered(self, draft);
-        }
-        // the sender's copy: sent is sent, so a copy not kept is told, not an error
-        let copy = Summary { to: me.clone(), sent_to: address, ..summary };
-        let kept = self.keep_sent(account, &signer, &me, &st, copy, &raw).err();
-        if let Some(e) = &kept {
-            eprintln!("sent mail, the copy not kept: {e}");
         }
         Ok(Sent::Done(kept))
     }
@@ -760,13 +795,14 @@ impl MailExt for Device {
     // mail key of its current generation, signed by this device as the
     // recipient's copy is, then opened and kept as any message is, as sent.
     // Kept in the account's own files, so every device of it has it
-    fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    fn keep_sent(&self, id: Id, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
         let devices_of = |a: &Key| devices_in(Some(st), a);
         let opened = self.with_client(|c| {
             let (gen, keys) = c.ring().current();
             let public = mail_public(keys);
             let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
-            let sealed = seal_for_member(&public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
+            let sealed = seal_for_member_as(id, &public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
             let addresses = [me.to_string()];
             let mine = Me { public, addresses: &addresses, hold_keys: &[] };
             let opened = open_mail(&secret, &sealed, &mine, devices_of).map_err(|e| format!("{e:?}"))?;
@@ -776,6 +812,10 @@ impl MailExt for Device {
             Ok(opened)
         })?;
         let entry = entry_of(&spam::Filter::default(), &opened, Some(me), account);
+        // a send tried again: the copy is there
+        if lists::here(self, &last_list(self, account)).is_ok_and(|(index, _)| index.0.entries.iter().any(|e| e.id == entry.id)) {
+            return Ok(());
+        }
         crate::drafts::saves(self).save(&message_file(&entry), &opened.raw, None).map_err(|e| e.to_string())?;
         lists::change(self, |index| {
             index.add(entry.clone());

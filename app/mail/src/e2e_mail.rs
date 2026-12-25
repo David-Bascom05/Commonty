@@ -39,6 +39,9 @@ use zeroize::Zeroizing;
 
 #[path = "e2e_drafts.rs"]
 mod drafts;
+// a send cut off at each step
+#[path = "e2e_sending.rs"]
+mod sending;
 
 trait BoxFetch {
     fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>;
