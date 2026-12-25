@@ -26,6 +26,10 @@ impl Service for Music {
     fn forget(&self, device: &Device, _ended: u64) {
         music::forget(device);
     }
+    // no longer a member of the account: not even a queue kept whole plays on
+    fn revoked(&self) {
+        music::revoked();
+    }
 }
 
 /// Music, told what the device does (commonty_app_device::hooks)

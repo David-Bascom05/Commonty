@@ -94,36 +94,30 @@ pub(crate) fn run(lib: &RwLock<Music>, b: &dyn Blobs, fetch: &dyn Fetch, tried: 
 
 // ---- what the window asks ---------------------------------------------
 
-/// Where the last run stands, per device.
+/// Where the last run stands, in the sitting's memory: a lock lets it go
 #[derive(Default, Clone, Copy)]
 struct Looking { running: bool, lyrics: usize, covers: usize, asked: usize }
-fn looking() -> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Looking>> {
-    static L: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Looking>>> = std::sync::OnceLock::new();
-    L.get_or_init(Default::default)
+impl commonty_app_device::sitting::OfSitting for Looking {
+    const APP: &'static str = "music";
 }
 
-pub(crate) fn state(dir: &std::path::Path) -> Value {
-    let l = looking().lock().unwrap_or_else(|e| e.into_inner()).get(dir).copied().unwrap_or_default();
+pub(crate) fn state(on: &commonty_app_device::device::Device) -> Value {
+    let l = on.this_sitting().and_then(|s| s.memory(|l: &mut Looking| *l)).unwrap_or_default();
     serde_json::json!({ "running": l.running, "lyrics": l.lyrics, "covers": l.covers, "asked": l.asked })
 }
 
 fn tried_path(dir: &std::path::Path) -> std::path::PathBuf { dir.join("music").join("lookups.json") }
 
-/// Locked: what the last run found is let go (the run itself ends at its next step)
-pub(crate) fn forget(dir: &std::path::Path) {
-    looking().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
-}
-
 /// A run on a thread of its own: only when none is under way here.
 pub(crate) fn start(on: &commonty_app_device::device::Device, lib: std::sync::Arc<RwLock<Music>>, retry: bool) -> Value {
     let dir = on.dir.clone();
-    {
-        let mut all = looking().lock().unwrap_or_else(|e| e.into_inner());
-        let l = all.entry(dir.clone()).or_default();
-        if l.running { return state(&dir); }
-        *l = Looking { running: true, ..Default::default() };
-    }
-    let again = dir.clone();
+    let Some(sitting) = on.this_sitting() else { return state(on) };
+    let running = sitting.memory(|l: &mut Looking| {
+        let was = l.running;
+        if !was { *l = Looking { running: true, ..Default::default() }; }
+        was
+    });
+    if running != Some(false) { return state(on); }
     let began = on.behind("music", move |s| {
         let device = s.device();
         let store = crate::music::Store(device);
@@ -132,7 +126,7 @@ pub(crate) fn start(on: &commonty_app_device::device::Device, lib: std::sync::Ar
             commonty_storage::kept::read(&tried_path(&dir)).map(|b| b.map(|b| serde_json::from_slice(&b).unwrap_or_default()))
         };
         let Ok(was) = read else {
-            looking().lock().unwrap_or_else(|e| e.into_inner()).insert(dir, Looking { running: false, ..Default::default() });
+            s.memory(|l: &mut Looking| *l = Looking::default());
             return;
         };
         let mut tried: BTreeSet<String> = was.unwrap_or_default();
@@ -142,12 +136,12 @@ pub(crate) fn start(on: &commonty_app_device::device::Device, lib: std::sync::Ar
         // the same file, written the way a device keeps files (never half written)
         let _ = std::fs::create_dir_all(dir.join("music"));
         let _ = commonty_storage::kept::write(&tried_path(&dir), &serde_json::to_vec(&tried).unwrap_or_default());
-        looking().lock().unwrap_or_else(|e| e.into_inner()).insert(dir, Looking { running: false, lyrics: rep.lyrics, covers: rep.covers, asked: rep.asked });
+        s.memory(|l: &mut Looking| *l = Looking { running: false, lyrics: rep.lyrics, covers: rep.covers, asked: rep.asked });
     });
     if !began {
-        looking().lock().unwrap_or_else(|e| e.into_inner()).insert(again.clone(), Looking::default());
+        sitting.memory(|l: &mut Looking| *l = Looking::default());
     }
-    state(&again)
+    state(on)
 }
 
 #[cfg(test)]

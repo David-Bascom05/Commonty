@@ -13,8 +13,28 @@ use commonty_music_core::tags::{Codec, Container, Read, Tags};
 use commonty_music_play::{FileHandle, Item, RangeSource};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
+
+/// What is ready to play from the web, by the id the queue holds: its look
+/// and its opened stream. The app keeps them in the sitting's memory, so a
+/// lock lets them go; a test in a table
+pub(crate) trait Ready {
+    fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>);
+    fn get(&self, id: &str) -> Option<(Arc<Playing>, Arc<Remote>)>;
+}
+
+#[derive(Default)]
+pub(crate) struct Readied(HashMap<String, (Arc<Playing>, Arc<Remote>)>);
+impl commonty_app_device::sitting::OfSitting for Readied {
+    const APP: &'static str = "music";
+}
+impl Ready for commonty_app_device::sitting::Sitting {
+    fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) {
+        self.memory(|r: &mut Readied| r.0.insert(id.to_string(), (playing, source)));
+    }
+    fn get(&self, id: &str) -> Option<(Arc<Playing>, Arc<Remote>)> { self.memory(|r: &mut Readied| r.0.get(id).cloned()).flatten() }
+}
 
 /// The space an episode's `TrackRef` is in: the web's, not a library's.
 pub(crate) const SPACE: &str = "podcast";
@@ -51,10 +71,6 @@ pub(crate) struct Playing {
     pub mime: Option<String>,
 }
 
-fn playing() -> &'static Mutex<HashMap<String, Arc<Playing>>> {
-    static P: OnceLock<Mutex<HashMap<String, Arc<Playing>>>> = OnceLock::new();
-    P.get_or_init(Default::default)
-}
 
 /// The episode as the window lists it.
 fn episode_json(feed: &str, e: &Episode, place: Option<&commonty_music_store::mine::Played>) -> Value {
@@ -76,38 +92,26 @@ pub(crate) fn read(feeds: &dyn Feeds, url: &str) -> Result<Show, String> {
 
 /// An episode made ready to play: its server asked for its size (and refused
 /// if it does not do ranges), and registered under the id the queue holds.
-pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>) -> Result<(TrackRef, Arc<Remote>), String> {
+pub(crate) fn prepare(feed: &str, show: &Show, episode: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn Ready) -> Result<(TrackRef, Arc<Remote>), String> {
     let e = show.episodes.iter().find(|e| e.id == episode).ok_or("no such episode")?;
     let remote = Arc::new(open(&e.audio).map_err(|x| x.to_string())?);
     let id = id_of(feed, episode);
-    playing().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), Arc::new(Playing {
-        feed: feed.into(), episode: episode.into(), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(),
-    }));
     // the opened source is the one the queue's item reads
-    sources().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), remote.clone());
+    ready.put(&id, Arc::new(Playing {
+        feed: feed.into(), episode: episode.into(), title: e.title.clone(), show: show.title.clone(), seconds: e.seconds, mime: e.mime.clone(),
+    }), remote.clone());
     Ok((TrackRef::new(SPACE, &id), remote))
 }
 
 /// A song of another server made ready to play: its look and its opened stream, registered under an id the queue holds.
-pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, remote: Arc<Remote>) -> String {
+pub(crate) fn register_stream(key: &str, title: &str, show: &str, mime: Option<&str>, seconds: Option<u64>, remote: Arc<Remote>, ready: &dyn Ready) -> String {
     let id = id_of("server", key);
-    playing().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), Arc::new(Playing {
+    ready.put(&id, Arc::new(Playing {
         feed: String::new(), episode: String::new(), title: title.into(), show: show.into(), seconds, mime: mime.map(str::to_string),
-    }));
-    sources().lock().unwrap_or_else(|x| x.into_inner()).insert(id.clone(), remote);
+    }), remote);
     id
 }
 
-/// Locked: no episode stays open for the player, which was told to drop its queue
-pub(crate) fn forget() {
-    playing().lock().unwrap_or_else(|e| e.into_inner()).clear();
-    sources().lock().unwrap_or_else(|e| e.into_inner()).clear();
-}
-
-fn sources() -> &'static Mutex<HashMap<String, Arc<Remote>>> {
-    static S: OnceLock<Mutex<HashMap<String, Arc<Remote>>>> = OnceLock::new();
-    S.get_or_init(Default::default)
-}
 
 struct Web1(Arc<Remote>);
 impl FileHandle for Web1 {
@@ -116,9 +120,8 @@ impl FileHandle for Web1 {
 
 /// The player's item for an episode prepared: its look made up from the feed,
 /// its audio the server's, read by ranges.
-pub(crate) fn item(r: &TrackRef) -> Option<Item> {
-    let p = playing().lock().unwrap_or_else(|e| e.into_inner()).get(&r.id).cloned()?;
-    let src = sources().lock().unwrap_or_else(|e| e.into_inner()).get(&r.id).cloned()?;
+pub(crate) fn item(r: &TrackRef, ready: &dyn Ready) -> Option<Item> {
+    let (p, src) = ready.get(&r.id)?;
     let (container, codec) = match p.mime.as_deref().or(Some("audio/mpeg")) {
         Some(m) if m.contains("mp4") || m.contains("m4a") || m.contains("aac") => (Container::Mp4, Codec::Aac),
         Some(m) if m.contains("ogg") || m.contains("opus") => (Container::Ogg, Codec::Vorbis),
@@ -133,14 +136,20 @@ pub(crate) fn item(r: &TrackRef) -> Option<Item> {
 }
 
 /// Who is playing, for the place to be kept.
-pub(crate) fn who(id: &str) -> Option<Arc<Playing>> { playing().lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned() }
+pub(crate) fn who(id: &str, ready: &dyn Ready) -> Option<Arc<Playing>> { ready.get(id).map(|(p, _)| p) }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
     struct Table(BTreeMap<&'static str, String>);
+    #[derive(Default)]
+    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, (Arc<Playing>, Arc<Remote>)>>);
+    impl Ready for Kept {
+        fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) { self.0.lock().unwrap().insert(id.into(), (playing, source)); }
+        fn get(&self, id: &str) -> Option<(Arc<Playing>, Arc<Remote>)> { self.0.lock().unwrap().get(id).cloned() }
+    }
     impl Feeds for Table {
         fn text(&self, url: &str) -> Result<String, String> { self.0.get(url).cloned().ok_or_else(|| "404".to_string()) }
     }
@@ -170,10 +179,11 @@ mod tests {
     fn an_episode_on_this_computers_own_network_or_a_server_without_ranges_is_not_played() {
         let show = podcast::read_feed(&FEED.replace("https://cdn.example.test/1.mp3", "http://127.0.0.1:9/1.mp3")).unwrap();
         let open = |u: &str| Remote::open(u);
-        assert!(prepare("f", &show, "g1", &open).is_err());
-        assert!(prepare("f", &show, "none", &open).is_err());
+        let kept = Kept::default();
+        assert!(prepare("f", &show, "g1", &open, &kept).is_err());
+        assert!(prepare("f", &show, "none", &open, &kept).is_err());
         // an episode that was prepared is playable as an item; one that was not, is not
-        assert!(item(&TrackRef::new(SPACE, "pnothing")).is_none());
+        assert!(item(&TrackRef::new(SPACE, "pnothing"), &kept).is_none());
         assert!(Web.text("http://localhost/feed").is_err() && Web.text("file:///etc/passwd").is_err());
     }
 }

@@ -28,14 +28,14 @@ pub(crate) fn item(web: &dyn Feeds, id: &str) -> Result<Value, String> {
 }
 
 /// A file of an item made ready to play: opened by ranges and registered under an id the queue holds.
-pub(crate) fn prepare(web: &dyn Feeds, id: &str, name: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>) -> Result<(TrackRef, Arc<Remote>), String> {
+pub(crate) fn prepare(web: &dyn Feeds, id: &str, name: &str, open: &dyn Fn(&str) -> std::io::Result<Remote>, ready: &dyn music_podcast::Ready) -> Result<(TrackRef, Arc<Remote>), String> {
     let (item, list) = files(web, id)?;
     // only a file the Archive listed for the item is asked for
     let f = list.iter().find(|f| f.name == name).ok_or("no such file in that item")?;
     let url = archive::file_url(id, &f.name).ok_or("not a file of that item")?;
     let remote = Arc::new(open(&url).map_err(|e| e.to_string())?);
     let mime = match f.format.as_str() { "Ogg Vorbis" => "audio/ogg", "Flac" | "FLAC" | "24bit Flac" => "audio/flac", "WAVE" | "AIFF" => "audio/wav", _ => "audio/mpeg" };
-    let rid = music_podcast::register_stream(&format!("archive\n{id}\n{name}"), &f.title, if item.creator.is_empty() { &item.title } else { &item.creator }, Some(mime), f.seconds, remote.clone());
+    let rid = music_podcast::register_stream(&format!("archive\n{id}\n{name}"), &f.title, if item.creator.is_empty() { &item.title } else { &item.creator }, Some(mime), f.seconds, remote.clone(), ready);
     Ok((TrackRef::new(music_podcast::SPACE, &rid), remote))
 }
 
@@ -73,8 +73,9 @@ mod tests {
         drop(asked);
         let open = |_: &str| -> std::io::Result<Remote> { Err(std::io::Error::other("not opened")) };
         // a name the Archive did not list, or one that climbs out of the item, is never opened
-        assert!(prepare(&t, "gd77", "other.mp3", &open).err().unwrap().contains("no such file"));
-        assert!(prepare(&t, "gd77", "../t1.mp3", &open).err().unwrap().contains("no such file"));
-        assert_eq!(prepare(&t, "gd77", "t1.mp3", &open).err().unwrap(), "not opened");
+        let kept = crate::music_podcast::tests::Kept::default();
+        assert!(prepare(&t, "gd77", "other.mp3", &open, &kept).err().unwrap().contains("no such file"));
+        assert!(prepare(&t, "gd77", "../t1.mp3", &open, &kept).err().unwrap().contains("no such file"));
+        assert_eq!(prepare(&t, "gd77", "t1.mp3", &open, &kept).err().unwrap(), "not opened");
     }
 }

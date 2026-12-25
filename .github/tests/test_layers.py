@@ -85,6 +85,10 @@ THREADS = {
     "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
     "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
     "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
+    # a queue kept whole on this device plays on after a lock (music.md, T19): decoded and sent to the speaker
+    "app/music/src/music_cast_serve.rs": (2, "yes: the queue's song to the one speaker cast to, until the cast ends (a lock with nothing playing, `revoked`)"),
+    "core/music/play/src/output.rs": (1, "no: samples, to the sound output"),
+    "core/music/play/src/player.rs": (1, "yes: the queue kept whole, decoded; nothing outside it opens, its keys go when it plays out, is cleared or at `revoked`"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -106,6 +110,10 @@ KEEPS = {
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
+    "app/music/src/music.rs": (["C", "OPEN", "OPENING", "P"],
+                               "OPENING no: a turn; C: the cast, ended at a lock, and the speakers on the network; OPEN: the library, let go at a lock; "
+                               "P yes: the player, with the queue kept whole on this device and its keys while it plays on after a lock (music.md, T19)"),
+    "app/music/src/music_server.rs": (["R"], "yes: the Subsonic server, which locked streams only the queue kept whole, to its own login, and nothing at `revoked`"),
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),

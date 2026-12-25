@@ -1,7 +1,7 @@
 //! Playing while locked (music.md, Threats T19): locked, nothing outside
 //! the queue opens; next, previous and seek stay within it; the queue's
-//! file keys go when it is cleared, replaced after unlock, on quit and on
-//! lock-out; no unlock is needed after a pause of any length.
+//! file keys go when it is cleared, when it plays out while locked,
+//! replaced after unlock, on quit and on lock-out; no unlock is needed after a pause of any length.
 mod common;
 
 use common::*;
@@ -78,6 +78,37 @@ fn keys_go_when_the_queue_is_cleared() {
     assert_eq!(lib.live_keys(), 3);
     p.clear();
     assert_eq!(lib.live_keys(), 0);
+    assert_eq!(p.play(), Err(Refused::Empty));
+}
+
+#[test]
+fn keys_go_when_the_queue_plays_out_while_locked() {
+    let (lib, refs) = library();
+    let played_out = |p: &commonty_music_play::Player, clock: &commonty_music_play::NullClock| {
+        for _ in 0..400 {
+            clock.take(2000);
+            if !p.status().playing {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("five seconds never played out");
+    };
+    // unlocked, a queue played out stays, to be played again
+    let (p, clock) = player(R, 1);
+    p.set_queue(LockedQueue::build(&lib, &refs[..1]).unwrap(), 0).unwrap();
+    played_out(&p, &clock);
+    assert_eq!(lib.live_keys(), 1);
+    assert!(p.play().is_ok());
+    drop(p);
+    // locked, nothing of it is kept once it has played out
+    let (p, clock) = player(R, 1);
+    p.set_queue(LockedQueue::build(&lib, &refs[1..2]).unwrap(), 0).unwrap();
+    clock.take(400);
+    p.lock();
+    assert_eq!(lib.live_keys(), 1);
+    played_out(&p, &clock);
+    assert_eq!(lib.live_keys(), 0, "played out while locked: its keys go");
     assert_eq!(p.play(), Err(Refused::Empty));
 }
 

@@ -108,11 +108,13 @@ pub(crate) struct Maker {
     pub(crate) lib: Arc<RwLock<Music>>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) offline_only: bool,
+    // where episodes and other servers' songs made ready are, for this sitting
+    pub(crate) ready: Option<commonty_app_device::sitting::Sitting>,
 }
 impl Items for Maker {
     fn item(&self, r: &TrackRef) -> Result<Item, PlayError> {
         // a podcast episode: from the web by ranges, nothing of the library in it
-        if r.space == crate::music_podcast::SPACE { return crate::music_podcast::item(r).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
+        if r.space == crate::music_podcast::SPACE { return self.ready.as_ref().and_then(|s| crate::music_podcast::item(r, s)).ok_or_else(|| PlayError::Broken("that episode is not ready".into())); }
         let lib = self.lib.read().unwrap_or_else(|e| e.into_inner());
         if r.space != lib.space() { return Err(PlayError::Unsupported("a track of another library".into())); }
         let track: Track = lib.track(&r.id).cloned().ok_or_else(|| PlayError::Broken("no such track".into()))?;
@@ -197,10 +199,17 @@ pub fn forget(device: &Device) {
     crate::music_server::locked(device, &queued);
     // what is cast stops with its address, and what a lock must not keep is let go
     crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
-    importing().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    crate::music_lookup::forget(&device.dir);
-    crate::music_podcast::forget();
     if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
+}
+
+/// This device is no longer a member of the account: a queue playing on
+/// after a lock drops its keys, the Subsonic server streams nothing, a cast
+/// ends and the open library goes
+pub fn revoked() {
+    open().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    crate::music_server::revoked();
+    crate::music_cast::Cast::lock(&mut casting().lock().unwrap_or_else(|e| e.into_inner()).cast);
+    if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { p.lock_out(); }
 }
 
 /// Commonty locked. A queue whose every track is kept whole on this device
@@ -210,7 +219,7 @@ pub(crate) fn lock_player(p: &Player, lib: Option<Arc<RwLock<Music>>>) {
     if p.status().locked { return; }
     let snap = p.snapshot();
     let kept = lib.filter(|_| !snap.queue.is_empty()).and_then(|lib| {
-        let q = LockedQueue::build(&Maker { lib, backend: Arc::new(NoStorage), offline_only: true }, &snap.queue).ok()?;
+        let q = LockedQueue::build(&Maker { lib, backend: Arc::new(NoStorage), offline_only: true, ready: None }, &snap.queue).ok()?;
         p.restore(q, &snap).ok()
     });
     if kept.is_some() { p.lock(); } else { p.lock_out(); }
@@ -253,11 +262,11 @@ fn song(t: &Track) -> Value {
     json!({ "id": t.id, "title": title, "artist": artist, "album": album, "ms": t.length_ms, "art": t.art, "lyrics": t.lyrics, "added": t.added })
 }
 
-fn status_json(p: &Player) -> Value {
+fn status_json(p: &Player, ready: Option<&commonty_app_device::sitting::Sitting>) -> Value {
     let s = p.status();
     let snap = p.snapshot();
     // a podcast episode playing: what the bar shows of it
-    let podcast = s.track.as_ref().filter(|t| t.space == crate::music_podcast::SPACE).and_then(|t| crate::music_podcast::who(&t.id))
+    let podcast = s.track.as_ref().filter(|t| t.space == crate::music_podcast::SPACE).and_then(|t| ready.and_then(|s| crate::music_podcast::who(&t.id, s)))
         .map(|w| json!({ "title": w.title, "show": w.show, "feed": w.feed, "episode": w.episode }));
     json!({
         "podcast": podcast,
@@ -434,12 +443,11 @@ pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf]
     out
 }
 
-/// Where Import has got to, per device.
+/// Where Import has got to, in the sitting's memory: a lock drops it
 #[derive(Default, Clone)]
 struct Importing { running: bool, done: usize, total: usize, added: usize, failed: Vec<(String, String)> }
-fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
-    static I: OnceLock<Mutex<HashMap<PathBuf, Importing>>> = OnceLock::new();
-    I.get_or_init(Default::default)
+impl commonty_app_device::sitting::OfSitting for Importing {
+    const APP: &'static str = "music";
 }
 
 // ---- the library on this device ------------------------------------------
@@ -545,9 +553,10 @@ impl MusicExt for Device {
     fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         self.unlocked_here()?;
         let o = opened(self)?;
+        let sitting = self.this_sitting().ok_or("Commonty is locked")?;
         // unlocked again: the player takes every control, the open library the proof
         if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            if p.status().locked { p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true }); }
+            if p.status().locked { p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true, ready: None }); }
         }
         // a Subsonic server the person turned on runs, and reads the open library
         crate::music_server::resume(self, app, &o);
@@ -556,7 +565,7 @@ impl MusicExt for Device {
             Some("open") => {
                 let mut v = library_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token);
                 v["import"] = self.music_import_state();
-                v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p));
+                v["player"] = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)));
                 Ok(v)
             }
             // behind the first screen: what other devices added
@@ -569,15 +578,15 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got, &nobody, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
-            Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p))),
+            Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)))),
             Some("play") => {
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
                 let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
-                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, &refs).map_err(|e| e.to_string())?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, &refs).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, action["start"].as_u64().unwrap_or(0) as usize).map_err(refused)?;
                 keep_queue(self, o.lib.clone(), ids.iter().map(|s| s.to_string()).collect());
-                Ok(status_json(&p))
+                Ok(status_json(&p, Some(&sitting)))
             }
             Some("control") => {
                 let p = player()?;
@@ -592,7 +601,7 @@ impl MusicExt for Device {
                     Some("repeat") => p.set_repeat(match action["mode"].as_str() { Some("all") => Repeat::All, Some("one") => Repeat::One, _ => Repeat::Off }),
                     _ => return Err("no such control".into()),
                 }.map_err(refused)?;
-                Ok(status_json(&p))
+                Ok(status_json(&p, Some(&sitting)))
             }
             Some("remove") => {
                 let store = Store(self);
@@ -625,7 +634,7 @@ impl MusicExt for Device {
             }
             // lyrics and covers from outside, when the person has look-ups on
             Some("lookup") => Ok(crate::music_lookup::start(self, o.lib.clone(), action["retry"].as_bool().unwrap_or(false))),
-            Some("lookupState") => Ok(crate::music_lookup::state(&self.dir)),
+            Some("lookupState") => Ok(crate::music_lookup::state(self)),
             // a playlist from a file or pasted text: each line matched to a song of this library, for the person to look over
             Some("playlistRead") => read_playlist(&o.lib.read().unwrap_or_else(|e| e.into_inner()), action["text"].as_str().ok_or("no text")?),
             // the ones the person kept, as a playlist of their own
@@ -652,7 +661,7 @@ impl MusicExt for Device {
                 // to the next or the previous song of the queue, from its start; this device stays quiet
                 match action["advance"].as_str() { Some("next") => { p.pause(); p.next().map_err(refused)?; } Some("previous") => { p.pause(); p.previous().map_err(refused)?; } _ => {} }
                 let (track, at) = { let s = p.status(); (s.track.ok_or("nothing is playing")?, s.position_ms) };
-                let item = Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }.item(&track).map_err(|e| e.to_string())?;
+                let item = Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }.item(&track).map_err(|e| e.to_string())?;
                 p.pause();
                 let cast = crate::music_cast::Cast::start(renderer, &item, false)?;
                 if at > 1000 { let _ = cast.seek(at); }
@@ -714,11 +723,11 @@ impl MusicExt for Device {
                     Some("serverAlbum") => sv::album(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?),
                     _ => {
                         let (a, song) = sv::song_of(&sv::Web, &srv, action["album"].as_str().ok_or("no album")?, action["song"].as_str().ok_or("no song")?)?;
-                        let (r, _) = sv::prepare(id, &srv, &song, &a.name, &|u| crate::music_remote::Remote::open_with(u, true))?;
-                        let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                        let (r, _) = sv::prepare(id, &srv, &song, &a.name, &|u| crate::music_remote::Remote::open_with(u, true), &sitting)?;
+                        let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                         let p = player()?;
                         p.set_queue(queue, 0).map_err(refused)?;
-                        Ok(status_json(&p))
+                        Ok(status_json(&p, Some(&sitting)))
                     }
                 }
             }
@@ -733,11 +742,11 @@ impl MusicExt for Device {
             Some("archiveSearch") => crate::music_archive::search(&crate::music_podcast::Web, action["words"].as_str().ok_or("no words")?),
             Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?),
             Some("archivePlay") => {
-                let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open)?;
-                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open, &sitting)?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, 0).map_err(refused)?;
-                Ok(status_json(&p))
+                Ok(status_json(&p, Some(&sitting)))
             }
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
@@ -769,21 +778,21 @@ impl MusicExt for Device {
             Some("podcastPlay") => {
                 let (url, episode) = (action["url"].as_str().ok_or("no address")?, action["episode"].as_str().ok_or("no episode")?);
                 let show = crate::music_podcast::read(&crate::music_podcast::Web, url)?;
-                let (r, _) = crate::music_podcast::prepare(url, &show, episode, &crate::music_remote::Remote::open)?;
+                let (r, _) = crate::music_podcast::prepare(url, &show, episode, &crate::music_remote::Remote::open, &sitting)?;
                 // from where the person left it, when they did
                 let at = o.lib.read().unwrap_or_else(|e| e.into_inner()).subscriptions().feeds.get(url).and_then(|s| s.played.get(episode)).filter(|p| !p.done).map(|p| p.ms);
-                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false, ready: Some(sitting.clone()) }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
                 let p = player()?;
                 p.set_queue(queue, 0).map_err(refused)?;
                 if let Some(ms) = at.filter(|ms| *ms > 5_000) { let _ = p.seek(ms); }
-                Ok(status_json(&p))
+                Ok(status_json(&p, Some(&sitting)))
             }
             // where the person has got to in the episode playing, kept in their storage
             Some("podcastPlace") => {
                 let p = player()?;
                 let s = p.status();
                 let Some(t) = s.track.filter(|t| t.space == crate::music_podcast::SPACE) else { return Ok(json!({ "ok": false })) };
-                let Some(w) = crate::music_podcast::who(&t.id).filter(|w| !w.feed.is_empty()) else { return Ok(json!({ "ok": false })) };
+                let Some(w) = crate::music_podcast::who(&t.id, &sitting).filter(|w| !w.feed.is_empty()) else { return Ok(json!({ "ok": false })) };
                 let done = s.length_ms.is_some_and(|l| s.position_ms + 30_000 >= l);
                 let store = Store(self);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).listened(&Mine(&store), &w.feed, &w.episode, s.position_ms, done, now() as i64)?;
@@ -801,31 +810,30 @@ impl MusicExt for Device {
         self.unlocked_here()?;
         let o = opened(self)?;
         let (files, unread) = walk_audio(&picked);
-        {
-            let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
-            let st = all.entry(self.dir.clone()).or_default();
-            if st.running { return Err("Import is running already".into()); }
-            *st = Importing { running: true, total: files.len(), ..Default::default() };
-        }
+        let sitting = self.this_sitting().ok_or("Commonty is locked")?;
+        let total = files.len();
+        let was_running = sitting.memory(|st: &mut Importing| {
+            let was = st.running;
+            if !was { *st = Importing { running: true, total, ..Default::default() }; }
+            was
+        }).ok_or("Commonty is locked")?;
+        if was_running { return Err("Import is running already".into()); }
         let began = self.behind("music", move |s| {
-            let device = s.device();
-            let store = Store(device);
-            let dir = device.dir.clone();
-            let progress = |i: usize| { if let Some(s) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { s.done = i; } };
+            let store = Store(s.device());
+            let progress = |i: usize| { s.memory(|st: &mut Importing| st.done = i); };
             let done = import_files(&o.lib, &store, &files, now() as i64, &progress);
-            let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
             let failed = unread.into_iter().chain(done.failed).collect();
-            all.insert(dir, Importing { running: false, done: files.len(), total: files.len(), added: done.added.len(), failed });
+            s.memory(|st: &mut Importing| *st = Importing { running: false, done: total, total, added: done.added.len(), failed });
         });
         if !began {
-            importing().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), Importing::default());
+            sitting.memory(|st: &mut Importing| *st = Importing::default());
             return Err("Commonty is locked".into());
         }
         Ok(self.music_import_state())
     }
 
     fn music_import_state(&self) -> Value {
-        let s = importing().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_default();
+        let s = self.this_sitting().and_then(|s| s.memory(|st: &mut Importing| st.clone())).unwrap_or_default();
         json!({ "running": s.running, "done": s.done, "total": s.total, "added": s.added,
             "failed": s.failed.iter().map(|(n, e)| json!({ "file": n, "why": e })).collect::<Vec<_>>() })
     }
@@ -921,6 +929,31 @@ mod tests {
         assert!(lib.iter().all(Option::is_some) && own.iter().all(Option::is_some));
     }
 
+    // a lock lets the open library and its token go: no cover is given for
+    // the old token, locked or after, and the unlock opens a fresh library
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_lets_the_library_and_its_token_go_and_an_unlock_opens_a_fresh_one() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = commonty_app_device::testing::alone(tmp.path());
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        let first = opened(&d).unwrap();
+        let cover = format!("/{}/mu/{}", first.token, "0".repeat(24));
+        assert_ne!(d.music_art(&cover).err().as_deref(), Some("not open"), "open, the token is this library's");
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(open().lock().unwrap().get(&d.dir).is_none(), "the lock let the library go");
+        assert!(d.music_art(&cover).is_err() && d.unlocked_here().is_err(), "nothing of it is answered while locked");
+        d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+        assert_eq!(d.music_art(&cover).err().as_deref(), Some("not open"), "the old token opens nothing");
+        let again = opened(&d).unwrap();
+        assert_ne!(again.token, first.token);
+        assert!(!Arc::ptr_eq(&again.lib, &first.lib), "a fresh library");
+        // no longer a member: nothing of it stays open
+        revoked();
+        assert!(open().lock().unwrap().get(&d.dir).is_none());
+    }
+
     // a person who had folders of these names before the app keeps them as they were
     #[cfg(unix)]
     #[test]
@@ -973,16 +1006,16 @@ mod tests {
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
         let p = Player::new(Box::new(out), 7).unwrap();
         let refs = vec![TrackRef::new(ME, &done.added[0])];
-        let q = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false }, &refs).unwrap();
+        let q = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false, ready: None }, &refs).unwrap();
         p.set_queue(q, 0).unwrap();
         clock.run_ms(500);
         let s = p.status();
         assert!(s.playing && s.position_ms > 0 && s.track.as_ref().is_some_and(|t| t.id == done.added[0]), "{s:?}");
-        assert_eq!(status_json(&p)["queue"][0], done.added[0].as_str());
+        assert_eq!(status_json(&p, None)["queue"][0], done.added[0].as_str());
         // another library's track is never made into an item
         let other = TrackRef::new("someone", "x");
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem });
-        assert!(Maker { lib, backend, offline_only: false }.item(&other).is_err());
+        assert!(Maker { lib, backend, offline_only: false, ready: None }.item(&other).is_err());
         // a lock drops the queue and its keys
         p.lock_out();
         assert!(p.status().locked && p.status().track.is_none());
@@ -1010,7 +1043,7 @@ mod tests {
         let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
         let queue = |ids: &[String]| {
             let refs: Vec<TrackRef> = ids.iter().map(|i| TrackRef::new(ME, i)).collect();
-            LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false }, &refs).unwrap()
+            LockedQueue::build(&Maker { lib: lib.clone(), backend: backend.clone(), offline_only: false, ready: None }, &refs).unwrap()
         };
         // both kept: the lock leaves the player playing, with the controls a lock allows
         keep(&done.added[0]);

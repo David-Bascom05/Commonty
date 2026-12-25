@@ -324,6 +324,10 @@ impl Inner {
             None => {
                 self.drop_next();
                 self.playing = false;
+                // locked, the queue played out: nothing of it is kept, its keys go
+                if self.locked {
+                    self.clear();
+                }
             }
         }
     }

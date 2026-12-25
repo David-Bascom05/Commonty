@@ -329,6 +329,11 @@ pub(crate) fn locked(device: &Device, queued: &[String]) {
     if let Some(r) = running().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { r.handle.lock(queued); }
 }
 
+/// No longer a member: no server streams anything, not even a queue
+pub(crate) fn revoked() {
+    for r in running().lock().unwrap_or_else(|e| e.into_inner()).values() { r.handle.lock(&[]); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +425,9 @@ mod tests {
         assert_eq!((kept.status, kept.body.len()), (206, 100));
         assert_eq!(kept.body, all.body, "the same bytes from the kept parts");
         assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={}", done.added[1]), None).status, 401);
+        // the queued file only to the client signed in with the server's login
+        let stranger = call(&server, "stream", &format!("u=commonty&p=guess&id={id}"), Some("bytes=40-139"));
+        assert!(stranger.status != 206 && stranger.body != all.body, "{}", stranger.status);
         // not queued at all: nothing, even with the right login
         handle.lock(&[]);
         assert_eq!(call(&server, "stream", &format!("u=commonty&p=pw&id={id}"), None).status, 401);
