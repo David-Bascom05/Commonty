@@ -62,6 +62,9 @@ fn the_real_guide_makes_a_clean_manifest() {
     }
     let b = Bundle::build(&guide, "0.1", 1200).unwrap();
     assert!(b.pages.len() >= 2);
+    for (id, title) in [("start-here/install", "Install the app"), ("apps/files", "Files")] {
+        assert_eq!(b.page(id).map(|p| p.title.as_str()), Some(title));
+    }
     kit::assert_clean(kit::check_app(&HelpApp { bundle: &b }, &requests(), &Limits::default()));
 }
 

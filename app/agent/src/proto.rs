@@ -102,6 +102,9 @@ pub struct Update {
     pub force: bool,
 }
 
+/// The longest one `git.wait` stays open; a program waits again.
+pub const MOST_WAIT: u32 = 600;
+
 /// Every request there is. Nothing else parses
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", deny_unknown_fields)]
@@ -159,6 +162,13 @@ pub enum Request {
     /// one commit's checks, and what branch protection reads of them
     #[serde(rename = "git.checks")]
     GitChecks { repo: String, commit: String },
+    /// waits until something in Git or CI changes after `since` (an earlier
+    /// answer's `at`), at most `seconds`; without `since`, answers at once
+    #[serde(rename = "git.wait")]
+    GitWait { since: Option<u64>, seconds: u32 },
+    /// a commit's workflows once more: what did not pass, or `all`
+    #[serde(rename = "git.rerun")]
+    GitRerun { repo: String, commit: String, all: bool },
     /// one output of a run; its bytes follow the answer
     #[serde(rename = "git.runOutput")]
     GitRunOutput { repo: String, run: String, name: String },
@@ -680,7 +690,7 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitRerun { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
             | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
@@ -700,7 +710,7 @@ impl Request {
         use Request::*;
         match self {
             GitAt { request, .. } => request.writes(),
-            GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. }
+            GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
@@ -708,7 +718,7 @@ impl Request {
             | ComputersKey => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
+            | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
@@ -734,6 +744,8 @@ impl Request {
             GitDelete { .. } => "git.delete",
             GitRuns { .. } => "git.runs",
             GitChecks { .. } => "git.checks",
+            GitWait { .. } => "git.wait",
+            GitRerun { .. } => "git.rerun",
             GitRunOutput { .. } => "git.runOutput",
             GitRunDelete { .. } => "git.runDelete",
             GitReleases { .. } => "git.releases",
@@ -848,7 +860,13 @@ impl Request {
                 }
                 Ok(())
             }
-            GitChecks { repo: r, commit } => {
+            GitWait { seconds, .. } => {
+                if !(1..=MOST_WAIT).contains(seconds) {
+                    return Err(format!("a wait is 1 to {MOST_WAIT} seconds"));
+                }
+                Ok(())
+            }
+            GitChecks { repo: r, commit } | GitRerun { repo: r, commit, .. } => {
                 repo(r)?;
                 if !hex(commit, 40) {
                     return Err("a commit is 40 hex digits".into());
