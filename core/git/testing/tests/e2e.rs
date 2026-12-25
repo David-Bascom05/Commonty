@@ -227,6 +227,33 @@ fn fetch_recovers_cached_objects_pruned_before_their_refs_exist() {
         .contains("fetched after pruning"));
 }
 
+// a clone of a name that is no repository of the member's says so and leaves
+// nothing behind; a push to a new name still makes it, and one made in the
+// app with nothing in it is cloned empty
+#[test]
+fn only_a_repository_that_is_there_is_cloned() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    let said = w.fails("laptop", w.tmp.path(), "git", &["clone", "commonty://ann/gardn", "b"]);
+    assert!(said.contains("gardn: no such repository"), "{said}");
+    assert!(!w.p("b").exists());
+    assert_eq!(w.ask("laptop", Request::GitRepos).unwrap(), serde_json::json!([]));
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "a.txt", b"beans\n");
+    w.git("laptop", "a", &["remote", "add", "origin", "commonty://ann/garden"]);
+    assert!(w.fails("laptop", &w.p("a"), "git", &["fetch", "origin"]).contains("garden: no such repository"));
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    w.ok("laptop", w.tmp.path(), "git", &["clone", "-q", "commonty://ann/garden", "c"]);
+    assert_eq!(std::fs::read(w.p("c/a.txt")).unwrap(), b"beans\n");
+    let page = commonty_git::app::Local::new(&w.p("laptop/agent-git"), "ann");
+    let mut c = commonty_git_testing::open(&w.p("laptop")).unwrap();
+    page.run(&mut c, commonty_git::app::Action::Create { repo: "empty".into(), description: String::new(), public: false }).unwrap();
+    drop(c);
+    w.ok("laptop", w.tmp.path(), "git", &["clone", "-q", "commonty://ann/empty", "d"]);
+    assert!(w.p("d/.git").is_dir());
+}
+
 // A program waits for a change and asks again only then (git.md, Programs)
 #[test]
 fn a_waiting_program_is_woken_by_a_push() {

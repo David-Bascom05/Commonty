@@ -404,7 +404,9 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
     marks.extend(l.marks());
     repo::write_marks(&seen_file, &marks)?;
     let refs: Vec<[String; 2]> = l.listing().into_iter().map(|(r, o)| [o, r]).collect();
-    Ok(json!({ "refs": refs, "head": l.default_branch() }))
+    // a push makes the repository it names, so only the command knows whether
+    // none of that name is a mistake (helper.rs)
+    Ok(json!({ "refs": refs, "head": l.default_branch(), "exists": l.meta.is_some() || !refs.is_empty() }))
 }
 
 // The jobs a push's refs raise, into the device's CI queue
