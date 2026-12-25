@@ -2,56 +2,52 @@
 // Mail and Photos through the Commonty app, which must be running with Developer
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
+use commonty_agent::commands;
 use commonty_agent::proto::{Request, Service};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "commonty git list
-commonty git public <repo>
-commonty git private <repo> [--lose-missing]
-commonty git describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]
-commonty git delete <repo>
-commonty git runs <repo>
-commonty git run-output <repo> <run> [<output>]   (the log, unless named; to standard output)
-commonty git run-delete <repo> <run>
-commonty git releases <repo>
-commonty git release <repo> <tag> [--name <text>] [--notes <text>] [--draft] [--prerelease] [<file>...]
-commonty git release-download <repo> <tag> <file> [<to> | -]
-commonty git release-delete <repo> <tag>
-commonty git packages <repo>
-commonty git package-publish <repo> <npm | pypi | cargo | oci> <file> [--name <image>] [--tag <tag>]
-commonty git package-download <repo> <kind> <name> <version> <file> [<to> | -]
-commonty git package-delete <repo> <kind> <name> <version>
-commonty git caches <repo>
-commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
-commonty git secrets <repo>   (their names, never their values)
-commonty git secret-set <repo> <NAME> [--branches <a,b>] [--workflows <x.yml,y.yml>]   (the value on stdin)
-commonty git secret-delete <repo> <NAME>
-commonty git on-failure <repo> [finish|stop|default]   (what a failed job does to the others)
-commonty git actions <repo>   (the actions its workflows use, pinned)
-commonty git action-updates <repo>
-commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
-commonty git action-add <repo> <owner/repo@ref>
-commonty pr | issue | queue ...   (issues, pull requests and the merge queue, as JSON)
-commonty files list [<folder>]
-commonty files get <name> [<file> | -]
-commonty files put <file> [<name>]
-commonty files delete <name>
-commonty mail list [--unread] [--sent] [--spam] [--label <label>] [--search <text>] [--limit <n>]
-commonty mail read <id>
-commonty mail send --to <member> --subject <subject> [--confirm <username>]   (the text on standard input)
-commonty photos list [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]
-commonty photos get <id> [<file> | -] [--edited | --screen | --grid] [--force]   (never over a file unless --force)
-commonty photos import <file or folder>... [--album <id>]   (Google Takeout's details beside a file are read)
-commonty photos export <folder> [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--all] [--edited]
-commonty photos albums
-commonty photos album-add <album> <id>...
-commonty photos album-remove <album> <id>...
-commonty photos trash <id>...   (asked in the app first)
-commonty computer list
-commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
-  dates are YYYY-MM-DD";
+// One line on standard output. When whoever read it has gone (`| head -n 1`)
+// the rest goes unsaid, and the command still finishes what it was doing
+macro_rules! say {
+    ($($a:tt)*) => { said(writeln!(std::io::stdout().lock(), $($a)*)) };
+}
+
+fn said(r: std::io::Result<()>) {
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("commonty: standard output: {e}");
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+}
+
+// Standard output for a file's bytes: when whoever read it has gone there is
+// nothing left to do, and the command ends quietly
+struct Bytes(std::io::StdoutLock<'static>);
+
+impl Bytes {
+    fn new() -> Bytes {
+        Bytes(std::io::stdout().lock())
+    }
+    fn gone<T>(r: std::io::Result<T>) -> std::io::Result<T> {
+        if r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) {
+            std::process::exit(0);
+        }
+        r
+    }
+}
+
+impl Write for Bytes {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        Bytes::gone(self.0.write(b))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Bytes::gone(self.0.flush())
+    }
+}
 
 // what another member wrote, made safe for a terminal: no escape sequences
 // or other control characters, which could rewrite the screen or the
@@ -76,22 +72,68 @@ fn when(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs % 86400 / 3600, secs % 3600 / 60)
 }
 
-fn flags(args: &[String], with_value: &[&str]) -> Result<(Vec<String>, std::collections::BTreeMap<String, String>), String> {
+type Named = std::collections::BTreeMap<String, String>;
+
+// The words and options that follow a command. An option its row in the
+// table does not name is refused, before the command does anything; `--`
+// ends the options, for a name that starts with a dash
+fn flags(args: &[String], of: &commands::Command) -> Result<(Vec<String>, Named), String> {
     let mut plain = Vec::new();
-    let mut named = std::collections::BTreeMap::new();
+    let mut named = Named::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if let Some(f) = a.strip_prefix("--") {
-            if with_value.contains(&f) {
-                named.insert(f.to_string(), it.next().cloned().ok_or(format!("{a} needs a value"))?);
-            } else {
-                named.insert(f.to_string(), String::new());
-            }
-        } else {
-            plain.push(a.clone());
+        if a == "--" {
+            plain.extend(it.cloned());
+            break;
         }
+        if a == "-" || !a.starts_with('-') {
+            plain.push(a.clone());
+            continue;
+        }
+        let o = a.strip_prefix("--").and_then(|f| of.opt(f)).ok_or_else(|| format!("no option {a} here, so nothing was done: {}", of.line()))?;
+        let value = if o.value.is_empty() { String::new() } else { it.next().cloned().ok_or(format!("{a} needs a value"))? };
+        named.insert(o.name.to_string(), value);
     }
     Ok((plain, named))
+}
+
+// Whether a command is asked for its help: `--help` or `-h` where an option
+// may be, so not as another's value, nor after `--`
+fn wants_help(args: &[String], of: &commands::Command) -> bool {
+    let mut it = args.iter().take_while(|a| *a != "--");
+    while let Some(a) = it.next() {
+        if a == "--help" || a == "-h" {
+            return true;
+        }
+        if a.strip_prefix("--").and_then(|f| of.opt(f)).is_some_and(|o| !o.value.is_empty()) {
+            it.next();
+        }
+    }
+    false
+}
+
+// The help these words ask for, if they do: everything's, a group's or a
+// command's
+fn help(args: &[String]) -> Option<String> {
+    let asks = |a: &String| a == "--help" || a == "-h";
+    let group = args.first()?;
+    if asks(group) || (group == "help" && args.len() == 1) {
+        return Some(commands::usage());
+    }
+    let verb = args.get(1)?;
+    if asks(verb) {
+        let help = commands::help(&[group]);
+        return (!help.is_empty()).then_some(help);
+    }
+    let c = commands::find(group, verb)?;
+    // what follows the name is ssh's own
+    let own = if (c.group, c.verb) == ("computer", "ssh") { args.get(2..3).unwrap_or(&[]) } else { args.get(2..).unwrap_or(&[]) };
+    wants_help(own, c).then(|| c.help())
+}
+
+// the row of `group` that these words name; the help when there is none
+fn row(group: &str, args: &[String]) -> Result<&'static commands::Command, String> {
+    args.first().and_then(|v| commands::find(group, v)).ok_or_else(commands::usage)
 }
 
 fn repo_arg(plain: &[String]) -> Result<String, String> {
@@ -112,8 +154,8 @@ fn show_repo(m: &Value) -> String {
 }
 
 fn git(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag", "branches", "workflows"])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("git", args)?)?;
     let req = match what {
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
@@ -198,7 +240,7 @@ fn git(args: &[String]) -> Result<(), String> {
             let mut c = Client::connect(Service::Git)?;
             let v = c.call(&req)?;
             let size = v["size"].as_u64().unwrap_or(0);
-            let mut out = std::io::stdout().lock();
+            let mut out = Bytes::new();
             if c.take(&mut out, size)? != size {
                 return Err("the output ended early".into());
             }
@@ -208,23 +250,26 @@ fn git(args: &[String]) -> Result<(), String> {
             [r, run] => Request::GitRunDelete { repo: repo_arg(std::slice::from_ref(r))?, run: run.clone() },
             _ => return Err("git run-delete <repo> <run>".into()),
         },
-        _ => return Err(USAGE.into()),
+        _ => return Err(commands::usage()),
     };
     req.check()?;
     let mut c = Client::connect(Service::Git)?;
     let v = c.call(&req)?;
     match v.as_array() {
+        Some(list) if what == "secrets" => list.iter().for_each(|k| say!("{}", safe(k["name"].as_str().unwrap_or("")))),
+        // none is Commonty's own choice
+        _ if what == "on-failure" => say!("{}", v["onFailure"].as_str().unwrap_or("default")),
         _ if v["waiting"].is_number() => {
             let (waiting, boxes) = (v["waiting"].as_u64().unwrap_or(0), v["boxes"].as_u64().unwrap_or(0));
             if waiting > 0 {
-                println!("No longer listed. {waiting} of {boxes} boxes have not answered yet: each removes it when it does.");
+                say!("No longer listed. {waiting} of {boxes} boxes have not answered yet: each removes it when it does.");
             }
             if v["finished"] == false {
-                println!("No longer listed. Removing it is not finished: it goes on at your next look.");
+                say!("No longer listed. Removing it is not finished: it goes on at your next look.");
             }
         }
-        Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
-        None if v.is_object() => println!("{}", show_repo(&v)),
+        Some(list) => list.iter().for_each(|m| say!("{}", show_repo(m))),
+        None if v.is_object() => say!("{}", show_repo(&v)),
         None => {}
     }
     Ok(())
@@ -243,7 +288,7 @@ fn releases(repo: &str) -> Result<(), String> {
         if r["prerelease"] == true {
             marks.push("prerelease");
         }
-        println!(
+        say!(
             "{}  {}  {}  {}",
             safe(r["tag"].as_str().unwrap_or("")),
             when(r["created"].as_u64().unwrap_or(0)),
@@ -251,7 +296,7 @@ fn releases(repo: &str) -> Result<(), String> {
             marks.join(",")
         );
         for a in r["assets"].as_array().into_iter().flatten() {
-            println!("    {:>12}  {}", a["size"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
+            say!("    {:>12}  {}", a["size"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
         }
     }
     Ok(())
@@ -306,7 +351,7 @@ fn packages(repo: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     for p in v.as_array().into_iter().flatten() {
-        println!(
+        say!(
             "{}  {}  {}  {}",
             safe(p["kind"].as_str().unwrap_or("")),
             safe(p["name"].as_str().unwrap_or("")),
@@ -314,7 +359,7 @@ fn packages(repo: &str) -> Result<(), String> {
             when(p["published"].as_u64().unwrap_or(0)),
         );
         for f in p["files"].as_array().into_iter().flatten() {
-            println!("    {:>12}  {}", f["size"].as_u64().unwrap_or(0), safe(f["name"].as_str().unwrap_or("")));
+            say!("    {:>12}  {}", f["size"].as_u64().unwrap_or(0), safe(f["name"].as_str().unwrap_or("")));
         }
     }
     Ok(())
@@ -337,7 +382,7 @@ fn package_publish(plain: &[String], named: &std::collections::BTreeMap<String, 
     };
     req.check()?;
     let v = Client::connect(Service::Git)?.call_with(&req, &mut f)?;
-    println!("{} {} {}", safe(v["kind"].as_str().unwrap_or("")), safe(v["name"].as_str().unwrap_or("")), safe(v["version"].as_str().unwrap_or("")));
+    say!("{} {} {}", safe(v["kind"].as_str().unwrap_or("")), safe(v["name"].as_str().unwrap_or("")), safe(v["version"].as_str().unwrap_or("")));
     Ok(())
 }
 
@@ -375,18 +420,23 @@ fn save(req: Request, to: &str) -> Result<(), String> {
     let v = c.call(&req)?;
     let size = v["size"].as_u64().unwrap_or(0);
     if to == "-" {
-        let mut out = std::io::stdout().lock();
+        let mut out = Bytes::new();
         if c.take(&mut out, size)? != size {
             return Err("the file came short".into());
         }
         return out.flush().map_err(|e| e.to_string());
     }
+    whole(&mut c, size, &to)
+}
+
+// a file's bytes to `to`, whole or not at all, over one already there
+fn whole(c: &mut Client, size: u64, to: &str) -> Result<(), String> {
     let tmp = format!("{to}.commonty-part");
     let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
     let got = c.take(&mut f, size);
     drop(f);
     if got.as_ref().is_ok_and(|&n| n == size) {
-        std::fs::rename(&tmp, &to).map_err(|e| format!("{to}: {e}"))
+        std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))
     } else {
         let _ = std::fs::remove_file(&tmp);
         Err(got.err().unwrap_or("the file came short".into()))
@@ -403,9 +453,9 @@ fn actions(repo: &str, updates: bool) -> Result<(), String> {
     for p in pins.into_iter().flatten() {
         let s = |k: &str| safe(p[k].as_str().unwrap_or(""));
         if updates {
-            println!("{}  {} -> {}", s("uses"), s("commit"), s("latest"));
+            say!("{}  {} -> {}", s("uses"), s("commit"), s("latest"));
         } else {
-            println!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
+            say!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
         }
     }
     Ok(())
@@ -416,7 +466,7 @@ fn pin(req: Request) -> Result<(), String> {
     req.check()?;
     let p = Client::connect(Service::Git)?.call(&req)?;
     let s = |k: &str| safe(p[k].as_str().unwrap_or(""));
-    println!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
+    say!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
     Ok(())
 }
 
@@ -426,7 +476,7 @@ fn caches(repo: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     for e in v.as_array().into_iter().flatten() {
-        println!(
+        say!(
             "{:>12}  {}  {}  {}",
             e["size"].as_u64().unwrap_or(0),
             when(e["created"].as_u64().unwrap_or(0)),
@@ -444,7 +494,7 @@ fn checks(repo: &str, commit: &str) -> Result<(), String> {
     req.check()?;
     let v = Client::connect(Service::Git)?.call(&req)?;
     for c in v["checks"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "{}  {}  {}  run {} attempt {}  runner {}",
             c["conclusion"].as_str().unwrap_or(""),
             c["workflow"].as_str().unwrap_or(""),
@@ -455,7 +505,7 @@ fn checks(repo: &str, commit: &str) -> Result<(), String> {
         );
     }
     for r in v["required"].as_array().into_iter().flatten() {
-        println!(
+        say!(
             "required check {}: {}",
             r["name"].as_str().unwrap_or(""),
             if r["passed"] == true { "passes" } else { "does not pass" }
@@ -483,24 +533,24 @@ fn runs(repo: &str) -> Result<(), String> {
     // what has no record yet comes first, in the app's order
     list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(if r["live"] == true { u64::MAX } else { 0 })));
     for r in list {
-        println!("{}", run_line(r));
+        say!("{}", run_line(r));
         for o in r["outputs"].as_array().into_iter().flatten() {
-            println!("    {:>12}  {}", o["size"].as_u64().unwrap_or(0), o["name"].as_str().unwrap_or(""));
+            say!("    {:>12}  {}", o["size"].as_u64().unwrap_or(0), o["name"].as_str().unwrap_or(""));
         }
     }
     Ok(())
 }
 
 fn files(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, _) = flags(&args[1..], &[])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("files", args)?)?;
     match what {
         "list" => {
             let req = Request::FilesList { prefix: plain.first().cloned() };
             req.check()?;
             let v = Client::connect(Service::Files)?.call(&req)?;
             for f in v.as_array().into_iter().flatten() {
-                println!(
+                say!(
                     "{:>12}  {}  {}",
                     f["size"].as_u64().unwrap_or(0),
                     when(f["time"].as_u64().unwrap_or(0)),
@@ -511,28 +561,23 @@ fn files(args: &[String]) -> Result<(), String> {
         }
         "get" => {
             let name = plain.first().ok_or("which file?")?.clone();
-            let req = Request::FilesGet { name: name.clone() };
-            req.check()?;
-            let mut c = Client::connect(Service::Files)?;
-            let v = c.call(&req)?;
-            let size = v["size"].as_u64().unwrap_or(0);
             let dest = plain.get(1).cloned().unwrap_or_else(|| name.rsplit('/').next().unwrap_or(&name).to_string());
+            let force = named.contains_key("force");
+            let req = Request::FilesGet { name };
+            req.check()?;
+            if dest != "-" && !force && std::path::Path::new(&dest).symlink_metadata().is_ok() {
+                return Err(there(std::path::Path::new(&dest)));
+            }
+            let mut c = Client::connect(Service::Files)?;
+            let size = c.call(&req)?["size"].as_u64().unwrap_or(0);
             if dest == "-" {
-                let mut out = std::io::stdout().lock();
+                let mut out = Bytes::new();
                 c.take(&mut out, size)?;
                 out.flush().map_err(|e| e.to_string())
+            } else if force {
+                whole(&mut c, size, &dest)
             } else {
-                let tmp = format!("{dest}.commonty-part");
-                let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
-                let got = c.take(&mut f, size);
-                if got.as_ref().is_ok_and(|&n| n == size) {
-                    drop(f);
-                    std::fs::rename(&tmp, &dest).map_err(|e| format!("{dest}: {e}"))
-                } else {
-                    drop(f);
-                    let _ = std::fs::remove_file(&tmp);
-                    Err(got.err().unwrap_or("the file came short".into()))
-                }
+                take_to(&mut c, size, std::path::Path::new(&dest), false)
             }
         }
         "put" => {
@@ -548,18 +593,25 @@ fn files(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "delete" => {
-            let req = Request::FilesDelete { name: plain.first().ok_or("which file?")?.clone() };
+            let name = plain.first().ok_or("which file?")?.clone();
+            let req = Request::FilesDelete { name: name.clone() };
             req.check()?;
+            if named.contains_key("dry-run") {
+                let v = Client::connect(Service::Files)?.call(&Request::FilesList { prefix: Some(name.clone()) })?;
+                let file = v.as_array().into_iter().flatten().find(|f| f["name"] == name.as_str()).ok_or(format!("{name}: no such file"))?;
+                say!("would delete {} ({} bytes)", safe(&name), file["size"].as_u64().unwrap_or(0));
+                return Ok(());
+            }
             Client::connect(Service::Files)?.call(&req)?;
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
 fn mail(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["label", "search", "limit", "to", "subject", "confirm"])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("mail", args)?)?;
     match what {
         "list" => {
             let req = Request::MailList {
@@ -573,7 +625,7 @@ fn mail(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Mail)?.call(&req)?;
             for m in v["entries"].as_array().into_iter().flatten() {
-                println!(
+                say!(
                     "{} {}  {}  {:<24}  {}",
                     if m["read"].as_bool() == Some(false) { "*" } else { " " },
                     safe(m["id"].as_str().unwrap_or("")),
@@ -590,13 +642,13 @@ fn mail(args: &[String]) -> Result<(), String> {
             let v = Client::connect(Service::Mail)?.call(&req)?;
             let e = &v["entry"];
             let one = |v: &Value| safe(v.as_str().unwrap_or("")).replace('\n', " ");
-            println!("From: {}", one(if e["fromAddress"].is_string() { &e["fromAddress"] } else { &e["from"] }));
-            println!("To: {}", one(&e["to"]));
-            println!("Date: {}", one(&e["date"]));
-            println!("Subject: {}\n", one(&e["subject"]));
-            println!("{}", safe(v["text"].as_str().unwrap_or("")));
+            say!("From: {}", one(if e["fromAddress"].is_string() { &e["fromAddress"] } else { &e["from"] }));
+            say!("To: {}", one(&e["to"]));
+            say!("Date: {}", one(&e["date"]));
+            say!("Subject: {}\n", one(&e["subject"]));
+            say!("{}", safe(v["text"].as_str().unwrap_or("")));
             for a in v["attachments"].as_array().into_iter().flatten() {
-                println!("[attached: {}]", one(&a["name"]));
+                say!("[attached: {}]", one(&a["name"]));
             }
             Ok(())
         }
@@ -619,7 +671,7 @@ fn mail(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
@@ -703,10 +755,14 @@ fn create(dest: &std::path::Path, overwrite: bool) -> std::io::Result<std::fs::F
     o.open(dest)
 }
 
-// one photo's bytes into `dest` whole, or nothing left there
+fn there(dest: &std::path::Path) -> String {
+    format!("{}: already there (--force to replace it)", dest.display())
+}
+
+// one file's bytes into `dest` whole, or nothing left there
 fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -> Result<(), String> {
     let mut f = create(dest, overwrite).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => format!("{}: already there (--force to replace it)", dest.display()),
+        std::io::ErrorKind::AlreadyExists => there(dest),
         _ => format!("{}: {e}", dest.display()),
     })?;
     let got = c.take(&mut f, size);
@@ -715,13 +771,13 @@ fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -
         Ok(())
     } else {
         let _ = std::fs::remove_file(dest);
-        Err(got.err().unwrap_or("the photo came short".into()))
+        Err(got.err().unwrap_or("the file came short".into()))
     }
 }
 
 fn photos(args: &[String]) -> Result<(), String> {
-    let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["album", "from", "to", "search", "limit"])?;
+    let what = args.first().map(String::as_str).ok_or_else(commands::usage)?;
+    let (plain, named) = flags(&args[1..], row("photos", args)?)?;
     let opt_date = |k: &str| named.get(k).map(|d| date(d)).transpose();
     let to_end = |t: Option<i64>| t.map(|t| t + 86_399);
     match what {
@@ -739,7 +795,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
             for p in v["photos"].as_array().into_iter().flatten() {
-                println!("{}  {}  {:5}  {}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64),
+                say!("{}  {}  {:5}  {}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64),
                     p["media"].as_str().unwrap_or(""), safe(p["name"].as_str().unwrap_or("")));
             }
             if v["more"] == true {
@@ -757,7 +813,7 @@ fn photos(args: &[String]) -> Result<(), String> {
             let size = v["size"].as_u64().unwrap_or(0);
             let dest = plain.get(1).cloned().unwrap_or_else(|| safe_name(v["name"].as_str().unwrap_or("")));
             if dest == "-" {
-                let mut out = std::io::stdout().lock();
+                let mut out = Bytes::new();
                 c.take(&mut out, size)?;
                 return out.flush().map_err(|e| e.to_string());
             }
@@ -790,7 +846,7 @@ fn photos(args: &[String]) -> Result<(), String> {
                     }
                 }
             }
-            println!("{added} added, {already} already there, of {}", files.len());
+            say!("{added} added, {already} already there, of {}", files.len());
             if failed > 0 { Err(format!("{failed} not imported")) } else { Ok(()) }
         }
         "export" => {
@@ -826,13 +882,13 @@ fn photos(args: &[String]) -> Result<(), String> {
                 eprint!("\r{} of {}", n + 1, ids.len());
             }
             eprintln!();
-            println!("{} exported to {}", ids.len(), folder.display());
+            say!("{} exported to {}", ids.len(), folder.display());
             Ok(())
         }
         "albums" => {
             let v = Client::connect(Service::Photos)?.call(&Request::PhotosAlbums)?;
             for a in v.as_array().into_iter().flatten() {
-                println!("{}  {:>6}  {}", a["id"].as_str().unwrap_or(""), a["count"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
+                say!("{}  {:>6}  {}", a["id"].as_str().unwrap_or(""), a["count"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
             }
             Ok(())
         }
@@ -848,19 +904,22 @@ fn photos(args: &[String]) -> Result<(), String> {
             let req = Request::PhotosTrash { ids: plain.clone() };
             req.check()?;
             let v = Client::connect(Service::Photos)?.call(&req)?;
-            println!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            say!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
 fn computer(args: &[String]) -> Result<(), String> {
+    // what follows the name is ssh's own, options too
+    let own = if args.first().is_some_and(|v| v == "ssh") { args.get(1..2).unwrap_or(&[]) } else { args.get(1..).unwrap_or(&[]) };
+    flags(own, row("computer", args)?)?;
     match args.first().map(String::as_str) {
         Some("list") => {
             let v = Client::connect(Service::Computers)?.call(&Request::ComputersList)?;
             for c in v.as_array().into_iter().flatten() {
-                println!("{:<20} {:<9} {}@{}", safe(c["name"].as_str().unwrap_or("")), safe(c["state"].as_str().unwrap_or("")),
+                say!("{:<20} {:<9} {}@{}", safe(c["name"].as_str().unwrap_or("")), safe(c["state"].as_str().unwrap_or("")),
                     safe(c["user"].as_str().unwrap_or("")), safe(c["address"].as_str().unwrap_or("")));
             }
             Ok(())
@@ -869,7 +928,7 @@ fn computer(args: &[String]) -> Result<(), String> {
         // ssh's ProxyCommand: this command's own connection to the app,
         // carried on to the computer's SSH; nothing listens anywhere
         Some("connect") => connect(args.get(1).ok_or("connect <name>")?),
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     }
 }
 
@@ -989,28 +1048,22 @@ fn owned(r: &str) -> (Option<String>, String) {
     }
 }
 
-const TALK_USAGE: &str = "commonty pr list <repo> [--state open|closed]
-commonty pr view <repo> <number>
-commonty pr create <repo> --title <text> --head <branch> [--base <branch>] [--body <text>] [--draft]
-commonty pr list|issue list also take --search <text>, --label <name>, --author <name>
-commonty pr comment <repo> <number> --body <text> [--path <file> --line <n> [--start <n>] [--old] | --reply <comment id>]
-commonty pr resolve <repo> <number> <comment id>
-commonty pr diff <repo> <number>
-commonty pr review <repo> <number> approve | changes | comment [--body <text>]
-commonty pr edit <repo> <number> [--title <text>] [--body <text>] [--add-label <name>] [--remove-label <name>] [--state open|done|notPlanned]
-commonty pr merge <repo> <number> [--method merge|squash|rebase]   (asked in the app)
-commonty pr queue | unqueue <repo> <number>
-commonty issue list | view | create | comment | edit <repo> ...
-commonty queue <repo> [run | on --checks a,b [--depth <n>] | off]";
+fn talk_usage() -> String {
+    commands::help(&["pr", "issue", "queue"])
+}
+
+fn talk_row(what: &str, args: &[String]) -> Result<&'static commands::Command, String> {
+    args.first().and_then(|v| commands::find(what, v)).ok_or_else(talk_usage)
+}
 
 // The actions a `pr`, `issue` or `queue` command asks the app for, in order
 fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
-    let (plain, named) = flags(args, &["state", "title", "head", "base", "body", "add-label", "remove-label", "method", "checks", "depth", "path", "line", "start", "reply", "label", "author", "search"])?;
+    let (plain, named) = flags(args, talk_row(what, args)?)?;
     let named_or = |k: &str, or: &str| named.get(k).cloned().unwrap_or_else(|| or.to_string());
     let need = |k: &str| named.get(k).cloned().ok_or(format!("--{k} is needed"));
     let number = |s: &String| s.trim_start_matches('#').parse::<u64>().map_err(|_| format!("{s}: not a number"));
     if what == "queue" {
-        let repo = plain.first().ok_or(TALK_USAGE)?;
+        let repo = plain.first().ok_or_else(talk_usage)?;
         return Ok(vec![match plain.get(1).map(String::as_str) {
             None | Some("run") => json!({ "do": "queuePass", "repo": repo }),
             Some("on") => {
@@ -1019,12 +1072,12 @@ fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
                 json!({ "do": "queueSetting", "repo": repo, "depth": depth, "checks": checks })
             }
             Some("off") => json!({ "do": "queueSetting", "repo": repo }),
-            _ => return Err(TALK_USAGE.into()),
+            _ => return Err(talk_usage()),
         }]);
     }
     let pull = what == "pr";
-    let verb = plain.first().map(String::as_str).ok_or(TALK_USAGE)?;
-    let (owner, repo) = owned(plain.get(1).ok_or(TALK_USAGE)?);
+    let verb = plain.first().map(String::as_str).ok_or_else(talk_usage)?;
+    let (owner, repo) = owned(plain.get(1).ok_or_else(talk_usage)?);
     let at = |mut v: Value| {
         if let Some(o) = &owner {
             v["owner"] = json!(o);
@@ -1081,7 +1134,7 @@ fn talk_actions(what: &str, args: &[String]) -> Result<Vec<Value>, String> {
         }
         "merge" if pull => vec![at(json!({ "do": "merge", "repo": repo, "number": n()?, "method": named_or("method", "merge") }))],
         "queue" | "unqueue" if pull => vec![at(json!({ "do": "queue", "repo": repo, "number": n()?, "on": verb == "queue" }))],
-        _ => return Err(TALK_USAGE.into()),
+        _ => return Err(talk_usage()),
     })
 }
 
@@ -1103,8 +1156,7 @@ fn code(message: &str) -> &'static str {
 
 // A list narrowed on this side: its items with `--search` in their title,
 // with `--label`, by `--author`
-fn narrow(mut list: Value, args: &[String]) -> Value {
-    let Ok((_, named)) = flags(args, &["search", "label", "author", "state"]) else { return list };
+fn narrow(mut list: Value, named: &Named) -> Value {
     let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) else { return list };
     items.retain(|i| {
         named.get("search").is_none_or(|s| i["title"].as_str().is_some_and(|t| t.to_lowercase().contains(&s.to_lowercase())))
@@ -1118,46 +1170,60 @@ fn narrow(mut list: Value, args: &[String]) -> Value {
 // `{"error":{"code","message"}}`
 fn talk(what: &str, args: &[String]) -> ExitCode {
     let run = || -> Result<(), String> {
-        for action in talk_actions(what, args)? {
+        let actions = talk_actions(what, args)?;
+        let (_, named) = flags(args, talk_row(what, args)?)?;
+        for action in actions {
             let req = Request::GitTalk { action };
             req.check()?;
             let v = Client::connect(Service::Git)?.call(&req)?;
-            println!("{}", safe(&narrow(v, args).to_string()));
+            say!("{}", safe(&narrow(v, &named).to_string()));
         }
         Ok(())
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            let exit = failure(&e);
             eprintln!("{}", safe(&json!({ "error": { "code": code(&e), "message": e } }).to_string()));
-            ExitCode::FAILURE
+            exit
         }
+    }
+}
+
+// a service switched off has its own exit code (cli.md), so a script tells
+// it from a no or a lock
+fn failure(e: &str) -> ExitCode {
+    if e.contains("off for programs on this computer") || e.contains("off in the Commonty app: Settings, Apps") {
+        ExitCode::from(3)
+    } else {
+        ExitCode::FAILURE
     }
 }
 
 fn main() -> ExitCode {
     commonty_agent::mark();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(help) = help(&args) {
+        say!("{help}");
+        return ExitCode::SUCCESS;
+    }
+    // nothing runs that is not in the table, so not in the help
+    let known = |g: &str| args.get(1).is_some_and(|v| commands::find(g, v).is_some());
     let r = match args.first().map(String::as_str) {
+        Some(g @ ("git" | "files" | "mail" | "photos" | "computer")) if !known(g) => Err(commands::usage()),
         Some("git") => git(&args[1..]),
         Some(what @ ("pr" | "issue" | "queue")) => return talk(what, &args[1..]),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
         Some("computer") => computer(&args[1..]),
-        _ => Err(USAGE.into()),
+        _ => Err(commands::usage()),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty: {e}");
-            // a service switched off has its own code (cli.md), so a script
-            // tells it from a no or a lock
-            if e.contains("off for programs on this computer") || e.contains("off in the Commonty app: Settings, Apps") {
-                ExitCode::from(3)
-            } else {
-                ExitCode::FAILURE
-            }
+            failure(&e)
         }
     }
 }
@@ -1206,6 +1272,10 @@ mod tests {
             assert!(Request::GitTalk { action }.check().is_err(), "{line}");
         }
         assert!(talk_actions("issue", &words("merge tool 4")).is_err());
+        // an option of another command is none of this one's
+        for (what, line) in [("pr", "merge tool 4 --draft"), ("pr", "queue tool 4 --dry-run"), ("issue", "edit tool 4 --title T --method squash"), ("queue", "tool off --force")] {
+            assert!(talk_actions(what, &words(line)).unwrap_err().contains("nothing was done"), "{line}");
+        }
         assert!(Request::GitTalk { action: json!({ "do": "delete", "repo": "tool" }) }.check().is_err());
         assert!(Request::GitTalk { action: json!({ "do": "comment", "repo": "../x" }) }.check().is_err());
     }
@@ -1222,7 +1292,7 @@ mod tests {
     fn a_list_is_narrowed_by_title_label_and_author() {
         let list = || json!({ "items": [{ "title": "Plant Beans", "labels": ["pest"], "author": "ann" }, { "title": "Water", "labels": [], "author": "bo" }] });
         for (args, left) in [("list t", 2), ("list t --search beans", 1), ("list t --label pest", 1), ("list t --author bo", 1), ("list t --author bo --label pest", 0)] {
-            assert_eq!(narrow(list(), &words(args))["items"].as_array().unwrap().len(), left, "{args}");
+            assert_eq!(narrow(list(), &flags(&words(args), commands::find("pr", "list").unwrap()).unwrap().1)["items"].as_array().unwrap().len(), left, "{args}");
         }
     }
 

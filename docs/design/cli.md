@@ -243,6 +243,11 @@ import, export, delete asking).
 
 ## Building
 
+A command is a row of the table in `app/agent/src/commands.rs`: `commonty`
+takes no verb and no option that is not there, and prints its help from it.
+An option a command does not have is refused before the app is asked
+anything (`app/agent/tests/cli.rs`).
+
 Per service, as agent.md says: requests and their edge checks in
 `app/agent/src/proto.rs`, the name in `Service`, answers in the app (a
 `*_agent.rs` beside the service, as `photos_agent.rs`), the command in
