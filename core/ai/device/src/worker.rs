@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -168,6 +168,16 @@ pub struct Worker {
     live: Mutex<Option<Live>>,
     /// the process now, to end it while it answers
     now: Mutex<Option<Arc<Mutex<Child>>>>,
+    /// how often `end` was asked for
+    ends: AtomicU64,
+}
+
+/// What is asked of the engine from one moment on. An `end` since then ends
+/// this too: however late it comes to it, it starts no process
+#[derive(Clone, Copy)]
+pub struct Turn<'a> {
+    worker: &'a Worker,
+    began: u64,
 }
 
 /// Tests start their engine in a way of their own (feature `testing`)
@@ -189,15 +199,22 @@ pub fn this_program() -> Program {
 
 impl Worker {
     pub fn new(program: Program) -> Worker {
-        Worker { program, live: Mutex::new(None), now: Mutex::new(None) }
+        Worker { program, live: Mutex::new(None), now: Mutex::new(None), ends: AtomicU64::new(0) }
     }
 
     /// Ends the process, whatever it is doing: an answer being written fails
-    /// at once. The next one starts another
+    /// at once, and one that has yet to come to it fails too. The next turn
+    /// starts another
     pub fn end(&self) {
+        // before the process is looked for: one started since then sees it
+        self.ends.fetch_add(1, Ordering::SeqCst);
         if let Some(c) = self.now.lock().unwrap_or_else(|e| e.into_inner()).take() {
             end(&c);
         }
+    }
+
+    pub fn turn(&self) -> Turn<'_> {
+        Turn { worker: self, began: self.ends.load(Ordering::SeqCst) }
     }
 
     pub fn running(&self) -> bool {
@@ -221,22 +238,33 @@ impl Worker {
         *self.now.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.clone());
         Ok(Live { child, stdin, answers, model: None })
     }
+}
+
+impl Turn<'_> {
+    fn over(&self) -> bool {
+        self.worker.ends.load(Ordering::SeqCst) != self.began
+    }
 
     /// `f` with the process, started if there is none; one that failed is
     /// ended, and the next call starts another
     fn with<T>(&self, f: impl FnOnce(&mut Live) -> Result<T, String>) -> Result<T, String> {
-        let mut slot = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let w = self.worker;
+        let mut slot = w.live.lock().unwrap_or_else(|e| e.into_inner());
         // ended between two answers
-        if !self.running() {
+        if !w.running() {
             *slot = None;
+        }
+        if self.over() {
+            return Err("ended".into());
         }
         if slot.is_none() {
-            *slot = Some(self.start()?);
+            *slot = Some(w.start()?);
         }
-        let r = f(slot.as_mut().ok_or("no process")?);
+        // once more: an end as it started may have found no process yet
+        let r = if self.over() { Err("ended".into()) } else { f(slot.as_mut().ok_or("no process")?) };
         if r.is_err() {
             *slot = None;
-            self.now.lock().unwrap_or_else(|e| e.into_inner()).take();
+            w.now.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
         r
     }

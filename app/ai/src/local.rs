@@ -20,7 +20,7 @@ mod here {
     use commonty_ai::runtime::fetch::{Fetch, Https, Stoppable};
     use commonty_ai::runtime::store::Store;
     use commonty_ai_device::models::{self, Hardware, Model};
-    use commonty_ai_device::worker::{self, Worker};
+    use commonty_ai_device::worker::{self, Turn, Worker};
     use commonty_app_device::device::Device;
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -83,8 +83,8 @@ mod here {
     pub fn state(d: &Device) -> Value {
         let l = local();
         if l.hardware.get().is_none() && !l.looking.swap(true, Ordering::SeqCst) {
-            let began = d.behind(APP, |_| {
-                match local().worker.hardware() {
+            let began = d.behind(APP, |s| {
+                match using(s.device()).and_then(|t| t.hardware()) {
                     Ok(h) => drop(local().hardware.set(h)),
                     // asked again when the page is next drawn
                     Err(e) => eprintln!("AI: this computer's graphics card: {e}"),
@@ -180,32 +180,29 @@ mod here {
         Ok(json!({ "ok": true }))
     }
 
-    /// Said before anything of this sitting's is begun here
-    fn using(d: &Device) -> Result<(), String> {
+    /// Said before anything of this sitting's is begun here: its turn at the
+    /// engine, over with the sitting
+    fn using(d: &Device) -> Result<Turn<'static>, String> {
         // the lock first: `end` holds it while it ends the one before
         let mut last = held(&local().sitting);
         *last = Begun::now(d)?;
-        Ok(())
+        Ok(local().worker.turn())
     }
 
-    fn load(d: &Device, m: &Model) -> Result<(), String> {
+    fn load(d: &Device, m: &Model) -> Result<Turn<'static>, String> {
         let sitting = d.sitting();
-        using(d)?;
+        let turn = using(d)?;
         let path = store(d)?.checked(&m.file).map_err(|e| e.to_string())?;
         // checking takes a while: none is started for a sitting that is over
         if d.sitting() != sitting {
             return Err("locked".into());
         }
         // a card it was not chosen for may still hold it: tried, and the processor if not
-        let loaded = local().worker.load(&m.file.sha256, &path, true).map(drop);
-        // a lock just before it started found no engine to end
+        let loaded = turn.load(&m.file.sha256, &path, true);
         if d.sitting() != sitting {
-            if let Some(ended) = sitting {
-                end(d, ended);
-            }
             return Err("locked".into());
         }
-        loaded
+        loaded.map(|_| turn)
     }
 
     /// The model loaded before the first question, behind the window
@@ -242,14 +239,14 @@ mod here {
         let m = models::by_id(id).ok_or("that model is not on this device")?;
         // in use from here: the idle clock starts again when it is done
         local().used.fetch_add(1, Ordering::SeqCst);
-        load(d, &m)?;
+        let turn = load(d, &m)?;
         let mut job = job.clone();
         if let Job::Generate { limits, slot, .. } = &mut job {
             *slot = remember.then_some(0);
             limits.temperature = limits.temperature.or(Some(m.temperature));
             limits.top_p = limits.top_p.or(Some(m.top_p));
         }
-        let done = local().worker.run(&job, out);
+        let done = turn.run(&job, out);
         idle(d);
         Ok((done?, Ran { model: Some(ModelRef { id: m.id.into(), quant: m.file.quant.clone(), sha256: m.file.sha256.clone() }), ..Default::default() }))
     }

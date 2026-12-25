@@ -29,11 +29,11 @@ fn words_come_as_they_are_written_and_stop_ends_them() {
     let _one = alone();
     let w = worker();
     assert!(!w.running());
-    assert!(w.hardware().unwrap().ram > 1 << 30);
-    w.load(CHAT_SHA, &chat_model(), false).unwrap();
+    assert!(w.turn().hardware().unwrap().ram > 1 << 30);
+    w.turn().load(CHAT_SHA, &chat_model(), false).unwrap();
     let (mut first, mut n) = (None, 0);
     let began = Instant::now();
-    let d = w.run(&count(120), &mut |e| {
+    let d = w.turn().run(&count(120), &mut |e| {
         if matches!(e, Event::Text { text } if !text.is_empty()) {
             first.get_or_insert_with(|| began.elapsed());
             n += 1;
@@ -43,20 +43,20 @@ fn words_come_as_they_are_written_and_stop_ends_them() {
     assert!(n > 20 && d.usage.output >= n);
     assert!(first.unwrap() * 3 < began.elapsed(), "the first word came long before the last: {first:?} of {:?}", began.elapsed());
     let mut seen = 0;
-    let d = w.run(&count(4000), &mut |_| { seen += 1; if seen < 5 { Flow::Go } else { Flow::Stop } }).unwrap();
+    let d = w.turn().run(&count(4000), &mut |_| { seen += 1; if seen < 5 { Flow::Go } else { Flow::Stop } }).unwrap();
     assert_eq!((seen, d.finish), (5, Finish::Stopped));
     // Stop was that answer's alone
-    assert_eq!(w.run(&count(8), &mut |_| Flow::Go).unwrap().finish, Finish::Length);
+    assert_eq!(w.turn().run(&count(8), &mut |_| Flow::Go).unwrap().finish, Finish::Length);
 }
 
 #[test]
 fn ended_in_the_middle_it_fails_at_once_and_the_next_starts_another() {
     let _one = alone();
     let w = Arc::new(worker());
-    w.load(CHAT_SHA, &chat_model(), false).unwrap();
+    w.turn().load(CHAT_SHA, &chat_model(), false).unwrap();
     let w2 = w.clone();
     let mut ended = None;
-    let r = w.run(&count(4000), &mut |_| {
+    let r = w.turn().run(&count(4000), &mut |_| {
         if ended.is_none() {
             w2.end();
             ended = Some(Instant::now());
@@ -68,10 +68,10 @@ fn ended_in_the_middle_it_fails_at_once_and_the_next_starts_another() {
     assert!(!w.running());
     // no words go to an engine that was ended since its model was loaded
     let mut said = 0;
-    assert!(w.run(&count(4), &mut |_| { said += 1; Flow::Go }).is_err());
+    assert!(w.turn().run(&count(4), &mut |_| { said += 1; Flow::Go }).is_err());
     assert_eq!((said, w.running()), (0, false));
-    w.load(CHAT_SHA, &chat_model(), false).unwrap();
-    assert!(w.run(&count(4), &mut |_| Flow::Go).is_ok());
+    w.turn().load(CHAT_SHA, &chat_model(), false).unwrap();
+    assert!(w.turn().run(&count(4), &mut |_| Flow::Go).is_ok());
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn a_model_that_cannot_be_opened_is_said_and_nothing_is_left_running() {
     let w = worker();
     let bad = std::env::temp_dir().join(format!("not-a-model-{}", std::process::id()));
     std::fs::write(&bad, b"GGUF, it says").unwrap();
-    assert!(w.load("x", &bad, false).is_err());
+    assert!(w.turn().load("x", &bad, false).is_err());
     std::fs::remove_file(&bad).unwrap();
     assert!(!w.running());
 }
@@ -106,4 +106,28 @@ fn a_crash_of_the_engine_writes_no_file() {
     assert!(std::process::Command::new("sh").args(["-c", &format!("kill -ABRT {}", p.id())]).status().unwrap().success());
     let ended = p.wait().unwrap();
     assert_eq!((ended.signal(), ended.core_dumped()), (Some(6), false));
+}
+
+/// A lock that came first, or came as it was starting, finds no process to
+/// end: what was asked before it starts none after it, however late it comes
+#[test]
+fn what_was_asked_before_an_end_starts_no_engine_after_it() {
+    let _one = alone();
+    let w = Worker::new(std::sync::Arc::new(as_engine));
+    let late = w.turn();
+    w.end();
+    assert!(late.hardware().is_err() && !w.running());
+    // the next one does, and the late one neither uses nor ends it
+    w.turn().hardware().unwrap();
+    assert!(late.hardware().is_err() && w.running());
+    w.turn().hardware().unwrap();
+    // an end in the very moment it starts
+    let starting = std::sync::Arc::new(std::sync::OnceLock::<std::sync::Arc<Worker>>::new());
+    let of = starting.clone();
+    let w = std::sync::Arc::new(Worker::new(std::sync::Arc::new(move || {
+        of.get().unwrap().end();
+        as_engine()
+    })));
+    let _ = starting.set(w.clone());
+    assert!(w.turn().hardware().is_err() && !w.running());
 }
