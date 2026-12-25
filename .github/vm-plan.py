@@ -26,6 +26,7 @@ import zipfile
 CACHE = "cache.nixos.org-1:"
 # the releases tests' machines take 6 GB each to evaluate: one at a time
 HEAVY = threading.Lock()
+START = time.time()
 # builds GitHub's whole Ubuntu image, 50 minutes and 50 GB for this one test:
 # its own job builds it, and no other test waits
 ALONE = {"ci-vm-ubuntu-full"}
@@ -42,6 +43,14 @@ def flake(root=None, sha=None):
 
 
 def evaluated(ref, check):
+    at = time.time()
+    try:
+        return evaluated_(ref, check)
+    finally:
+        print(f"evaluated {check}: from {at - START:.0f} s, {time.time() - at:.0f} s", flush=True)
+
+
+def evaluated_(ref, check):
     ask = "c: { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; parts = c.config.passthru.parts or [ ]; }"
     args = ["nix", "eval", "--json", "--no-write-lock-file", f"{ref}#checks.x86_64-linux.{check}", "--apply", ask]
     if check.startswith(("releases-", "rollout")):
