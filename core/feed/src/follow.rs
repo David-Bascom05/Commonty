@@ -1,10 +1,10 @@
 //! A device's side of the feed: one connection to the nearest box that
 //! answers, carrying every space the device follows; the next box when it
-//! drops. Nothing is asked while nothing changes.
+//! drops or falls silent. Nothing is asked while nothing changes.
 
 use crate::wire::{self, Follow, Frame, Key, Want};
 use crate::{now, random, SpaceId, Topic};
-use commonty_transport::{NodeAddr, NodeKey, Transport};
+use commonty_transport::{Connection, NodeAddr, NodeKey, Transport};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,6 +13,25 @@ use tokio::sync::watch;
 const DIAL: Duration = Duration::from_secs(5);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MOST: Duration = Duration::from_secs(30);
+// A box whose packets are dropped closes nothing. The connection carries a
+// keep-alive every 5 s, so one that has brought nothing for SILENT_LOOKS
+// looks (6.5 s, a lost packet sent again within it) is silent. Looks are
+// counted, not time: a device that was asleep has not looked
+const LOOK: Duration = Duration::from_millis(500);
+const SILENT_LOOKS: u32 = 13;
+
+// returns once the box has not been heard for SILENT_LOOKS looks
+async fn silence(conn: &dyn Connection) {
+    let Some(mut heard) = conn.heard() else { return std::future::pending().await };
+    let mut still = 0;
+    while still < SILENT_LOOKS {
+        tokio::time::sleep(LOOK).await;
+        match conn.heard() {
+            Some(now) if now != heard => (heard, still) = (now, 0),
+            _ => still += 1,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -222,9 +241,16 @@ async fn run(
         backoff = BACKOFF_FIRST;
         let mut prefixes: HashMap<SpaceId, String> = w.spaces.iter().map(|s| (SpaceId::of(&s.prefix), s.prefix.clone())).collect();
         let mut run_of = 0u64;
+        let quiet = silence(conn.as_ref());
+        tokio::pin!(quiet);
+        let mut silent = false;
         loop {
             tokio::select! {
                 _ = conn.closed() => break,
+                _ = &mut quiet => {
+                    silent = true;
+                    break;
+                }
                 frame = wire::read(&mut rx_half) => {
                     let Ok(frame) = frame else { break };
                     match frame {
@@ -289,9 +315,15 @@ async fn run(
         }
         *connected.lock().unwrap_or_else(|e| e.into_inner()) = None;
         conn.close("done");
+        on(Event::Lost);
+        // a silent box is not dialled again while there is another: the one
+        // after it, at once
+        if silent && w.boxes.len() > 1 {
+            next = w.boxes.iter().position(|b| b.key == to.key).map_or(0, |i| i + 1);
+            continue;
+        }
         // the nearest again first: it may only have restarted
         next = 0;
-        on(Event::Lost);
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
             r = rx.changed() => if r.is_err() { return },

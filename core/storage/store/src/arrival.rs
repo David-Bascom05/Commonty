@@ -19,7 +19,8 @@ pub struct Read {
 /// The versions a reader does not see, and the older ones it sees instead
 #[derive(Clone, Default)]
 pub(super) struct Coming {
-    // not readable yet, or replaced by a version that is
+    // not readable yet, or replaced by a version that is: all of those, since
+    // one whose child is left out of the listing would be the newest there
     pub(super) unread: BTreeSet<VersionId>,
     // replaced only by versions on their way: still the reader's newest
     pub(super) still_newest: BTreeSet<VersionId>,
@@ -71,9 +72,8 @@ impl Client {
                 still_newest.insert(p);
             }
         }
-        let readable_child: BTreeSet<VersionId> = versions.iter().filter(|v| !coming.contains(&v.id)).filter_map(|v| v.parent).collect();
         let mut unread = coming;
-        unread.extend(replaced.into_iter().filter(|p| !readable_child.contains(p)));
+        unread.extend(replaced);
         self.coming = Arc::new(Coming { unread, still_newest });
     }
 
@@ -82,7 +82,7 @@ impl Client {
     pub fn on_its_way(&self, path: &str) -> bool {
         let Ok(path) = clean_path(path) else { return false };
         !self.coming.unread.is_empty()
-            && self.cat.index.versions[self.path_range(&path)].iter().any(|v| self.coming.unread.contains(&v.id) && !self.parents.contains(&v.id))
+            && self.cat.index.versions.of_path(path.as_bytes()).iter().any(|v| self.coming.unread.contains(&v.id) && !self.cat.index.versions.is_replaced(&v.id))
     }
 
     /// The file's last version this device can read, and whether a newer one

@@ -253,6 +253,7 @@ impl Worker {
                 "stripes": r.stripes, "rebuilt": r.rebuilt, "removed": r.removed,
                 "bad_pieces": r.bad_pieces, "waiting": r.waiting, "stuck": r.stuck,
                 "no_room": r.no_room, "lease_refused": r.lease_refused,
+                "relay_only": r.relay_only,
             }}),
         )
     }
@@ -864,23 +865,29 @@ mod fleet_boxes_tests {
     use super::*;
     use std::io::{Read, Write};
 
-    // a Worker whose answers are `answers` in turn: None never answers
+    // a Worker whose answers are `answers` in turn, the last one to every try
+    // from there on; None never answers. Each try has a thread of its own, so
+    // a slow one holds up no other
     fn worker(answers: Vec<Option<(u16, &'static str)>>) -> String {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}", server.local_addr().unwrap());
         std::thread::spawn(move || {
-            let mut hung = Vec::new();
-            for answer in answers {
-                let Ok((mut c, _)) = server.accept() else { return };
-                let Some((status, body)) = answer else {
-                    hung.push(c);
-                    continue;
-                };
-                let mut request = [0; 4096];
-                let _ = c.read(&mut request);
-                let _ = write!(c, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            for (n, c) in server.incoming().enumerate() {
+                let Ok(mut c) = c else { return };
+                let answer = answers[n.min(answers.len() - 1)];
+                std::thread::spawn(move || {
+                    let (mut request, mut some) = (Vec::new(), [0; 4096]);
+                    // whole, or until the asker has given up
+                    while answer.is_none() || !request.ends_with(b"\r\n\r\n{}") {
+                        match c.read(&mut some) {
+                            Ok(n) if n > 0 => request.extend_from_slice(&some[..n]),
+                            _ => return,
+                        }
+                    }
+                    let Some((status, body)) = answer else { return };
+                    let _ = write!(c, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                });
             }
-            std::thread::sleep(Duration::from_secs(30));
         });
         at
     }
@@ -895,7 +902,7 @@ mod fleet_boxes_tests {
             assert_eq!(fleet_boxes_within(&at, &key, total, each).unwrap(), Vec::new(), "{first:?}");
         }
         // a Worker that never answers is given up on in time
-        let at = worker(vec![None; 16]);
+        let at = worker(vec![None]);
         let began = std::time::Instant::now();
         assert!(fleet_boxes_within(&at, &key, Duration::from_secs(3), each).is_err());
         assert!(began.elapsed() < Duration::from_secs(5));

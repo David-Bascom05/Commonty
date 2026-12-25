@@ -558,13 +558,13 @@ fn home_loss_status_checks_holders_and_never_certifies_metadata_by_piece_count()
     assert!(warnings.iter().any(|s| s.starts_with("BEST EFFORT:")), "{warnings:?}");
 
     // A catalog claiming three holders of one piece is not three pieces.
-    for b in w.c.cat.bundles.values_mut() {
+    w.c.cat.bundles.change(|_| true, |b| {
         if let Some(st) = &mut b.stripe {
             for h in &mut st.holders {
                 h.piece = 0;
             }
         }
-    }
+    });
     assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
     assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
 }

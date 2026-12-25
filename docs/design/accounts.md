@@ -254,6 +254,17 @@ Decided with David 2026-12-06; not implemented yet.
 - Email goes to a member's own outside address for two things only: an
   invite, and a new way in added to the account (accounts' Worker hands each
   to the mail side; email.md).
+- **No answer.** A sign-in step waits at most 15 seconds for the services, all
+  its calls together and at most 10 for any one, so that the boxes' copy of
+  the log still has a turn when the users service says nothing. Time spent
+  stretching a password does not count. Then it says Commonty's servers cannot
+  be reached, and the same button tries again. A request given up on may still
+  arrive, as with any timeout: a sign-up goes on from where it stood.
+
+- **A phone without a screen lock** can make no key that needs the person,
+  so before any way in it says to set one, with a button to Android's screen
+  for it, and goes on by itself once there is one. It never makes a weaker
+  key instead.
 
 ## Adding a device
 
@@ -574,6 +585,9 @@ once; each service says what its rungs mean and checks them at its edge.
   invite alone, and keeps its account until it closes it or an admin
   removes it.
 
+Programs, computers and sites are not granted rungs: they use limited keys,
+which lend part of a person's rung and never more (limited-keys.md).
+
 ### The access record
 
 - Every organisation, and every person who shares something, has one access
@@ -879,7 +893,7 @@ owner-only privacy goal.
 - Later, a box will vouch that its owner may join with a ring signature: one
   of the fleet's qualifying boxes vouches, without saying which.
 - The public repository and releases hold, per admin box: an opaque name
-  (`box-7f3a`; `home1` is older), its architecture, drivers, time zone, TPM
+  (`box-7f3a`), its architecture, drivers, time zone, TPM
   bank and disks by their partitions' random ids, its public keys and its
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails

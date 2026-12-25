@@ -55,58 +55,11 @@ crate::computer: pub const MIN_HOME: u64
 crate::computer: pub const MIN_MEMORY: u64
 crate::computer: pub const MIN_ROOT: u64
 crate::computer: pub const OVERHEAD: u64
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, offset: u64 }
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
-crate::games: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
-crate::games: #[derive(Debug, Deserialize)] pub struct Ask
-crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub node: String
-crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub req: Option<Value>
-crate::games: #[derive(Debug, Deserialize)] pub struct Ask :: pub verb: Option<Verb>
-crate::games: #[derive(Default)] pub struct OneAtATime
-crate::games: impl Default for Games
-crate::games: impl Drop for Held
-crate::games: impl Games
-crate::games: impl Games :: pub fn places(&self, id: &str, wait: Duration) -> Result<(Counted<impl FnMut()>, Held, Counted<impl FnMut()>), String>
-crate::games: impl Games :: pub fn queue(&self, id: &str) -> Option<Counted<impl FnMut()>>
-crate::games: impl Games :: pub fn slot(&self) -> Option<Counted<impl FnMut()>>
-crate::games: impl OneAtATime
-crate::games: impl OneAtATime :: pub fn take(self: &Arc<Self>, id: &str, wait: Duration) -> Option<Held>
-crate::games: impl<F: FnMut()> Drop for Counted<F>
-crate::games: pub const AT_ONCE: usize
-crate::games: pub const COPY_MAX: u64
+crate::games: pub const ASLEEP_COPY: &str
+crate::games: pub const ASLEEP_META: &str
 crate::games: pub const FILES: [&str; 4]
-crate::games: pub const LINE_MAX: u64
-crate::games: pub const PIECE: u64
 crate::games: pub const SETTINGS: &str
-crate::games: pub const WATCH_EVERY: Duration
-crate::games: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
-crate::games: pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(Vec<u8>, bool), String>
-crate::games: pub fn deadline(req: &Value) -> Duration
 crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
-crate::games: pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value
-crate::games: pub fn game_of(k: Option<&Kept>) -> Value
-crate::games: pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String>
-crate::games: pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>)
-crate::games: pub fn memory_mib(r: &Record) -> u32
-crate::games: pub fn open(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String>
-crate::games: pub fn parse(line: &str) -> Result<Ask, String>
-crate::games: pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String>
-crate::games: pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
-crate::games: pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record>
-crate::games: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
-crate::games: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
-crate::games: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
-crate::games: pub fn wakeable(r: &Record) -> Result<(), String>
-crate::games: pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>)
-crate::games: pub struct Counted<F: FnMut()>(F)
-crate::games: pub struct Games
-crate::games: pub struct Games :: pub catalogue: Catalogue
-crate::games: pub struct Games :: pub channels: Arc<OneAtATime>
-crate::games: pub struct Games :: pub waking: Arc<OneAtATime>
-crate::games: pub struct Held
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub boot: String
 crate::host: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct State :: pub computers: BTreeMap<String, Record>

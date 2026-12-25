@@ -163,7 +163,7 @@ with subtest("a device back after a week away catches up within seconds, files a
     # A build without home-loss protection (src/protection.rs) keeps no
     # retention on the boxes and makes no recovery commit at all
     laptop.succeed("test -e /tmp/phone/recovery-homes")
-    if a1.execute("test -d /data/storage/.retained-v1")[0] == 0:
+    if nix["protects"]:
         laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
     else:
         laptop.succeed("test ! -e /tmp/house/recovery-flush-seq")

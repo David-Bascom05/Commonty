@@ -383,10 +383,33 @@ Risks, and what meets them:
   them. Deleting covered objects with Write, rather than Owner, is a
   change to storage's delete tickets (shared-content.md, Who reads and
   writes, rule 6): a ticket class that deletes only objects a newer signed
-  snapshot covers.
+  snapshot covers. Where the whole does not fit in one object (4 MB, about
+  2 MB of text), a device writes what it has added itself since its last
+  snapshot, in as many objects as that takes, so each change is stored
+  twice at most until the first copy goes. Once a device that wrote in the
+  page is removed, whose own objects are refused from then on, each device
+  that has its changes writes them into a snapshot in the same way.
 - A new device reads the newest snapshot and the updates after it. Phones
   read a snapshot without history (Loro's shallow snapshot) unless the
   person opens page history.
+- Words written in a block that another device deleted, or joined to
+  another, before it had seen them come back: the block with only those
+  words, where it was. Each device works that out from the document when the
+  page is first read after a start, an unlock or a join, and all come to the
+  same block. Its limit: a device that has only a copy without the older
+  history leaves the block deleted until one with the whole history has
+  brought it back.
+- A page made in a page, or moved there, by a device that did not know it
+  was deleted stands at the top level of its section, with all that is in
+  it. What the deletion had seen in the page goes with it.
+- Deleting a page takes it off the list and deletes nothing in it. Each
+  section lists its deleted pages, and one put back stands where it stood
+  with all that was in it.
+- A deleted row or column of a table is in nothing that reads the table,
+  and keeps its cells: the table lists what was deleted, and it is put back
+  with them. A row deleted on one device and moved on another is deleted.
+  An app from before this list shows a deleted row at the bottom of its
+  table, and one deleted again there is gone with its cells.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
@@ -503,6 +526,20 @@ the document model in JavaScript).
 - Positions go to Rust in UTF-16 units, which the engine takes directly
   (Loro's `splice_utf16`). Other people's cursors are the engine's stable
   cursors, sent in `live` frames.
+- Edits wait in the window, in their order, until the app has answered for
+  each: an error is tried again after 3 s, a refused one is shown with its
+  text. Before a lock or a close the window hands over what it holds, for 2 s
+  at most. Two limits: an edit whose answer never comes holds up those after
+  it until a lock (sent twice, a split would double text), and after a lock
+  the app made by itself, what is typed before the first answer that says so
+  is not kept.
+- Pages are read one at a time, and a read is waited for however long it
+  takes. One that never answers holds up every read after it until a lock:
+  the open page shows nothing new from other devices and another page does
+  not open, while what is typed still goes to the app.
+- A table cell that could not be saved shows the saved value again, and the
+  error names what was typed. Its limit: with a full disk the app has the new
+  value in memory, so the table can show it before the disk has it.
 - Slash commands, drag handles (a tree move), selection across blocks,
   keyboard moves of blocks, Markdown shortcuts as typed (`# `, `- `, `[] `,
   `> `, three backticks).

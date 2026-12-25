@@ -550,10 +550,19 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - Files are fetched to a device when first opened (phones do not keep every
   attachment), the same as other storage files; the record lists the id,
   name and size under `commontyAttachments`, which an app cannot set.
-- Limit: 50 MB a file for now (Bitwarden's is 500 MB). A file is held whole
-  in memory (the request, the file, its storage copy); 500 MB waits for
-  streaming through the storage client. The loopback servers' 8 MB request
-  limit is raised for Passwords alone, by the handler.
+- Limit: 500 MB a file, Bitwarden's own. An app's upload and download are
+  streamed, never held whole. The loopback server reads the head, admits it,
+  and only for a signed-in sender's attachment upload keeps the body in a file
+  of its own (private, in Passwords' folder, gone with the answer; the body is
+  the app's ciphertext, and never the only copy of anything, as nothing is
+  answered until the member's storage has the file). The sealed file's MAC is
+  checked over all of it first, in constant time; then it is opened a piece at
+  a time into the storage client (`put_reader`), the vault held only to ask
+  and to list, never while the file is written. A download is sealed as it is
+  sent: one pass for the MAC (which comes first in the binary form), a second
+  for the bytes, each a piece of 4 MiB read from the storage with the storage
+  free between pieces. A file this window holds whole (adds from the screen,
+  exports, a file Send, an import) stays at 50 MB.
 
 ### Push and live changes
 
@@ -753,7 +762,7 @@ endpoints a new feature calls, a minimum server version.
   Bitwarden's GitHub releases), the desktop app (Linux AppImage; Windows and
   macOS installers), the Android APK (GitHub releases).
 - Contract tests, `tests/passwords/`, against the server built from the
-  branch, with storage on the test boxes the app tests already use:
+  branch, with storage on the boxes in VMs the app tests already use:
   - Command line client: SSO login with the PIN step answered by the test,
     each item type made, changed, trashed, restored; folders; attachments;
     import; sync after a change from a second device.

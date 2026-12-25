@@ -20,6 +20,8 @@
 //! `signer`". Who is a member or a guest, and who manages a thing, come from
 //! the names log and the access records (`Facts`), never from a guest's word.
 
+pub mod access;
+
 pub type Key = [u8; 32];
 
 /// Seconds an invite link stays open.

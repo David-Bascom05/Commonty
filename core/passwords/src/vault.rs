@@ -5,6 +5,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One Passwords file as storage lists it
@@ -38,6 +39,19 @@ pub trait Store: Send + Sync {
     }
     /// One file's bytes (an attachment: `load` leaves `files/` out)
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
+    /// A file written from `reader` as it is read, not held whole: the member's storage takes it
+    /// a piece at a time. A store without that holds it
+    fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        std::io::Read::take(reader, MOST_ATTACHMENT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        self.put(name, &bytes)
+    }
+    /// `len` bytes of a file from `from` (fewer at its end): what a download reads a piece at a time
+    fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+        let all = self.get(name)?;
+        let from = (from as usize).min(all.len());
+        Ok(all[from..(from + len).min(all.len())].to_vec())
+    }
     /// Several writes and deletes (`None` deletes) as one: a store whose every
     /// write is a round trip (the member's storage saves once) takes them together
     fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
@@ -99,10 +113,14 @@ impl Store for Buffered<'_> {
     }
 }
 
-/// The most an attachment may be, in bytes. Bitwarden's own is 500 MB; a
-/// file is held whole in memory here (the request, the file, its storage
-/// copy), so this stays lower until it can be streamed
-pub const MOST_ATTACHMENT: u64 = 50 * 1024 * 1024;
+/// The most an attachment may be, in bytes: Bitwarden's own. A Bitwarden app's upload and download
+/// are streamed (a file of its own on the disk for the upload, the member's storage a piece at a
+/// time), never held whole
+pub const MOST_ATTACHMENT: u64 = 500 * 1024 * 1024;
+
+/// The most a file may be where it is held whole in memory: what this window adds, saves and
+/// exports, what an import reads, a file Send
+pub const MOST_HELD: u64 = 50 * 1024 * 1024;
 
 /// Milliseconds since 1970
 pub fn now_ms() -> i64 {
@@ -476,32 +494,67 @@ impl Vault {
         Ok(())
     }
 
-    /// An attachment added: the plain file first, then the record that lists
+    /// An attachment added from memory: the plain file first, then the record that lists
     /// it, so a record never lists a file that is not there
     pub fn add_attachment(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, plain: &[u8]) -> Result<Value, VaultError> {
+        if plain.len() as u64 > MOST_HELD {
+            return Err(VaultError::Bad(format!("a file this window adds is at most {} MB", MOST_HELD / 1_048_576)));
+        }
+        self.check_attachment(item, att, name)?;
+        store.put(&file_name(item, att), plain).map_err(VaultError::Storage)?;
+        self.add_attachment_record(store, item, att, name, plain.len() as u64)
+    }
+
+    /// Whether this attachment may be added to this item
+    pub fn check_attachment(&self, item: &str, att: &str, name: &str) -> Result<(), VaultError> {
         if self.copies.contains_key(item) {
             return Err(VaultError::Conflict);
         }
-        let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+        let r = self.items.get(item).ok_or(VaultError::NotFound)?;
         if !valid_attachment_id(att) {
             return Err(VaultError::Bad("a bad attachment id".into()));
-        }
-        if plain.len() as u64 > MOST_ATTACHMENT {
-            return Err(VaultError::Bad(format!("an attachment is at most {} MB", MOST_ATTACHMENT / 1_048_576)));
         }
         if name.is_empty() || name.len() > 1000 {
             return Err(VaultError::Bad("an attachment has a name".into()));
         }
-        let mut list = attachments(&r);
+        let list = attachments(r);
         if list.len() >= 100 || list.iter().any(|a| a["id"] == att) {
             return Err(VaultError::Bad("too many attachments, or this one is there".into()));
         }
-        store.put(&file_name(item, att), plain).map_err(VaultError::Storage)?;
-        list.push(json!({ "id": att, "fileName": name, "size": plain.len() }));
-        r[crate::cipher::ATTACHMENTS] = Value::Array(list);
-        self.save_item(store, r).inspect_err(|_| {
+        Ok(())
+    }
+
+    /// The record that lists an attachment whose file is already stored (`attachment_file`): a
+    /// file that cannot be listed is taken off again. The upload by a Bitwarden app writes
+    /// the file without holding the vault, and lists it here
+    pub fn add_attachment_record(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, size: u64) -> Result<Value, VaultError> {
+        let listed = (|| {
+            self.check_attachment(item, att, name)?;
+            if size > MOST_ATTACHMENT {
+                return Err(VaultError::Bad(format!("an attachment is at most {} MB", MOST_ATTACHMENT / 1_048_576)));
+            }
+            let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+            let mut list = attachments(&r);
+            list.push(json!({ "id": att, "fileName": name, "size": size }));
+            r[crate::cipher::ATTACHMENTS] = Value::Array(list);
+            self.save_item(store, r)
+        })();
+        if listed.is_err() {
             let _ = store.delete(&file_name(item, att));
-        })
+        }
+        listed
+    }
+
+    /// Where an attachment's plain file is kept
+    pub fn attachment_file(item: &str, att: &str) -> String {
+        file_name(item, att)
+    }
+
+    /// An attachment's name and size, from its record
+    pub fn attachment_info(&self, item: &str, att: &str) -> Option<(String, u64)> {
+        let (r, _) = self.item(item)?;
+        let a = attachments(&r).into_iter().find(|a| a["id"] == att)?;
+        Some((a["fileName"].as_str().unwrap_or_default().to_string(), a["size"].as_u64().unwrap_or(0)))
     }
 
     /// An attachment taken off: the record first, then the file
@@ -527,6 +580,9 @@ impl Vault {
     pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError> {
         let (r, _) = self.item(item).ok_or(VaultError::NotFound)?;
         let a = attachments(&r).into_iter().find(|a| a["id"] == att).ok_or(VaultError::NotFound)?;
+        if a["size"].as_u64().unwrap_or(0) > MOST_HELD {
+            return Err(VaultError::Bad(format!("a file over {} MB is for a Bitwarden app: this window does not hold it", MOST_HELD / 1_048_576)));
+        }
         let bytes = store.get(&file_name(item, att)).map_err(VaultError::Storage)?;
         Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
     }
@@ -632,6 +688,48 @@ impl Vault {
     }
 }
 
+/// A stored file read from its start, a piece at a time: never more than a piece in memory, and
+/// the store free between pieces (a slow reader holds nothing up)
+pub struct StoredFile {
+    store: std::sync::Arc<dyn Store>,
+    name: String,
+    at: u64,
+    len: u64,
+    piece: Vec<u8>,
+    used: usize,
+}
+
+/// The size of a piece
+const PIECE: usize = 4 * 1024 * 1024;
+
+impl StoredFile {
+    /// `len` bytes, as the record says: a file that is shorter is an error, never a short answer
+    pub fn new(store: std::sync::Arc<dyn Store>, name: String, len: u64) -> StoredFile {
+        StoredFile { store, name, at: 0, len, piece: Vec::new(), used: 0 }
+    }
+}
+
+impl std::io::Read for StoredFile {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.used == self.piece.len() {
+            if self.at >= self.len {
+                return Ok(0);
+            }
+            let want = (self.len - self.at).min(PIECE as u64) as usize;
+            self.piece = self.store.get_range(&self.name, self.at, want).map_err(std::io::Error::other)?;
+            if self.piece.len() != want {
+                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "a file shorter than its record says"));
+            }
+            self.at += want as u64;
+            self.used = 0;
+        }
+        let n = out.len().min(self.piece.len() - self.used);
+        out[..n].copy_from_slice(&self.piece[self.used..self.used + n]);
+        self.used += n;
+        Ok(n)
+    }
+}
+
 /// Memory as a store, for tests and for the window's previews
 #[derive(Default)]
 pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>);
@@ -668,6 +766,42 @@ mod tests {
 
     fn login(name: &str) -> Value {
         json!({ "type": 1, "name": name, "login": { "username": "ana", "password": "p" } })
+    }
+
+    // a file is read from its store in pieces of at most `PIECE`, each asked on its own (the store
+    // free between them), whole and in order; one shorter than its record says is an error
+    #[test]
+    fn a_stored_file_is_read_in_pieces() {
+        struct Spy(MemoryStore, std::sync::Mutex<Vec<(u64, usize)>>);
+        impl Store for Spy {
+            fn load(&self) -> Result<Vec<Stored>, String> {
+                self.0.load()
+            }
+            fn put(&self, n: &str, b: &[u8]) -> Result<(), String> {
+                self.0.put(n, b)
+            }
+            fn delete(&self, n: &str) -> Result<(), String> {
+                self.0.delete(n)
+            }
+            fn get(&self, _: &str) -> Result<Vec<u8>, String> {
+                Err("never the whole file".into())
+            }
+            fn get_range(&self, n: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+                self.1.lock().unwrap().push((from, len));
+                self.0.get_range(n, from, len)
+            }
+        }
+        let spy = std::sync::Arc::new(Spy(MemoryStore::default(), Default::default()));
+        let plain: Vec<u8> = (0..(2 * PIECE + 1000)).map(|i| (i % 249) as u8).collect();
+        spy.put("files/a/b", &plain).unwrap();
+        let mut got = Vec::new();
+        StoredFile::new(spy.clone(), "files/a/b".into(), plain.len() as u64).read_to_end(&mut got).unwrap();
+        assert!(got == plain);
+        let asked = spy.1.lock().unwrap().clone();
+        assert_eq!(asked, [(0, PIECE), (PIECE as u64, PIECE), (2 * PIECE as u64, 1000)]);
+        // the record says more than the file holds
+        let err = StoredFile::new(spy, "files/a/b".into(), plain.len() as u64 + 5).read_to_end(&mut Vec::new()).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
     }
 
     #[test]

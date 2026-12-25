@@ -13,10 +13,24 @@ export function markdown(source, opts = {}) {
     link: opts.link ?? defaultLink,
     image: opts.image ?? null,
   };
-  const text = String(source ?? "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "");
+  const text = uncommented(String(source ?? "").replace(/\r\n?/g, "\n"));
   const out = document.createDocumentFragment();
   out.append(...blocks(text.split("\n"), ctx, 0));
   return out;
+}
+
+// Without its comments. The text may be anyone's (a repository's README):
+// like everything here, in time that grows with its length, not its square
+function uncommented(text) {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("<!--", from);
+    const close = open < 0 ? -1 : text.indexOf("-->", open + 4);
+    if (close < 0) return out + text.slice(from);
+    out += text.slice(from, open);
+    from = close + 3;
+  }
 }
 
 export function defaultLink(url) {
@@ -24,12 +38,14 @@ export function defaultLink(url) {
   return /^(https?:\/\/|mailto:)/i.test(u) ? u : null;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+// No pattern here lets two neighbours take the same characters: a long run
+// of them would be tried in every split
+const FENCE = /^ {0,3}(`{3,}|~{3,}(?!~))\s*(?!\s)([^`\s]*)(?![^`\s])[^`]*$/;
+const HEADING = /^ {0,3}(#{1,6})(?=[ \t]|$)/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
-const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+(.*))?$/;
-const TABLE_SEP = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+([\s\S]*))?$/;
+const TABLE_SEP = /^(?: {0,3}\|)?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
 const SETEXT = /^ {0,3}(=+|-+)\s*$/;
 
 function blocks(lines, ctx, depth) {
@@ -59,7 +75,7 @@ function blocks(lines, ctx, depth) {
       continue;
     }
     if ((m = HEADING.exec(line))) {
-      out.push(el(`h${m[1].length}`, {}, inline(m[2] ?? "", ctx)));
+      out.push(el(`h${m[1].length}`, {}, inline(headingText(line.slice(m[0].length)), ctx)));
       i++;
       continue;
     }
@@ -112,6 +128,20 @@ function blocks(lines, ctx, depth) {
     out.push(el("p", {}, inline(para.join("\n"), ctx)));
   }
   return out;
+}
+
+// a heading's words: without the spaces around them, or the "#"s that close it
+function headingText(s) {
+  const space = (c) => c === " " || c === "\t";
+  let a = 0;
+  let b = s.length;
+  while (a < b && space(s[a])) a++;
+  while (b > a && space(s[b - 1])) b--;
+  let c = b;
+  while (c > a && s[c - 1] === "#") c--;
+  if (c < b && (c === a || space(s[c - 1]))) b = c;
+  while (b > a && space(s[b - 1])) b--;
+  return s.slice(a, b);
 }
 
 function cells(line) {
@@ -178,16 +208,23 @@ function items(lines, start, ctx, depth) {
 function inline(src, ctx) {
   const out = [];
   let buf = "";
-  const flush = () => { if (buf) { out.push(document.createTextNode(buf)); buf = ""; } };
+  // the buffer's last two characters: reading them off a long one copies it
+  let tail = "";
+  const add = (s) => { buf += s; tail = (tail + s).slice(-2); };
+  const flush = () => { if (buf) out.push(document.createTextNode(buf)); buf = ""; tail = ""; };
+  // each looked for once over the whole line: where each "[" closes, and
+  // which marks have nothing left to close them
+  let pairs = null;
+  const unclosed = new Set();
   let i = 0;
   while (i < src.length) {
     const c = src[i];
     const rest = src.slice(i);
     let m;
-    if (c === "\\" && /^[\\`*_{}[\]()#+\-.!|~<>"']/.test(src[i + 1] ?? "")) { buf += src[i + 1]; i += 2; continue; }
+    if (c === "\\" && /^[\\`*_{}[\]()#+\-.!|~<>"']/.test(src[i + 1] ?? "")) { add(src[i + 1]); i += 2; continue; }
     if (c === "\n") {
-      if (/ {2,}$/.test(buf) || buf.endsWith("\\")) { buf = buf.replace(/( {2,}|\\)$/, ""); flush(); out.push(el("br")); }
-      else buf += " ";
+      if (tail === "  " || tail.endsWith("\\")) { buf = buf.replace(/( {2,}|\\)$/, ""); flush(); out.push(el("br")); }
+      else add(" ");
       i++;
       continue;
     }
@@ -203,10 +240,11 @@ function inline(src, ctx) {
       i += m[0].length;
       continue;
     }
-    if (c === "<" && (m = /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?\/?>/.exec(rest))) { i += m[0].length; continue; }
+    if (c === "<" && (m = /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/.exec(rest))) { i += m[0].length; continue; }
     if ((c === "!" && src[i + 1] === "[") || c === "[") {
       const img = c === "!";
-      const r = bracket(src, img ? i + 1 : i);
+      pairs ??= brackets(src);
+      const r = bracket(src, img ? i + 1 : i, pairs);
       if (r) {
         flush();
         const label = src.slice((img ? i + 1 : i) + 1, r.close);
@@ -220,38 +258,44 @@ function inline(src, ctx) {
         continue;
       }
     }
-    if ((c === "*" || c === "_" || c === "~") && (m = emphasis(rest))) {
+    if ((c === "*" || c === "_" || c === "~") && (m = emphasis(rest, unclosed))) {
       flush();
       out.push(el(m.tag, {}, inline(m.inner, ctx)));
       i += m.length;
       continue;
     }
-    buf += c;
+    add(c);
     i++;
   }
   flush();
   return out;
 }
 
-// [label](url "title") from `at`, the label's brackets balanced
-function bracket(src, at) {
-  let depth = 0;
-  let k = at;
-  for (; k < src.length; k++) {
-    if (src[k] === "\\") { k++; continue; }
-    if (src[k] === "[") depth++;
-    else if (src[k] === "]" && --depth === 0) break;
+// where the "[" at each place closes, the brackets between balanced
+function brackets(src) {
+  const open = [];
+  const pairs = new Map();
+  for (let k = 0; k < src.length; k++) {
+    if (src[k] === "\\") k++;
+    else if (src[k] === "[") open.push(k);
+    else if (src[k] === "]" && open.length) pairs.set(open.pop(), k);
   }
-  if (k >= src.length || src[k + 1] !== "(") return null;
-  const m = /^\(\s*(<[^>]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+("[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/.exec(src.slice(k + 1));
+  return pairs;
+}
+
+// [label](url "title") from `at`
+function bracket(src, at, pairs) {
+  const k = pairs.get(at);
+  if (k === undefined || src[k + 1] !== "(") return null;
+  const m = /^\(\s*(?!\s)(<[^>]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+("[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/.exec(src.slice(k + 1));
   if (!m) return null;
   return { close: k, url: m[1].replace(/^<|>$/g, ""), end: k + 1 + m[0].length };
 }
 
-function emphasis(s) {
+function emphasis(s, unclosed) {
   const forms = [["**", "strong"], ["__", "strong"], ["~~", "del"], ["*", "em"], ["_", "em"]];
   for (const [mark, tag] of forms) {
-    if (!s.startsWith(mark)) continue;
+    if (!s.startsWith(mark) || unclosed.has(mark)) continue;
     const body = s.slice(mark.length);
     if (!body || /^\s/.test(body)) continue;
     let from = mark.length;
@@ -259,13 +303,14 @@ function emphasis(s) {
       const k = s.indexOf(mark, from);
       if (k < 0) break;
       from = k + 1;
-      const inner = s.slice(mark.length, k);
       // the closing mark follows a word, and `_` closes only before a non-word
-      if (inner && !/\s$/.test(inner) && !(mark[0] === "_" && /\w/.test(s[k + mark.length] ?? ""))
+      if (k > mark.length && !/\s/.test(s[k - 1]) && !(mark[0] === "_" && /\w/.test(s[k + mark.length] ?? ""))
         && !(mark.length === 1 && s[k + 1] === mark)) {
-        return { tag, inner, length: k + mark.length };
+        return { tag, inner: s.slice(mark.length, k), length: k + mark.length };
       }
     }
+    // what closed none here closes none further on either
+    unclosed.add(mark);
   }
   return null;
 }
