@@ -134,7 +134,12 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "draftRead" if OPEN.load(Ordering::SeqCst) => Ok(json!({ "drafts": DRAFTS.lock().unwrap().iter().rev().map(|(n, v)| json!({ "name": n, "item": v })).collect::<Vec<_>>() })),
-        "draftDrop" if OPEN.load(Ordering::SeqCst) => {
+        // slow, as on a busy device: what closes Passwords must wait for it
+        "draftDrop" => {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            if !OPEN.load(Ordering::SeqCst) {
+                return Err("Passwords is closed".into());
+            }
             let name = action["name"].as_str().unwrap_or("");
             DRAFTS.lock().unwrap().retain(|(n, _)| n != name);
             Ok(Value::Null)

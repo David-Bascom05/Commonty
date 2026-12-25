@@ -2347,6 +2347,8 @@ fn desktop() -> Vec<Step> {
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw-settings') && !document.querySelector('.locked.over')"),
+        // the entry discarded at Close now is gone, not back as an unfinished one
+        s("PasswordsDiscardedStaysGone", "new Promise((r) => setTimeout(r, 600))", "=document.querySelectorAll('.pw c-listitem').length > 0 && !document.querySelector('.pw-unfinished') && !document.querySelector('.pw-name-input')"),
         // what is typed and not saved is kept as it is typed (draft.rs) and is there again after a lock: the form
         // opens where it was, "Not saved yet", nothing of it in the page's storage; Discard drops it
         s("PasswordsDraftNew", "__w.click('.pw-top c-button', 'New')", ".pw-name-input"),

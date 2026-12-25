@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcile, toKeep, blank, newName } from "./draft.js";
+import { reconcile, toKeep, blank, newName, inOrder } from "./draft.js";
 
 const entry = { id: "a1", type: 1, name: "Mail", revisionDate: "2026-12-20T10:00:00Z", login: { username: "ana", password: "old" } };
 
@@ -32,4 +32,20 @@ test("what is kept carries none of what the screen adds, and a shared entry is n
 test("each new entry has a name of its own", () => {
   assert.notEqual(newName(), newName());
   assert.match(newName(), /^[A-Za-z0-9-]{1,64}$/);
+});
+
+test("a drop never overtakes the keep before it, and nothing goes on before both are over", async () => {
+  const kept = new Set(), q = inOrder();
+  const soon = (ms, f) => new Promise((r) => setTimeout(() => { f(); r(); }, ms));
+  let out = false;
+  q.run(() => { out = true; return soon(30, () => kept.add("a")); });
+  assert.equal(out, true, "the first goes out at once");
+  q.run(() => Promise.reject(new Error("refused"))).catch(() => {});
+  q.run(() => soon(1, () => kept.delete("a")));
+  await q.done();
+  assert.equal(kept.size, 0);
+  await q.done();
+  out = false;
+  q.run(() => { out = true; return Promise.resolve(); });
+  assert.equal(out, true, "and at once again when none is on its way");
 });
