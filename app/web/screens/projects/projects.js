@@ -47,7 +47,7 @@ const shapes = new Map();
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
   place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0;
-  boardMemo = null; cards = new Map(); drafts.clear();
+  boardMemo = null; cards = new Map(); drafts.clear(); drawnAt = "";
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
 
