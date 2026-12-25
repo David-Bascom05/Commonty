@@ -72,7 +72,7 @@ THREADS = {
     "app/computers/src/computers.rs": (1, "no: it waits for the terminal it opened to end, and reads away what that says"),
     "app/photos/src/map.rs": (1, "no: the weekly check of the public map files"),
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
-    "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
+    "app/tauri/src/oslock.rs": (4, "no: they hear of the system's lock, and lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
@@ -87,7 +87,7 @@ THREADS = {
     "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
-    "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
+    "app/tauri/src/lib.rs": (9, "a phone's lock itself; a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
 }
 # Statics that can hold something, of an app's crates and the window's. What an
 # app holds of a sitting is in the device's memory (app/device/src/sitting.rs),
