@@ -4,26 +4,30 @@
 //! device of the same person chose; and that nobody is told a no.
 use crate::{Ask, PeopleExt};
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
-use commonty_accounts::transport::Http;
+use commonty_accounts::transport::{Answer, Http, Transport};
 use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::signin::DEVICE;
 use commonty_accounts_worker::allowance::{self as al, Token, STAMP};
-use commonty_accounts_worker::local::serve;
+use commonty_accounts_worker::local::serve_ahead;
 use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::SignIn;
 use commonty_app_device::device::{now, Device};
-use commonty_app_device::signin::Config;
+use commonty_app_device::signin::{Config, Speak};
 use commonty_app_keystore::FileStore;
+use commonty_people::item::{Item, Pass, Say, SEALED};
 use commonty_people::list::Who;
-use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage_net::allowance::BoxEntry;
-use commonty_storage_net::people::Inboxes;
+use commonty_storage_net::people::{Door, Inboxes, Named, INBOX};
 use commonty_storage_net::remote::{spec, Route};
 use commonty_storage_net::server::PieceServer;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -39,7 +43,25 @@ struct Box {
     checks: std::sync::atomic::AtomicU64,
 }
 
+// a device's way to the users service, which a test cuts
+struct Cut {
+    http: Http,
+    down: Arc<AtomicBool>,
+}
+
+impl Transport for Cut {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("the users service did not answer: no network".into());
+        }
+        self.http.call(method, path, body)
+    }
+}
+
 struct World {
+    down: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    // how far on the users service's clock is
+    ahead: Arc<std::sync::atomic::AtomicU64>,
     tmp: tempfile::TempDir,
     url: String,
     admin: String,
@@ -78,7 +100,7 @@ impl World {
         let mut service = Service::new(OWNER, vec![admin.clone()]);
         service.set_names_key(names_signer);
         service.set_allowance(Some(SEED), Some([9; 32]));
-        let (addr, _svc) = serve(service).unwrap();
+        let (addr, _svc, ahead) = serve_ahead(service).unwrap();
         let url = format!("http://{addr}");
         let users = Users::http(&url, OWNER, vec![admin.clone()]);
         let first = invite_key(&new_secret().unwrap());
@@ -87,7 +109,7 @@ impl World {
         let laptop = SigningKey::from_bytes(&[6; 32]);
         let david = users.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let mut w = World { tmp, url, admin, names_key, boxes: vec![], users, david, laptop, spent: Default::default(), _rt: rt };
+        let mut w = World { tmp, url, admin, names_key, boxes: vec![], users, david, laptop, spent: Default::default(), down: Default::default(), ahead, _rt: rt };
         // signed up before there are boxes: whom they serve is known then
         let people: Vec<Device> = names.iter().map(|n| w.sign_up(n)).collect();
         let accounts: Vec<[u8; 32]> = people.iter().map(|d| d.with_client(|c| Ok(c.owner())).unwrap()).collect();
@@ -100,11 +122,13 @@ impl World {
 
     fn sign_up(&self, name: &str) -> Device {
         let dir = self.tmp.path().join(name);
+        let down = Arc::new(AtomicBool::new(false));
+        self.down.lock().unwrap().insert(name.into(), down.clone());
         let d = Device::with_parts(
             &dir,
             std::boxed::Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             Config {
-                transport: Arc::new(Http::new(&self.url)),
+                transport: Arc::new(Cut { http: Http::new(&self.url), down }),
                 owner: Some(OWNER),
                 admins: vec![self.admin.clone()],
                 boxes: vec![],
@@ -130,6 +154,22 @@ impl World {
         })
         .unwrap();
         d
+    }
+
+    fn cut(&self, name: &str, down: bool) {
+        self.down.lock().unwrap()[name].store(down, Ordering::SeqCst);
+    }
+
+    // straight into `to`'s inbox on the first box, as if written with `pass`
+    fn put(&self, to: &Device, pass: &Pass, which: &str, bytes: &[u8]) -> String {
+        let named = Named { door: Door::Pass, from: hex::encode(pass.public()), which: which.into(), at: now() };
+        let name = format!("{}{INBOX}/{}", owner_prefix(&to.with_client(|c| Ok(c.owner())).unwrap()), named.file());
+        self.boxes[0].store.put(&name, bytes).unwrap();
+        name
+    }
+
+    fn there(&self, name: &str) -> bool {
+        self.boxes[0].store.exists(name).unwrap()
     }
 
     // the boxes in the device's catalog, and connected
@@ -338,4 +378,117 @@ fn another_devices_choice_counts_and_a_damaged_list_is_no_empty_one() {
     assert!(ben.people(&Ask::Accept { person: id(ann) }).is_err());
     ben.save_file(&file, b"{\"people\": 7}").unwrap();
     assert!(ben.people(&Ask::List).is_err() && ben.people(&Ask::Who { who: Who::Nobody }).is_err());
+}
+
+// An ending is kept for as long as another device's file may say what it ended:
+// that device writes its file only when something changes there
+#[test]
+fn an_end_and_an_unblock_stand_when_another_devices_file_is_older() {
+    let (w, p) = World::new(&["ann", "ben", "cat"]);
+    let (ann, ben, cat) = (&p[0], &p[1], &p[2]);
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    ben.people(&Ask::Accept { person: id(ann) }).unwrap();
+    ben.people(&Ask::Block { person: id(cat) }).unwrap();
+    // so that cat's name shows, had she still been blocked
+    ben.fresh_state().unwrap();
+    // ben's phone took both in, and wrote nothing since
+    let phone = crate::kept::read(ben).unwrap().mine;
+    ben.save_file(&format!("{}{}", crate::kept::FOLDER, "ab".repeat(32)), &serde_json::to_vec(&phone).unwrap()).unwrap();
+    ben.people(&Ask::Remove { person: id(ann) }).unwrap();
+    ben.people(&Ask::Unblock { person: id(cat) }).unwrap();
+    assert!(names(ben, "friends").is_empty() && names(ben, "blocked").is_empty());
+    // 91 days on, this device saves something
+    let mut mine = crate::kept::read(ben).unwrap().mine;
+    crate::kept::write(ben, &mut mine, now() + 91 * commonty_people::DAY).unwrap();
+    assert_eq!((names(ben, "friends"), names(ben, "blocked")), (vec![], vec![]));
+}
+
+// ben's second device, as far as others see it: a key that signs for him
+struct Phone {
+    key: SigningKey,
+    // as ann's ask has it
+    pass: Pass,
+    ask: [u8; 16],
+    to: ([u8; 32], [u8; 32]),
+    me: [u8; 32],
+}
+
+impl Phone {
+    // ann asked ben
+    fn of(ben: &Device, ann: &Device) -> Phone {
+        let (me, them) = (ben.account_key().unwrap(), ann.account_key().unwrap());
+        let asked = crate::kept::read(ben).unwrap().all.of(&them);
+        let (_, key) = ben.users().unwrap().verified_mail_key(&ben.fresh_state().unwrap(), &them).unwrap();
+        Phone { key: SigningKey::from_bytes(&[55; 32]), pass: Pass(asked.theirs.unwrap()), ask: asked.id, to: (them, key), me }
+    }
+    fn on(&self, ben: &Device) {
+        let signer = ben.with_client(|c| Ok(c.device_key())).unwrap();
+        ben.users().unwrap().add_way(&self.me, &Speak(signer.as_ref()), &self.key, DEVICE, None).unwrap();
+    }
+    // asked, and done once its day is over
+    fn off(&self, w: &World, ben: &Device) {
+        let signer = ben.with_client(|c| Ok(c.device_key())).unwrap();
+        for _ in 0..2 {
+            ben.users().unwrap().remove_way(&self.me, &Speak(signer.as_ref()), &self.key.verifying_key().to_bytes()).unwrap();
+            w.ahead.fetch_add(commonty_people::DAY + 60, Ordering::SeqCst);
+        }
+    }
+    fn says(&self, say: Say) -> Vec<u8> {
+        let item = Item { from: self.me, to: self.to.0, id: self.ask, at: now() + 1, say };
+        item.seal(&self.to.1, &self.key.verifying_key().to_bytes(), &|m| ed25519_dalek::Signer::sign(&self.key, m).to_bytes()).unwrap()
+    }
+}
+
+fn rounds(d: &Device) {
+    for _ in 0..8 {
+        d.people_post();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// what came is judged by the names log as it is now: one that cannot be read
+// decides nothing, and what came waits for it
+#[test]
+fn an_answer_from_a_new_device_waits_for_the_names_log() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    let phone = Phone::of(ben, ann);
+    // ann is cut off; ben gets a phone, and it says yes
+    w.cut("ann", true);
+    phone.on(ben);
+    let yes = w.put(ann, &phone.pass, &"1".repeat(32), &phone.says(Say::Yes(Pass([8; 32]))));
+    let junk = w.put(ann, &phone.pass, &"2".repeat(32), &[7; SEALED]);
+    rounds(ann);
+    assert_eq!((w.there(&yes), names(ann, "asked")), (true, vec!["ben".to_string()]), "it waits");
+    w.cut("ann", false);
+    w.until(&[ann], "the yes counts", || names(ann, "friends") == ["ben"]);
+    w.until(&[ann], "and is done with", || !w.there(&yes));
+    // what no key here opens may be for one this device has yet to get
+    assert!(w.there(&junk));
+}
+
+// a device lost and taken off: what it still writes counts for nothing, also
+// where the names log held is from before
+#[test]
+fn a_device_taken_off_counts_no_more_and_none_does_while_that_is_not_known() {
+    let (w, p) = World::new(&["ann", "ben"]);
+    let (ann, ben) = (&p[0], &p[1]);
+    ann.people(&Ask::Ask { person: id(ben) }).unwrap();
+    w.until(&[ann, ben], "the ask comes", || names(ben, "asks") == ["ann"]);
+    let phone = Phone::of(ben, ann);
+    ben.people(&Ask::Accept { person: id(ann) }).unwrap();
+    w.until(&[ann, ben], "the yes comes", || names(ann, "friends") == ["ben"] && sent(ben));
+    phone.on(ben);
+    ann.fresh_state().unwrap();
+    phone.off(&w, ben);
+    let end = w.put(ann, &phone.pass, &"3".repeat(32), &phone.says(Say::Ended));
+    w.until(&[ann], "it is judged", || !w.there(&end));
+    assert_eq!(names(ann, "friends"), ["ben"]);
+    w.cut("ann", true);
+    let end = w.put(ann, &phone.pass, &"4".repeat(32), &phone.says(Say::Ended));
+    rounds(ann);
+    assert_eq!((w.there(&end), names(ann, "friends")), (true, vec!["ben".to_string()]), "it waits");
 }

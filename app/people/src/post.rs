@@ -31,6 +31,8 @@ pub(crate) struct Memory {
     given: BTreeMap<u64, ([u8; 32], BTreeSet<String>)>,
     // what was read and changes nothing more, by box
     seen: BTreeSet<(u64, String)>,
+    // how many mail keys the account had then
+    keys: usize,
     // the month whose asks are used up, as the users service said
     pub(crate) used_up: Option<u32>,
 }
@@ -99,11 +101,12 @@ fn give(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
     for (place, store) in boxes {
         let (had, links) = sitting.memory(|h: &mut Held| h.post.given.get(place).cloned().unwrap_or_default()).ok_or("locked")?;
         let given = (|| -> std::io::Result<()> {
-            if had != hash {
-                store.put(PASSES, &list)?;
-            }
             for (name, until) in open.iter().filter(|(n, _)| !links.contains(*n)) {
                 store.put(name, &until.to_be_bytes())?;
+            }
+            // after the links: a box that has the list answers for them
+            if had != hash {
+                store.put(PASSES, &list)?;
             }
             // also one another device gave, or this one before it was locked
             for name in shut.iter().filter(|n| links.contains(*n) || had == [0; 32]) {
@@ -121,13 +124,25 @@ fn give(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
     Ok(())
 }
 
-// What waits in the inbox, box by box
+// What waits in the inbox, box by box. Each item is judged by the names log as
+// it is now, read once a round when there is something new, after the inboxes
+// were: whoever wrote it was on the log by then. A log from before would let a
+// device taken off since count, and throw away what a new one sent. While it
+// cannot be read, what came stays where it is and is no nearer to seen
 fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
     let device = sitting.device();
     let me = device.account_key()?;
     let secrets: Vec<[u8; 32]> = device.with_client(|c| Ok(c.ring().gens.values().rev().map(|g| g.mail_secret()).collect()))?;
-    let mut names = device.users()?.display_state().0;
-    let mut fresh = false;
+    // with a new key what could not be opened is looked at again
+    let seen = sitting
+        .memory(|h: &mut Held| {
+            if std::mem::replace(&mut h.post.keys, secrets.len()) != secrets.len() {
+                h.post.seen.clear();
+            }
+            h.post.seen.clone()
+        })
+        .ok_or("locked")?;
+    let mut new = Vec::new();
     for (place, store) in boxes {
         let mut there = match store.list(&format!("{INBOX}/")) {
             Ok(n) => n,
@@ -138,40 +153,43 @@ fn look(sitting: &Sitting, boxes: &Boxes) -> Result<(), String> {
         };
         // the oldest first: they were sent in an order
         there.sort_by_key(|n| Named::parse(n).map(|n| n.at));
-        for name in there {
-            let key = (*place, name.clone());
-            if sitting.memory(|h: &mut Held| h.post.seen.contains(&key)).ok_or("locked")? {
-                continue;
-            }
-            let Some(n) = Named::parse(&name) else { continue };
-            let Ok(sealed) = store.get(&name) else { continue };
-            let mut opened = Item::open(&sealed, &secrets, &me, &Log(&names), now());
-            // by somebody, or by a device, newer than the log held here
-            if matches!(opened, Err(Refused::NotPerson | Refused::BadSignature)) && !fresh {
-                fresh = true;
-                if let Ok(st) = device.fresh_state() {
-                    names = st;
-                    opened = Item::open(&sealed, &secrets, &me, &Log(&names), now());
-                }
-            }
-            match opened {
-                Ok(item) => {
-                    if take(sitting, &me, &n, &item)? {
-                        device.tell_page(crate::APP);
-                    }
-                }
-                // dated ahead of this clock: looked at again later
-                Err(Refused::Ahead) => continue,
-                Err(e) => eprintln!("people: something in the inbox was left out: {e:?}"),
-            }
-            // An answer is done with, and makes room for the next one from
-            // them. An ask stays until its time: one that went when it was
-            // declined would tell the box, and whoever sent it, that it was
-            if n.door == By::Pass {
-                let _ = store.delete(&name);
-            }
-            sitting.memory(|h: &mut Held| h.post.seen.insert(key));
+        let unseen = there.into_iter().filter(|n| !seen.contains(&(*place, n.clone())));
+        new.extend(unseen.filter_map(|name| Some((*place, store, Named::parse(&name)?, name))));
+    }
+    if new.is_empty() {
+        return Ok(());
+    }
+    let names = match device.users()?.state_now() {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("people: what came waits for the names log: {e}");
+            return Ok(());
         }
+    };
+    for (place, store, n, name) in new {
+        let Ok(sealed) = store.get(&name) else { continue };
+        let mut keep = n.door != By::Pass;
+        match Item::open(&sealed, &secrets, &me, &Log(&names), now()) {
+            Ok(item) => {
+                if take(sitting, &me, &n, &item)? {
+                    device.tell_page(crate::APP);
+                }
+            }
+            // dated ahead of this clock: looked at again later
+            Err(Refused::Ahead) => continue,
+            Err(e) => {
+                eprintln!("people: something in the inbox was left out: {e:?}");
+                // sealed to a key another device made, not here yet, perhaps
+                keep |= e == Refused::NotOurs;
+            }
+        }
+        // An answer is done with, and makes room for the next one from them.
+        // An ask stays until its time: one that went when it was declined
+        // would tell the box, and whoever sent it, that it was
+        if !keep {
+            let _ = store.delete(&name);
+        }
+        sitting.memory(|h: &mut Held| h.post.seen.insert((place, name)));
     }
     Ok(())
 }
