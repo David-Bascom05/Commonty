@@ -93,6 +93,7 @@ FILES = {
     "app/web/screens/photos/edit.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/edit.test.mjs}"),
     "app/web/screens/photos/marks.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/marks.test.mjs}"),
     "app/web/kit/colours.test.mjs": ("tests/default.nix", "${../app/web/kit/colours.test.mjs}"),
+    "app/web/screens/photos/crop.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/crop.test.mjs}"),
     "app/web/screens/photos/frame.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/frame.test.mjs}"),
     "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),

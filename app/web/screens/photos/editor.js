@@ -13,14 +13,17 @@ import { ready, screenUrl, decoded, deepUrl, forgetMonths, nowIn, leftHidden } f
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
 import { left, toSource, css, carried, inside, placeIn } from "./frame.js";
+import { whole, turnedCrop, mirrored, kept } from "./crop.js";
+import { cropper } from "./cropper.js";
 import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
 
 // the room left around the photo, on the page
 const EDGE = 16;
-const PER_DEGREE = 8; // the angle dial's pixels to a degree
+const ROUND = 36; // and round the crop's frame: its handles, and what is left out
+const PER_DEGREE = 20; // the angle dial's pixels to a degree
 // the tabs, and what Adjust adjusts: each a symbol
-const PARTS = [["Rotate", "turn"], ["Adjust", "adjust"], ["Markup", "pen"]];
+const PARTS = [["Crop", "crop"], ["Adjust", "adjust"], ["Markup", "pen"]];
 const ADJUSTS = [["Brightness", "brightness"], ["Contrast", "contrast"], ["Warmth", "warmth"], ["Saturation", "saturation"]];
 
 let open = null; // the editor on the page: what is unsaved, and the question about it
@@ -44,13 +47,15 @@ export const photoEdit = {
     nowIn(p.view === "hidden");
     let recipe = plain(), saved = plain(), history = steps(recipe);
     let src = null; // the original upright, its size
-    let part = "Rotate", sharp = null, asked = false, over = false;
+    let part = "Crop", sharp = null, asked = false, over = false;
 
     const act = (label, ic, f, key) => iconButton(label, ic, f, { key });
     const pieces = el("div", { className: "ph-deep" });
     const picture = el("div", { className: "ph-ed-src" });
     const blurred = el("div", { className: "ph-ed-blurs" });
-    const frame = el("div", { className: "ph-ed-frame" }, picture, blurred, el("div", { className: "ph-ed-grid" }));
+    // all of the photo as it is turned; the frame shows the crop's part of it
+    const all = el("div", { className: "ph-ed-whole" }, picture);
+    const frame = el("div", { className: "ph-ed-frame" }, all, blurred, el("div", { className: "ph-ed-grid" }));
     const canvas = el("canvas", { className: "ph-mark" });
     const waits = el("div", { className: "ph-ed-waits", role: "status" });
     const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits);
@@ -61,7 +66,7 @@ export const photoEdit = {
       get recipe() { return recipe; },
       get src() { return src; },
       // its corner on a whole pixel of the screen, so marks are drawn sharp
-      get box() { const v = eye.view, px = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio; return { x: px(v.x), y: px(v.y), w: eye.pic.w * v.s, h: eye.pic.h * v.s }; },
+      get box() { if (held) return held; const v = eye.view, px = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio; return { x: px(v.x), y: px(v.y), w: eye.pic.w * v.s, h: eye.pic.h * v.s }; },
       // a place on the page, in fractions of the edited picture
       at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
       paint: () => paint(),
@@ -74,6 +79,41 @@ export const photoEdit = {
       waits(text, was = waits.textContent) { if (waits.textContent === was) waits.textContent = text; },
       wrong: (e) => fail(e),
     };
+    // the crop's frame as it is moved, before the photo is fitted to it anew
+    let held = null, going = 0;
+    const still = () => { cancelAnimationFrame(going); held = null; };
+    Object.assign(ed, {
+      cutting: () => part === "Crop" && Boolean(src),
+      stepped: () => stepped(),
+      // where the frame stands now, and stays until it is moved or settled
+      hold() { const b = ed.box; cancelAnimationFrame(going); return (held = b); },
+      // `crop` instead of `from`'s, its frame at `box`
+      framed(crop, from, box) {
+        const to = { ...from, crop };
+        to.markup = carried(from.markup, src, from, to);
+        recipe = to;
+        held = box;
+        draw();
+      },
+      // and the frame brought to fill the room, smoothly
+      settle() {
+        const a = ed.hold(), l = left(src, recipe);
+        eye.show(fitted(eye.box(), l), l);
+        held = null;
+        const b = ed.box, began = performance.now();
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches || Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.w - b.w) + Math.abs(a.h - b.h) < 1) { draw(); return; }
+        held = a;
+        const step = (now) => {
+          const t = Math.min(1, Math.max(0, (now - began) / 220)), e = 1 - (1 - t) ** 3, mix = (k) => a[k] + (b[k] - a[k]) * e;
+          held = t < 1 ? { x: mix("x"), y: mix("y"), w: mix("w"), h: mix("h") } : null;
+          draw();
+          if (held) going = requestAnimationFrame(step);
+        };
+        going = requestAnimationFrame(step);
+      },
+    });
+    const cut = cropper(ed);
+    frame.append(cut.cut);
     const marks = markup(ed);
 
     // the strip's own place, so it never covers the photo as it is fitted
@@ -81,18 +121,20 @@ export const photoEdit = {
     let space = false;
     const eye = look(stage, {
       twice: false,
-      room: () => ({ l: EDGE, t: EDGE, r: EDGE, b: under() }),
+      room: () => { const e = part === "Crop" ? ROUND : EDGE; return { l: e, t: e, r: e, b: under() + e - EDGE }; },
       mine: (e) => e.button === 1 || space || part !== "Markup" || marks.idle(e),
       drawn: () => draw(),
     });
-    stage.addEventListener("dblclick", (e) => { if (part !== "Markup") eye.toggle(eye.point(e)); });
+    stage.addEventListener("dblclick", (e) => { if (part === "Adjust") eye.toggle(eye.point(e)); });
 
     const fit = () => {
       if (!src) return;
+      still();
       eye.resize((box) => fitted(box, left(src, recipe)));
     };
     function paint() {
       if (!src) return;
+      still();
       const to = left(src, recipe), was = eye.original;
       // another shape is fitted anew; the same one stays where it is looked at
       if (Math.abs(to.w - was.w) + Math.abs(to.h - was.h) > 1e-6) eye.show(fitted(eye.box(), to), to); else draw();
@@ -103,7 +145,9 @@ export const photoEdit = {
       frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
       picture.style.width = `${src.w * k}px`;
       picture.style.height = `${src.h * k}px`;
-      picture.style.transform = css(src, recipe, k);
+      const c = recipe.crop ?? whole;
+      all.style.cssText = `left:${(-c.x / c.w) * b.w}px;top:${(-c.y / c.h) * b.h}px;width:${b.w / c.w}px;height:${b.h / c.h}px`;
+      picture.style.transform = css(src, { ...recipe, crop: null }, k);
       const filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
       picture.style.filter = filter;
       marks.blurs(blurred, picture.firstChild, src, k, eye.view.s, filter);
@@ -117,9 +161,10 @@ export const photoEdit = {
       g.clearRect(0, 0, pw, ph);
       marks.draw(g, { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio });
     }
-    // zoomed in: the original's own pixels, as in the viewer
+    // zoomed in, the original's own pixels, as in the viewer
     function closer(b, k) {
-      pieces.hidden = eye.view.s === 1;
+      // (or cropped to less than the screen's picture has pixels for)
+      pieces.hidden = eye.view.s === 1 && !(recipe.crop && src.w * k * devicePixelRatio > picture.firstChild.naturalWidth * 1.1);
       if (pieces.hidden) return;
       if (!asked) {
         asked = true;
@@ -150,17 +195,18 @@ export const photoEdit = {
     };
     // turned by the dial and not a step yet: it is one now
     let turning = null;
-    const stepped = () => turning?.();
-    const quarter = (way) => { stepped(); turnTo({ turns: (recipe.turns + way + 4) % 4 }); ed.done(); };
+    const stepped = () => { turning?.(); cut.let(); };
+    const quarter = (way) => { stepped(); cut.forget(); turnTo({ turns: (recipe.turns + way + 4) % 4, crop: turnedCrop(recipe.crop, way) }); ed.done(); };
 
     // the free angle: a dial dragged under its needle, or typed
     function angle() {
-      const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.5, value: String(recipe.straighten), label: "Angle in degrees",
-        onchange: () => { turnTo({ straighten: Math.min(45, Math.max(-45, Number(number.value) || 0)) }); ed.done(); } });
+      const number = el("c-field", { type: "number", bare: true, min: -45, max: 45, step: 0.1, value: String(recipe.straighten), label: "Angle in degrees",
+        onchange: () => { stepped(); const straighten = Math.min(45, Math.max(-45, Math.round((Number(number.value) || 0) * 10) / 10)); turnTo({ straighten, crop: kept(src, recipe, { ...recipe, straighten }) }); ed.done(); } });
       const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Angle", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
       const show = () => { dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = String(recipe.straighten); dial.ariaValueText = `${recipe.straighten}°`; number.value = String(recipe.straighten); };
       const set = (v, from) => {
-        const to = { ...recipe, straighten: Math.min(45, Math.max(-45, Math.round(v * 2) / 2)) };
+        const to = { ...recipe, straighten: Math.min(45, Math.max(-45, Math.round(v * 10) / 10)) };
+        to.crop = kept(src, from, to);
         to.markup = carried(from.markup, src, from, to);
         recipe = to;
         paint();
@@ -174,7 +220,7 @@ export const photoEdit = {
       dial.addEventListener("pointercancel", end);
       let resting = 0;
       dial.addEventListener("keydown", (e) => {
-        const by = { ArrowLeft: -0.5, ArrowRight: 0.5, PageDown: -5, PageUp: 5 }[e.key];
+        const by = { ArrowLeft: -0.1, ArrowRight: 0.1, PageDown: -5, PageUp: 5 }[e.key];
         if (!by && e.key !== "Home") return;
         e.preventDefault();
         set(by ? recipe.straighten + by : 0, recipe);
@@ -201,11 +247,13 @@ export const photoEdit = {
       oninput: (e) => { recipe = { ...recipe, [key]: e.detail / 100 }; draw(); }, onchange: () => ed.done() });
     function controls() {
       stage.classList.toggle("marking", part === "Markup");
-      if (part === "Rotate") {
+      stage.classList.toggle("cutting", part === "Crop");
+      if (part === "Crop") {
         // the dial stays where it is while it is in hand
         if (stage.classList.contains("turning")) return;
         strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
-          act("Flip", "flip", () => { stepped(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten }); ed.done(); }), el("i", { className: "ph-ed-line" }), angle());
+          act("Mirror", "flip", () => { stepped(); cut.forget(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten, crop: mirrored(recipe.crop) }); ed.done(); }), angle(), el("i", { className: "ph-ed-line" }), cut.tools);
+        cut.show();
       } else if (part === "Adjust") strip.replaceChildren(...adjusts());
       else strip.replaceChildren(marks.tools);
       fit();
@@ -334,8 +382,11 @@ export const photoEdit = {
       },
     };
     const parts = el("c-tabs", { className: "ph-ed-parts", tabs: PARTS.map(([name, ic]) => ({ key: name, label: name, icon: ic })), active: part, onchange: (e) => {
+      stepped();
       part = e.detail;
       marks.let();
+      // the whole frame in sight
+      if (part === "Crop") eye.fit();
       controls();
       draw();
     } });
@@ -353,8 +404,9 @@ export const photoEdit = {
         return;
       }
       if (part === "Markup" && marks.key(e)) { e.preventDefault(); return; }
-      if (k === "+" || k === "=") hit(() => eye.by(1.5));
-      else if (k === "-") hit(() => eye.by(1 / 1.5));
+      const nearer = (by) => (part === "Crop" ? cut.by(by) : eye.by(by));
+      if (k === "+" || k === "=") hit(() => nearer(1.5));
+      else if (k === "-") hit(() => nearer(1 / 1.5));
       else if (k === "0") hit(() => eye.fit());
       // nothing in hand to put down first: the way out, as Cancel
       else if (k === "escape" && !e.defaultPrevented) hit(back);
@@ -366,6 +418,7 @@ export const photoEdit = {
     photoEdit.leave = () => {
       stepped();
       if (due) draft();
+      still();
       over = true;
       open = null;
       tell(invoke, fail);

@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { mock } from "node:test";
 import * as frame from "../../app/web/screens/photos/frame.js";
+import * as crop from "../../app/web/screens/photos/crop.js";
 import * as steps from "../../app/web/screens/photos/steps.js";
+
+globalThis.cancelAnimationFrame = () => {};
 
 class Node {
   constructor(tag, props = {}, children = []) {
@@ -38,7 +41,7 @@ globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 const said = [], went = [], failed = [];
 let question = null, refuse = false, there = null, kept = null, told = [];
 globalThis.page = {
-  ...frame, ...steps, el,
+  ...frame, ...crop, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
     if (action?.do === "details") return { width: 400, height: 300 };
@@ -60,6 +63,7 @@ globalThis.page = {
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
   look: () => ({ view: { s: 1, x: 0, y: 0 }, pic: { w: 400, h: 300 }, original: { w: 400, h: 300 }, box: () => ({ w: 900, h: 600 }), resize() {}, show() {}, fit() {}, by() {} }),
   fitted: () => ({ w: 400, h: 300 }), deep() {},
+  cropper: () => ({ cut: el("div"), tools: el("div"), show() {}, by() {}, let() {}, forget() {} }),
   markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, blurs() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")

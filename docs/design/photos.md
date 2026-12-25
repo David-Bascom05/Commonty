@@ -440,13 +440,22 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   or Redo in the editor brings them.
   Two devices that save without having seen each other show the later, with
   the other kept the same way.
-- The editor opens on what was saved. Rotate turns by quarters, flips, and
-  turns by a free angle of up to 45 degrees either way, on a dial with a
+- Crop has handles at the frame's corners and sides; the photo is dragged and
+  zoomed (wheel, pinch, + and -) under it, the rest of it dimmed round the
+  frame. Let go, the frame grows to fill the room in a fifth of a second. A
+  shape (original, square, 4:3, 3:2, 16:9, each on its side too) is held by
+  every handle; it is a way of moving the frame and is not kept in the edit.
+  The size in pixels is the one the export makes. The frame cannot leave the
+  photo, at any angle, so an edit never has empty corners. Turning and
+  mirroring take the crop with them, and straightening keeps its middle on
+  what it was on. The sums are `crop.js`, the hands `cropper.js`.
+- The editor opens on what was saved. Crop also turns by quarters, mirrors, and
+  turns by a free angle of up to 45 degrees either way, by tenths, on a dial with a
   grid over the photo; the photo is drawn larger so no corner shows, and
   marks stay on what they mark. One that then stands outside the photo keeps
   its place until Save, so turning back brings it back as it was. It zooms as
   the viewer does.
-- The editor's tabs are symbols with their words (Rotate, Adjust, Markup) over
+- The editor's tabs are symbols with their words (Crop, Adjust, Markup) over
   the photo, their tools one strip of symbols with tooltips under it, so the
   photo keeps the room. Cancel, Undo, Redo, Reset and Save are in the same
   places whatever the tab. Adjust shows one slider, that of the symbol picked;

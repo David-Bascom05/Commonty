@@ -1092,8 +1092,10 @@ in
         cp ${../app/web/kit/colours.js} screens/colours.js
         cp ${../app/web/kit/colours.test.mjs} screens/colours.test.mjs
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
+        cp ${../app/web/screens/photos/crop.js} screens/crop.js
+        cp ${../app/web/screens/photos/crop.test.mjs} screens/crop.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs screens/marks.test.mjs screens/colours.test.mjs
+        HOME=$TMPDIR node --test screens/frame.test.mjs screens/crop.test.mjs screens/edit.test.mjs screens/marks.test.mjs screens/colours.test.mjs
         HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/facts.test.mjs
         touch $out
       '';

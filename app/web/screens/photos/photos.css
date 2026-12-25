@@ -60,9 +60,26 @@
 .ph-ed-src { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .ph-ed-src > img { width: 100%; height: 100%; display: block; }
 .ph-ed-src.pixels img { image-rendering: pixelated; }
-.ph-ed-grid { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8); /* lines on a photo of any colour */
-  background: linear-gradient(90deg, rgba(255, 255, 255, .55) 1px, transparent 1px) -1px 0 / 12.5% 100%, linear-gradient(rgba(255, 255, 255, .55) 1px, transparent 1px) 0 -1px / 100% 12.5%; } /* the same */
-.turning .ph-ed-grid { opacity: 1; }
+.ph-ed-grid { --cells: 12.5%; position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8); /* lines on a photo of any colour */
+  background: linear-gradient(90deg, rgba(255, 255, 255, .55) 1px, transparent 1px) -1px 0 / var(--cells) 100%, linear-gradient(rgba(255, 255, 255, .55) 1px, transparent 1px) 0 -1px / 100% var(--cells); } /* the same */
+.turning .ph-ed-grid, .framing .ph-ed-grid { opacity: 1; }
+.framing .ph-ed-grid { --cells: 33.3333%; }
+.ph-ed-whole { position: absolute; overflow: hidden; }
+/* cropping: the rest of the photo stays in sight round the frame, dimmed */
+.cutting .ph-ed-frame { overflow: visible; }
+.ph-ed-cut { display: none; position: absolute; inset: 0; pointer-events: none; }
+.cutting .ph-ed-cut { display: block; box-shadow: 0 0 0 1px #fff, 0 0 0 200vmax rgba(15, 31, 51, .66); } /* over a photo of any colour */
+.ph-ed-cut i { position: absolute; width: 24px; height: 24px; border: 0 solid #fff; } /* the same */
+.ph-ed-cut [data-h^="n"] { top: -4px; border-top-width: 4px; } .ph-ed-cut [data-h^="s"] { bottom: -4px; border-bottom-width: 4px; }
+.ph-ed-cut [data-h$="w"] { left: -4px; border-left-width: 4px; } .ph-ed-cut [data-h$="e"] { right: -4px; border-right-width: 4px; }
+.ph-ed-cut [data-h="n"], .ph-ed-cut [data-h="s"] { left: 50%; margin-left: -12px; } .ph-ed-cut [data-h="e"], .ph-ed-cut [data-h="w"] { top: 50%; margin-top: -12px; }
+.cutting { cursor: grab; } .cutting.framing { cursor: grabbing; }
+.cutting[data-grab="n"], .cutting[data-grab="s"] { cursor: ns-resize; } .cutting[data-grab="e"], .cutting[data-grab="w"] { cursor: ew-resize; }
+.cutting[data-grab="nw"], .cutting[data-grab="se"] { cursor: nwse-resize; } .cutting[data-grab="ne"], .cutting[data-grab="sw"] { cursor: nesw-resize; }
+.ph-shapes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
+.ph-shapes .ph-act:has(span) { width: auto; min-width: 44px; padding: 0 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: 600 var(--t-xs) var(--sans); }
+.ph-shape { display: block; margin: auto 0; border: 2px solid currentColor; border-radius: 3px; } .ph-shape.free { border-style: dashed; }
+.ph-pixels { min-width: 104px; padding: 0 8px; text-align: right; font-size: var(--t-sm); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .ph-ed-blurs { position: absolute; inset: 0; }
 .ph-whole { flex: 1 1 100%; margin: 0; }
 /* the ground: at the photo's edge the blurred picture is half clear, and what is blurred must not show through */
@@ -85,9 +102,9 @@
 .ph-angle c-field input { height: 34px; padding: 0 4px; text-align: center; appearance: textfield; -moz-appearance: textfield; }
 .ph-angle input::-webkit-inner-spin-button { display: none; }
 .ph-degrees { margin-left: -8px; }
-/* its ticks pass under the needle: one a degree, a long one each five */
-.ph-dial { position: relative; width: 300px; height: 44px; overflow: hidden; cursor: ew-resize; touch-action: none; border-radius: var(--r-sm); --at: 0px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, .85) 1.5px, transparent 1.5px) calc(50% + var(--at) + 19.25px) 50% / 40px 20px repeat-x, linear-gradient(90deg, rgba(255, 255, 255, .4) 1px, transparent 1px) calc(50% + var(--at) + 3.5px) 50% / 8px 10px repeat-x; /* the ticks */
+/* its ticks pass under the needle: one a degree, faint halves, a long one each five */
+.ph-dial { position: relative; width: 240px; height: 44px; overflow: hidden; cursor: ew-resize; touch-action: none; border-radius: var(--r-sm); --at: 0px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .85) 1.5px, transparent 1.5px) calc(50% + var(--at) + 49.25px) 50% / 100px 24px repeat-x, linear-gradient(90deg, rgba(255, 255, 255, .6) 1px, transparent 1px) calc(50% + var(--at) + 9.5px) 50% / 20px 14px repeat-x, linear-gradient(90deg, rgba(255, 255, 255, .3) 1px, transparent 1px) calc(50% + var(--at) + 4.5px) 50% / 10px 8px repeat-x; /* the ticks */
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); } /* a mask, no colour */
 .ph-dial i { position: absolute; left: calc(50% - 1.5px); top: 6px; width: 3px; height: 32px; border-radius: 2px; background: var(--amber); }
 .ph-lens { position: absolute; z-index: 4; padding: 4px; border-radius: var(--r); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-pop); pointer-events: none; text-align: center; font: 600 var(--t-sm) var(--mono); }
