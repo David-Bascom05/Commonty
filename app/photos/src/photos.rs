@@ -155,7 +155,7 @@ impl Blobs for Store<'_> {
         self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
