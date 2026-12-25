@@ -6,9 +6,11 @@
 use crate::device::Device;
 use crate::files::{free, make, names_taken};
 use crate::sitting::{OfSitting, Sitting};
+use commonty_storage::client::ALLOWANCE_FULL;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -50,7 +52,34 @@ struct Item {
     sent: u64,
     state: State,
     how: Option<How>,
+    // told that it is larger than the room left: gone on with, it is tried
+    told: bool,
 }
+
+/// How far the uploads were that a lock ended; not `whole`: a folder was
+/// still being looked through, and there were more
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    done: u64,
+    count: u64,
+    whole: bool,
+}
+
+/// Why one is not in
+enum Not {
+    Failed(String),
+    /// no room for it, nor for those after it: said once for all of them
+    Full(Value),
+}
+
+impl From<String> for Not {
+    fn from(why: String) -> Not {
+        Not::Failed(why)
+    }
+}
+
+/// A file from this size on is held against the room left before it is begun
+const LARGE: u64 = 64 << 20;
 
 /// The queue of one sitting
 #[derive(Default)]
@@ -61,6 +90,9 @@ struct Queue {
     next: u64,
     running: bool,
     paused: bool,
+    // no room: paused for it, and what is said of it
+    full: Option<Value>,
+    cut: Option<std::sync::Arc<std::sync::Mutex<Option<Cut>>>>,
     // since the queue was last empty
     count: u64,
     done: u64,
@@ -77,6 +109,16 @@ impl OfSitting for Queue {
 /// The most one pasted file may be: it comes through the page
 const PASTED: usize = 100 << 20;
 
+// The sitting ends with files not in yet: their names go, the numbers stay
+// for the next one to say
+impl Drop for Queue {
+    fn drop(&mut self) {
+        if let Some(cut) = self.cut.take().filter(|_| !self.items.is_empty() || !self.roots.is_empty()) {
+            *cut.lock().unwrap_or_else(|e| e.into_inner()) = Some(Cut { done: self.done, count: self.count, whole: self.roots.is_empty() });
+        }
+    }
+}
+
 /// The rows told of at once: those under way and those that ask come first
 const TOLD: usize = 300;
 
@@ -85,7 +127,7 @@ impl Queue {
         self.next += 1;
         self.count += 1;
         self.total += size;
-        self.items.push_back(Item { id: self.next, source, name, size, sent: 0, state: State::Waiting, how: None });
+        self.items.push_back(Item { id: self.next, source, name, size, sent: 0, state: State::Waiting, how: None, told: false });
     }
 
     fn active(&self) -> bool {
@@ -99,7 +141,7 @@ impl Queue {
             self.count = self.items.len() as u64;
             self.total = self.items.iter().map(|i| i.size).sum();
             self.pace.clear();
-            self.paused = false;
+            (self.paused, self.full) = (false, None);
         }
     }
 
@@ -138,12 +180,16 @@ impl Queue {
                 json!({ "id": i.id, "name": i.name, "size": i.size, "sent": i.sent, "state": state, "why": why })
             })
             .collect();
-        json!({ "active": self.active(), "paused": self.paused, "count": self.count, "done": self.done, "total": self.total, "sent": sent, "left": left,
+        json!({ "active": self.active(), "paused": self.paused, "full": self.full, "count": self.count, "done": self.done, "total": self.total, "sent": sent, "left": left,
             "asks": self.items.iter().filter(|i| i.state == State::Exists).count(), "items": items })
     }
 }
 
 fn queue<R>(d: &Device, f: impl FnOnce(&mut Queue) -> R) -> Result<R, String> {
+    let f = |q: &mut Queue| {
+        q.cut.get_or_insert_with(|| d.uploads_cut.clone());
+        f(q)
+    };
     d.this_sitting().and_then(|s| s.memory(f)).ok_or_else(|| "locked".into())
 }
 
@@ -151,8 +197,17 @@ fn queue<R>(d: &Device, f: impl FnOnce(&mut Queue) -> R) -> Result<R, String> {
 // end once it is stopped or the app is locked
 struct Counted<'a> {
     from: Box<dyn Read>,
+    // a file of this computer, and how it was when it was opened
+    file: Option<(File, Stamp)>,
     sitting: &'a Sitting,
     id: u64,
+}
+
+type Stamp = (u64, Option<std::time::SystemTime>);
+
+fn stamp(f: &File) -> std::io::Result<Stamp> {
+    let m = f.metadata()?;
+    Ok((m.len(), m.modified().ok()))
 }
 
 impl Read for Counted<'_> {
@@ -167,6 +222,12 @@ impl Read for Counted<'_> {
         }
         let most = buf.len().min(1 << 20);
         let n = self.from.read(&mut buf[..most])?;
+        // at its end, before it is saved: some of it old and some new is no file
+        if let Some((f, was)) = self.file.as_ref().filter(|_| n == 0) {
+            if stamp(f)? != *was {
+                return Err(std::io::Error::other("changed while it was read"));
+            }
+        }
         self.sitting.memory(|q: &mut Queue| {
             if let Some(i) = q.items.iter_mut().find(|i| i.id == self.id) {
                 i.sent = (i.sent + n as u64).min(i.size);
@@ -222,7 +283,7 @@ fn look_into(s: &Sitting, root: u64, at: &Path, name: &str) {
 }
 
 // one file: whether it is in, or asks
-fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, taken: &mut Taken) -> Result<bool, String> {
+fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, taken: &mut Taken) -> Result<bool, Not> {
     let d = s.device();
     let there = taken.has(d, name)?;
     let to = match how {
@@ -232,15 +293,48 @@ fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, tak
         _ if there => return Ok(false),
         _ => name.to_string(),
     };
+    let mut file = None;
     let from: Box<dyn Read> = match source {
-        Source::Path(p) => Box::new(std::fs::File::open(p).map_err(|e| e.to_string())?),
+        Source::Path(p) => {
+            let said = |e: std::io::Error| e.to_string();
+            let f = File::open(p).map_err(said)?;
+            let was = stamp(&f).map_err(said)?;
+            let told = s.memory(|q: &mut Queue| q.items.iter_mut().find(|i| i.id == id).is_none_or(|i| std::mem::replace(&mut i.told, was.0 >= LARGE)));
+            if was.0 >= LARGE && told == Some(false) {
+                if let Some(full) = too_large(d, name, was.0)? {
+                    return Err(Not::Full(full));
+                }
+            }
+            file = Some((f.try_clone().map_err(said)?, was));
+            Box::new(f)
+        }
         Source::Bytes(b) => Box::new(std::io::Cursor::new(ArcBytes(b.clone()))),
     };
     // at the place it has, or the one it is given
-    let at = d.with_client(|c| Ok(crate::device::persons_place(c, &to)))?;
-    d.by("files").take_file(&at, &mut Counted { from, sitting: s, id })?;
+    let at = crate::device::persons_place(&*d.read_copy()?, &to);
+    let (by, from) = (d.by("files"), &mut Counted { from, file, sitting: s, id });
+    let refused = d.refused_for_room();
+    // the names were read before the sync this may wait for: one that comes
+    // in with it is not the one a new version was asked for
+    let done = if how == Some(How::Version) { by.take_file(&at, from) } else { by.take_new_file(&at, from) };
+    done.map_err(|why| match () {
+        _ if why.ends_with(ALLOWANCE_FULL) => Not::Full(json!({ "of": "account" })),
+        _ if d.refused_for_room() > refused => Not::Full(json!({ "of": "disk" })),
+        _ => Not::Failed(why),
+    })?;
     taken.names.insert(to);
     Ok(true)
+}
+
+// what is said of one that is larger than the room left: on this computer,
+// which keeps it until it is sent, or in the account. Some of it may be here
+// already, or go while it comes in: the person may go on with it all the same
+fn too_large(d: &Device, name: &str, size: u64) -> Result<Option<Value>, String> {
+    let c = d.read_copy()?;
+    let account = c.limit.map(|l| ("account", l.saturating_sub(c.kept_bytes())));
+    let disk = commonty_storage::boxes::disk_space(&d.storage_dir()).ok().map(|(free, _)| ("disk", free));
+    let least = account.into_iter().chain(disk).min_by_key(|r| r.1).filter(|r| r.1 < size);
+    Ok(least.map(|(of, free)| json!({ "of": of, "name": name, "need": size, "free": free })))
 }
 
 struct ArcBytes(std::sync::Arc<Vec<u8>>);
@@ -254,20 +348,23 @@ impl AsRef<[u8]> for ArcBytes {
 struct Taken {
     names: BTreeSet<String>,
     read: Option<Instant>,
+    // how long that took: with very many files it is done less often
+    took: Duration,
 }
 
 impl Taken {
     fn has(&mut self, d: &Device, name: &str) -> Result<bool, String> {
-        if self.read.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+        if self.read.is_none_or(|t| t.elapsed() > Duration::from_secs(1).max(20 * self.took)) {
+            let began = Instant::now();
             self.names = names_taken(&*d.read_copy()?);
-            self.read = Some(Instant::now());
+            (self.read, self.took) = (Some(Instant::now()), began.elapsed());
         }
         Ok(self.names.contains(name) || self.names.contains(&format!("{name}/")))
     }
 }
 
 fn run(s: &Sitting) {
-    let mut taken = Taken { names: BTreeSet::new(), read: None };
+    let mut taken = Taken { names: BTreeSet::new(), read: None, took: Duration::ZERO };
     loop {
         // the first of what is left; none: the next `go` begins again
         let root = s.memory(|q: &mut Queue| q.roots.first().cloned()).flatten();
@@ -301,7 +398,12 @@ fn run(s: &Sitting) {
                     q.items.remove(at);
                 }
                 Ok(false) => q.items[at].state = State::Exists,
-                Err(why) => q.items[at].state = State::Failed(why),
+                Err(Not::Failed(why)) => q.items[at].state = State::Failed(why),
+                // it waits with the rest until there is room
+                Err(Not::Full(why)) => {
+                    (q.items[at].state, q.items[at].sent) = (State::Waiting, 0);
+                    (q.paused, q.full) = (true, Some(why));
+                }
             }
         });
     }
@@ -319,9 +421,13 @@ impl Device {
 
     /// What is on its way, for the screen
     pub fn uploads(&self) -> Result<Value, String> {
-        let mut v = queue(self, Queue::view)?;
-        v["down"] = self.downloads()?;
-        Ok(v)
+        let mut u = queue(self, Queue::view)?;
+        u["down"] = self.downloads()?;
+        // said once, in the sitting after
+        if let Some(c) = self.uploads_cut.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            u["cut"] = json!({ "done": c.done, "count": c.count, "whole": c.whole });
+        }
+        Ok(u)
     }
 
     /// Files and folders of this computer, picked or dropped by the person,
@@ -412,7 +518,7 @@ impl Device {
     }
 
     pub fn upload_pause(&self, on: bool) -> Result<Value, String> {
-        queue(self, |q| q.paused = on)?;
+        queue(self, |q| (q.paused, q.full) = (on, None))?;
         self.uploads()
     }
 
@@ -425,7 +531,7 @@ impl Device {
                 q.roots.clear();
                 q.count = q.done;
                 q.total = q.sent;
-                q.paused = false;
+                (q.paused, q.full) = (false, None);
             }
         })?;
         self.uploads()
@@ -548,6 +654,53 @@ mod tests {
         }
     }
 
+    // `during` while a sync has the storage, which then takes in what the
+    // other device saved, before what waits goes in
+    fn in_a_sync(d: &Device, during: impl FnOnce()) {
+        let (out, is_out) = std::sync::mpsc::channel();
+        let (go, may_go) = std::sync::mpsc::channel::<()>();
+        let syncing = { let d = d.clone(); std::thread::spawn(move || d.with_client_away(|c| { out.send(()).unwrap(); may_go.recv().unwrap(); c.sync().map(|_| ()) }).expect("the client").unwrap()) };
+        is_out.recv().unwrap();
+        during();
+        until("it waits for the sync", || d.uploads().unwrap()["items"][0]["state"] == "sending");
+        std::thread::sleep(Duration::from_millis(300));
+        go.send(()).unwrap();
+        syncing.join().unwrap();
+    }
+
+    // the sync an upload waits for brings in another device's file of its
+    // name: it goes beside that, asked or not, and is no new version of it
+    #[test]
+    fn a_name_that_comes_in_with_the_sync_it_waits_for_is_not_written_over() {
+        for both in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+            std::fs::write(tmp.path().join("n"), "mine").unwrap();
+            let theirs = if both { "n (2)" } else { "n" };
+            if both {
+                d.save_file("n", b"first").unwrap();
+                d.upload(vec![tmp.path().join("n")], "").unwrap();
+                assert_eq!(quiet(&d)["asks"], 1);
+            }
+            b.put(theirs, b"theirs").unwrap();
+            b.sync().unwrap();
+            in_a_sync(&d, || {
+                if both { d.upload_answer(None, How::Both).unwrap(); } else { d.upload(vec![tmp.path().join("n")], "").unwrap(); }
+            });
+            assert_eq!(quiet(&d)["items"], json!([]));
+            for _ in 0..2 {
+                d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                b.sync().unwrap();
+            }
+            let c = d.read_copy().unwrap();
+            for c in [&*c, &b] {
+                let mut got: Vec<String> = crate::device::persons_files(c).into_iter().filter(|l| l.name == "n" || l.name.starts_with("n (")).map(|l| String::from_utf8(c.get(&l.name).unwrap()).unwrap()).collect();
+                got.sort();
+                assert_eq!(got, if both { vec!["first", "mine", "theirs"] } else { vec!["mine", "theirs"] }, "keep both: {both}");
+            }
+        }
+    }
+
     // it asks in its row, holds up none of the others, and does as answered
     #[test]
     fn a_name_that_is_taken_asks_and_holds_up_nothing() {
@@ -589,6 +742,65 @@ mod tests {
         assert_eq!(text(&d, "gone.txt").as_deref(), Some("here"));
     }
 
+    // no room: said once, the first and all after it wait, and with room
+    // again all of them go in. One larger than the room left is not begun
+    // unless the person goes on with it
+    #[test]
+    fn with_no_room_the_queue_waits_and_goes_on_when_there_is_some() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let limit = |l: Option<u64>| d.with_client_mut(|c| { c.limit = l; Ok(()) }).unwrap();
+        let names = ["a.bin", "b.bin", "c.bin"];
+        for (i, n) in names.iter().enumerate() { std::fs::write(tmp.path().join(n), vec![i as u8; 5000]).unwrap(); }
+        limit(Some(1));
+        d.upload(names.iter().map(|n| tmp.path().join(n)).collect(), "").unwrap();
+        until("it says so", || d.uploads().unwrap()["full"] == json!({ "of": "account" }));
+        let u = d.uploads().unwrap();
+        assert_eq!((&u["paused"], u["items"].as_array().unwrap().len()), (&json!(true), 3), "{u}");
+        assert!(u["items"].as_array().unwrap().iter().all(|i| i["state"] != "failed"), "{u}");
+        limit(None);
+        let u = d.upload_pause(false).unwrap();
+        assert_eq!((&u["full"], &u["paused"]), (&Value::Null, &json!(false)));
+        assert_eq!(quiet(&d)["items"], json!([]));
+        assert_eq!(d.uploads().unwrap()["done"], 3);
+        // far larger than this disk, though it takes no room itself
+        let film = tmp.path().join("film.mkv");
+        let size = 8u64 << 40;
+        if File::create(&film).unwrap().set_len(size).is_err() { return; }
+        d.upload(vec![film], "").unwrap();
+        until("it says so", || !d.uploads().unwrap()["full"].is_null());
+        let full = d.uploads().unwrap()["full"].clone();
+        assert_eq!((&full["of"], &full["name"], full["need"].as_u64()), (&json!("disk"), &json!("film.mkv"), Some(size)));
+        assert!(full["free"].as_u64().unwrap() < size);
+        d.upload_pause(false).unwrap();
+        until("gone on with", || d.uploads().unwrap()["items"][0]["sent"].as_u64() > Some(0));
+        d.upload_stop(None).unwrap();
+        until("ended", || queue(&d, |q| !q.running).unwrap());
+    }
+
+    // written to while it is read: not some of the old and some of the new
+    #[test]
+    fn a_file_that_changes_while_it_is_read_does_not_go_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let at = tmp.path().join("log.bin");
+        std::fs::write(&at, vec![1u8; 6 << 20]).unwrap();
+        // opened, and held before it is read
+        queue(&d, |q| q.paused = true).unwrap();
+        queue(&d, |q| q.put(Source::Path(at.clone()), "log.bin".into(), 6 << 20)).unwrap();
+        d.uploads_go().unwrap();
+        until("opened", || d.uploads().unwrap()["items"][0]["state"] == "sending");
+        std::thread::sleep(Duration::from_millis(300));
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&at).unwrap(), b"more").unwrap();
+        d.upload_pause(false).unwrap();
+        let u = quiet(&d);
+        assert_eq!((&u["items"][0]["state"], &u["items"][0]["why"]), (&json!("failed"), &json!("changed while it was read")), "{u}");
+        assert!(d.read_copy().unwrap().get("log.bin").is_err());
+        d.upload_retry(u["items"][0]["id"].as_u64().unwrap()).unwrap();
+        assert_eq!(quiet(&d)["items"], json!([]));
+        assert_eq!(d.read_copy().unwrap().get("log.bin").unwrap().len(), (6 << 20) + 4);
+    }
+
     // a sync holds the storage: what is dropped is taken at once, shown, and
     // goes in when it lets go; a lock ends the rest and forgets the names
     #[test]
@@ -620,7 +832,10 @@ mod tests {
         d.lock(Why::Asked);
         assert!(d.uploads().is_err());
         d.unlock(PIN).unwrap();
-        assert_eq!(d.uploads().unwrap()["items"], json!([]));
+        // how far they were is said once, and no name
+        let u = d.uploads().unwrap();
+        assert_eq!((&u["items"], &u["cut"]), (&json!([]), &json!({ "done": 1, "count": 2, "whole": true })));
+        assert!(d.uploads().unwrap().get("cut").is_none());
         assert!(text(&d, "b.txt").is_none());
     }
 

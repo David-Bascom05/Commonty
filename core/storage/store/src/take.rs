@@ -32,12 +32,37 @@ pub fn take_reader(path: &str, reader: impl Read, held: &mut Held<'_>) -> Result
     take_at(clean_path(path)?, reader, Base::Head, held)
 }
 
-pub(super) fn take_at(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>) -> Result<VersionId, Error> {
+/// The same on top of the version it is based on, None for a new file: what
+/// stands there by its end, a sync's between two steps too, stays beside it
+pub fn take_reader_on(path: &str, reader: impl Read, base: Option<VersionId>, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    take_at(clean_path(path)?, reader, Base::On(base), held)
+}
+
+pub(super) fn take_at(path: String, reader: impl Read, base: Base, held: &mut Held<'_>) -> Result<VersionId, Error> {
+    let mut pinned = Vec::new();
+    let done = steps(path, reader, base, held, &mut pinned);
+    if done.is_err() && !pinned.is_empty() {
+        // no save uses them now. Locked meanwhile: they run out by themselves
+        let _ = ask(held, |c| {
+            c.unpin(&pinned);
+            Ok(())
+        });
+    }
+    done
+}
+
+fn steps(path: String, mut reader: impl Read, base: Base, held: &mut Held<'_>, pinned: &mut Vec<Hash>) -> Result<VersionId, Error> {
     // what stood there as it began: a save made meanwhile stays beside the
     // file rather than under it
-    let was = ask(held, |c| Ok(c.head_of(&path).map(|v| v.id)))?;
+    let was = match base {
+        Base::Head => ask(held, |c| Ok(c.head_of(&path).map(|v| v.id)))?,
+        _ => None,
+    };
+    let onto = |c: &Client| match base {
+        Base::Head if c.head_of(&path).map(|v| v.id) != was => Base::On(was),
+        base => base,
+    };
     let mut refs: Vec<ChunkRef> = Vec::new();
-    let mut pinned = Vec::new();
     let mut size = 0u64;
     let mut buf = vec![0u8; pipeline::SEGMENT];
     loop {
@@ -53,15 +78,22 @@ pub(super) fn take_at(path: String, mut reader: impl Read, base: Base, held: &mu
             break;
         }
         let data = &buf[..filled];
+        // all of it in one step
+        if size == 0 && filled <= STEP {
+            return ask(held, |c| {
+                let base = onto(c);
+                c.put_at(path.clone(), data, base)
+            });
+        }
         let cuts = pipeline::cut(data);
         let naming = ask(held, |c| Ok(*c.ring.naming()))?;
         let ids = pipeline::name_chunks(&naming, data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
         let known: HashSet<Hash> = ask(held, |c| {
             c.pin(&ids);
+            pinned.extend_from_slice(&ids);
             Ok(ids.iter().filter(|id| c.has_chunk(id)).copied().collect())
         })?;
-        pinned.extend_from_slice(&ids);
         let prepared = pipeline::prepare(data, &cuts, &ids, &|id| known.contains(id))?;
         let mut at = 0;
         let mut prepared = prepared.into_iter().peekable();
@@ -98,12 +130,9 @@ pub(super) fn take_at(path: String, mut reader: impl Read, base: Base, held: &mu
         if let Some(r) = refs.iter().find(|r| !c.has_chunk(&r.id)) {
             return Err(Error::Refused(format!("part of the file ({}) was cleaned up meanwhile: save it again", &hex(&r.id)[..12])));
         }
-        let base = match base {
-            Base::Head if c.head_of(&path).map(|v| v.id) != was => Base::On(was),
-            base => base,
-        };
+        let base = onto(c);
         let v = c.commit_on(&path, refs, size, false, base)?;
-        c.unpin(&pinned);
+        c.unpin(pinned);
         Ok(v)
     })
 }
