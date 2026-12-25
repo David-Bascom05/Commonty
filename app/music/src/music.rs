@@ -307,6 +307,16 @@ pub(crate) fn save_playlist(m: &mut Music, mine: &Mine, name: &str, ids: &[&str]
     Ok(json!({ "id": id, "songs": kept }))
 }
 
+/// What other devices wrote, read with the library free (nothing is held while storage is asked) and
+/// then taken in, also when this device changed the library meanwhile: the change is kept and what
+/// was added elsewhere shows now.
+pub(crate) fn refresh_library(lib: &RwLock<Music>, b: &dyn Blobs, mine: &Mine, now: i64) -> Result<(), String> {
+    let from = lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
+    let got = Music::fetch(from, b, mine)?;
+    lib.write().unwrap_or_else(|e| e.into_inner()).apply(got, &nobody, now)?;
+    Ok(())
+}
+
 /// The library as the window draws it: every song, the albums and artists
 /// they group into, the person's playlists.
 pub(crate) fn library_json(lib: &Music, token: &str) -> Value {
@@ -574,10 +584,7 @@ impl MusicExt for Device {
             Some("refresh") => {
                 let store = Store(self);
                 let mine = Mine(&store);
-                // read with the library free; taken in only if nothing changed here meanwhile, else the next look reads it
-                let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
-                let got = Music::fetch(from, &store, &mine)?;
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got, &nobody, now() as i64)?;
+                refresh_library(&o.lib, &store, &mine, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
             Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p, Some(&sitting)))),
@@ -1114,5 +1121,62 @@ mod tests {
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
         assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
+    }
+
+    // storage that does not answer a listing until it is let (or for twenty seconds)
+    struct Held<'a> { inner: &'a Mem, asked: std::sync::atomic::AtomicBool, release: std::sync::atomic::AtomicBool }
+    impl Blobs for Held<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.inner.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.inner.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.inner.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.asked.store(true, SeqCst);
+            let t = std::time::Instant::now();
+            while !self.release.load(SeqCst) && t.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
+            self.inner.list(p)
+        }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+
+    // A refresh that storage never answers holds nothing: the library opens, is played from, changed and saved meanwhile
+    #[test]
+    fn a_refresh_that_storage_does_not_answer_never_holds_the_library() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let d = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("tone.wav"), wav(8000, 2, 0.05)).unwrap();
+        let mem = Arc::new(Mem::default());
+        let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
+        let done = import_files(&lib, &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        assert_eq!(done.added.len(), 1, "{done:?}");
+        let stuck = Held { inner: &mem, asked: false.into(), release: false.into() };
+        let within = |what: &str, f: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_secs(2) { if f() { return true; } std::thread::sleep(std::time::Duration::from_millis(5)); }
+            eprintln!("not within 2 s: {what}");
+            false
+        };
+        std::thread::scope(|s| {
+            let refresh = s.spawn(|| refresh_library(&lib, &stuck, &Mine(&stuck), 200));
+            assert!(within("the refresh asked storage", &|| stuck.asked.load(SeqCst)));
+            // opened
+            assert!(within("the library is opened", &|| lib.try_read().is_ok_and(|m| library_json(&m, "tok")["songs"].as_array().unwrap().len() == 1)));
+            // played from
+            let backend: Arc<dyn Backend> = Arc::new(Through { lib: lib.clone(), mem: mem.clone() });
+            let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
+            let p = Player::new(Box::new(out), 7).unwrap();
+            let refs = vec![TrackRef::new(ME, &done.added[0])];
+            let q = LockedQueue::build(&Maker { lib: lib.clone(), backend, offline_only: false, ready: None }, &refs).unwrap();
+            p.set_queue(q, 0).unwrap();
+            clock.run_ms(200);
+            assert!(p.status().position_ms > 0);
+            // changed and saved
+            assert!(within("a change is made and saved", &|| lib.try_write().is_ok_and(|mut m| m.remove(&*mem, &done.added[0], 300).is_ok())));
+            stuck.release.store(true, SeqCst);
+            refresh.join().unwrap().unwrap();
+        });
+        // and what the refresh read, taken in over the change, left it as it was
+        assert_eq!(library_json(&lib.read().unwrap(), "tok")["trash"], 1);
     }
 }
