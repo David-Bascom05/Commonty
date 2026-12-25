@@ -152,6 +152,15 @@ impl Three {
         self.asked.lock().unwrap().len()
     }
 
+    // one pass over what is due: how many were, and how many got a new record
+    fn pass(&self) -> (usize, usize) {
+        let k = self.c.keeps_due();
+        while k.step() {}
+        k.save();
+        assert_eq!(k.done(), k.due(), "one was left");
+        (k.due(), k.signed())
+    }
+
     fn stripes(&self) -> usize {
         self.c.cat.bundles.values().filter(|b| b.stripe.is_some()).count()
     }
@@ -183,13 +192,31 @@ fn a_box_gone_and_back_signs_every_keep_record_once_each_time() {
     assert_eq!(t.sync(), 0);
 }
 
+// A record is about the boxes with a piece of the stripe: a new box has none
 #[test]
-fn a_box_added_signs_every_keep_record_once() {
+fn a_box_added_signs_only_what_goes_to_it() {
     let mut t = Three::new();
     t.add();
-    assert_eq!(t.sync(), t.stripes(), "added: every record again");
-    t.names(&[1, 2, 3, 4]);
-    assert_eq!(t.sync(), 0, "and only once");
+    assert_eq!(t.sync(), 0, "no piece is there yet");
+    t.names(&[1, 2, 3]);
+    // signed beside the client, as the app does: a recovery commit reads the
+    // records too, and is not counted here
+    t.c.keeps_elsewhere = true;
+    t.c.put("f8", b"file 8").unwrap();
+    t.c.sync().unwrap();
+    assert_eq!(t.pass(), (1, 0), "the new stripe alone, its record written by the upload");
+    assert_eq!(t.pass(), (0, 0), "and only once");
+}
+
+// What such a box holds that no stripe's record names is found within the hour
+#[test]
+fn an_hour_on_every_keep_record_is_looked_at_and_none_signed_anew() {
+    let mut t = Three::new();
+    t.add();
+    assert_eq!(t.sync(), 0);
+    t.c.clock = Some(t.c.now() + 3600);
+    assert_eq!(t.pass(), (t.stripes(), 0));
+    assert_eq!(t.pass(), (0, 0), "and only once");
 }
 
 // A repair signs on what it found itself, so the next sync has nothing to redo
