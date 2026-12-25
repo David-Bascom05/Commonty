@@ -31,13 +31,14 @@ const git = {
   name: "git",
   render: (href) => render(href, host),
   up,
-  kind: (href) => { const p = parse(href); return p.view === "threads" || p.view === "thread" ? `${p.view} (${p.kind})` : p.view === "code" && p.path ? "folder" : p.view; },
+  kind: (href) => { const p = parse(href); if (p.view === "settings") return `settings (${p.section})`; return p.view === "threads" || p.view === "thread" ? `${p.view} (${p.kind})` : p.view === "code" && p.path ? "folder" : p.view; },
   // the header's search box, on every screen, opens the search
   roots: [to.home(), to.search("water")],
   pages: [
     to.home(), to.search("water"), to.newRepo(), to.notifications(), to.keys(), to.profile("ann"), to.repo("ann", "garden"),
     to.tree("ann", "garden", "", "src"), to.blob("ann", "garden", "", "README.md"), to.commits("ann", "garden"), to.commit("ann", "garden", id),
-    to.branches("ann", "garden"), to.settings("ann", "garden"), to.actions("ann", "garden"), to.releases("ann", "garden"),
+    to.branches("ann", "garden"), to.settings("ann", "garden"), to.settings("ann", "garden", "access"), to.settings("ann", "garden", "actions"),
+    to.settings("ann", "garden", "keys"), to.settings("ann", "garden", "danger"), to.actions("ann", "garden"), to.releases("ann", "garden"),
     to.packages("ann", "garden"), to.images("ann", "garden"), to.issues("ann", "garden"), to.pulls("ann", "garden"),
     to.issue("ann", "garden", 1), to.pull("ann", "garden", 2), to.newIssue("ann", "garden"), to.newPull("ann", "garden"),
   ],

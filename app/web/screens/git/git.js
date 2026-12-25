@@ -43,7 +43,7 @@ export const to = {
   commits: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/commits${qs({ ref, path })}`,
   commit: (o, r, id) => `/${enc(o)}/${enc(r)}/commit/${enc(id)}`,
   branches: (o, r) => `/${enc(o)}/${enc(r)}/branches`,
-  settings: (o, r) => `/${enc(o)}/${enc(r)}/settings`,
+  settings: (o, r, section) => `/${enc(o)}/${enc(r)}/settings${section && section !== "general" ? `/${section}` : ""}`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
@@ -86,7 +86,10 @@ export function parse(href) {
     case "commits": return { view: "commits", ...base, path: q.get("path") ?? "" };
     case "commit": return segs.length === 4 ? { view: "commit", ...base, id: segs[3] } : { view: "missing" };
     case "branches": return segs.length === 3 ? { view: "branches", ...base } : { view: "missing" };
-    case "settings": return segs.length === 3 ? { view: "settings", ...base } : { view: "missing" };
+    case "settings": {
+      const section = segs[3] ?? "general";
+      return segs.length <= 4 && SECTIONS.some(([key]) => key === section) ? { view: "settings", ...base, section } : { view: "missing" };
+    }
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
@@ -1304,56 +1307,121 @@ function keys(p, host, root) {
   keysPage(host, root);
 }
 
+// a repository's settings: a section each, listed beside it. A change is
+// saved where it is made, and says so there
+const SECTIONS = [["general", "General"], ["access", "Access"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
+
+// one setting: what it is, what saves it, and "Saved" beside it for a while
+function setting(title, control) {
+  const saved = el("span", { className: "saved", role: "status" });
+  const said = el("span", { className: "said", role: "alert" });
+  const row = el("div", { className: "setting" }, el("h3", { text: title }), saved, control, said);
+  let timer = 0;
+  const save = async (change) => {
+    said.textContent = "";
+    saved.textContent = "";
+    try {
+      await change();
+      saved.textContent = "Saved";
+      clearTimeout(timer);
+      timer = setTimeout(() => { saved.textContent = ""; }, 3000);
+    } catch (e) { says(said, e); }
+  };
+  return { row, save };
+}
+
+const TOPIC = /^[a-z0-9-]+$/;
+
+function general(p, host, repo, root) {
+  const name = el("input", { ariaLabel: "Repository name", value: repo.name, autocomplete: "off", spellcheck: false });
+  const rename = el("button", { type: "button", className: "gbtn", text: "Rename" });
+  const named = setting("Name", el("span", { className: "with" }, name, rename));
+  rename.onclick = () => {
+    const n = name.value.trim();
+    if (n === repo.name) return;
+    named.save(async () => {
+      const bad = nameProblem(n);
+      if (bad) throw bad;
+      await host.data.rename(p.repo, n);
+      host.toast(`Renamed to ${n}`);
+      host.go(to.settings(p.owner, n));
+    });
+  };
+  const about = el("input", { ariaLabel: "Description", value: repo.description ?? "", maxLength: 350, autocomplete: "off" });
+  const described = setting("Description", about);
+  about.onchange = () => described.save(async () => {
+    await host.data.describe(p.repo, { description: about.value.trim() });
+    root.querySelector("c-repohead")?.update({ about: about.value.trim() });
+  });
+  const topics = el("input", { ariaLabel: "Topics", value: (repo.topics ?? []).join(", "), placeholder: "garden, sensors", autocomplete: "off", spellcheck: false });
+  const tagged = setting("Topics", topics);
+  topics.onchange = () => tagged.save(async () => {
+    const list = [...new Set(topics.value.toLowerCase().split(/[,\s]+/).filter(Boolean))];
+    if (list.length > 20 || !list.every((t) => TOPIC.test(t))) throw "At most 20 topics, of letters, digits and -";
+    await host.data.describe(p.repo, { topics: list });
+    topics.value = list.join(", ");
+  });
+  const branch = el("c-select", { label: "Default branch", bare: true, size: "small", value: repo.defaultBranch,
+    options: [{ value: repo.defaultBranch, label: repo.defaultBranch }] });
+  const based = setting("Default branch", branch);
+  branch.addEventListener("change", () => based.save(() => host.data.describe(p.repo, { defaultBranch: branch.value })));
+  host.data.branches(p.owner, p.repo, true).then((all) => {
+    if (all.length) branch.update({ options: all.map((b) => ({ value: b.name, label: b.name })), value: branch.value });
+  }).catch(() => {});
+  return [el("div", { className: "card" }, named.row, described.row, tagged.row, based.row)];
+}
+
+function access(p, host, repo) {
+  const flip = el("button", { type: "button", className: "gbtn", onclick: async () => {
+    flip.disabled = true;
+    try {
+      const r = await host.data.setPublic(p.repo, !repo.public);
+      host.toast(r.public ? "Now public" : "Now private");
+      host.go(to.settings(p.owner, p.repo, "access"));
+    } catch (e) { host.fail(e); flip.disabled = false; }
+  } }, icon(repo.public ? "lock" : "globe", 16), el("span", { text: repo.public ? "Make private" : "Make public" }));
+  return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
+}
+
+function danger(p, host, repo) {
+  const full = `${p.owner}/${p.repo}`;
+  const typed = el("input", { ariaLabel: "Type the repository name", autocomplete: "off", spellcheck: false });
+  const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
+    if (typed.value.trim() !== full) return;
+    gone.disabled = true;
+    try {
+      const r = await host.data.remove(p.repo);
+      const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
+        r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
+      host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
+      host.go(to.home());
+    }
+    catch (e) { host.fail(e); gone.disabled = false; }
+  } });
+  typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
+  const confirm = el("div", { className: "confirm", hidden: true },
+    el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
+    repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
+    el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
+  const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
+  return [el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm)];
+}
+
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "settings", (main, repo) => {
     main.classList.add("settings-main");
-    const name = el("input", { ariaLabel: "Repository name", value: repo.name, autocomplete: "off", spellcheck: false });
-    const nameSaid = el("span", { className: "said", role: "alert" });
-    const rename = el("button", { type: "button", className: "gbtn big", text: "Rename", onclick: async () => {
-      const n = name.value.trim();
-      if (n === repo.name) return;
-      const bad = nameProblem(n);
-      nameSaid.textContent = bad;
-      if (bad) return;
-      rename.disabled = true;
-      try { await host.data.rename(p.repo, n); host.toast(`Renamed to ${n}`); host.go(to.settings(p.owner, n)); }
-      catch (e) { says(nameSaid, e); rename.disabled = false; }
-    } });
-    const flip = el("button", { type: "button", className: "gbtn big", onclick: async () => {
-      flip.disabled = true;
-      try {
-        const r = await host.data.setPublic(p.repo, !repo.public);
-        host.toast(r.public ? "Now public" : "Now private");
-        host.go(to.settings(p.owner, p.repo));
-      } catch (e) { host.fail(e); flip.disabled = false; }
-    } }, icon(repo.public ? "lock" : "globe", 16), el("span", { text: repo.public ? "Make private" : "Make public" }));
-    const full = `${p.owner}/${p.repo}`;
-    const typed = el("input", { ariaLabel: "Type the repository name", autocomplete: "off", spellcheck: false });
-    const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
-      if (typed.value.trim() !== full) return;
-      gone.disabled = true;
-      try {
-        const r = await host.data.remove(p.repo);
-        const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
-          r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
-        host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
-        host.go(to.home());
-      }
-      catch (e) { host.fail(e); gone.disabled = false; }
-    } });
-    typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
-    const confirm = el("div", { className: "confirm", hidden: true },
-      el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
-      repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
-      el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
-    const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
+    const bodies = {
+      general: () => general(p, host, repo, root),
+      access: () => access(p, host, repo),
+      actions: () => ciSettings(p, host),
+      keys: () => [deployKeys(host, p.repo, to.keys())],
+      danger: () => danger(p, host, repo),
+    };
     main.append(
-      el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
-      el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
-      deployKeys(host, p.repo, to.keys()),
-      ...ciSettings(p, host),
-      el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
+      el("nav", { className: "settings-side", ariaLabel: "Settings" }, SECTIONS.map(([key, label]) =>
+        link(to.settings(p.owner, p.repo, key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: p.section === key ? "page" : null }))),
+      el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
   });
 }
 
@@ -1919,6 +1987,8 @@ export function appData(call, me, onChange) {
     // gone from every list at once, not drawn from what was kept
     remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
     setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
+    // the description, the topics and the default branch: what is named
+    describe: (r, what) => wrote(call({ do: "describe", repo: r, ...what })),
     newBranch: (r, name, from) => wrote(call({ do: "newBranch", repo: r, name, from })),
     deleteBranch: (r, name) => wrote(call({ do: "deleteBranch", repo: r, name })),
     tags: (o, r) => k.read(at(o, r, "tags"), () => pick(o, () => call({ do: "tags", repo: r }), () => pub.tags(o, r))),

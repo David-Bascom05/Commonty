@@ -982,6 +982,10 @@ of the GETs above.
 
 ## Pages
 
+A repository's settings are a section each, listed beside them: General (name,
+description, topics, default branch), Access (who can see it), Actions, Deploy
+keys and Danger zone. A change is saved where it is made and says so there.
+
 Under the header every page has the same row: Back, Repositories, Profile,
 Notifications, Keys and Jump to (Ctrl+K), which finds a page, a repository or a
 file. Back goes where one came from, with the scroll place and the typed filter

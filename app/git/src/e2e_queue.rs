@@ -223,3 +223,14 @@ fn a_pull_requests_diff_and_line_conversations() {
     assert!(crate::git::action(json!({ "do": "lineComment", "repo": "garden", "number": n, "text": "x" })).is_err());
     assert!(refused(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": "00", "text": "x" })).len() > 1);
 }
+#[test]
+fn what_the_general_settings_save_is_what_the_repository_says() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_branch("garden", "beans").unwrap();
+    ask(&w, json!({ "do": "describe", "repo": "garden", "description": "Beds", "topics": ["garden", "sensors"], "defaultBranch": "beans" }));
+    let card = ask(&w, json!({ "do": "repo", "repo": "garden" }));
+    assert_eq!((card["description"].as_str(), card["defaultBranch"].as_str()), (Some("Beds"), Some("beans")), "{card}");
+    assert_eq!(card["topics"], json!(["garden", "sensors"]));
+}

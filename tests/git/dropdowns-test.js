@@ -48,7 +48,7 @@ try {
   is(named("Watch").value, "participating", "watching");
   await pick(named("Watch"), "ignore");
 
-  await page(to.settings("david", "garden"));
+  await page(to.settings("david", "garden", "actions"));
   is(named("When a job fails").value, "finish", "a job that fails");
   is(named("When a job fails").disabled, false, "once it is known");
   await pick(named("When a job fails"), "stop");

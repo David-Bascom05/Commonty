@@ -293,7 +293,22 @@ c-repohead .forked a { color: var(--link); }
 .git .new-branch .check { display: flex; align-items: center; gap: 8px; }
 
 /* settings */
-.settings-main { max-width: 880px; gap: 20px; padding-top: 28px; }
+.git .settings-main { display: grid; grid-template-columns: 210px minmax(0, 760px); align-content: start; align-items: start; gap: 28px; padding-top: 28px; }
+.git .settings-main > .saving { grid-column: 1 / -1; }
+.git .settings-side { display: flex; flex-direction: column; gap: 2px; }
+.git .settings-side a { padding: 8px 10px; border-radius: var(--r-sm); color: var(--ink-2); font-weight: 500; }
+.git .settings-side a[aria-current] { background: var(--paper); color: var(--navy); font-weight: 600; }
+.git .settings-side a.danger { color: var(--danger); }
+.git .settings-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.git .settings-page h1 { font-size: 20px; }
+.git .setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
+.git .setting:first-child { border-top: 0; }
+.git .setting h3 { flex: 1; min-width: 160px; margin: 0; font-size: 14px; }
+.git .setting .saved { color: var(--green); font-size: 13px; }
+.git .setting .said:not(:empty) { width: 100%; }
+.git .setting .with { display: flex; gap: 8px; max-width: 100%; }
+.git .setting .with input { min-width: 0; flex-shrink: 1; }
+.git .setting input { width: 320px; max-width: 100%; }
 .git .set { padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; }
 .git .set.inline { flex-direction: row; align-items: center; gap: 16px; }
 .git .set h2 { font-size: 17px; font-weight: 700; }
@@ -407,6 +422,8 @@ c-repohead .forked a { color: var(--link); }
 }
 
 @media (max-width: 720px) {
+  .git .settings-main { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .git .settings-side { flex-direction: row; overflow-x: auto; white-space: nowrap; }
   .git-row { padding: 4px 12px; }
   .git-row .place span:not(.count):not(.icon), .git-row .jump span:not(.icon), .git-row kbd, .git-row .back span:not(.icon) { display: none; }
   .git-page { padding: 20px 16px 32px; }
