@@ -18,7 +18,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); came.clear(); drawnAt = 0; asked = null;
+  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); typed.clear(); came.clear(); drawnAt = 0; asked = null;
 }
 
 export function loadLibrary() {
@@ -387,13 +387,17 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
-  const who = can.invite && s.members?.length ? el("select", { ariaLabel: "Member" }, ...s.members.map((m) => el("option", { value: m.id, text: m.name }))) : null;
+  const invite = (name) => ask({ do: "invite", id: s.id, who: name }).then(() => { typed.delete(s.id); again(); }, fail);
+  // by exact username, typed: no screen lists the members
+  const name = can.invite ? el("input", { type: "text", placeholder: "Their exact username", ariaLabel: "Username to invite", autocomplete: "off", value: typed.get(s.id) ?? "" }) : null;
+  name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
     el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
-    who ? el("div", { className: "addmember" }, who,
-      el("button", { type: "button", text: "Invite", onclick: () => ask({ do: "invite", id: s.id, who: who.value }).then(again, fail) })) : null,
+    name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
+      name, el("button", { type: "submit", text: "Invite" })) : null,
+    can.invite && s.known?.length ? el("div", { className: "row known" }, ...s.known.map((m) => el("button", { type: "button", className: "quiet", text: `Invite ${m.name}`, onclick: () => invite(m.name) }))) : null,
     can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
     } }) : null, link);
@@ -464,6 +468,8 @@ function worldsSection(s, again) {
 // what was searched, found and is to be restarted for on a server's Mods, by
 // server id: the section is drawn again whenever its box says something new
 const modded = new Map();
+// a username being typed, by server id: the page is drawn again under it
+const typed = new Map();
 
 function modsSection(s, again) {
   const g = byId.get(s.game);

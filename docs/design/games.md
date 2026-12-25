@@ -62,6 +62,12 @@ opened on any router.
   invited to it, and the people the owner shares it with through an
   organisation's grants. The network refuses everyone else; nobody else
   on Commonty sees that it exists.
+- A member is invited by their exact username, typed, or with one tap if
+  they are on another server of the owner's: no screen lists the members
+  (test: `the_page_is_never_given_the_list_of_members`).
+- A new server starts with its owner alone: it takes no name that still has people
+  in the records (test:
+  `a_new_server_takes_no_name_an_earlier_one_left_people_on`).
 - An organisation's servers use the organisation's grants (decided
   2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
   to join, as an invited member's; Manage is a manager's place: settings,

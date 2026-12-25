@@ -115,6 +115,12 @@ fn shown(s: &Server) -> Value {
         "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }
 
+// whether a server by that name is there: the records hold nobody of one that is not
+fn there(thing: &str) -> bool {
+    let name = thing.rsplit(':').next().unwrap_or_default();
+    name == "craft" || world().games.iter().any(|g| g["name"] == name)
+}
+
 impl Source for Stand {
     fn me(&self) -> Result<(String, [u8; 32]), String> {
         Ok(("david".into(), ME))
@@ -252,8 +258,10 @@ impl Source for Stand {
             let names = self.members();
             let added = world().added.iter().map(|k| (hex::encode(k), names.get(&hex::encode(k)).cloned().unwrap_or_default(), false)).collect::<Vec<_>>();
             [vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)], added].concat()
-        } else {
+        } else if there(thing) {
             vec![(hex::encode(ME), "david".into(), false)]
+        } else {
+            vec![]
         }
     }
 
@@ -267,7 +275,10 @@ impl Source for Stand {
         m
     }
 
-    fn invites(&self, _: &str) -> Option<Value> {
+    fn invites(&self, thing: &str) -> Option<Value> {
+        if !there(thing) {
+            return None;
+        }
         let body = json!({ "thing": "walk", "version": 1, "managers": [], "invited": [hex::encode(ANA)] }).to_string();
         Some(json!({ "body": body, "by": hex::encode(SAM), "sig": "00" }))
     }
