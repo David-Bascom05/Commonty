@@ -1,0 +1,297 @@
+//! Folders, renames, moves and Trash, each as one change.
+//!
+//! Everything here is made of the core's versions as they are (index.rs): a
+//! rename is a deletion at the old path and a version at the new one naming
+//! the same manifest, written in one log record; a folder's own entry is a
+//! version at its path with a slash after it. Listing, merging and conflicts
+//! stay the core's.
+use super::*;
+
+// a folder's own entry: its path with a slash after it, so it never shares
+// a path with a file and plain listings pass it over
+pub(super) fn is_folder_entry(path: &[u8]) -> bool {
+    path.last() == Some(&b'/')
+}
+
+impl Client {
+    // the empty manifest, as a deletion or a folder names it
+    fn empty_content(&mut self) -> Hash {
+        let content = self.manifest_hash(&[]);
+        if !self.cat.manifests.contains_key(&content) {
+            self.pending.push(Entry::Manifest(content, vec![]));
+            self.cat.manifests.insert(content, vec![].into());
+        }
+        content
+    }
+
+    // a version among the pending changes; `commit_new` writes them as one
+    // record, or takes them all out again
+    fn add_as(&mut self, path: Vec<u8>, content: Hash, size: u64, deleted: bool, parent: Option<VersionId>) -> VersionId {
+        let id = self.cat.next_id();
+        let v = Version { id, path, parent, content, size, time: self.now(), deleted };
+        self.pending.push(Entry::Version(v.clone()));
+        self.pending.push(Entry::Seq(self.cat.seq));
+        self.insert_version(v);
+        id
+    }
+
+    // the live head holding a path's name, if any
+    fn live_head(&self, path: &str) -> Option<VersionId> {
+        self.head_of(path).filter(|v| !v.deleted).map(|v| v.id)
+    }
+
+    /// A file renamed or moved, as one change: the new name points at the
+    /// same chunks (nothing is read or uploaded again) and the old name is
+    /// deleted in the same commit. Onto a free name the new version's parent
+    /// is the old one, so history follows the file (`history`); onto an
+    /// existing file it is a new version of that file (an editor's save by
+    /// rename), whose history continues. `from` may be a conflict copy's name.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<VersionId, Error> {
+        self.rename_file(from, to, Base::Head)
+    }
+
+    /// The same, onto the version of `to` the change was based on (None: no
+    /// file there as far as the caller knew); if `to` moved on since, the
+    /// renamed file is a second head beside it, a conflict
+    pub fn rename_on(&mut self, from: &str, to: &str, base: Option<VersionId>) -> Result<VersionId, Error> {
+        self.rename_file(from, to, Base::On(base))
+    }
+
+    fn rename_file(&mut self, from: &str, to: &str, base: Base) -> Result<VersionId, Error> {
+        self.settle()?;
+        let to = usable_name(to)?;
+        let src = self.resolve(from)?.clone();
+        let target = match base {
+            Base::Head => self.live_head(&to),
+            _ => self.parent_for(&to, base),
+        };
+        if to.as_bytes() == src.path && target == Some(src.id) {
+            return Ok(src.id);
+        }
+        let parent = target.filter(|t| *t != src.id).or(Some(src.id));
+        let gone = self.empty_content();
+        let left = self.add_as(src.path.clone(), gone, 0, true, Some(src.id));
+        let id = self.add_as(to.into_bytes(), src.content, src.size, false, parent);
+        self.commit_new(&[left, id])?;
+        Ok(id)
+    }
+
+    /// A folder renamed or moved with everything in it, as one commit: each
+    /// file and folder entry under it renamed as `rename` does, conflict
+    /// copies kept as conflicts. How many entries moved.
+    pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<usize, Error> {
+        self.settle()?;
+        let from = clean_path(from)?;
+        let to = usable_name(to)?;
+        if to == from || to.starts_with(&format!("{from}/")) {
+            return Err(Error::Refused(format!("{from:?} cannot move into itself")));
+        }
+        let moving = self.under(&from);
+        if moving.is_empty() {
+            return Err(Error::NotFound(from));
+        }
+        let to = |v: &Version| [to.as_bytes(), &v.path[from.len()..]].concat();
+        self.move_all(moving.into_iter().map(|(v, conflict)| (to(&v), v, conflict)).collect())
+    }
+
+    /// Exactly these moved, each `(from, to)`, as one commit: files by the
+    /// name they are listed under, folder entries by their name with a slash
+    /// after it. For a folder that shares its place with files that stay
+    pub fn rename_all(&mut self, moves: &[(String, String)]) -> Result<usize, Error> {
+        self.settle()?;
+        let mut plan = Vec::with_capacity(moves.len());
+        for (from, to) in moves {
+            let (v, conflict) = self.entry(from)?;
+            let folder = is_folder_entry(&v.path);
+            let to = usable_name(if folder { to.strip_suffix('/').unwrap_or(to) } else { to })?;
+            let to = if folder { format!("{to}/") } else { to };
+            if to.as_bytes() != v.path || conflict {
+                plan.push((to.into_bytes(), v, conflict));
+            }
+        }
+        if plan.is_empty() {
+            return Ok(0);
+        }
+        self.move_all(plan)
+    }
+
+    // a listed file, or a folder's own entry, and whether it is a conflict copy
+    fn entry(&self, name: &str) -> Result<(Version, bool), Error> {
+        if !is_folder_entry(name.as_bytes()) {
+            let v = self.resolve(name)?.clone();
+            let conflict = self.head_of(&String::from_utf8_lossy(&v.path)).is_none_or(|h| h.id != v.id);
+            return Ok((v, conflict));
+        }
+        match self.head_of(name).filter(|v| !v.deleted) {
+            Some(v) => Ok((v.clone(), false)),
+            None => Err(Error::NotFound(name.to_string())),
+        }
+    }
+
+    fn move_all(&mut self, moving: Vec<(Vec<u8>, Version, bool)>) -> Result<usize, Error> {
+        let mut plan = Vec::with_capacity(moving.len());
+        for (new, v, conflict) in moving {
+            let over = if conflict { None } else { self.live_head(&String::from_utf8_lossy(&new)) };
+            plan.push((v, new, over));
+        }
+        let gone = self.empty_content();
+        let n = plan.len();
+        let mut made = Vec::with_capacity(2 * n);
+        for (v, new, over) in plan {
+            made.push(self.add_as(v.path.clone(), gone, 0, true, Some(v.id)));
+            made.push(self.add_as(new, v.content, v.size, false, over.or(Some(v.id))));
+        }
+        self.commit_new(&made)?;
+        Ok(n)
+    }
+
+    // every live head under a folder (its own entry too), and whether it is
+    // a conflict copy
+    fn under(&self, folder: &str) -> Vec<(Version, bool)> {
+        let prefix = format!("{folder}/");
+        self.cat
+            .index
+            .listing(&self.coming.unread)
+            .into_iter()
+            .filter(|(v, _)| v.path.starts_with(prefix.as_bytes()))
+            .map(|(v, conflict)| (v.clone(), conflict))
+            .collect()
+    }
+
+    /// An empty folder, kept as its own entry so it exists on every device
+    /// after a sync. A folder already there is left as it is; one deleted
+    /// before comes back with its history.
+    pub fn make_folder(&mut self, path: &str) -> Result<VersionId, Error> {
+        self.settle()?;
+        let path = usable_name(path)?;
+        if self.live_head(&path).is_some() {
+            return Err(Error::Refused(format!("a file is named {path:?}")));
+        }
+        let entry = format!("{path}/");
+        if let Some(id) = self.live_head(&entry) {
+            return Ok(id);
+        }
+        let parent = self.head_of(&entry).map(|v| v.id);
+        let content = self.empty_content();
+        let id = self.add_as(entry.into_bytes(), content, 0, false, parent);
+        self.commit_new(&[id])?;
+        Ok(id)
+    }
+
+    /// The folders kept as entries of their own (`make_folder`), sorted.
+    /// Folders holding files are named by their files' paths as before.
+    pub fn folders(&self) -> Vec<String> {
+        self.cat
+            .index
+            .listing(&self.coming.unread)
+            .into_iter()
+            .filter(|(v, conflict)| !conflict && is_folder_entry(&v.path))
+            .map(|(v, _)| String::from_utf8_lossy(&v.path[..v.path.len() - 1]).into_owned())
+            .collect()
+    }
+
+    /// Trash: each file whose name's newest version is a deletion, as it was
+    /// just before (its version, for `restore`), the time it went in `time`,
+    /// newest first. A rename's old name is not in it: its bytes moved on.
+    /// Nor is one the history rules have let go: nothing is left to put back
+    pub fn deleted(&self) -> Vec<Listed> {
+        let idx = &self.cat.index;
+        let live: BTreeSet<VersionId> = idx.versions.iter().filter(|v| !v.deleted).filter_map(|v| v.parent).collect();
+        let mut out = Vec::new();
+        let mut last: &[u8] = &[];
+        for v in idx.versions.iter() {
+            if !v.deleted || v.path == last || is_folder_entry(&v.path) {
+                continue;
+            }
+            last = &v.path;
+            let name = String::from_utf8_lossy(&v.path).into_owned();
+            let Some(head) = self.head_of(&name).filter(|h| h.deleted) else { continue };
+            let here = idx.versions.of_path(&v.path);
+            let Some(was) = head.parent.and_then(|p| here.into_iter().find(|w| w.id == p)) else { continue };
+            if was.deleted || live.contains(&was.id) || contains_id(&idx.forgotten, &was.id) {
+                continue;
+            }
+            out.push(Listed { name: name.clone(), path: name, version: was.id, size: was.size, time: head.time, conflict: false });
+        }
+        out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
+    /// A folder deleted with everything in it, as one commit: each file and
+    /// folder entry deleted as `delete` does, so each is kept in history and
+    /// restorable (`restore`, and `make_folder` for the folder). How many.
+    pub fn delete_folder(&mut self, path: &str) -> Result<usize, Error> {
+        self.settle()?;
+        let path = clean_path(path)?;
+        let going = self.under(&path);
+        if going.is_empty() {
+            return Err(Error::NotFound(path));
+        }
+        self.delete_these(going.into_iter().map(|(v, _)| v).collect())
+    }
+
+    /// Exactly these deleted, as one commit; named as for `rename_all`
+    pub fn delete_all(&mut self, names: &[String]) -> Result<usize, Error> {
+        self.settle()?;
+        let going = names.iter().map(|n| self.entry(n).map(|(v, _)| v)).collect::<Result<Vec<_>, _>>()?;
+        self.delete_these(going)
+    }
+
+    fn delete_these(&mut self, going: Vec<Version>) -> Result<usize, Error> {
+        let gone = self.empty_content();
+        let made: Vec<VersionId> = going.iter().map(|v| self.add_as(v.path.clone(), gone, 0, true, Some(v.id))).collect();
+        self.commit_new(&made)?;
+        Ok(going.len())
+    }
+
+    /// A version by its id, unless the history rules have let it go
+    pub fn version(&self, id: VersionId) -> Option<&Version> {
+        self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
+    }
+
+    /// Old versions made current again, each `(path, version)`, as one commit
+    /// or none of them; a path another file has since is a new version of that
+    /// file, as `restore` makes it. A version put back at another path than its
+    /// own is no longer in Trash either
+    pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error> {
+        self.settle()?;
+        let wanted: BTreeSet<VersionId> = back.iter().map(|(_, v)| *v).collect();
+        let idx = &self.cat.index;
+        let old: BTreeMap<VersionId, (Hash, u64)> =
+            idx.versions.iter().filter(|v| wanted.contains(&v.id) && !v.deleted && !contains_id(&idx.forgotten, &v.id)).map(|v| (v.id, (v.content, v.size))).collect();
+        let mut plan = Vec::with_capacity(back.len());
+        for (path, version) in back {
+            let path = usable_name(path)?;
+            let Some((content, size)) = old.get(version).copied() else {
+                return Err(Error::NotFound(format!("version {}:{}", version.device, version.seq)));
+            };
+            if !self.cat.manifests.contains_key(&content) {
+                return Err(Error::Corrupt("manifest"));
+            }
+            let parent = self.head_of(&path).map_or(*version, |v| v.id);
+            plan.push((path, content, size, parent));
+        }
+        let n = plan.len();
+        let made: Vec<VersionId> = plan.into_iter().map(|(path, content, size, parent)| self.add_as(path.into_bytes(), content, size, false, Some(parent))).collect();
+        self.commit_new(&made)?;
+        Ok(n)
+    }
+
+    // the earlier versions of files renamed into these: each version whose
+    // parent is at another path, and that parent's own line, followed back
+    pub(super) fn renamed_from<'a>(&'a self, here: &[&'a Version]) -> Vec<&'a Version> {
+        let mut out: Vec<&Version> = Vec::new();
+        let mut by_id: Option<BTreeMap<VersionId, &Version>> = None;
+        let mut seen: BTreeSet<VersionId> = here.iter().map(|v| v.id).collect();
+        for v in here {
+            let mut at = *v;
+            while let Some(p) = at.parent.filter(|p| seen.insert(*p)) {
+                let ids = by_id.get_or_insert_with(|| self.cat.index.versions.iter().map(|x| (x.id, x)).collect());
+                let Some(q) = ids.get(&p).copied() else { break };
+                out.push(q);
+                at = q;
+            }
+        }
+        out
+    }
+}

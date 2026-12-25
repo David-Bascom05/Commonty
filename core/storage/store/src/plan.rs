@@ -211,7 +211,7 @@ impl Client {
         let mut stripes = HashMap::new();
         let mut out = Plans::default();
         for (v, conflict) in self.cat.index.listing(&BTreeSet::new()) {
-            if conflict || v.deleted || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
+            if conflict || v.deleted || is_folder_entry(&v.path) || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
                 continue;
             }
             if let Ok(p) = self.file_plan(v, &ctx, &mut stripes) {
