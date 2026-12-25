@@ -115,3 +115,15 @@ fn the_other_device_reads_it() {
     assert!(b.resolve(&bad).is_err() && file.exists());
     assert_eq!(on_disk(&app), 1);
 }
+
+// The folder of what is still to be sent, unreadable, is not one with nothing in it
+#[test]
+fn a_folder_that_cannot_be_read_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, _) = two_devices(tmp.path());
+    let app = tmp.path().join("a/pages");
+    give(&mut a, &app).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("files"), b"").unwrap();
+    assert!(give(&mut a, &app).is_err());
+}

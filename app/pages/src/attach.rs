@@ -130,15 +130,22 @@ fn kept_at(dir: &Path, path: &str) -> Option<PathBuf> {
     file_parts(path).map(|(_, id)| dir.join(FOLDER).join(id)).filter(|p| p.is_file())
 }
 
-// the files kept here, not those still being written
-fn kept(dir: &Path) -> Vec<PathBuf> {
-    let files = std::fs::read_dir(dir.join(FOLDER)).into_iter().flatten().flatten().map(|f| f.path());
-    files.filter(|p| p.extension().is_none()).collect()
+// what the folder holds: nothing only where there is none, an unreadable one is an error
+fn folder(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    match std::fs::read_dir(dir.join(FOLDER)) {
+        Ok(files) => files.map(|f| f.map(|f| f.path())).collect(),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e),
+    }
 }
 
 /// The app ended while one was written, a day ago or more: no block names it
 pub(crate) fn tidy(dir: &Path) {
-    for f in std::fs::read_dir(dir.join(FOLDER)).into_iter().flatten().flatten().map(|f| f.path()) {
+    let files = match folder(dir) {
+        Ok(files) => files,
+        Err(e) => { eprintln!("pages: the files kept here cannot be listed: {e}"); return; }
+    };
+    for f in files {
         let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
         if old && f.extension().is_some() { let _ = std::fs::remove_file(f); }
     }
@@ -149,7 +156,8 @@ pub(crate) fn tidy(dir: &Path) {
 pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
     let mut given = vec![];
     let mut failed = Ok(());
-    for file in kept(dir) {
+    // not those still being written
+    for file in folder(dir).map_err(say)?.into_iter().filter(|p| p.extension().is_none()) {
         let one = Kept::open(&file, client.device_key()).map_err(say).and_then(|k| {
             let path = k.path.clone();
             // in storage already, where the app ended before it left the folder
@@ -211,8 +219,13 @@ impl PageFilesExt for Device {
     fn page_file(&self, path: &str) -> Result<Vec<u8>, String> {
         let mut out = vec![];
         if let Some(f) = kept_at(&dir_of(self), path) {
-            // stored meanwhile, and gone from here: read from storage
-            if let Ok(mut k) = Kept::open(&f, self.read_copy()?.device_key()) { return k.read_to_end(&mut out).map(|_| out).map_err(say); }
+            match Kept::open(&f, self.read_copy()?.device_key()) {
+                Ok(mut k) => return k.read_to_end(&mut out).map(|_| out).map_err(say),
+                // stored meanwhile, and gone from here: read from storage
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                // storage may have it whole; where it has not, why it is not read here
+                Err(e) => return self.get_file(path).map_err(|_| say(e)),
+            }
         }
         file_parts(path).ok_or("not a page's file")?;
         self.get_file(path)
@@ -222,7 +235,11 @@ impl PageFilesExt for Device {
         file_parts(path).ok_or("not a page's file")?;
         let c = self.read_copy()?;
         if let Some(f) = kept_at(&dir_of(self), path) {
-            if let Ok(mut k) = Kept::open(&f, c.device_key()) { return std::io::copy(&mut k, to).map(|_| ()).map_err(say); }
+            match Kept::open(&f, c.device_key()) {
+                Ok(mut k) => return std::io::copy(&mut k, to).map(|_| ()).map_err(say),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => { let mut r = c.reader(path).map_err(|_| say(e))?; return std::io::copy(&mut r, to).map(|_| ()).map_err(say); }
+            }
         }
         let mut r = c.reader(path).map_err(say)?;
         std::io::copy(&mut r, to).map(|_| ()).map_err(say)
