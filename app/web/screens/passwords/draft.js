@@ -26,3 +26,19 @@ export function toKeep(r) {
   const { _shared, editable, _gone, ...plain } = r;
   return _shared ? null : plain;
 }
+
+// the calls that keep, read and drop drafts, one after another: a drop never overtakes the keep before it. The
+// first of them goes out at once (a lock does not wait); `done` is over when none is on its way
+export function inOrder() {
+  let last = null;
+  return {
+    run(call) {
+      const p = last ? last.then(call, call) : call();
+      const heard = p.catch(() => {}); // the caller holds `p` and hears its error
+      const over = heard.then(() => { if (last === over) last = null; });
+      last = over;
+      return p;
+    },
+    done: async () => { while (last) await last; },
+  };
+}

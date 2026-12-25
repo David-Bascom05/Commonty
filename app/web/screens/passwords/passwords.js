@@ -20,7 +20,8 @@ import "../../kit/ring.js";
 import "../../kit/copyfield.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
-import { reconcile, toKeep, newName } from "./draft.js";
+import { reconcile, toKeep, newName, inOrder } from "./draft.js";
+import { within } from "../../kit/within.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -42,6 +43,7 @@ let sendBase = null;
 let drafts = [];
 let draftTimer = 0;
 let draftsRead = false;
+const draftCalls = inOrder();
 // the draft the entry being typed is kept under, and whether this edit wrote or opened one: only such a draft is its own to drop
 let editName = null;
 let editWrote = false;
@@ -149,8 +151,9 @@ function field(label, value, ...actions) {
 }
 
 // ---- the frame: the sidebar, the list, the view (one place to reshape; a phone shows one of the list and the view) ----
-function frame(side, list, view, showing) {
-  return el("div", { className: `pw-page${showing ? " showing" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
+// with nothing in it there is no list: the first screen has its place, and on a phone comes before the sections
+function frame(side, list, view, showing, first) {
+  return el("div", { className: `pw-page${showing ? " showing" : ""}${first ? " first" : ""}` }, el("aside", { className: "pw-side" }, side), el("section", { className: "pw-listcol" }, ...list), el("section", { className: "pw-view" }, view));
 }
 
 // every item the member can see: their own, and those of folders shared with them
@@ -262,7 +265,12 @@ function question(what) {
 // before what is typed would be lost: true when it may go on (saved, discarded, or nothing to lose)
 export async function settleEdits() {
   const what = dirtyItem() ? "entry" : dirtySend() ? "Send" : null;
-  if (!what) return true;
+  // the draft of an entry just saved or discarded is gone before Passwords closes or locks, or it would come
+  // back as unfinished; a device that does not answer holds nobody up
+  if (!what) {
+    await within(draftCalls.done(), 2000).catch(() => {}); // not answered in time: the draft shows as Unfinished, to discard there
+    return true;
+  }
   const answer = await question(what);
   if (answer === "keep") return false;
   if (answer === "discard") {
@@ -297,19 +305,20 @@ function flushDraft() {
   const plain = editing && dirtyItem() ? toKeep(editing) : null;
   if (!plain) return;
   editWrote = true;
-  ask({ do: "draftKeep", name: editName, item: plain }).catch(() => {}); // locked meanwhile: what was kept before is what stays
+  const name = editName;
+  draftCalls.run(() => ask({ do: "draftKeep", name, item: plain })).catch(() => {}); // locked meanwhile: what was kept before is what stays
 }
 // the draft of this name is removed (the entry it belongs to is saved, discarded or trashed)
 function dropDraft(name) {
   clearTimeout(draftTimer);
   draftTimer = 0;
   if (name === editName) editWrote = false;
-  ask({ do: "draftDrop", name }).catch(() => {}); // locked: it stays, and comes back as an Unfinished row where it can be discarded
+  draftCalls.run(() => ask({ do: "draftDrop", name })).catch(() => {}); // locked: it stays, and comes back as an Unfinished row where it can be discarded
 }
 // after an unlock: what was typed is back where it was, with "Not saved yet"; more than one is listed as Unfinished
 async function readDrafts(page) {
   let found;
-  try { found = (await ask({ do: "draftRead" })).drafts ?? []; } catch { return; }
+  try { found = (await draftCalls.run(() => ask({ do: "draftRead" }))).drafts ?? []; } catch { return; }
   const list = reconcile(found, everyItem());
   if (!draftsRead && !editing && !sendEditing && list.length) {
     const [first, ...rest] = list;
@@ -530,11 +539,13 @@ function firstView(page) {
     el("ul", { className: "pw-can" }, ...f.abilities.map((t) => el("li", { text: t }))));
 }
 
+const starts = () => Boolean(data) && !editing && !live().length && !query && kind === "all";
+
 function viewPane(page) {
   if (kind === "links" && sends?.available) return sendEditing ? sendEditor(page, sendEditing) : sendsView(page);
   // an entry kept while another app was shown is drawn when the vault is read again
   if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
-  if (data && !live().length && !query && kind === "all") return firstView(page);
+  if (starts()) return firstView(page);
   const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
@@ -547,7 +558,7 @@ function redraw(page) {
   // nothing picked and nothing being typed (a discard, a return from another app): the first entry is shown
   if (data && !picked && !editing && !sendEditing && kind !== "links") picked = inView()[0]?.id ?? [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   const showing = Boolean(editing || sendEditing || picked || (kind === "links" && sendPicked));
-  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing));
+  page.replaceChildren(frame(sidebar(page), listPane(page), viewPane(page), showing, starts() && !drafts.length));
 }
 
 async function load(page) {
