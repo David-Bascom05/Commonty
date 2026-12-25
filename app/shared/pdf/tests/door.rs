@@ -1,5 +1,5 @@
 use commonty_pdf::Cancel;
-use commonty_shared_pdf::{Failure, Sessions, MAX_OPEN};
+use commonty_shared_pdf::{placed, Failure, Sessions, Viewer, MAX_OPEN};
 use serde_json::json;
 
 fn file() -> Vec<u8> {
@@ -126,4 +126,97 @@ fn a_page_as_a_png_stoppable_and_bounded_in_time() {
     let id = s.open(f, &Cancel::new()).unwrap();
     let v = s.get(id).unwrap();
     assert!(matches!(v.tile_within(0, 1.0, 20, &Cancel::new()), Err(Failure::TooSlow)));
+}
+
+#[test]
+fn a_pdf_arranged_is_another_one_in_its_place() {
+    let s = Sessions::new();
+    let id = s.open(file(), &Cancel::new()).unwrap();
+    s.handle(&json!({ "do": "arrange", "session": id })).unwrap();
+    assert_eq!(s.handle(&json!({ "do": "delete", "session": id })), Ok(json!({ "signed": false })));
+    let v = s.get(id).unwrap();
+    let new = v.arranged(placed(&json!([{ "page": 0, "turn": 1 }])).unwrap(), &Cancel::new()).unwrap();
+    assert!(new.document().data().starts_with(&file()));
+    assert_eq!(new.info().sizes(), json!([{ "w": 300.0, "h": 400.0 }]));
+    let other = s.replace(id, new).unwrap();
+    assert_ne!(other, id, "no picture of the old one is taken for the new");
+    assert!(s.get(id).is_none() && s.get(other).is_some());
+}
+
+#[test]
+fn marks_the_window_draws_are_put_on_and_read_again() {
+    let s = Sessions::new();
+    let id = s.open(text_file(), &Cancel::new()).unwrap();
+    let ask = |id: u64, what: &str| s.handle(&json!({ "do": what, "session": id, "page": 0 })).unwrap()[what].clone();
+    assert_eq!(ask(id, "marks"), json!([]));
+    let words = ask(id, "words");
+    assert_eq!(words.as_array().unwrap().iter().map(|w| w[4].clone()).collect::<Vec<_>>(), [json!(0), json!(0), json!(1), json!(1)]);
+    let mark = json!({ "page": 0, "kind": "highlight", "color": "#ffe66d", "text": "", "boxes": [[10.0, 20.0, 30.0, 40.0]] });
+    let v = s.get(id).unwrap();
+    let put = |marks: serde_json::Value| v.changed(&json!({ "marks": marks }), &Cancel::new());
+    let bare = v.tile(0, 1.0, &Cancel::new()).unwrap();
+    let whole = |v: &Viewer| v.document().render_page(&v.document().pages(&Cancel::new()).unwrap()[0], 1.0, &Cancel::new()).unwrap().to_png().unwrap();
+    let new = put(json!({ "gone": [], "new": [mark] })).unwrap();
+    assert_eq!(new.marks(0).unwrap(), json!([{ "at": 0, "kind": "highlight", "color": "#ffe66d", "text": "", "by": "", "answers": [], "boxes": [[10.0, 20.0, 30.0, 40.0]] }]));
+    let note = json!({ "page": 0, "kind": "note", "color": "#ffe66d", "text": "Ask\nAnna", "spot": [10, 20] });
+    let noted = put(json!({ "gone": [], "new": [note] })).unwrap().marks(0).unwrap();
+    assert_eq!((&noted[0]["kind"], &noted[0]["text"], &noted[0]["spot"]), (&json!("note"), &json!("Ask\nAnna"), &json!([10.0, 20.0])));
+    let noted = put(json!({ "gone": [], "new": [note] })).unwrap();
+    assert!(noted.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&noted) != bare);
+    let drawn = json!({ "page": 0, "kind": "draw", "color": "#1d4ed8", "text": "", "width": 2.0, "lines": [[[10.0, 20.0], [30.0, 40.0]], [[5.0, 5.0]]] });
+    let got = put(json!({ "gone": [], "new": [drawn] })).unwrap().marks(0).unwrap();
+    assert_eq!((&got[0]["kind"], &got[0]["lines"], &got[0]["width"]), (&drawn["kind"], &drawn["lines"], &drawn["width"]));
+    for (k, bad) in [("lines", json!([[1, 2]])), ("lines", json!([[[1, "2"]]])), ("lines", json!([])), ("width", json!(-1)), ("width", json!("2"))] {
+        let mut m = drawn.clone();
+        m[k] = bad;
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
+    let drew = put(json!({ "gone": [], "new": [drawn] })).unwrap();
+    assert!(drew.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&drew) != bare);
+    let typed = json!({ "page": 0, "kind": "text", "color": "#1a1a1a", "text": "Paid\n850", "spot": [10, 20], "size": 12, "wide": 40 });
+    let got = put(json!({ "gone": [], "new": [typed] })).unwrap().marks(0).unwrap();
+    assert_eq!((&got[0]["kind"], &got[0]["text"], got[0]["rows"].as_array().unwrap().len(), &got[0]["rows"][1][0]), (&json!("text"), &typed["text"], 2, &json!("850")));
+    for k in ["spot", "size", "wide"] {
+        let mut m = typed.clone();
+        m[k] = json!("x");
+        assert!(put(json!({ "gone": [], "new": [m] })).is_err(), "{k}");
+    }
+    let wrote = put(json!({ "gone": [], "new": [typed] })).unwrap();
+    assert!(wrote.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&wrote) != bare);
+    let s = Sessions::new();
+    let id = s.open(text_file(), &Cancel::new()).unwrap();
+    let lay = |text: &str| s.handle(&json!({ "session": id, "do": "lay", "page": 0, "text": text, "size": 12, "x": 10 }));
+    assert_eq!(lay("Paid\n850").unwrap()["rows"][1], json!(["850", 20.016]));
+    assert!(lay("да").unwrap_err().contains('д'));
+    let mut nowhere = note.clone();
+    nowhere["spot"] = json!([10]);
+    assert!(put(json!({ "gone": [], "new": [nowhere] })).is_err());
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [[0, 0]], "new": [] } }), &Cancel::new()).unwrap().marks(0).unwrap(), json!([]));
+    // the window draws it: the picture is without it, though the library would draw it
+    assert!(new.tile(0, 1.0, &Cancel::new()).unwrap() == bare && whole(&new) != bare);
+    let mut other = mark.clone();
+    (other["was"], other["color"]) = (json!(0), json!("#a9d2ff"));
+    assert_eq!(new.changed(&json!({ "marks": { "gone": [], "new": [other] } }), &Cancel::new()).unwrap().marks(0).unwrap()[0]["color"], "#a9d2ff");
+    for (k, bad) in [("was", json!("0")), ("was", json!(0)), ("page", json!(-1)), ("page", json!(7)), ("kind", json!("stamp")), ("color", json!("red")), ("text", json!(null)), ("color", json!("#+12345")), ("boxes", json!([[1, 2, 3]])), ("boxes", json!([["a", 2, 3, 4]])), ("boxes", json!([]))] {
+        let mut m = mark.clone();
+        m[k] = bad;
+        assert!(matches!(put(json!({ "gone": [], "new": [m] })), Err(Failure::Fixed(_))), "{m}");
+    }
+    assert!(put(json!({ "new": [mark] })).is_err() && put(json!({ "gone": [[0]], "new": [] })).is_err());
+}
+
+#[test]
+fn pages_that_are_not_the_files_are_refused() {
+    let v = commonty_shared_pdf::Viewer::open(file(), &Cancel::new()).unwrap();
+    for pages in [json!([]), json!([{ "page": 1, "turn": 0 }]), json!([{ "page": 0, "turn": 4 }]), json!([{ "page": 0, "turn": 0 }, { "page": 0, "turn": 1 }])] {
+        assert!(matches!(v.arranged(placed(&pages).unwrap(), &Cancel::new()), Err(Failure::Fixed(_))), "{pages}");
+    }
+    for bad in [json!(null), json!([{ "page": -1, "turn": 0 }]), json!([{ "page": 0 }]), json!([{ "page": 0, "turn": 256 }])] {
+        assert!(placed(&bad).is_none(), "{bad}");
+    }
+    // a file whose cross-reference had to be guessed is said to stay as it is before anyone begins
+    let broken = String::from_utf8(file()).unwrap().replace("startxref", "startxxxx").into_bytes();
+    let v = commonty_shared_pdf::Viewer::open(broken, &Cancel::new()).unwrap();
+    assert!(matches!(v.may_arrange(&Cancel::new()), Err(Failure::Fixed(_))));
+    assert!(matches!(v.may_delete(&Cancel::new()), Err(Failure::Fixed(_))));
 }

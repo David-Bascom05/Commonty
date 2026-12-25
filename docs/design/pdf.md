@@ -63,20 +63,22 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "text" | "search" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word, at most 500), later `tile`. The shell registers the command and the `pdf:`
+  `{ do: "info" | "text" | "search" | "arrange" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word, at most 500), `arrange`: whether its pages may be changed, or why not), and `save`, which the shell answers ([pdf-edit.md](pdf-edit.md)). The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):
 
-    mountPdf(host, { session, call, title, actions, onClose }) -> { close() }
+    mountPdf(host, { session, call, title, actions, arrange, onClose }) -> { close(), holds() }
 
 - `session`: the id from `Sessions::open`.
 - `call(action)`: the app's way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`; the viewer adds `session`.
 - `title`: the file's name (the file's own title when none).
 - `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (save a
   copy, put it in a page, download): the app's, not the viewer's.
+- `arrange`: true where the app opened a file the shell can save; the bar then has Pages.
+- `holds()`: whether pages were changed and not saved, so that the app asks before it leaves.
 - `onClose`: called when the person closes the viewer.
-- It imports `../../kit/dom.js` and nothing else; CSS under `.pdfv`.
+- It imports the kit and nothing else; CSS under `.pdfv`.
 
 Whoever builds on it (the editor included) adds actions to `Sessions::handle` and options to `mountPdf`, and keeps
 this page true.

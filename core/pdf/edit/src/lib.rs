@@ -1,22 +1,25 @@
 //! Writing a PDF back (docs/design/pdf-edit.md).
 //!
-//! A save adds an update after the file's own bytes and changes none of
-//! them, so what was signed stays signed and a save cut short leaves the
-//! original whole. It is made in memory and read back with commonty-pdf's
-//! parser before the caller gets it: nothing here touches a disk.
+//! Marks put on, and pages turned or moved, are an update after the file's own bytes, which stay
+//! as they are, so what was signed stays signed. A page taken out is not in
+//! the file any more: the file is written anew with what the others use.
+//! Either is made in memory and read back with commonty-pdf's parser before
+//! the caller gets it: nothing here touches a disk.
 //!
-//! A file is only added to when it reads without guessing. One that was
+//! A file is only changed when it reads without guessing. One that was
 //! repaired, whose page tree has holes, or that is encrypted is refused.
-//!
-//! Deleting a page takes it out of the document, not out of the file: its
-//! bytes are still there. It is no way to remove a secret.
 #![forbid(unsafe_code)]
 
 mod append;
 mod arrange;
+pub mod lines;
+mod marks;
+mod rewrite;
 mod write;
 
-pub use arrange::{save, Arrangement, Placed};
+pub use arrange::{may_save, save, Arrangement, Placed};
+pub use marks::{laid, mark, marks, tall, unmarked, words, Bounds, Change, Found, Mark, Shape, Word};
+pub use rewrite::may_delete;
 
 use std::fmt;
 
@@ -31,6 +34,12 @@ pub enum Refused {
     Unchanged,
     /// the arrangement was made for a file with another number of pages
     OtherFile,
+    /// more marks or words than a save takes, or a place that is no number
+    TooMuch,
+    /// a mark that is nowhere on its page
+    OffPage,
+    /// a letter that text put on a page cannot have yet
+    Letter(char),
     /// what was made did not read back as it should
     ReadBack(&'static str),
     Pdf(commonty_pdf::Error),
@@ -43,6 +52,9 @@ impl fmt::Display for Refused {
             Refused::Encrypted => write!(f, "the file is encrypted"),
             Refused::Unchanged => write!(f, "nothing was changed"),
             Refused::OtherFile => write!(f, "these changes are not for this file"),
+            Refused::TooMuch => write!(f, "more than one save takes"),
+            Refused::OffPage => write!(f, "the mark is not on the page"),
+            Refused::Letter(c) => write!(f, "the font has no {c:?}"),
             Refused::ReadBack(what) => write!(f, "the saved file did not read back: {what}"),
             Refused::Pdf(e) => e.fmt(f),
         }

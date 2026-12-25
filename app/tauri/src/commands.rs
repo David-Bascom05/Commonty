@@ -44,8 +44,7 @@ pub fn open_pdf(device: State<'_, Device>, name: String) -> Result<u64, String> 
     // a page's own file, also one still on its way to storage
     if commonty_app_pages::attach::is_page_file(&name) { return crate::pdf::open(&device, device.page_file(&name)?); }
     if device.settings().space.is_some() { return Err("not shown here".into()); }
-    let bytes = device.get_file(&name)?;
-    crate::pdf::open(&device, bytes)
+    crate::pdf::open_file(&device, name)
 })}
 
 /// A mail attachment shown as a PDF: the session for `mountPdf`, or why not
@@ -815,9 +814,13 @@ pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
 /// an app opened with `pdf::open`. It holds nothing of any app; the pictures
 /// come by the `pdf:` scheme (lib.rs), not through here
 #[tauri::command(async)]
-pub fn pdf(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn pdf(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
-    crate::pdf::handle(&device, &action)
+    let out = crate::pdf::handle(&device, &action)?;
+    if action["do"] == "save" {
+        sync_soon(&app);
+    }
+    Ok(out)
 })}
 
 /// What a page asks of the system's dialogs. The window never names a file to
