@@ -73,6 +73,8 @@ file. A new viewer is one line in `kinds.js`.
   switch in Files' settings (`filesApps`, kept on this device). They can be
   looked through, not changed.
 - Names and lists are dropped at a lock.
+- The list and the grid are the kit's long list (`kit/rows.js`), the grid in lines
+  of as many cards as fit. It scrolls when something is dragged to its edge.
 - Nothing is drawn over a name being typed or things being carried.
 
 | What could go wrong | What holds it | Test |
