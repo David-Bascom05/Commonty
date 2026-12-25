@@ -138,6 +138,19 @@ const TESTS = {
     await page({}, "/ann/garden/nothing");
     must(box.querySelector(".notfound") && row().includes(to.home()), "no way home from an address that is none");
   },
+  async "one's own files are downloaded as the branch shown, and only one's own"() {
+    const garden = { owner: "ann", name: "garden", public: true, defaultBranch: "main", commits: 1, branches: 1 };
+    const button = (kind) => [...box.querySelectorAll(".clone-pop c-button button")].find((b) => b.textContent.trim() === `Download ${kind}`);
+    const p = await page({ repo: garden, archive: { path: "/home/ann/Downloads/garden-dry.zip" } }, to.tree("ann", "garden", "dry", ""));
+    button("zip").click();
+    await settle();
+    must(JSON.stringify(p.asked("archive")) === JSON.stringify([["archive", "garden", "dry", "zip"]]), JSON.stringify(p.asked("archive")));
+    must(button("tar.gz") && !button("zip").disabled, "not two kinds, or not again");
+    await page({ repo: { ...garden, commits: 0 } });
+    must(!button("zip"), "nothing to download is offered");
+    await page({ repo: { ...garden, owner: "bob" } }, to.repo("bob", "garden"));
+    must(!button("zip"), "another member's is offered here");
+  },
 };
 
 const lines = [];

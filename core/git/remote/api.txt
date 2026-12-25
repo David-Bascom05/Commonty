@@ -71,6 +71,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: A
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: ActionUpdates { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Actions { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Activity
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Archive { repo: String, reference: Option<String>, format: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Blob { repo: String, reference: Option<String>, path: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Branches { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: CacheDelete { repo: String, key: Option<String>}

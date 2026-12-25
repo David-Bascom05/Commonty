@@ -56,6 +56,13 @@ pub enum Action {
         after: Option<String>,
     },
     Commit { repo: String, id: String },
+    // a branch's, tag's or commit's files as one file in Downloads
+    Archive {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        format: String,
+    },
     Readme {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -611,9 +618,16 @@ pub struct Local {
 const MOST_SUMMARY: u64 = 256 << 10;
 
 fn downloads(name: &str) -> Result<PathBuf, String> {
+    free_name(&downloads_dir()?, name)
+}
+
+fn downloads_dir() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
-    let dir = PathBuf::from(home).join("Downloads");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(PathBuf::from(home).join("Downloads"))
+}
+
+fn free_name(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let base = name.rsplit('/').next().filter(|b| !b.is_empty() && *b != "." && *b != "..").ok_or("not a file name")?;
     let (stem, ext) = match base.rfind('.') {
         Some(i) if i > 0 => (&base[..i], &base[i..]),
@@ -626,6 +640,34 @@ fn downloads(name: &str) -> Result<PathBuf, String> {
         }
     }
     Err("too many files of that name in Downloads".into())
+}
+
+// The files at a branch, tag or commit under one folder, as git packs them
+// and git.commonty.org hands them out (box/src/public.rs), in `to` under
+// their name once they are whole
+fn archive(dir: &Path, card: &Card, reference: Option<&str>, format: &str, to: &Path) -> Result<Value, String> {
+    if !matches!(format, "zip" | "tar.gz") {
+        return Err("an archive is zip or tar.gz".into());
+    }
+    let (_, commit) = Repo::open(dir).map_err(view)?.resolve(reference, &card.default_branch).map_err(view)?;
+    let of = reference.filter(|r| !r.is_empty()).unwrap_or(&card.default_branch);
+    let plain: String = format!("{}-{of}", card.name).chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+    let part = free_name(to, &format!("{plain}.{format}.part"))?;
+    let file = std::fs::File::create_new(&part).map_err(|e| e.to_string())?;
+    let made = Git::at(dir)
+        .cmd()
+        .args(["archive", &format!("--format={format}"), &format!("--prefix={plain}/"), &commit.to_string()])
+        .stdout(file)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| format!("git: {e}"))
+        .and_then(|o| if o.status.success() { Ok(()) } else { Err(format!("git archive: {}", String::from_utf8_lossy(&o.stderr).trim())) })
+        .and_then(|()| free_name(to, &format!("{plain}.{format}")))
+        .and_then(|dest| std::fs::rename(&part, &dest).map_err(|e| e.to_string()).map(|()| dest));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    Ok(serde_json::json!({ "path": made? }))
 }
 
 fn view(e: ViewError) -> String {
@@ -849,6 +891,7 @@ impl Local {
             | Action::Readme { repo, .. }
             | Action::Last { repo, .. }
             | Action::Paths { repo, .. }
+            | Action::Archive { repo, .. }
             | Action::About { repo, .. } => repo,
             _ => return None,
         };
@@ -882,6 +925,7 @@ impl Local {
                 to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
             }
             Action::Commit { id, .. } => to_json(open()?.commit_diff(id).map_err(view)?),
+            Action::Archive { reference, format, .. } => archive(dir, card, reference.as_deref(), format, &downloads_dir()?),
             Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
             Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
             Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
@@ -1341,6 +1385,7 @@ impl Local {
                 )
             }),
             Action::Commit { repo, id } => self.read_copy(c, &repo, &|_, _| to_json(open(&repo)?.commit_diff(&id).map_err(view)?)),
+            Action::Archive { repo, reference, format } => self.read_copy(c, &repo, &|card, _| archive(&self.bare(&repo), card, reference.as_deref(), &format, &downloads_dir()?)),
             Action::Readme { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.readme(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
@@ -2132,6 +2177,31 @@ mod tests {
         local.mirrored("late-orchard", &got, 0, None);
         assert!(!held(&local));
         assert!(local.kept("late-orchard").join("card.json").exists());
+    }
+
+    #[test]
+    fn a_branchs_files_are_saved_whole_beside_what_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = Local::new(tmp.path(), "david");
+        let card = copy(&local, "orchard");
+        let (dir, to) = (local.bare("orchard"), tmp.path().join("Downloads"));
+        let git = |args: &[&str]| assert!(Git::at(&dir).cmd().args(args).status().unwrap().success(), "{args:?}");
+        git(&["update-ref", "refs/heads/dry/beds", &format!("refs/heads/{}", card.default_branch)]);
+        let named = |v: Value| PathBuf::from(v["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap().to_string();
+        let save = |r: Option<&str>, f: &str| archive(&dir, &card, r, f, &to);
+        assert_eq!(named(save(None, "zip").unwrap()), format!("orchard-{}.zip", card.default_branch));
+        assert_eq!(named(save(None, "zip").unwrap()), format!("orchard-{} (2).zip", card.default_branch));
+        assert!(std::fs::read(to.join(format!("orchard-{}.zip", card.default_branch))).unwrap().starts_with(b"PK"));
+        assert_eq!(named(save(Some("dry/beds"), "tar.gz").unwrap()), "orchard-dry-beds.tar.gz");
+        let list = std::process::Command::new("tar").arg("-tzf").arg(to.join("orchard-dry-beds.tar.gz")).output().unwrap();
+        let list = String::from_utf8(list.stdout).unwrap();
+        assert!(list.lines().count() > 1 && list.lines().all(|l| l.starts_with("orchard-dry-beds/")), "{list}");
+        // what cannot be made leaves nothing behind
+        let before = std::fs::read_dir(&to).unwrap().count();
+        for (r, f) in [(Some("nothing"), "zip"), (Some("--output=x"), "zip"), (None, "rar")] {
+            assert!(save(r, f).is_err(), "{r:?} {f}");
+        }
+        assert_eq!((before, std::fs::read_dir(&to).unwrap().count()), (3, 3));
     }
 
     // Git's home takes its fresh look after a restart (GitColdRestartNew)

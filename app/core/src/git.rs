@@ -33,6 +33,12 @@ pub enum Git {
         at: Option<String>,
         path: String,
     },
+    Archive {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+        format: String,
+    },
     Readme {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -585,6 +591,7 @@ impl Git {
                 if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
             ),
             Git::ReleaseDelete { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
+            Git::Archive { repo: r, at: a, format } => repo(r).and(at(a)).and(if matches!(format.as_str(), "zip" | "tar.gz") { Ok(()) } else { Err("zip or tar.gz".into()) }),
             Git::ReleaseSave { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
                 if !name.is_empty() && name.len() <= 255 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a release file's name".into()) },
             ),
@@ -738,6 +745,10 @@ mod tests {
         let r: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"a.tar.gz"}"#).unwrap();
         assert!(r.check().is_ok());
         let bad: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"../x"}"#).unwrap();
+        assert!(bad.check().is_err());
+        let a: Git = serde_json::from_str(r#"{"do":"archive","repo":"a","ref":null,"format":"tar.gz"}"#).unwrap();
+        assert!(a.check().is_ok());
+        let bad: Git = serde_json::from_str(r#"{"do":"archive","repo":"a","format":"tar --exec=x"}"#).unwrap();
         assert!(bad.check().is_err());
         let d: Git = serde_json::from_str(r#"{"do":"cacheDelete","repo":"a"}"#).unwrap();
         assert!(d.check().is_ok());

@@ -619,6 +619,20 @@ function httpsOf(p, repo) {
   return /^https:\/\//.test(repo.cloneUrl ?? "") ? repo.cloneUrl : `https://git.commonty.org/${p.owner}/${p.repo}.git`;
 }
 
+// one's own files as one file, made from this device's copy
+function downloads(p, host, repo) {
+  if (host.web || host.readOnly || p.owner !== host.me() || !repo.commits) return [];
+  const save = async (e, kind) => {
+    const pressed = e.currentTarget;
+    pressed.disabled = true;
+    try { const r = await host.data.archive(p.repo, p.ref, kind); host.toast(`Saved to ${r.path}`); }
+    catch (err) { host.fail(err); }
+    pressed.disabled = false;
+  };
+  return [el("span", { className: "wl", text: "Or without git" }),
+    el("div", { className: "row" }, ["zip", "tar.gz"].map((kind) => el("c-button", { variant: "secondary", size: "small", label: `Download ${kind}`, onclick: (e) => save(e, kind) })))];
+}
+
 function cloneBox(p, host, repo) {
   const button = el("button", { type: "button", className: "gbtn primary", ariaHasPopup: "dialog" }, icon("code", 16), el("span", { text: "Clone" }), icon("down", 14));
   const https = httpsOf(p, repo);
@@ -629,7 +643,7 @@ function cloneBox(p, host, repo) {
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
       el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)),
-      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? []));
+      el("div", { className: "url" }, el("span", { className: "u", text: `git clone ${url}`, title: `git clone ${url}` }), copyButton(`git clone ${url}`, `Copy the ${label} command`)))), ...(host.cloneMore?.(p, repo) ?? downloads(p, host, repo)));
   return popup(button, panel);
 }
 
@@ -2457,6 +2471,7 @@ export function appData(call, me, onChange) {
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
     deleteRelease: (r, tag) => wrote(call({ do: "releaseDelete", repo: r, tag })),
+    archive: (r, ref, format) => call({ do: "archive", repo: r, ref: ref || null, format }),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
     deleteCaches: (r, key) => wrote(call({ do: "cacheDelete", repo: r, key: key ?? null })),
     actions: (r) => call({ do: "actions", repo: r }),

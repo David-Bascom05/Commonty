@@ -394,6 +394,8 @@ almost nothing:
   suggestions.
 - Merging (merge, squash or rebase) happens on a device, never on a box,
   and is pushed like any push.
+- Clone offers the owner the branch shown as a `.zip` or `.tar.gz`, made by
+  git from this device's copy and saved in Downloads.
 - A merged pull request offers its owner to delete its branch, while the
   branch stands at the revision that was merged and no open pull request
   uses it. A push after the merge is a revision merged nowhere: the branch
