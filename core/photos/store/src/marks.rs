@@ -23,6 +23,10 @@ struct Record {
     made: Option<Recipe>,
     #[serde(default)]
     at: i64,
+    // an edit another device saved that this one took the place of, until
+    // the next save
+    #[serde(default)]
+    apart: Option<Recipe>,
     // what a later version keeps here
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -35,6 +39,8 @@ pub struct Edits {
     pub edits: Option<Recipe>,
     /// What was saved here before another version saved over it
     pub made: Option<Recipe>,
+    /// What another device saved that these took the place of
+    pub apart: Option<Recipe>,
 }
 
 fn key(solid: &Mark) -> Result<String, String> {
@@ -52,10 +58,10 @@ fn by_content(r: &Recipe) -> Result<BTreeMap<String, Vec<Option<f32>>>, String> 
 /// One that cannot be read now is an error, never a solid mark.
 pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
     // changed by nothing here: read so that what two devices saved apart is joined
-    let Some(bytes) = b.update(&name(&i.id), join, &mut |_| Ok(None))? else { return Ok(Edits { edits: i.edits.clone(), made: None }) };
+    let Some(bytes) = b.update(&name(&i.id), join, &mut |_| Ok(None))? else { return Ok(Edits { edits: i.edits.clone(), ..Edits::default() }) };
     let r: Record = serde_json::from_slice(&bytes).map_err(|_| "how solid this photo's marks are does not read")?;
     if let Some(made) = &r.made {
-        if i.edits.as_ref() == Some(&made.clone().solid()) { return Ok(Edits { edits: r.made, made: None }); }
+        if i.edits.as_ref() == Some(&made.clone().solid()) { return Ok(Edits { edits: r.made, made: None, apart: r.apart }); }
     }
     let mut edits = i.edits.clone();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -65,16 +71,16 @@ pub fn read(b: &dyn Blobs, i: &Item) -> Result<Edits, String> {
         m.set_opacity(r.marks.get(&k).and_then(|o| o.get(*n)).copied().flatten().filter(|o| (0.0..=1.0).contains(o)));
         *n += 1;
     }
-    Ok(Edits { edits, made: r.made })
+    Ok(Edits { edits, made: r.made, apart: r.apart })
 }
 
 /// Written before the entry itself: if that then fails, the marks it still
 /// has are found here as they were.
-pub(crate) fn save(b: &dyn Blobs, id: &[u8; 32], edit: Option<&Recipe>, at: i64) -> Result<(), String> {
+pub(crate) fn save(b: &dyn Blobs, id: &[u8; 32], edit: Option<&Recipe>, apart: Option<&Recipe>, at: i64) -> Result<(), String> {
     b.update(&name(id), join, &mut |now| {
         let mut r: Record = match now {
             Some(x) => serde_json::from_slice(x).map_err(|_| "how solid this photo's marks are does not read, so it is left as it is")?,
-            None if edit.is_none() => return Ok(None),
+            None if edit.is_none() && apart.is_none() => return Ok(None),
             None => Record::default(),
         };
         // the marks of the edit before stay until the one after this
@@ -82,6 +88,7 @@ pub(crate) fn save(b: &dyn Blobs, id: &[u8; 32], edit: Option<&Recipe>, at: i64)
         r.marks.retain(|k, _| before.contains_key(k));
         if let Some(e) = edit { r.marks.extend(by_content(e)?); }
         r.made = edit.cloned();
+        r.apart = apart.cloned();
         r.at = at;
         serde_json::to_vec(&r).map(Some).map_err(|e| e.to_string())
     })?;
@@ -102,9 +109,12 @@ fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         let v = if x.is_none() || (x == old && y.is_some()) { y } else { x };
         v.map(|v| (k.clone(), v.clone()))
     }).collect();
+    // both saved: the one that is not shown is kept to be brought back
+    let apart = if first.made != was.made && second.made != was.made && first.made != second.made && second.made.is_some() { second.made }
+        else if first.apart == was.apart { second.apart } else { first.apart };
     let mut other = second.other;
     other.extend(first.other);
-    serde_json::to_vec(&Record { marks, made: first.made, at: first.at, other }).ok()
+    serde_json::to_vec(&Record { marks, made: first.made, at: first.at, apart, other }).ok()
 }
 
 #[cfg(test)]
@@ -117,7 +127,7 @@ mod tests {
         m
     }
     fn recipe(marks: &[Value]) -> Recipe { serde_json::from_value(serde_json::json!({ "markup": marks })).unwrap() }
-    fn record(r: &Recipe, at: i64) -> Record { Record { marks: by_content(r).unwrap(), made: Some(r.clone()), at, other: Map::new() } }
+    fn record(r: &Recipe, at: i64) -> Record { Record { marks: by_content(r).unwrap(), made: Some(r.clone()), at, apart: None, other: Map::new() } }
 
     // a stored record is found again by every later build
     #[test]

@@ -385,6 +385,12 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   them with Save waiting, and Undo takes them away. If the saved edits
   changed since, it opens on those, and Redo brings the draft. Save and
   Discard end it; a photo deleted for good takes its draft along.
+- When another device saved edits to the photo while it was open here, Save
+  asks first: Use mine or Keep theirs. The ones not chosen are not lost: the
+  other device's are kept in the marks' record until the next save, on every
+  device, and one's own as the draft; Undo or Redo in the editor brings them.
+  Two devices that save without having seen each other show the later, with
+  the other kept the same way.
 - The editor opens on what was saved. Rotate turns by quarters, flips, and
   turns by a free angle of up to 45 degrees either way, on a dial with a
   grid over the photo; the photo is drawn larger so no corner shows, and

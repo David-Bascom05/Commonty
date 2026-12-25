@@ -36,7 +36,7 @@ globalThis.document = new Node("document");
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];
-let question = null, refuse = false, kept = null, told = [];
+let question = null, refuse = false, there = null, kept = null, told = [];
 globalThis.page = {
   ...frame, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
@@ -44,6 +44,7 @@ globalThis.page = {
     if (action?.do === "details") return { width: 400, height: 300 };
     if (action?.do === "edits") return { edits: null, made: null, ...kept };
     if (action?.do === "edit" && refuse) throw new Error("no");
+    if (action?.do === "edit" && there && JSON.stringify(action.over) !== JSON.stringify(there.edits)) return { changed: true, there: there.edits };
     return {};
   },
   // as app.js: a screen with something not saved is asked first
@@ -204,6 +205,49 @@ test("what is not saved is kept as a draft half a second after it, and comes bac
   await e.press("Redo");
   await e.press("Save");
   assert.deepEqual(e.edits()[0].recipe, mine);
+  photoEdit.leave();
+  kept = null;
+});
+
+test("edits another device saved meanwhile are asked about, and neither is lost", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const theirs = { ...page.plain(), flip: true };
+  there = { edits: theirs };
+  let e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.deepEqual([question?.title, went], ["Another device edited this photo", []]);
+  // closing the question saves nothing
+  question.close();
+  await settled();
+  assert.deepEqual([photoEdit.holds(), e.edits().length, went], [true, 1, []]);
+  await e.press("Save");
+  await e.answer("Use mine");
+  assert.deepEqual([e.edits().at(-1).recipe.turns, e.edits().at(-1).over, e.edits().at(-1).instead, went], [1, theirs, theirs, ["photo"]]);
+  photoEdit.leave();
+
+  e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  await e.answer("Keep theirs");
+  t.mock.timers.tick(500);
+  await settled();
+  assert.deepEqual([photoEdit.holds(), went], [false, []]);
+  assert.deepEqual(said.filter((a) => a.do === "draft").map((a) => a.recipe?.turns), [1], "mine stay kept");
+  await e.press("Undo");
+  assert.equal(photoEdit.holds(), true);
+  await e.press("Save");
+  assert.deepEqual([e.edits().at(-1).recipe.turns, e.edits().at(-1).over, went], [1, theirs, ["photo"]]);
+  photoEdit.leave();
+  there = null;
+
+  // and on the next opening the other's are a step back
+  kept = { edits: { ...page.plain(), turns: 1 }, apart: theirs }; told = [];
+  e = await opened();
+  assert.deepEqual([photoEdit.holds(), told.length], [false, 1]);
+  await e.press("Undo");
+  await e.press("Save");
+  assert.deepEqual(e.edits()[0].recipe, theirs);
   photoEdit.leave();
   kept = null;
 });

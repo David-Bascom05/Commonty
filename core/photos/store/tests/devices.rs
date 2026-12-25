@@ -218,7 +218,7 @@ fn marks_are_as_solid_on_every_device() {
     let mut w = world();
     let id = w.id;
     let recipe = |x: f32, o: f32| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": [{ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o }] })).unwrap() };
-    let edit = |w: &mut World, d: usize, now, r: Option<Recipe>| { let (b, p) = &mut w.devices[d]; p.edit(b, &id, now, r) };
+    let edit = |w: &mut World, d: usize, now, r: Option<Recipe>| { let (b, p) = &mut w.devices[d]; p.edit(b, &id, now, r, None) };
     let on = |w: &World, d: usize| marks::read(&w.devices[d].0, w.devices[d].1.library().get(&id).unwrap()).unwrap();
     edit(&mut w, 0, T + 1, Some(recipe(0.1, 0.3))).unwrap();
     w.sync();
@@ -228,6 +228,7 @@ fn marks_are_as_solid_on_every_device() {
     edit(&mut w, 1, T + 5, Some(recipe(0.3, 0.6))).unwrap();
     w.sync();
     for d in 0..2 { assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(recipe(0.2, 0.4)), None), "device {d}"); }
+    for d in 0..2 { assert_eq!(on(&w, d).apart, Some(recipe(0.3, 0.6)), "device {d}: the other is kept"); }
     // refused: nothing of it is kept
     assert!(edit(&mut w, 0, T + 10, Some(recipe(0.2, 1.5))).is_err());
     assert_eq!(on(&w, 0).edits, Some(recipe(0.2, 0.4)));
@@ -243,4 +244,28 @@ fn marks_are_as_solid_on_every_device() {
     let (b, p) = &mut w.devices[0];
     assert_eq!(p.purge(b, T + 13, true, true).unwrap(), 1);
     assert!(b.list("photos/marks/").unwrap().is_empty());
+}
+
+// another device saved since this one's editor opened: nothing is saved
+// until the person chose, also where Photos here has not looked yet
+#[test]
+fn an_edit_over_another_devices_is_asked_about() {
+    use commonty_photos_core::recipe::Recipe;
+    let mut w = world();
+    let id = w.id;
+    let turned = |turns| Some(Recipe { turns, ..Default::default() });
+    // its clock runs a day ahead
+    { let (b, p) = &mut w.devices[1]; assert_eq!(p.edit_over(b, &id, T + 86_400, turned(1), None, None).unwrap(), None); }
+    for d in [1, 0] { w.devices[d].0.client().sync().unwrap(); }
+    let (b, p) = &mut w.devices[0];
+    assert_eq!(p.edit_over(b, &id, T + 5, turned(2), None, None).unwrap().unwrap().edits, turned(1));
+    assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, turned(1), "nothing saved");
+    // the same edit made twice is no question
+    assert_eq!(p.edit_over(b, &id, T + 5, turned(1), None, None).unwrap(), None);
+    assert_eq!(p.edit_over(b, &id, T + 6, turned(2), turned(1), turned(1)).unwrap(), None);
+    w.sync();
+    for (b, p) in &w.devices {
+        let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+        assert_eq!((e.edits, e.made, e.apart), (turned(2), None, turned(1)));
+    }
 }

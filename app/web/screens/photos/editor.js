@@ -243,7 +243,28 @@ export const photoEdit = {
       due = null;
       await drafts;
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent) } }); } catch (e) { buttons(); fail(e); return false; }
+      const send = (more) => invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent), over: sendable(saved), ...more } });
+      try {
+        let answer = await send();
+        // another device saved this photo's edits while they were open here
+        while (answer.changed) {
+          const there = answer.there, choice = await chosen();
+          if (over) return false;
+          if (choice === "mine") { answer = await send({ over: there, instead: there }); continue; }
+          if (choice === "theirs") {
+            // these stay one Undo away, and are kept as a draft
+            draft();
+            spare = true;
+            saved = { ...plain(), ...(there ?? {}) };
+            recipe = structuredClone(saved);
+            history.push(recipe);
+            paint();
+            controls();
+          }
+          buttons();
+          return false;
+        }
+      } catch (e) { buttons(); fail(e); return false; }
       saved = sent;
       inDraft = null; // it went with the save
       spare = false;
@@ -255,11 +276,13 @@ export const photoEdit = {
     const done = async () => { if (await keep()) back(); };
     // asked once at a time; closing the question is Keep editing
     let asking = null;
-    const question = () => (asking ??= new Promise((answered) => {
+    const ask = (title, text, choices) => (asking ??= new Promise((answered) => {
       const end = (answer) => { if (!asking) return; asking = null; box.close(); answered(answer); };
-      const box = popup({ title: "Save this photo's edits?", className: "small", body: el("p", { className: "c-popup-text", text: "They are not saved yet." }), onclose: () => end("keep"),
-        foot: [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]].map(([label, answer, variant]) => el("c-button", { label, variant, onclick: () => end(answer) })) });
+      const box = popup({ title, className: "small", body: el("p", { className: "c-popup-text", text }), onclose: () => end("keep"),
+        foot: choices.map(([label, answer, variant]) => el("c-button", { label, variant, onclick: () => end(answer) })) });
     }));
+    const question = () => ask("Save this photo's edits?", "They are not saved yet.", [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]]);
+    const chosen = () => ask("Another device edited this photo", "Its edits were saved while these were open. The ones you do not choose can be brought back in the editor with Undo.", [["Use mine", "mine", "primary"], ["Keep theirs", "theirs", "secondary"]]);
     open = {
       unsaved,
       async settle() {
@@ -327,6 +350,13 @@ export const photoEdit = {
       recipe = structuredClone(saved);
       // another version saved over what was done here: that is one step back
       history = steps(was.made ? { ...plain(), ...was.made } : recipe);
+      if (was.apart) {
+        // chosen over, or saved later, than another device's: those are a step back too
+        history = steps({ ...plain(), ...was.apart });
+        if (was.made) history.push({ ...plain(), ...was.made });
+        history.push(recipe);
+        toast("Another device edited this photo too. Undo brings its edits back.", "long");
+      }
       if (was.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
       if (was.draft) {
         // not saved when the app locked or stopped: one step further

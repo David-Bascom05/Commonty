@@ -17,6 +17,7 @@ use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size};
+use commonty_photos_core::recipe::Recipe;
 use commonty_photos_core::{exif, fingerprint, mp4, raw};
 pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
@@ -1114,14 +1115,31 @@ impl Photos {
         self.save()
     }
 
+    /// Save an edit made over `over`. When another device saved other edits
+    /// since, nothing is saved and those are the answer: the person is asked.
+    /// `apart`: such edits, once the person chose this one over them.
+    pub fn edit_over(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, over: Option<Recipe>, apart: Option<Recipe>) -> Result<Option<marks::Edits>, String> {
+        Self::writable(b)?;
+        // as storage has it, not as this device last looked; one that cannot
+        // be read now is what it last read
+        let there = b.update(&entry_name(id), joined::entry, &mut |_| Ok(None));
+        if let Some(item) = there.ok().flatten().and_then(|x| serde_json::from_slice::<Item>(&x).ok()) { self.lib.take(item); }
+        let has = marks::read(b, self.lib.get(id).ok_or("no such photo")?)?;
+        let some = |r: Option<Recipe>| r.filter(|r| !r.is_empty());
+        let recipe = some(recipe);
+        if has.edits != some(over) && has.edits != recipe { return Ok(Some(has)); }
+        self.edit(b, id, now, recipe, apart)?;
+        Ok(None)
+    }
+
     /// Save an edit, or none: what an entry cannot say of it goes beside it
-    /// first (marks.rs).
-    pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<commonty_photos_core::recipe::Recipe>) -> Result<(), String> {
+    /// first (marks.rs), with the edits of another device it takes the place of.
+    pub fn edit(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, recipe: Option<Recipe>, apart: Option<Recipe>) -> Result<(), String> {
         Self::writable(b)?;
         if let Some(r) = &recipe { r.check()?; }
         let recipe = recipe.filter(|r| !r.is_empty());
         let at = now.max(self.lib.get(id).ok_or("no such photo")?.changed.saturating_add(1));
-        marks::save(b, id, recipe.as_ref(), at)?;
+        marks::save(b, id, recipe.as_ref(), apart.filter(|r| !r.is_empty()).as_ref(), at)?;
         self.change(b, id, at, |l| l.edit(id, recipe))
     }
 

@@ -726,7 +726,9 @@ impl PhotosExt for Device {
             }
             "edit" => {
                 let i = id(action)?;
-                lib.edit(&b, &i, commonty_app_device::device::now() as i64, recipe(&action["recipe"])?)?;
+                let (now, r) = (commonty_app_device::device::now() as i64, recipe(&action["recipe"])?);
+                // `instead`: what another device saved, which the person chose these over
+                if let Some(there) = lib.edit_over(&b, &i, now, r, recipe(&action["over"])?, recipe(&action["instead"])?)? { return Ok(json!({ "changed": true, "there": there.edits })); }
                 photos_draft::keep(&lib, &i, None)?;
                 Ok(json!({ "ok": true }))
             }
