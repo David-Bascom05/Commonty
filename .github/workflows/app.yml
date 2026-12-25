@@ -3,7 +3,7 @@
 name: app
 # the merge queue checks the base in a run's name (.github/queue.py); a run
 # without one is a complete run, which a release needs
-run-name: app by hand the walk with the Movies mend
+run-name: app by hand what holds each step of the walk
 
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
           BASE: ${{ inputs.base }}
         run: |
           echo mode=test >> "$GITHUB_OUTPUT"
-          echo 'walk=[{"shard": 1, "sections": "settings,org,photos,movies", "agent": false, "settle": "1", "fault": ""}, {"shard": 2, "sections": "settings,org,photos,movies", "agent": false, "settle": "", "fault": ""}, {"shard": 3, "sections": "settings,org,photos,movies", "agent": false, "settle": "1", "fault": "unmended"}, {"shard": 4, "sections": "photos", "agent": false, "settle": "", "fault": ""}]' >> "$GITHUB_OUTPUT"
+          echo 'walk=[{"shard": 1, "sections": "music,files", "agent": false, "settle": "", "fault": ""}]' >> "$GITHUB_OUTPUT"
 
   app-required:
     if: always()

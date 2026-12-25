@@ -354,17 +354,22 @@ fn things() -> Value {
 // the page's calls not answered yet, and when the last one was
 static CALLS: Mutex<(usize, Option<std::time::Instant>)> = Mutex::new((0, None));
 
-struct Call;
+static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+struct Call(String);
 
 impl Call {
-    fn begins() -> Self {
+    fn begins(name: String) -> Self {
+        NAMES.lock().unwrap_or_else(|e| e.into_inner()).push(name.clone());
         CALLS.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
-        Self
+        Self(name)
     }
 }
 
 impl Drop for Call {
     fn drop(&mut self) {
+        let mut n = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = n.iter().position(|x| *x == self.0) { n.remove(i); }
+        drop(n);
         let mut calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
         *calls = (calls.0 - 1, Some(std::time::Instant::now()));
     }
@@ -379,7 +384,7 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
     let resolver = invoke.resolver;
     // the walk's own are no call of the page's
     let own = command == "set_setting" && args["name"].as_str().is_some_and(|n| n.starts_with("walk"));
-    let call = (!own).then(Call::begins);
+    let call = (!own).then(|| Call::begins(format!("{command}:{}", args.to_string().chars().take(60).collect::<String>())));
     let status_slow = world().status_slow_ms;
     if command == "status" && status_slow > 0 {
         let read = answer(&command, &args);
@@ -972,6 +977,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-note" {
         eprintln!("walk:   {}", value.as_str().unwrap_or_default());
         return Ok(json!({}));
+    }
+    if name == "walk-held" {
+        return Ok(json!(NAMES.lock().unwrap_or_else(|e| e.into_inner()).join(",")));
     }
     if name == "walk-calls" {
         let calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
@@ -2389,7 +2397,7 @@ pub fn run(app: tauri::AppHandle) {
                 let _ = w.eval(format!(
                     "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; let why = '';\
                        const holds = () => {{ try {{ return Boolean({check}); }} catch (e) {{ why = String(e); return false; }} }};\
-                       const look = async () => {{ let ok = holds(); const early = Date.now() - t0 < 1400;\
+                       const look = async () => {{ let ok = holds(); const early = Date.now() - t0 < 1400; if (!early && ok) {{ const calls = await window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-held', value: null }}); window.__note = `HELD by ${{[...(window.__heldBy || [])].slice(-6).join(' | ')}} CALLS ${{calls}} NOW ${{window.__held()}}`; }} window.__at = Date.now() - t0;\
                        if (ok && early) {{ ok = await window.__settled().catch(() => false) && holds(); if (ok && {settle_check}) await window.__unsettled(t0, holds); }}\
                        if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
                        else setTimeout(look, early ? 20 : 100); }}; setTimeout(look, 50); }})();",

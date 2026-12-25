@@ -284,7 +284,12 @@ window.__layoutCheck = () => {
   // loading, no call of the page's unanswered (walk.rs, CALLS), and nothing
   // changed for a while and two frames more
   const still = () => performance.now() - stirred > 80 && !due.size && !moving() && [...document.images].every((i) => i.complete);
+  window.__held = () => [
+    performance.now() - stirred <= 80 && "changed", due.size && `timers ${[...due.values()]}`, moving() && "moving: " + document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.effect.target?.className + "/" + (a.animationName || a.transitionProperty)).slice(0, 3),
+    [...document.images].filter((i) => !i.complete).length && "images " + [...document.images].filter((i) => !i.complete).map((i) => `${i.loading} ${i.src.slice(0, 60)}`).slice(0, 2),
+  ].filter(Boolean).join("; ") || "nothing";
   window.__settled = async () => {
+    window.__heldBy = (window.__heldBy || new Set()).add(window.__held());
     if (!still() || !(await window.__TAURI__.core.invoke("set_setting", { name: "walk-calls", value: null }))) return false;
     await frame(); await frame();
     return still();
