@@ -134,9 +134,7 @@ impl Blobs for Store<'_> {
             None => commonty_app_device::plans::read(self.0, name, 0, u64::MAX),
         }
     }
-    // a small file by Device::save_file (plain screen state into the inbox
-    // while a sync runs, anything else into the client), larger ones as the
-    // uploader does
+    // a small file by core's saves, larger ones as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
@@ -165,8 +163,7 @@ impl Blobs for Store<'_> {
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -326,7 +323,7 @@ impl MoviesExt for Device {
             }
             out
         };
-        if writing { self.with_shared_waiting(family(space)?, run) } else { self.with_shared_client(family(space)?, false, run) }
+        self.with_shared_client(family(space)?, writing, run)
     }
 
     /// What the person may do in an organisation's library: whether it is

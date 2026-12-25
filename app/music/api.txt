@@ -1,0 +1,67 @@
+# commonty-app-music: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Music
+crate: pub fn register()
+crate: pub mod music
+crate: pub mod prelude
+crate::music: impl Backend for DeviceBackend
+crate::music: impl Backend for NoStorage
+crate::music: impl Blobs for Store<'_>
+crate::music: impl FileHandle for Handle
+crate::music: impl FileHandle for Kept
+crate::music: impl FileSource
+crate::music: impl Items for Maker
+crate::music: impl MusicExt for Device
+crate::music: impl RangeSource for Bytes
+crate::music: impl RangeSource for FileSource
+crate::music: impl Store<'_>
+crate::music: impl commonty_app_device::sitting::OfSitting for Importing
+crate::music: impl tags::Source for FileSource
+crate::music: pub fn forget(device: &Device)
+crate::music: pub fn revoked()
+crate::music: pub trait MusicExt
+crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
+crate::music: pub trait MusicExt :: fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
+crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
+crate::music_cast: impl Cast
+crate::music_cast: impl Cast :: pub fn lock(slot: &mut Option<Cast>)
+crate::music_cast: impl Cast :: pub fn pause(&self) -> Result<(), String>
+crate::music_cast: impl Cast :: pub fn play(&self) -> Result<(), String>
+crate::music_cast: impl Cast :: pub fn seek(&self, ms: u64) -> Result<(), String>
+crate::music_cast: impl Cast :: pub fn start(renderer: Renderer, item: &commonty_music_play::Item, loopback_ok: bool) -> Result<Cast, String>
+crate::music_cast: impl Cast :: pub fn status(&self) -> Result<Where, String>
+crate::music_cast: impl Cast :: pub fn stop(self)
+crate::music_cast: pub const MOST_RENDERERS: usize
+crate::music_cast: pub fn discover(also: Option<SocketAddr>, wait: Duration, loopback_ok: bool) -> Vec<Renderer>
+crate::music_cast: pub fn send(control: &str, call: &Call, limit: Duration, loopback_ok: bool) -> Result<String, String>
+crate::music_cast: pub struct Cast
+crate::music_cast: pub struct Cast :: pub renderer: Renderer
+crate::music_cast: pub struct Where
+crate::music_cast: pub struct Where :: pub length: Option<u64>
+crate::music_cast: pub struct Where :: pub ms: Option<u64>
+crate::music_cast: pub struct Where :: pub state: Option<String>
+crate::music_cast_serve: impl Serve
+crate::music_cast_serve: impl Serve :: pub fn end(&self)
+crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>, mime: &str, renderer: IpAddr, bind: IpAddr, token: [u8; 16]) -> std::io::Result<Serve>
+crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
+crate::music_cast_serve: pub struct Serve
+crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_lookup: impl Fetch for Http
+crate::music_lookup: impl commonty_app_device::sitting::OfSitting for Looking
+crate::music_podcast: impl Feeds for Web
+crate::music_podcast: impl FileHandle for Web1
+crate::music_podcast: impl Ready for commonty_app_device::sitting::Sitting
+crate::music_podcast: impl commonty_app_device::sitting::OfSitting for Readied
+crate::music_remote: impl RangeSource for Remote
+crate::music_remote: impl Remote
+crate::music_remote: impl Remote :: pub fn open(url: &str) -> io::Result<Remote>
+crate::music_remote: pub const BLOCK: u64
+crate::music_remote: pub const MOST_SIZE: u64
+crate::music_remote: pub fn local_host(url: &str) -> bool
+crate::music_remote: pub struct Remote
+crate::music_server: impl Handle
+crate::music_server: impl Library for Handle
+crate::music_server: impl Reach for DeviceReach
+crate::music_servers: impl Ask for Web
+crate::prelude: pub use crate::music::MusicExt

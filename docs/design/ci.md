@@ -847,7 +847,8 @@ Threats, and the test for each:
     hash, both from the reviewed commit;
   - a disk that no longer matches the recipe: not used (stale pin);
   - a stored disk reaching a box: the box's image never reads it;
-  - a box offered an image whose test never passed: os.yml's pin check (`gate.py check`)
+  - a box offered an image whose test never passed: os.yml's pin check
+    (`gate.py check`, and the image's own test, by hand on main at the pin)
     fails `os-required`.
 - The full image, tried with real workflows (`tests/ci/ubuntu-full-workflows.sh`,
   2026-12-08): sindresorhus/slugify (setup-node, Node 26 and 22), spf13/cobra
@@ -1058,15 +1059,22 @@ no longer gives, an answer it does not give, a changed `changes.py`.
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
-derivation: a test that passed before is evaluated at both commits, and the
-same derivation ends its job without a build.
+machines: vm.yml's build job evaluates a test that passed before at both
+commits, and starts no job for one whose machines are the same.
+
+A run started by hand for one VM test (`check`) is titled `vm by hand
+<name>` and counts for nothing: not for the release gate, not as an earlier
+pass. The full Ubuntu image's (`ci-vm-ubuntu-full`) is the one exception: its
+50 minutes run only for a change to what the image is made from, never in a
+complete run, and a pass by hand on main at the images' pin is what lets a box
+offer it (os.yml, `boxes`).
 
 What only a complete run tests, and the queue does not:
 
 - the Intel Mac: it shares the other Mac's code;
 - Windows and the Macs for a change to files with no code for one system
   (`platform_change`);
-- the four VM tests of half an hour and more (`LONG`), unless their own files
+- the long VM tests (`LONG`), unless their own files
   change;
 - VM tests of other services than the change's (`AREAS`; a path not in it
   starts them all).
@@ -1094,7 +1102,8 @@ os   checks            the flake's quick checks, the workflows' own tests
 storage tests          storage, transport and network, in both builds
 proofs current, models, code
 deps cargo-deny
-vm   vm (<test>)       one job a VM test
+vm   build             every VM test the run needs, built once
+     vm (<test>)       one job a VM test, which builds nothing
 package                the app's packages (not a gate; see Packages)
 ```
 
@@ -1235,8 +1244,12 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-One job a test (`vm (<name>)`), sixteen at a time, the longest first, on
-GitHub's own runners. What they need of a runner, and the builds they use, is
+One job (`build`) evaluates and builds every test the run needs, and hands on
+what nixpkgs' cache does not have as the run's own artifact, each path once.
+Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
+takes its part of it, held against its checksums, and runs it, away from the
+network: it evaluates and builds nothing (`.github/vm-plan.py`). The artifact needs no secret, no other run reads it,
+and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
 in [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises

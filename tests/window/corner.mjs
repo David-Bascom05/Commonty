@@ -1,0 +1,331 @@
+// Monty's corner in a real window (docs/design/monty.md, Tucking and
+// peeking): tucked, not one pixel of him is left; the strip at the edge
+// brings him back by mouse, keyboard and touch, after a restart too, and
+// never opens the panel; he lies over no control and no scroll bar.
+//   node corner.mjs <app/web> <chromium> [folder for pictures]
+// The app's own page with made-up answers; nothing is asked of any network.
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+import { inflateSync } from "node:zlib";
+
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+
+// the app as the page knows it: unlocked, a few apps, an empty corner; what
+// was asked of Monty is kept in window.__asked
+const APP = `
+  window.__asked = [];
+  window.__face = { face: null, hat: null };
+  window.__TAURI__ = { core: { convertFileSrc: () => "photo://localhost/", invoke: (name, args) => {
+    if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["mail", "files", "photos", "movies"], settings: {} });
+    if (name === "monty") {
+      window.__asked.push(args.action.do);
+      if (args.action.do === "face") return Promise.resolve({ ...window.__face, tucked: false });
+      if (args.action.do === "send") return Promise.resolve({ events: [{ t: "no-model" }] });
+      return Promise.resolve({});
+    }
+    return new Promise(() => {});
+  } } };`;
+
+export async function serve(web) {
+  const server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
+    try {
+      const bytes = await readFile(join(web, path));
+      res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'" });
+      res.end(bytes);
+    } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
+}
+
+// a headless browser on its DevTools pipe, with a profile of its own
+export async function browser(chromium) {
+  const profile = await mkdtemp(join(tmpdir(), "corner-"));
+  const child = spawn(chromium, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--mute-audio", "--no-first-run",
+    // a mouse, where the machine running this has none
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    "--disable-background-networking", "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const waiting = new Map();
+  let id = 0, rest = "";
+  child.stdio[4].setEncoding("utf8").on("data", (d) => {
+    const parts = (rest + d).split("\0");
+    rest = parts.pop();
+    for (const p of parts) {
+      const m = JSON.parse(p);
+      const w = waiting.get(m.id);
+      if (!w) continue;
+      waiting.delete(m.id);
+      if (m.error) w.fail(new Error(`${w.method}: ${m.error.message}`)); else w.done(m.result);
+    }
+  });
+  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
+    waiting.set(++id, { method, done, fail });
+    child.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+  });
+  return { send, close: async () => { const over = new Promise((done) => child.once("exit", done)); send("Browser.close").catch(() => {}); await over; } };
+}
+
+export async function page(b, { width = 1000, height = 700, scale = 1, coarse = false, dark = false, still = false, script = "" } = {}) {
+  const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
+  const send = (method, params) => b.send(method, params, sessionId);
+  await send("Page.enable");
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: coarse });
+  if (coarse) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+    { name: "prefers-reduced-motion", value: still ? "reduce" : "no-preference" }] });
+  if (script) await send("Page.addScriptToEvaluateOnNewDocument", { source: script });
+  const run = async (expression) => {
+    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+    return r.result.value;
+  };
+  const until = async (expression, what = expression) => {
+    for (const end = Date.now() + 20000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) {
+      if (await run(expression).catch(() => false)) return;
+    }
+    throw new Error(`never: ${what}`);
+  };
+  const mouse = (type, x, y) => send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: type === "mouseMoved" ? 0 : 1 });
+  return {
+    send, run, until,
+    open: async (url) => { await send("Page.navigate", { url }); await until("document.readyState === 'complete'"); },
+    move: (x, y) => mouse("mouseMoved", x, y),
+    click: async (x, y) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); },
+    tap: async (x, y) => { await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); },
+    key: async (key, code, text) => {
+      const k = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code };
+      await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+    },
+    // nothing moving any more, and the corner looked at again
+    rest: () => run(`(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
+      while (document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity)) await wait(30); })()`),
+    shot: async (clip) => Buffer.from((await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { scale: 1, ...clip } } : {}) })).data, "base64"),
+    close: () => b.send("Target.closeTarget", { targetId }),
+  };
+}
+
+// a PNG's pixels (8 bits, RGB or RGBA, as Chromium writes them)
+export function pixels(png) {
+  const idat = [];
+  let width, height, step;
+  for (let at = 8; at < png.length;) {
+    const n = png.readUInt32BE(at), kind = png.toString("latin1", at + 4, at + 8), data = png.subarray(at + 8, at + 8 + n);
+    if (kind === "IHDR") { width = data.readUInt32BE(0); height = data.readUInt32BE(4); step = data[9] === 6 ? 4 : 3; }
+    if (kind === "IDAT") idat.push(data);
+    at += n + 12;
+  }
+  const raw = inflateSync(Buffer.concat(idat)), line = width * step, out = Buffer.alloc(line * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (line + 1)];
+    for (let i = 0; i < line; i++) {
+      const a = i >= step ? out[y * line + i - step] : 0, b = y ? out[(y - 1) * line + i] : 0, c = i >= step && y ? out[(y - 1) * line + i - step] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const guess = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
+      out[y * line + i] = raw[y * (line + 1) + 1 + i] + guess;
+    }
+  }
+  return { width, height, step, out };
+}
+
+// how many pixels two pictures differ in
+export function differ(one, two) {
+  const a = pixels(one), b = pixels(two);
+  if (a.width !== b.width || a.height !== b.height || a.step !== b.step) throw new Error("pictures of two sizes");
+  let n = 0;
+  for (let i = 0; i < a.out.length; i += a.step) if (a.out.compare(b.out, i, i + a.step, i, i + a.step)) n++;
+  return n;
+}
+
+const failed = [];
+let held = 0;
+function hold(ok, what) {
+  if (ok) held++;
+  else { failed.push(what); console.error(`NOT SO: ${what}`); }
+}
+
+async function main(web, chromium, pictures) {
+  const site = await serve(web);
+  const b = await browser(chromium);
+  const keep = async (name, png) => { if (pictures) { await mkdir(pictures, { recursive: true }); await writeFile(join(pictures, `${name}.png`), png); } return png; };
+  const up = "document.querySelector('#monty .m-btn') && !document.querySelector('#header').hidden";
+  const panelOpen = "!document.querySelector('#monty .m-panel').hidden";
+  const isTucked = "document.querySelector('#monty').classList.contains('m-tucked')";
+  const box = (p, sel) => p.run(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`);
+  // the page with him in it against the same page without: what of him shows
+  const shown = async (p, name) => {
+    const withHim = await keep(name, await p.shot());
+    await p.run("document.querySelector('#monty').style.display = 'none'");
+    const without = await p.shot();
+    await p.run("document.querySelector('#monty').style.display = ''");
+    return differ(withHim, without);
+  };
+  try {
+    for (const scale of [1, 2]) {
+      const p = await page(b, { scale, script: APP });
+      await p.open(site.url);
+      await p.until(up);
+      await p.rest();
+      hold(await shown(p, `out-${scale}x`) > 1500 * scale * scale, `he is there to begin with, at ${scale}x`);
+      const strip = await box(p, "#monty .m-arrow");
+      const at = [strip.right - 5, (strip.top + strip.bottom) / 2];
+
+      // away with the mouse; faintly marked at first, then nothing at all
+      await p.click(...at);
+      await p.move(400, 300);
+      hold(await p.run(isTucked), "the strip tucks him");
+      await p.rest();
+      const faint = await shown(p, `tucked-first-${scale}x`);
+      hold(faint > 20 && faint < 400 * scale * scale, `just tucked, only the arrow shows (${faint} pixels at ${scale}x)`);
+      await new Promise((r) => setTimeout(r, 6500));
+      await p.rest();
+      const left = await shown(p, `tucked-${scale}x`);
+      hold(left === 0, `tucked, not one pixel of him shows (${left} at ${scale}x)`);
+
+      // the pointer at the edge, at his height, finds the way back
+      await p.move(...at);
+      await p.rest();
+      const arrow = await shown(p, `tucked-hover-${scale}x`);
+      hold(arrow > 20 && arrow < 400 * scale * scale, `the arrow shows under the pointer (${arrow} pixels at ${scale}x)`);
+      await p.click(...at);
+      await p.rest();
+      hold(!(await p.run(isTucked)) && !(await p.run(panelOpen)), "a press on the strip brings him back and opens nothing");
+      await p.move(400, 300);
+      await p.rest();
+      hold(await shown(p, `back-${scale}x`) > 1500 * scale * scale, "and there he is");
+      await p.close();
+    }
+
+    // the keyboard alone, over a restart
+    let p = await page(b, { script: APP });
+    await p.open(site.url);
+    await p.until(up);
+    await p.run("document.querySelector('#monty .m-arrow').focus()");
+    await p.key("Enter", 13, "\r");
+    hold(await p.run(isTucked), "Enter on the strip tucks him");
+    await p.rest();
+    hold(await p.run("document.querySelector('#monty .m-btn').tabIndex === -1 && getComputedStyle(document.querySelector('#monty .m-btn')).visibility === 'hidden'"), "his button is out of the keyboard's way");
+    await p.close();
+    p = await page(b, { script: APP });
+    await p.open(site.url);
+    await p.until(up);
+    await p.rest();
+    hold(await p.run(isTucked), "still tucked after a restart");
+    const arrowAt = "Number(getComputedStyle(document.querySelector('#monty .m-arrow-i')).opacity)";
+    hold(await p.run(`${arrowAt} === 0.5`), "at a start the arrow shows faintly");
+    await new Promise((r) => setTimeout(r, 2500));
+    hold(await p.run(`${arrowAt} === 0`), "and after two seconds no more");
+    await p.move(960, 200);
+    await p.rest();
+    hold(await p.run(`${arrowAt} === 0.5`), "the pointer near the edge, at any height, shows it again");
+    await p.move(400, 300);
+    await p.rest();
+    hold(await p.run(`${arrowAt} === 0`), "and away from it, not");
+    await p.until("window.__asked.includes('tuck')", "the shell hears it, for his peeks").then(() => held++, (e) => hold(false, e.message));
+    await p.run("document.activeElement.blur()");
+    let reached = false;
+    for (let i = 0; i < 40 && !reached; i++) {
+      await p.key("Tab", 9);
+      reached = await p.run("document.activeElement.classList.contains('m-arrow')");
+      if (await p.run("document.activeElement.classList.contains('m-btn')")) { hold(false, "Tab reaches the button he is not in"); break; }
+    }
+    hold(reached, "Tab reaches the strip");
+    hold(await p.run("document.activeElement.ariaLabel === 'Show Monty'"), "it says what it does");
+    await p.rest();
+    hold(await p.run("Number(getComputedStyle(document.querySelector('#monty .m-arrow-i')).opacity) === 1"), "its arrow shows with the keyboard on it");
+    await p.key(" ", 32, " ");
+    await p.rest();
+    hold(!(await p.run(isTucked)) && !(await p.run(panelOpen)), "Space brings him back and opens nothing");
+
+    // his peek: he shows, he goes, and a press on him opens nothing either
+    await p.run("document.querySelector('#monty .m-arrow').click(); window.__m = document.querySelector('#monty'); 0");
+    await p.rest();
+    await p.run("__m.classList.add('m-peek')");
+    await new Promise((r) => setTimeout(r, 1500));
+    hold(await shown(p, "peek") > 800, "he shows when he peeks");
+    await p.run("__m.querySelector('.m-arrow').focus()");
+    hold(await p.run(`${arrowAt} === 0`), "no arrow over his face as he peeks");
+    // (the look at him began his peek again)
+    await new Promise((r) => setTimeout(r, 1500));
+    const him = await box(p, "#monty .m-btn");
+    const strip = await box(p, "#monty .m-arrow");
+    await p.click((Math.max(him.left, 0) + strip.left) / 2, (him.top + him.bottom) / 2);
+    hold(!(await p.run(isTucked)) && !(await p.run(panelOpen)), "a press on him as he peeks brings him back and opens nothing");
+    await p.run("__m.querySelector('.m-arrow').click()");
+    await p.rest();
+    await p.run("__m.classList.add('m-peek')");
+    await p.until("!__m.classList.contains('m-peek')", "a peek ends by itself").then(() => held++, (e) => hold(false, e.message));
+
+    // tucked by the pointer from an open panel: closed, and no focus ring left
+    await p.run("__m.querySelector('.m-arrow').click()");
+    await p.rest();
+    await p.run("__m.querySelector('.m-btn').click()");
+    await p.key("a", 65, "a");
+    hold(await p.run(panelOpen), "he opens the panel");
+    await p.click(strip.right - 5, (strip.top + strip.bottom) / 2);
+    await p.move(400, 300);
+    await new Promise((r) => setTimeout(r, 6500));
+    await p.rest();
+    const ring = await shown(p, "tucked-from-the-panel");
+    hold(ring === 0 && !(await p.run(panelOpen)), `tucked from an open panel, nothing shows (${ring} pixels)`);
+
+    // over nothing: a button in his corner, a button at the end of a list, a scroll bar
+    await p.run("__m.querySelector('.m-arrow').click()");
+    const clear = async (what) => {
+      await p.rest(); await p.rest();
+      const [his, strip, it] = [await box(p, "#monty .m-btn"), await box(p, "#monty .m-arrow"), await box(p, "#it")];
+      const apart = (a) => a.right <= it.left || a.left >= it.right || a.bottom <= it.top || a.top >= it.bottom;
+      await keep(what.replaceAll(" ", "-"), await p.shot());
+      hold(apart(his) && apart(strip), `he is clear of ${what}`);
+    };
+    const put = (html) => p.run(`(() => { document.querySelector("#it")?.closest(".try").remove(); const e = document.createElement("div"); e.className = "try"; e.innerHTML = ${JSON.stringify(html)};
+      for (const x of e.querySelectorAll("[data-css]")) x.style.cssText = x.dataset.css; document.body.append(e); })()`);
+    await put(`<button id="it" data-css="position:fixed;right:18px;bottom:24px;width:60px;height:60px">+</button>`);
+    await clear("a button in his corner");
+    await put(`<div id="list" data-css="position:fixed;inset:60px 0 0 0;overflow-y:auto;background:#fff"><div data-css="height:2000px"></div><button id="it" data-css="display:block;margin:0 24px 24px auto;width:90px;height:40px">Save</button></div>`);
+    await p.rest();
+    const bar = await p.run("(() => { const l = document.querySelector('#list'); return innerWidth - (l.offsetWidth - l.clientWidth); })()");
+    hold((await box(p, "#monty .m-arrow")).right <= bar && bar < 1000, "the strip is beside a scroll bar, not on it");
+    await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
+    await clear("a button at a list's end");
+    // wide, he covers little of the whole bar and still all of the time
+    await put(`<div class="ph-controls" data-css="position:fixed;left:0;right:0;bottom:0;background:#0f1f33"><button class="ph-act">p</button><input type="range" class="ph-seek"><span class="ph-time" id="it">0:03 / 0:08</span></div>`);
+    await clear("the time in a wide video's bar");
+    await p.close();
+
+    // a finger
+    p = await page(b, { width: 390, height: 844, scale: 2, coarse: true, script: APP });
+    await p.open(site.url);
+    await p.until(up);
+    await p.rest();
+    for (const want of [true, false]) {
+      if (await p.run(isTucked) === want) await p.run("document.querySelector('#monty .m-arrow').click()");
+      const s = await box(p, "#monty .m-arrow");
+      await p.tap(s.right - 6, (s.top + s.bottom) / 2);
+      await p.until(`${isTucked} === ${want}`, `a tap on the strip ${want ? "tucks him" : "brings him back"}`).then(() => held++, (e) => hold(false, e.message));
+      await new Promise((r) => setTimeout(r, 6500));
+      hold(!(await p.run(panelOpen)), "and opens nothing");
+      if (want) {
+        const seen = await shown(p, "tucked-touch");
+        hold(seen > 20 && seen < 1600, `the arrow stays, faint, on a touch screen (${seen} pixels)`);
+      }
+    }
+    // a video's bar as Photos has it on a phone: the page scrolls on to what
+    // is known of the video, and the time is read where it stands
+    await put(`<div data-css="position:absolute;inset:56px 0 0 0;overflow-y:auto;background:#0f1f33"><div data-css="height:calc(100% - 60px)"></div><div class="ph-controls"><button class="ph-act">p</button><input type="range" class="ph-seek"><span class="ph-time" id="it">0:03 / 0:08</span></div><div data-css="height:340px"></div></div>`);
+    await clear("the time in a video's bar on a phone");
+    await p.close();
+  } finally {
+    await b.close();
+    site.close();
+  }
+  if (failed.length) { console.error(`corner: ${failed.length} not so, ${held} held`); process.exitCode = 1; } else console.log(`corner: all ${held} held`);
+}
+
+if (process.argv[1]?.endsWith("corner.mjs")) await main(process.argv[2], process.argv[3], process.argv[4]);

@@ -167,7 +167,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
     // to a shared album is not refused
     let held = commonty_app_device::testing::hold_client(&ann);
     let let_go = std::thread::spawn(move || {
-        std::thread::sleep(commonty_app_device::reads::WRITE_WAIT + std::time::Duration::from_secs(1));
+        std::thread::sleep(std::time::Duration::from_secs(2));
         drop(held);
     });
     let album = ann.photos(&json!({ "do": "sharedNew", "org": family, "name": "Lake" })).unwrap()["album"].as_str().unwrap().to_string();

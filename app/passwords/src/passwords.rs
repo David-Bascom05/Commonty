@@ -9,7 +9,6 @@ use commonty_passwords::api::Host;
 use commonty_passwords::sso::App;
 use commonty_passwords::vault::{Store, Stored};
 use commonty_passwords::Passwords;
-use commonty_app_device::device::BUSY;
 use commonty_app_device::saves::{NotSaved, Saves, Stamp, MOST_BYTES};
 use commonty_storage::client::Client;
 use std::collections::HashMap;
@@ -264,7 +263,7 @@ impl Store for DeviceStore {
 
     // an attachment as it arrives: the member's storage takes it a piece at a time, one save at the end
     fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.with(|d| d.by("passwords").with_client_waiting(|c| write_from(c, name, reader)))
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_from(c, name, reader)))
     }
 
     // a piece of a file: the storage is taken for that piece only, so a slow reader holds nothing up
@@ -286,29 +285,16 @@ impl Store for DeviceStore {
         for (name, bytes) in changes {
             todo.push((path(name)?, bytes.as_deref()));
         }
-        let all = |c: &mut Client| {
-            for (path, bytes) in &todo {
-                match bytes {
-                    Some(b) => {
-                        c.put(path, b).map_err(|e| e.to_string())?;
-                    }
-                    None => {
-                        c.delete(path).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-            c.save().map_err(|e| e.to_string())
-        };
-        if !self.with(|d| Ok(d.away()))? {
-            match self.with(|d| d.by("passwords").with_client_lent(all)) {
-                Err(e) if e == BUSY => {}
-                other => return other,
-            }
-        }
-        // a sync has the client: a large attachment waits for it, the rest
-        // is kept one record at a time
-        if changes.iter().any(|(_, b)| b.as_ref().is_some_and(|b| b.len() > MOST_BYTES)) {
-            return self.with(|d| d.by("passwords").with_client_waiting(all));
+        // while a sync has the client a large attachment waits for it, the
+        // rest is kept one record at a time
+        let large = changes.iter().any(|(_, b)| b.as_ref().is_some_and(|b| b.len() > MOST_BYTES));
+        if large || !self.with(|d| Ok(d.away()))? {
+            return self.with(|d| {
+                d.by("passwords").with_client_lent(|c| {
+                    let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+                    c.put_all(&all).map_err(|e| e.to_string())
+                })
+            });
         }
         for (name, bytes) in changes {
             match bytes {
@@ -411,7 +397,26 @@ impl PasswordsExt for Device {
                 follow(p);
                 view(p, on)
             }
-            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("turn Passwords on first".into()),
+            // the first use of Passwords on this device, in the app itself: the PIN step as ever, and only
+            // when it passes is Passwords on here and open. A wrong PIN leaves it as it was, off, with
+            // nothing running
+            Some("start") => {
+                if self.settings().passwords {
+                    self.passwords_unlock(action["pin"].as_str())?;
+                    return view(p, true);
+                }
+                self.change_settings(|s| s.passwords = true)?;
+                p.start_if_set_up();
+                follow(p);
+                if let Err(e) = self.passwords_unlock(action["pin"].as_str()) {
+                    let _ = self.change_settings(|s| s.passwords = false);
+                    p.stop();
+                    follow(p);
+                    return Err(e);
+                }
+                view(p, true)
+            }
+            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("open Passwords first".into()),
             Some("setUp") => {
                 p.set_up()?;
                 follow(p);
@@ -616,9 +621,9 @@ mod tests {
         store.apply(&[("items/new".into(), Some(b"imported".to_vec())), ("items/old".into(), None)]).unwrap();
         assert_eq!(store.get("items/new").unwrap(), b"imported");
         assert!(store.get("items/old").is_err(), "let go at once");
-        // longer than a change waits for the client before it is refused
+        // one too large to keep waits the sync out
         let let_go = std::thread::spawn(move || {
-            std::thread::sleep(commonty_app_device::reads::WRITE_WAIT * 2);
+            std::thread::sleep(std::time::Duration::from_secs(2));
             drop(sync);
         });
         let large = vec![7u8; MOST_BYTES + 1];

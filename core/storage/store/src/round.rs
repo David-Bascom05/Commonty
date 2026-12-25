@@ -91,7 +91,7 @@ struct Watched {
 
 // nothing against the box: its own signed answer, whatever it says, or this
 // one's word that it may not ask (the relay's budget)
-fn answered(e: &io::Error) -> bool {
+pub(crate) fn answered(e: &io::Error) -> bool {
     says_absent(e) || not_asked(e) || matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::InvalidInput | ErrorKind::Unsupported)
 }
 

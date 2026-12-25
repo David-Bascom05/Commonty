@@ -1419,16 +1419,16 @@ impl Saves {
         self.told(name, self.folder().remove(self.app, name, upto))
     }
 
-    /// A whole file, the newest wins: into storage as `Device::save_file`
-    /// does, and where that would be refused because a sync holds the client,
-    /// kept here (`update_joined`). Not for a key, a counter, a grant or a
-    /// record of who may do what: those are refused (`save_file`)
+    /// A whole file, the newest wins: into storage if the client is free,
+    /// else kept here (`update_joined`), never waiting for a sync. Not for a
+    /// key, a counter, a grant or a record of who may do what: those wait
+    /// for storage itself (`save_file`)
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        if crate::reads::deferrable(name) || !self.device.away() {
-            match self.device.by(self.app).save_file(name, bytes) {
-                Err(e) if e == crate::device::BUSY => {}
-                other => return other,
-            }
+        if crate::reads::deferrable(name) {
+            return self.device.by(self.app).save_file(name, bytes);
+        }
+        if self.device.change_at_once(Some(self.app), |c| c.put(name, bytes).map_err(|e| self.device.write_failed(e)))?.is_some() {
+            return Ok(());
         }
         self.update_joined(name, newest, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ())
     }
@@ -1436,11 +1436,8 @@ impl Saves {
     /// A file deleted: in storage at once, or, a sync holding the client,
     /// every text of it let go here (`remove`) and in storage after
     pub fn delete(&self, name: &str) -> Result<(), String> {
-        if !self.device.away() {
-            match self.device.by(self.app).with_client_mut(|c| c.delete(name).map(|_| ()).map_err(|e| self.device.write_failed(e))) {
-                Err(e) if e == crate::device::BUSY => {}
-                other => return other,
-            }
+        if self.device.change_at_once(Some(self.app), |c| c.delete(name).map_err(|e| self.device.write_failed(e)))?.is_some() {
+            return Ok(());
         }
         while let Some(stamp) = self.stamp(name)? {
             self.remove(name, stamp).map_err(|e| e.to_string())?;
@@ -2149,7 +2146,7 @@ mod tests {
             assert_eq!(mine.read(N).unwrap(), None);
             let took = began.elapsed();
             drop(back);
-            assert!(took < crate::reads::WRITE_WAIT / 2, "{took:?}");
+            assert!(took < Duration::from_millis(2500), "{took:?}");
         });
         // the client is free again: a record goes straight into storage, unless
         // one of it still waits here, which it then joins
@@ -2219,5 +2216,22 @@ mod tests {
             assert!(text.parse::<u64>().unwrap() >= said, "kept {said}, found {text}");
             at(&a).remove("mail", N, t.stamp).unwrap();
         }
+    }
+
+    // Home's order and which apps are on: kept at once, and there after
+    #[test]
+    fn home_s_apps_wait_for_no_sync() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::device::tests::unlocked_device(tmp.path());
+        let read = || d.apps(&json!({"do": "read"})).unwrap();
+        crate::testing::with_a_sync_out(&d, || {
+            d.apps(&json!({"do": "order", "keys": ["photos", "mail"]})).unwrap();
+            d.apps(&json!({"do": "set", "app": "mail", "on": false})).unwrap();
+            assert_eq!(read()["apps"]["mail"]["on"], false);
+        });
+        let now = read();
+        assert_eq!(now["apps"]["mail"]["on"], false);
+        assert!(!now["homeOrder"].is_null());
     }
 }

@@ -98,6 +98,7 @@ jobs:
           .#checks.x86_64-linux.fleet-keys
           .#checks.x86_64-linux.storage-alone
           .#checks.x86_64-linux.power-report
+          .#checks.x86_64-linux.icon-lines
           .#checks.x86_64-linux.docs-links
           .#checks.x86_64-linux.no-addresses
           .#checks.x86_64-linux.scripts
@@ -120,6 +121,8 @@ jobs:
           .#checks.x86_64-linux.logo
           .#checks.x86_64-linux.vm-builds
           .#checks.x86_64-linux.monty-ui
+          .#checks.x86_64-linux.monty-corner
+          .#checks.x86_64-linux.projects
           .#checks.x86_64-linux.monty-window
           .#checks.x86_64-linux.monty-w9-ui
           .#checks.x86_64-linux.ci-windows-lean-capability
@@ -156,7 +159,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if grep -l '"ubuntu-full"' fleet/boxes/*.json; then
-            python3 -I .github/release/gate.py check "$(jq -r .revision core/ci/images/pin.json)"
+            rev=$(jq -r .revision core/ci/images/pin.json)
+            python3 -I .github/release/gate.py check "$rev"
+            # which a complete run leaves out
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/vm.yml/runs?head_sha=$rev&branch=main&event=workflow_dispatch" \
+              | jq -e 'any(.workflow_runs[]; .display_title == "vm by hand ci-vm-ubuntu-full" and .conclusion == "success")'
           fi
       # enrolling a box's disks, with a power cut at every step: it needs
       # mounts of its own, which a Nix build may not make

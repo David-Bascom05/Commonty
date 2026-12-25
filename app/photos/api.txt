@@ -36,6 +36,7 @@ crate::photos: impl Drop for Sending<'_>
 crate::photos: impl OfSitting for HiddenUntil
 crate::photos: impl OfSitting for Keys
 crate::photos: impl OfSitting for Open
+crate::photos: impl Opened
 crate::photos: impl PhotosExt for Device
 crate::photos: impl Store<'_>
 crate::photos: impl<'a> Sending<'a>

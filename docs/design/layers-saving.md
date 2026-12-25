@@ -20,7 +20,7 @@ tests: `cargo test -p commonty-app-device --doc`.
   refused. A change still waiting when another device removed the record goes
   with it.
 - A whole file a screen writes or deletes: `write` and `delete`. At once in
-  storage when it is free; where a sync would have it refused, kept here by
+  storage when it is free; while a sync has it, kept here by
   `update_joined` and `remove`. Read it back with `kept`, list it with
   `overlay`. Not for a key, a counter, a grant or a record of who may do what.
 - A log whose entries another device reads once: `grow`. An entry may be saved

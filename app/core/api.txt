@@ -40,12 +40,14 @@ crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>
+crate::apps: pub fn hidden_from_files(name: &str) -> bool
 crate::apps: pub fn known(app: &str) -> bool
 crate::apps: pub fn merge(a: &Choices, b: &Choices) -> Choices
 crate::apps: pub fn merge_order(a: &Order, b: &Order) -> Order
 crate::apps: pub fn on(choices: &Choices, app: &str) -> bool
 crate::apps: pub fn order_bytes(o: &Order) -> Vec<u8>
 crate::apps: pub fn order_of(keys: &[String], at: u64) -> Order
+crate::apps: pub fn own_file(name: &str) -> bool
 crate::apps: pub fn parse(bytes: &[u8], now: u64) -> Choices
 crate::apps: pub fn parse_order(bytes: &[u8], now: u64) -> Order
 crate::apps: pub type Choices = BTreeMap<String, Choice>

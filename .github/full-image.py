@@ -29,11 +29,12 @@ def offering(root):
 
 def mains(run, rev):
     """vm.yml's run on main of this very commit: never another branch's or a
-    fork's, whose workflow files someone could choose"""
+    fork's, whose workflow files someone could choose, nor one of a test by hand"""
     return (
         run.get("head_sha") == rev
         and run.get("path") == ".github/workflows/vm.yml"
         and run.get("head_branch") == "main"
+        and " by hand " not in run.get("display_title", " by hand ")
         and run.get("event") in ("push", "schedule", "workflow_dispatch")
         and (run.get("head_repository") or {}).get("full_name") == REPO
     )
