@@ -198,8 +198,11 @@ export const files = {
         "-",
         { label: "Delete", icon: "trash", danger: true, onclick: remove }] : []),
     ].filter(Boolean);
+    let byTouch = false, finger = false, letGo = -1000; // a finger is down; when the last one that held a row went up
     const contextMenu = (e, t) => {
       e.preventDefault();
+      // a finger held down picks; the row's button has the menu
+      if (finger) return;
       if (!picked.has(idOf(t))) pick(t, {});
       const items = view === "trash" ? [{ label: "Put back", icon: "recovery", onclick: putBack }] : doing(pickedThings());
       if (items.length) menu({ x: e.clientX, y: e.clientY }, items[0] === "-" ? items.slice(1) : items);
@@ -268,8 +271,8 @@ export const files = {
     const attrs = (t, cls) => {
       const on = picked.has(idOf(t));
       return { className: `${cls}${on ? " on" : ""}${t.fresh ? " fresh" : ""}`, tabIndex: 0, role: "option", ariaSelected: String(on), dataset: { id: idOf(t), ...(t.folder && mine && view !== "trash" ? { into: t.name } : {}) },
-        onclick: (e) => { if (!touch(e)) pick(t, e); else if (picked.size) pick(t, { ctrlKey: true }); else open(t); },
-        ondblclick: () => open(t), oncontextmenu: (e) => contextMenu(e, t), onpointerdown: (e) => drag(e, t) };
+        onclick: (e) => { if (performance.now() - letGo < 300) return; if (!touch(e)) pick(t, e); else if (picked.size) pick(t, { ctrlKey: true }); else open(t); },
+        ondblclick: () => { if (!byTouch) open(t); }, oncontextmenu: (e) => contextMenu(e, t), onpointerdown: (e) => drag(e, t) };
     };
     const more = (t) => el("button", { type: "button", className: "fs-more", ariaLabel: `More for ${base(t.name)}`, onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom }, t); } }, icon("more", 18));
     const nameOf = (t) => (naming?.id === idOf(t) ? nameField(t) : null);
@@ -430,10 +433,37 @@ export const files = {
 
     // what was picked is carried to a folder: a row's, or one in the path
     const drag = (e, t) => {
-      if (e.button || touch(e) || !mine || view === "trash" || e.target.closest("button, input")) return;
+      byTouch = touch(e);
+      letGo = -1000; // a click after this one is its own
+      if (e.button || t.fresh || e.target.closest("button, input")) return;
+      if (touch(e)) hold(e, t);
+      else if (mine && view !== "trash") carry(e, t);
+    };
+    // held for a moment it is picked, and can be carried from there; moved
+    // before that, the finger scrolls
+    const hold = (e, t) => {
+      finger = true;
+      const at = e.currentTarget;
+      let held = false;
+      const stay = (m) => { if (held) m.preventDefault(); };
+      const onmove = (m) => { if (!held && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 10) end(); };
+      const end = () => {
+        clearTimeout(timer); finger = false;
+        if (held) letGo = performance.now();
+        removeEventListener("pointermove", onmove); removeEventListener("pointerup", end); removeEventListener("pointercancel", end); at.removeEventListener("touchmove", stay);
+      };
+      const timer = setTimeout(() => {
+        if (!at.isConnected) return end();
+        held = true;
+        if (!picked.has(idOf(t))) pick(t, { ctrlKey: true });
+        if (mine && view !== "trash" && !t.app) carry(e, t);
+      }, 450);
+      addEventListener("pointermove", onmove); addEventListener("pointerup", end); addEventListener("pointercancel", end); at.addEventListener("touchmove", stay, { passive: false });
+    };
+    const carry = (e, t) => {
       const x0 = e.clientX, y0 = e.clientY;
       let ghost = null, over = null, going = [];
-      const end = () => { removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); removeEventListener("keydown", onkey, true); over?.classList.remove("into"); ghost?.remove(); page.classList.remove("carrying"); busy = false; };
+      const end = () => { removeEventListener("pointermove", onmove); removeEventListener("pointerup", onup); removeEventListener("pointercancel", off); removeEventListener("keydown", onkey, true); over?.classList.remove("into"); ghost?.remove(); page.classList.remove("carrying"); busy = false; };
       const onmove = (m) => {
         if (!ghost) {
           if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
@@ -454,12 +484,12 @@ export const files = {
         end();
         if (!carried) return;
         // the click that ends a drag picks nothing
-        addEventListener("click", (c) => c.stopPropagation(), { capture: true, once: true });
-        setTimeout(() => dispatchEvent(new MouseEvent("click")), 0);
+        letGo = performance.now();
         if (to !== undefined) moveTo(going, to); else draw();
       };
-      const onkey = (k) => { if (k.key === "Escape") { k.stopPropagation(); end(); draw(); } };
-      addEventListener("pointermove", onmove); addEventListener("pointerup", onup); addEventListener("keydown", onkey, true);
+      const off = () => { end(); draw(); };
+      const onkey = (k) => { if (k.key === "Escape") { k.stopPropagation(); off(); } };
+      addEventListener("pointercancel", off); addEventListener("pointermove", onmove); addEventListener("pointerup", onup); addEventListener("keydown", onkey, true);
     };
     // the pointer picks and carries rows, not their text
     body.addEventListener("mousedown", (e) => {
