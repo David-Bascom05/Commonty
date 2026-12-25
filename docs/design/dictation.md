@@ -977,6 +977,22 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     utterances: 5.8 % (Qwen3-ASR: 4.35 %). The recogniser opens in 2.5 to 14 s, once, behind, at unlock. The first-words time is not under
     a second for every sentence on this processor (worst 1.31 s): the recogniser writes in chunks of 480 ms and the first needs the sound
     after it.
+  - **The 8-bit set and the 160 ms chunks, measured** (our own ONNX Runtime build, 73 LibriSpeech utterances, four cores; the 8-bit files here are
+    my own MatMul-only dynamic quantisation of the fp32 files, which comes out within a quarter of a percent of the sizes of core/translate's pack
+    (encoder 154.9 MB against 155.3), not the pack's hashed files, which are not hosted yet):
+
+    | set | word errors | first words (median / worst) | final text after the end (median / worst) | download |
+    |---|---|---|---|---|
+    | fp32, 480 ms | 6.17 % | 0.85 / 1.84 s | 0.26 / 0.36 s | 617 MB |
+    | 8-bit, 480 ms | 5.65 % | 0.79 / 1.77 s | 0.11 / 0.14 s | 168 MB |
+    | fp32, 160 ms | 6.96 % | 0.80 / 1.29 s | 0.66 / 0.91 s | 617 MB |
+    | 8-bit, 160 ms | 7.04 % | 0.76 / 1.07 s | 0.30 / 0.41 s | 168 MB |
+
+    The 8-bit set is not less accurate than fp32 (0.5 points fewer errors, inside the noise of 73 sentences) and finishes the sentence in 0.11 s:
+    it is the one to use, for both apps, one download, as soon as its files are hosted (the role in `core/voice/src/models.rs` then takes the
+    pack's names, sizes and hashes). The 160 ms chunks cost 1.4 points of word errors on the 8-bit set for 0.03 s of the median first words (the
+    worst falls from 1.77 to 1.07 s, one sentence in a hundred): not worth it. A first chunk shorter than the others alone, 240 ms, is not a model
+    anyone has published; the network is trained for its one chunk size.
   - **Only English and Chinese.** For any other language the person pins in Settings, or a computer without the library or the four files
     (0.62 GB, an optional download, "words while you speak"), Qwen3-ASR hears the sentence after the end, as before. A person who speaks
     another language with no language pinned and has the download gets English-sounding words: pin the language.
