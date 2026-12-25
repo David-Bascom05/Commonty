@@ -33,7 +33,7 @@ pub use based::safe_name;
 use based::{usable_name, Base};
 #[path = "drive.rs"]
 mod drive;
-use drive::is_folder_entry;
+pub(crate) use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -4186,12 +4186,17 @@ impl Client {
         chunk_id(self.ring.naming(), &w.buf)
     }
 
+    // whether nothing at hand was saved over a version, nor let it go
+    fn is_newest(&self, v: &Version) -> bool {
+        let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
+        !replaced && !self.coming.unread.contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id)
+    }
+
     // the version holding the name at `path`, deleted ones last
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
         for v in self.cat.index.versions.of_path(path.as_bytes()) {
-            let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
-            if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+            if !self.is_newest(v) {
                 continue;
             }
             best = match best {
