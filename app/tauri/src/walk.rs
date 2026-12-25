@@ -1961,7 +1961,7 @@ fn desktop() -> Vec<Step> {
         s("ProjectsCommentEdit", "__w.click('.pj-bar .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.type('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
         // every popup open at every size, for the layout check (2026-12-25:
         // New issue was wider than its popup and no step ended with it open)
-        s("ProjectsPopDue", "__w.chain('D')", "=__w.popped('Due date')"),
+        s("ProjectsPopDue", "__w.chain('D', ['.c-picker [role=option]', 'Another day'])", "=__w.popped('Due date')"),
         s("ProjectsPopLogTime", "__w.chain(['.pj-issue-time c-button button', 'Log time'])", "=__w.popped('Log time')"),
         s("ProjectsPopSubIssue", "__w.chain(['.pj-subs .pj-addline button', 'Add sub-issue'])", "=__w.popped('New sub-issue') && document.querySelector('.pj-create [data-prop=Parent]').ariaLabel.includes('Gate refuses expired tickets')"),
         s("ProjectsPopField", "__w.chain(['.pj-prop .v[title=Customer]'])", "=__w.popped('Customer')"),
@@ -2002,7 +2002,7 @@ fn desktop() -> Vec<Step> {
         // round to is not, all of it cleared
         s("ProjectsFilterMenu", "__w.chain(['.pj-nav-item', 'Issues'], () => __w.filter(''), ['.pj-seg button', 'List'], 'f')", "=__w.popped('Filter by') && [...document.querySelectorAll('.pj-opt')].map((o) => o.textContent).join().startsWith('Status,Assignee,Priority,Label,Project,')"),
         s("ProjectsFilterValues", "__w.chain('f', ['.pj-opt', 'Status'], ['.pj-opt', 'Todo'], ['.pj-opt', 'Done'])", "=__w.popped('Status') && document.querySelectorAll('.pj-opt[aria-selected=true]').length === 2 && document.querySelector('.pj-by').textContent === 'StatusisTodo or Done' && new Set([...document.querySelectorAll('.pj-row .pj-dot')].map((d) => d.closest('[title]').title)).size === 2"),
-        s("ProjectsFilterNot", "__w.chain('f', ['.pj-opt', 'Label'], ['.pj-opt', 'Bug'], () => { document.querySelector('.c-veil .c-popup-x').click(); document.querySelectorAll('.pj-by .is')[1].click(); })", "=[...document.querySelectorAll('.pj-by')].map((c) => c.textContent).join() === 'StatusisTodo or Done,Labelis notBug' && document.querySelector('.pj-row') && [...document.querySelectorAll('.pj-row')].every((r) => !r.querySelector('.labels').textContent.includes('Bug'))"),
+        s("ProjectsFilterNot", "__w.chain('f', ['.pj-opt', 'Label'], ['.pj-opt', 'Bug'], () => { document.querySelector('.c-veil .c-popup-x').click(); document.querySelectorAll('.pj-by .is')[1].click(); })", "=[...document.querySelectorAll('.pj-by')].map((c) => c.textContent).join() === 'StatusisTodo or Done,Labelis notBug' && document.querySelector('.pj-row') && [...document.querySelectorAll('.pj-row')].every((r) => !r.querySelector('.labels')?.ariaLabel.includes('Bug'))"),
         s("ProjectsFilterCleared", "document.querySelector('.pj-chips-clear button').click()", "=!document.querySelector('.pj-chips') && document.querySelectorAll('.pj-row').length > 150"),
         // an issue deleted, brought back by Undo, deleted again and restored
         // from the team's deleted ones; a label removed in Settings, and back

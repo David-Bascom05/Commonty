@@ -11,7 +11,7 @@ const APP = `(() => {
   const issue = (n, more) => ({ id: "i" + n, key: "HM-" + n, team: "T", title: "Paint the door", status: "s2", kind: "unstarted", assignee: "ann", priority: 2, labels: ["l1"], estimate: null, due: day(3), project: "P", milestone: null, cycle: "c2", carried: false, parent: null, clash: false, was: [], updated: now, created: now - 9e5, subs: 0, subsDone: 0, custom: {}, ...more });
   const issues = [issue(1), issue(2, { title: "An issue with a title that is a good deal longer than the page of a phone is wide, and then some more", labels: ["l1", "l2"], carried: true, status: "s3" }), issue(3, { assignee: null, due: null, priority: 0, labels: [] })];
   const team = () => ({ id: "T", name: "House", prefix: "HM", estimates: "points", scale: [{ value: 1, word: "1" }], cycleWeeks: full() ? 2 : 0, cycleStart: day(-30), guestIssues: true, private: false, statuses, labels: some([{ id: "l1", name: "home", color: "#2a6" }, { id: "l2", name: "a longer label", color: "#a26" }]),
-    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: [], roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
+    projects: some(projects), milestones: [], cycles: some([{ id: "c1", number: 1 }, { id: "c2", number: 2 }]), views: [], templates: [], issueTemplates: some([{ id: "it", name: "Fault", title: "Broken: ", description: "", labels: [] }]), roles: [{ id: "owner", name: "Owner", rung: "owner", limits: [] }], people: [{ account: "ann", name: "Ann", kind: "member" }], rung: "owner", role: "owner", limits: [], version: 1, fields: [], money: true, projectExtras: {}, workload: true, calendar: { week: 31, holidays: [] }, capacity: {} });
   const home = () => ({ me: "ann", mine: some(issues).length, guest: false, unread: some([1, 2]).length, favourites: some([{ id: "P", kind: "project", team: "T", name: "Move" }]), teams: window.__mode === "empty" && !window.__bare ? [] : [{ id: "T", name: "House", prefix: "HM", triage: 2, open: 3, cycle: 2, views: [], version: 1 }] });
   // the parts of Projects under a team
   const chart = (names) => ({ x: [day(-14), day(-7), day(0)], series: names.map((name, i) => ({ name, values: [6 - i, 4, 2 + i], style: ["line", "dashed", "bar"][i % 3] })) });
@@ -175,6 +175,10 @@ async function symbols(p, width) {
     for (const [k, v] of Object.entries(want)) if (JSON.stringify(made?.[k]) !== JSON.stringify(v)) found.push("New issue sends " + k + " " + JSON.stringify(made?.[k]));
     key("c"); await wait(60);
     if (document.querySelector(".pj-in-title").value) found.push("an issue that was made is offered again");
+    document.querySelector('.pj-create [data-prop="Template"]').click(); await wait(60); document.querySelector(".c-picker [role=option]").click(); await wait(30);
+    if (document.querySelector(".pj-in-title").value !== "Broken: ") found.push("a template fills in nothing");
+    document.querySelector(".c-popup-x").click(); key("c"); await wait(60);
+    if (document.querySelector(".pj-in-title").value) found.push("a template nobody typed in is kept as a draft");
     document.querySelector(".c-popup-x").click();
     return found; })()`);
 }
