@@ -97,6 +97,8 @@ pub trait Source: Send + Sync {
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String>;
     /// `path`'s versions, newest first, those deleted left out
     fn store_versions(&self, path: &str) -> Result<Vec<String>, String>;
+    /// those versions with their times and sizes: (id, time, bytes)
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String>;
     /// up to `len` bytes of one version from `offset`, and its size
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String>;
     /// the names under a folder
@@ -674,6 +676,9 @@ impl Games {
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
+        // a world from another host: the owner's, where it can be laid out
+        let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
+        p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         // the members the owner can add: not themselves, not one who can join
         if k.entry.is_some() {
             let (_, account) = src.me()?;
@@ -1217,6 +1222,10 @@ impl Games {
         });
     }
 
+    pub(crate) fn settings_heard(&self, src: &dyn Source, id: &str) -> Value {
+        self.at(src, |st| st.heard.get(id).map(|h| h.settings.clone()).unwrap_or_default()).unwrap_or_default()
+    }
+
     pub fn roll_start(&self, src: &dyn Source, id: &str) -> bool {
         self.at(src, |st| {
             let under_way = st.rolling.get(id).is_some_and(Option::is_none);
@@ -1499,6 +1508,14 @@ impl Source for Live {
         })
     }
 
+    fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
+        self.on()?.with_client(|c| match c.history(path) {
+            Ok(h) => Ok(h.iter().filter(|e| !e.deleted).map(|e| (commonty_storage::client::show_version(&e.version), e.time, e.size)).collect()),
+            Err(commonty_storage::Error::NotFound(_)) => Ok(vec![]),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
     fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
         use std::io::{Read, Seek};
         let v = commonty_storage::client::parse_version(version).ok_or("not a version")?;
@@ -1643,6 +1660,7 @@ mod tests {
         fn store_write(&self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
         fn store_put(&self, _: &str, _: &std::path::Path) -> Result<String, String> { Err("none".into()) }
         fn store_versions(&self, _: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
+        fn store_history(&self, _: &str) -> Result<Vec<(String, u64, u64)>, String> { Ok(vec![]) }
         fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
             let mut p = self.pieces.lock().unwrap();
             if p.is_empty() { Err("none".into()) } else { p.remove(0) }
