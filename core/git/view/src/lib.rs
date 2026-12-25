@@ -535,11 +535,19 @@ impl Repo {
 
     // a file's bytes, whole (for raw)
     pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>> {
+        self.raw_within(reference, default_branch, path, u64::MAX)
+    }
+
+    // the same for a file of at most `most` bytes
+    pub fn raw_within(&self, reference: Option<&str>, default_branch: &str, path: &str, most: u64) -> R<Vec<u8>> {
         let (_, commit) = self.resolve(reference, default_branch)?;
         let e = self
             .at(self.tree_of(commit)?, &clean_path(path)?)?
             .filter(|e| !e.mode.is_tree() && !e.mode.is_commit())
             .ok_or_else(|| Error::NotFound(format!("no file {path} here")))?;
+        if self.size(e.id).is_none_or(|n| n > most) {
+            return Err(Error::Bad("too big for this".into()));
+        }
         self.bytes(e.id)
     }
 
@@ -660,13 +668,32 @@ impl Repo {
         }
         let commit = self.commit(id)?;
         let (_, parents) = self.parents(id)?;
-        let new = self.tree_of(id)?;
-        let old = match parents.first() {
-            Some(p) => Some(self.tree_of(*p)?),
-            None => None,
+        let (files, truncated) = self.changes(parents.first().copied(), id)?;
+        Ok(CommitDiff { commit, files, truncated })
+    }
+
+    // what a pull request changes: from where it left its base to its head,
+    // which a branch or tag must reach (as for one commit)
+    pub fn diff_between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)> {
+        let id = |s: &str| -> R<ObjectId> {
+            if !hex_ok(s) {
+                return Err(Error::Bad("a commit id".into()));
+            }
+            ObjectId::from_hex(s.as_bytes()).map_err(|e| Error::Bad(e.to_string()))
         };
+        let (from, to) = (id(from)?, id(to)?);
+        if !self.reachable(to)? || !self.reachable(from)? {
+            return Err(Error::NotFound("no such commit".into()));
+        }
+        self.changes(Some(from), to)
+    }
+
+    // the files that differ between two commits, renames found; and whether
+    // there were more than are shown
+    fn changes(&self, from: Option<ObjectId>, to: ObjectId) -> R<(Vec<FileDiff>, bool)> {
+        let old = from.map(|p| self.tree_of(p)).transpose()?;
         let mut changes = Vec::new();
-        self.diff_trees(old, Some(new), "", &mut changes)?;
+        self.diff_trees(old, Some(self.tree_of(to)?), "", &mut changes)?;
         // a file deleted and one added with the same bytes: a rename
         let mut renamed = Vec::new();
         let mut i = 0;
@@ -698,11 +725,7 @@ impl Repo {
         for c in changes {
             files.push(self.file_diff(c)?);
         }
-        Ok(CommitDiff {
-            commit,
-            files,
-            truncated,
-        })
+        Ok((files, truncated))
     }
 
     fn diff_trees(&self, a: Option<ObjectId>, b: Option<ObjectId>, prefix: &str, out: &mut Vec<Change>) -> R<()> {

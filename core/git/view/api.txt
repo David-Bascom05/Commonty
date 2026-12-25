@@ -91,6 +91,7 @@ crate: impl Repo :: pub fn commit_diff(&self, id: &str) -> R<CommitDiff>
 crate: impl Repo :: pub fn commits(&self, reference: Option<&str>, default_branch: &str, path: &str, limit: Option<usize>, after: Option<&str>) -> R<CommitList>
 crate: impl Repo :: pub fn contributors(&self, commit: ObjectId) -> R<Vec<Contributor>>
 crate: impl Repo :: pub fn count(&self, tip: ObjectId, before: Option<Counted>, most: usize) -> R<Counted>
+crate: impl Repo :: pub fn diff_between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)>
 crate: impl Repo :: pub fn files(&self, commit: ObjectId, most: usize) -> R<Vec<(String, ObjectId, u64)>>
 crate: impl Repo :: pub fn last(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<BTreeMap<String, CommitSummary>>
 crate: impl Repo :: pub fn object(&self, id: ObjectId) -> R<Vec<u8>>
@@ -98,6 +99,7 @@ crate: impl Repo :: pub fn open(path: &Path) -> R<Repo>
 crate: impl Repo :: pub fn path_id(&self, commit: ObjectId, path: &str) -> R<Option<ObjectId>>
 crate: impl Repo :: pub fn paths(&self, reference: Option<&str>, default_branch: &str) -> R<Vec<String>>
 crate: impl Repo :: pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>>
+crate: impl Repo :: pub fn raw_within(&self, reference: Option<&str>, default_branch: &str, path: &str, most: u64) -> R<Vec<u8>>
 crate: impl Repo :: pub fn reachable(&self, commit: ObjectId) -> R<bool>
 crate: impl Repo :: pub fn readme(&self, reference: Option<&str>, default_branch: &str) -> R<Option<Blob>>
 crate: impl Repo :: pub fn refs(&self, prefix: &str) -> R<Vec<(String, ObjectId)>>

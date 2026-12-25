@@ -12,11 +12,14 @@ const MOST_HITS = 12;
 // `places` is git.js's `to`, and `view` the page's parsed address
 export function frameRow(view, host, places, parent) {
   const own = !host.web && !host.readOnly;
+  // the site's own front page is no list: its list is the search with no words
+  const list = host.web ? places.search("") : places.home();
+  const listed = host.web ? view.view === "search" && !view.q : view.view === "home";
   const at = (name) => (view.view === name ? "page" : null);
   const unread = el("span", { className: "count", hidden: true });
   const back = host.back && (host.canBack?.() || parent) ? el("c-button", { label: "Back", icon: "back", variant: "quiet", size: "small", className: "back", onclick: () => host.back() }) : null;
   const row = el("nav", { className: "git-row", ariaLabel: "Git" }, back,
-    link(places.home(), { ariaLabel: "Repositories", title: "Repositories", className: "place", ariaCurrent: at("home") }, icon("repo", 16), el("span", { text: "Repositories" })),
+    link(list, { ariaLabel: "Repositories", title: "Repositories", className: "place", ariaCurrent: listed ? "page" : null }, icon("repo", 16), el("span", { text: "Repositories" })),
     host.web ? null : link(places.profile(host.me()), { ariaLabel: "Profile", title: "Profile", className: "place", ariaCurrent: view.view === "profile" && view.owner === host.me() ? "page" : null }, icon("person", 16), el("span", { text: "Profile" })),
     host.web ? null : link(places.notifications(), { ariaLabel: "Notifications", title: "Notifications", className: "place bell", ariaCurrent: at("notifications") }, icon("bell", 16), el("span", { text: "Notifications" }), unread),
     own ? link(places.keys(), { ariaLabel: "Keys", title: "Keys", className: "place", ariaCurrent: at("keys") }, icon("key", 16), el("span", { text: "Keys" })) : null,
@@ -36,14 +39,15 @@ export function frameRow(view, host, places, parent) {
 // the pages that can be jumped to from here, as [label, address]
 function pages(view, host, places) {
   const own = !host.web && !host.readOnly;
-  const all = [["Repositories", places.home()]];
+  const all = [["Repositories", host.web ? places.search("") : places.home()]];
   if (!host.web) all.push(["Profile", places.profile(host.me())], ["Notifications", places.notifications()]);
   if (own) all.push(["Keys", places.keys()], ["New repository", places.newRepo()]);
   const { owner: o, repo: r } = view;
   if (!r) return all;
   const tabs = [["Code", places.repo(o, r)], ["Commits", places.commits(o, r)], ["Branches", places.branches(o, r)], ["Releases", places.releases(o, r)],
     ["Packages", places.packages(o, r)], ["Actions", places.actions(o, r)]];
-  if (!host.web) tabs.push(["Issues", places.issues(o, r)], ["Pull requests", places.pulls(o, r)]);
+  tabs.push(["Issues", places.issues(o, r)], ["Pull requests", places.pulls(o, r)]);
+  if (host.web) tabs.push(["Tags", places.tags(o, r)], ["Contributors", places.contributors(o, r)]);
   if (own && o === host.me()) tabs.push(["Settings", places.settings(o, r)]);
   return [...tabs.map(([label, href]) => [`${r}: ${label}`, href]), ...all];
 }

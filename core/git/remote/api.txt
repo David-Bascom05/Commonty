@@ -306,9 +306,11 @@ crate::ci: pub struct File :: pub name: String
 crate::ci: pub struct File :: pub path: PathBuf
 crate::collabapp: impl Held
 crate::collabapp: impl Held :: pub fn writable(&self) -> Result<(), String>
+crate::collabapp: pub fn checks_json(all: &[commonty_ci_workflow::checks::Check], commit: &str) -> Value
 crate::collabapp: pub fn fetch_branch(local: &Local, git: &Git, owner: &str, repo: &str, branch: &str, into: &str) -> Result<String, String>
 crate::collabapp: pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create: bool) -> Result<Option<Held>, String>
 crate::collabapp: pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) -> Value
+crate::collabapp: pub fn list_of(threads: &[collab::Thread], kind: &str, state: &str, names: &BTreeMap<Key, String>, skip: usize, most: usize) -> Value
 crate::collabapp: pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, method: Method) -> Result<Value, String>
 crate::collabapp: pub fn merge_commit(git: &Git, base: &str, head: &str, method: Method, title: &str, username: &str) -> Result<(Option<String>, bool), String>
 crate::collabapp: pub fn method(s: &str) -> Result<Method, String>
@@ -320,6 +322,7 @@ crate::collabapp: pub fn set(h: &Held, thread: u64, field: Field, key: Vec<u8>, 
 crate::collabapp: pub fn site_get(site: &str, path: &str) -> Result<Value, String>
 crate::collabapp: pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, names: &BTreeMap<Key, String>) -> Result<Value, String>
+crate::collabapp: pub fn thread_json(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value
 crate::collabapp: pub fn verdict(s: &str) -> Result<Verdict, String>
 crate::collabapp: pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String>
 crate::collabapp: pub struct Held
