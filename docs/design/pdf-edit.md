@@ -2,7 +2,7 @@
 
 `core/pdf/edit` (crate `commonty-pdf-edit`) is the editor's half of our PDF library ([pdf.md](pdf.md)). It
 reads with `commonty-pdf` and has no parser of its own. Built: pages turned, taken out and put in another
-order, in the viewer's Pages view.
+order, in the viewer's Pages view; text highlighted, in the page being read.
 
 ## A save
 
@@ -10,7 +10,7 @@ order, in the viewer's Pages view.
   is the one before it.
 - `save` makes the new file in memory, in the kind of cross-reference the file has. It is read back and compared
   before the caller gets it.
-- Pages turned or moved (`append.rs`): every byte of the original, then one update with the changed objects.
+- Pages turned or moved, and marks (`append.rs`): every byte of the original, then one update with the changed objects.
 - A page taken out (`rewrite.rs`): the file written anew, as an update would leave the page in it. What the
   trailer still leads to is copied, streams byte for byte, and numbered from 1. Earlier revisions go.
   - With the page go its notes, the form fields that were on it alone, its tags, its bookmarks (those below one
@@ -36,7 +36,23 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
   session was read from. A PDF from a mail has none, and is refused.
 - When another device changed the file meanwhile, both versions are kept, and the view says so.
 
-## Threats, each with its test (`tests/safe.rs` and `tests/gone.rs`; the last two in `app/tauri/src/pdf.rs`)
+## Marks
+
+A highlight (`marks.rs`) is the PDF's own kind of annotation with its look beside it, so other programs show
+it. The look is multiplied onto the page as ink is, and the letters stay black. A page's `/Annots` is written
+into the page itself; everything else on it stays as it was.
+
+- The library does not draw annotations. The window draws the marks over the page's picture
+  (`app/web/shared/pdf/marks.js`): ours and other programs' highlights, for reading too. Other kinds are not
+  shown yet.
+- `Mark` in the viewer's bar, where the app says the file can be saved. A drag takes whole words, in the order
+  the page writes them, so a column stays a column. A click takes one word, or picks a highlight to delete or
+  colour. On a page without words, such as a scan, a drag makes a box. A finger moving down scrolls. The arrow
+  keys go from word to word, with Shift over several, and Enter highlights.
+- Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
+  back into the page's own space here.
+
+## Threats, each with its test (`tests/safe.rs`, `gone.rs` and `marks.rs`; the last two in `app/tauri/src/pdf.rs`)
 
 | What could go wrong | What holds |
 |---|---|
@@ -48,6 +64,8 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
 | A wrong file is handed on | read back: each object is what was asked, or where it was; the pages are right |
 | Words of a deleted page stay in the file | written anew from what is still used; a test looks for them in every place they can be |
 | A remaining page loses something with the deleted one | refused when what it draws with is among what goes; files damaged at random are saved right or refused |
+| A mark takes something else off a page | only a highlight that was read can be taken off, by its place; a list of annotations not read whole is refused |
+| The window sends nonsense | places that are no number, off the page, or more than 10,000 are refused |
 | The window is made to write another file | a save goes to the file the session was read from, or nowhere |
 | Another device's change is lost | saved on the version that was read: a newer one is kept beside it |
 
@@ -55,6 +73,7 @@ keyboard), picked with a click, turned a quarter, deleted after a question. Undo
 
 - What a deleted page shared stays: a picture another page shows, the letters in a shared font, a tag over two
   pages with its words, attached files, the title. This is no redaction, which will make a new file.
+- A highlight taken off is no longer on the page, but its place stays in the file's earlier bytes.
 - Links to a deleted page stay and lead nowhere. Page labels are not counted anew.
 - After pages are turned or moved a signature still covers the bytes it covered. A reader may say that the file
   was changed after signing.

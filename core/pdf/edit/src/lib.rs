@@ -1,6 +1,6 @@
 //! Writing a PDF back (docs/design/pdf-edit.md).
 //!
-//! Pages turned or moved are an update after the file's own bytes, which stay
+//! Marks put on, and pages turned or moved, are an update after the file's own bytes, which stay
 //! as they are, so what was signed stays signed. A page taken out is not in
 //! the file any more: the file is written anew with what the others use.
 //! Either is made in memory and read back with commonty-pdf's parser before
@@ -12,10 +12,12 @@
 
 mod append;
 mod arrange;
+mod marks;
 mod rewrite;
 mod write;
 
 pub use arrange::{may_save, save, Arrangement, Placed};
+pub use marks::{mark, marks, words, Bounds, Mark, Shape, Word};
 pub use rewrite::may_delete;
 
 use std::fmt;
@@ -31,6 +33,10 @@ pub enum Refused {
     Unchanged,
     /// the arrangement was made for a file with another number of pages
     OtherFile,
+    /// more marks than a save takes, or a place that is no number
+    TooMuch,
+    /// a mark that is nowhere on its page
+    OffPage,
     /// what was made did not read back as it should
     ReadBack(&'static str),
     Pdf(commonty_pdf::Error),
@@ -43,6 +49,8 @@ impl fmt::Display for Refused {
             Refused::Encrypted => write!(f, "the file is encrypted"),
             Refused::Unchanged => write!(f, "nothing was changed"),
             Refused::OtherFile => write!(f, "these changes are not for this file"),
+            Refused::TooMuch => write!(f, "too many marks at once"),
+            Refused::OffPage => write!(f, "the mark is not on the page"),
             Refused::ReadBack(what) => write!(f, "the saved file did not read back: {what}"),
             Refused::Pdf(e) => e.fmt(f),
         }

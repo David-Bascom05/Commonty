@@ -17,6 +17,15 @@
 .pdfv .pdfv-text span::selection { background: var(--navy); color: transparent; opacity: 0.3; }
 .pdfv .pdfv-hit { background: var(--paper); mix-blend-mode: multiply; outline: 2px solid var(--navy); outline-offset: -1px; opacity: 0.45; }
 .pdfv .pdfv-here { opacity: 0.8; }
+/* the marks (marks.js): ink on the page's picture, under the text; over it while the person marks */
+.pdfv .pdfv-marks { position: absolute; inset: 0; mix-blend-mode: multiply; pointer-events: none; }
+.pdfv .pdfv-marks i { position: absolute; display: block; }
+.pdfv .pdfv-text { z-index: 1; }
+.pdfv .pdfv-draws .pdfv-marks { z-index: 2; pointer-events: auto; touch-action: pan-y pinch-zoom; cursor: text; user-select: none; -webkit-user-select: none; }
+.pdfv .pdfv-draws .pdfv-mark { cursor: pointer; }
+.pdfv .pdfv-mark[aria-pressed="true"] i, .pdfv .pdfv-mark:focus-visible i { outline: 2px solid var(--navy); outline-offset: 1px; }
+.pdfv .pdfv-marking .pdfv-acts { flex-wrap: nowrap; align-items: center; }
+.pdfv .pdfv-marking c-tabs { gap: 20px; margin-right: 12px; border: 0; }
 /* the Pages view (arrange.js), in the place of the page being read */
 .pdfv [hidden] { display: none; }
 .pdfv .pdfv-arrange { flex: 1; min-height: 0; display: flex; flex-direction: column; }
