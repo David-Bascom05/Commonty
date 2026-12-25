@@ -667,7 +667,13 @@ impl PhotosExt for Device {
                     let v = view(action)?;
                     Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
-                "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
+                "details" => {
+                    let i = lib.get(&id(action)?, shown).ok_or("no such photo")?;
+                    let mut d = json!(i);
+                    d["edits"] = json!(i.recipe());
+                    d["made"] = json!(i.earlier());
+                    Ok(d)
+                }
                 // [id, lat, lon, taken] each, for the map's clusters
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len(),

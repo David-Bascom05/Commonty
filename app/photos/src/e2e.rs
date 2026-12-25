@@ -95,6 +95,15 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(kept["saved"][0]["name"] == "Sea" && kept["recent"][0] == "#FF0000FF" && ask(serde_json::json!({ "do": "colours" })).unwrap() == kept, "{kept}");
     assert!(ask(serde_json::json!({ "do": "colourSave", "color": "red", "name": "Red" })).is_err());
     assert_eq!(ask(serde_json::json!({ "do": "colourForget", "color": "#1D5C42FF" })).unwrap()["saved"], serde_json::json!([]));
+    // a mark as solid as it was saved, when the editor opens on it again
+    let mark = |x: f32, o: Option<f32>| { let mut m = serde_json::json!({ "kind": "rect", "rect": { "x": x, "y": 0.1, "w": 0.5, "h": 0.5 }, "color": "#ff0000", "width": 0.01 }); if let Some(o) = o { m["opacity"] = o.into(); } m };
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "markup": [mark(0.1, None), mark(0.2, Some(0.25))] } })).unwrap();
+    let kept = ask(serde_json::json!({ "do": "details", "id": id })).unwrap();
+    assert!(kept["made"].is_null(), "nothing was saved over it");
+    let marks = kept["edits"]["markup"].clone();
+    assert!(marks[0].get("opacity").is_none() && marks[1]["opacity"] == 0.25, "{marks}");
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "details", "id": id })).unwrap()["edits"].is_null());
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());

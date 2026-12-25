@@ -370,7 +370,11 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   photo is shown; "Revert" always works and an edit costs almost no storage.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
-  arrows and shapes, kept as layers in the recipe.
+  arrows and shapes, kept as layers in the recipe. An entry also keeps
+  the whole recipe as it was last saved (`Item::made`), beside the one v0.14
+  reads, which knows no opacity. v0.14 opens its editor on no edits and
+  writes the recipe anew; the editor here then opens on that, says so, and
+  Undo brings the earlier edits back.
 - The editor opens on what was saved. Rotate turns by quarters, flips, and
   turns by a free angle of up to 45 degrees either way, on a dial with a
   grid over the photo; the photo is drawn larger so no corner shows, and

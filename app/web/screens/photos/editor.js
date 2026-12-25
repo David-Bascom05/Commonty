@@ -293,7 +293,9 @@ export const photoEdit = {
       src = Math.abs(d.width / d.height - shape.w / shape.h) < 0.01 ? { w: d.width, h: d.height } : shape;
       saved = { ...plain(), ...(d.edits ?? {}) };
       recipe = structuredClone(saved);
-      history = steps(recipe);
+      // v0.14 saved over what was done here: that is one step back
+      history = steps(d.made ? { ...plain(), ...d.made } : recipe);
+      if (d.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
       img.alt = "";
       img.draggable = false;
       picture.replaceChildren(img, pieces);

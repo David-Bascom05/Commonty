@@ -36,18 +36,18 @@ globalThis.document = new Node("document");
 globalThis.structuredClone ??= (v) => JSON.parse(JSON.stringify(v));
 
 const said = [], went = [], failed = [];
-let question = null, refuse = false;
+let question = null, refuse = false, kept = null, told = [];
 globalThis.page = {
   ...frame, ...steps, el,
   invoke: async (name, { action, ...rest }) => {
     said.push(action ?? { [name]: rest });
-    if (action?.do === "details") return { width: 400, height: 300, edits: null };
+    if (action?.do === "details") return { width: 400, height: 300, edits: null, ...kept };
     if (action?.do === "edit" && refuse) throw new Error("no");
     return {};
   },
   // as app.js: a screen with something not saved is asked first
   go: (name, params) => { if (page.photoEdit.asks?.(() => page.go(name, params))) return; went.push(name); },
-  fail(e) { failed.push(e); }, toast() {}, ready: async () => {}, screenUrl: (id) => id, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
+  fail(e) { failed.push(e); }, toast(text) { told.push(text); }, ready: async () => {}, screenUrl: (id) => id, decoded: async () => Object.assign(el("img"), { naturalWidth: 400, naturalHeight: 300 }),
   deepUrl() {}, forgetMonths() {}, nowIn() {}, leftHidden() {}, tell() {}, hold() {},
   iconButton: (label, icon, onclick) => el("button", { label, onclick }),
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
@@ -140,4 +140,21 @@ test("Escape and a phone's back arrow leave as Close does: at once, or with its 
     assert.deepEqual([went, e.edits()], [["photo"], []]);
     photoEdit.leave();
   }
+});
+
+test("edits an older version saved over are one Undo away, and it is said", async () => {
+  const [mine, theirs] = [{ ...page.plain(), turns: 1, markup: [{ kind: "pen", points: [{ x: 0.5, y: 0.5 }], color: "#ff0000", width: 0.01, highlighter: false, opacity: 0.3 }] }, { ...page.plain(), flip: true }];
+  for (const edits of [theirs, null]) {
+    kept = { edits, made: mine }; told = [];
+    const e = await opened();
+    assert.deepEqual([photoEdit.holds(), told.length], [false, 1], "opened on what is saved, and said");
+    await e.press("Undo");
+    await e.press("Save");
+    assert.deepEqual(e.edits()[0].recipe, mine);
+    photoEdit.leave();
+  }
+  kept = null; told = [];
+  await opened();
+  assert.deepEqual(told, []);
+  photoEdit.leave();
 });

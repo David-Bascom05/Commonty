@@ -68,6 +68,14 @@ impl Mark {
     }
 }
 
+impl Mark {
+    fn opacity(&mut self) -> &mut Option<f32> {
+        match self {
+            Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => opacity,
+        }
+    }
+}
+
 const MOST_MARKS: usize = 500;
 const MOST_POINTS: usize = 20_000;
 
@@ -77,6 +85,21 @@ fn size(v: f32) -> bool { v.is_finite() && v > 0.0 && v <= 0.5 }
 
 impl Recipe {
     pub fn is_empty(&self) -> bool { *self == Recipe::default() }
+
+    /// As v0.14 writes it: without its marks' opacities
+    pub fn solid(mut self) -> Self {
+        for m in &mut self.markup { *m.opacity() = None; }
+        self
+    }
+
+    /// Its marks as solid as the same ones are in `made`
+    pub fn as_in(mut self, made: &Recipe) -> Self {
+        let mut left: Vec<(Mark, f32)> = made.markup.iter().cloned().filter_map(|mut m| { let o = m.opacity().take().filter(|&o| unit(o))?; Some((m, o)) }).collect();
+        for m in &mut self.markup {
+            if let Some(i) = left.iter().position(|(l, _)| l == m) { *m.opacity() = Some(left.remove(i).1); }
+        }
+        self
+    }
 
     /// A recipe from the window is checked before it is kept.
     pub fn check(&self) -> Result<(), String> {
