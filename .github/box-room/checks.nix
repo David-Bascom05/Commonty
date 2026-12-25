@@ -4,6 +4,7 @@ let
   at = rev: builtins.getFlake "git+file://${toString ../..}?shallow=1&rev=${rev}";
   new = at "bff5fbd3c35b10f266e98bc06af886c18f97d6ca";
   old = at "302794400baac32168fbb350642fe3d4c8d29245";
+  main = at "6c1e67d3d80e3b1a2447f986cd5353030c35afb0";
   system = "x86_64-linux";
   inherit (old.inputs.nixpkgs) lib;
   # a box installed from `old`, whose releases are `new`'s
@@ -54,9 +55,75 @@ let
       );
     releases-restart = script: script + "\n" + builtins.readFile ./back-restart.py;
   };
+  room-load =
+    release:
+    release.checks.${system}.storage-boxes.extend {
+    modules = [
+      (
+        { config, ... }:
+        let
+          capability = import "${release}/os/services/compute/capability.nix" { inherit lib; };
+          # as an 8 GB box reports itself
+          memoryGiB = 7;
+          room = capability.capacity {
+            cpus = 2;
+            inherit memoryGiB;
+          };
+        in
+        {
+          name = lib.mkForce "room-load";
+          globalTimeout = lib.mkForce 2400;
+          nodes =
+            lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: {
+              virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
+            })
+            // {
+              a1 =
+                { pkgs, ... }:
+                {
+                  virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
+                  virtualisation.memorySize = lib.mkForce (memoryGiB * 1024);
+                  # the host cores it has to itself (room-load.py)
+                  virtualisation.cores = 2;
+                  # the ZFS cache such a box has (os/base/system/memory.nix), not the tests'
+                  boot.kernelParams = lib.mkAfter [
+                    "zfs.zfs_arc_min=234881024"
+                    "zfs.zfs_arc_max=469762048"
+                  ];
+                  environment.etc."computer.py".source = ./computer.py;
+                };
+              cloud = {
+                virtualisation.memorySize = lib.mkForce 1024;
+                # it stands in for a Worker, which has no such table to fill
+                boot.kernelModules = [ "nf_conntrack" ];
+                boot.kernel.sysctl."net.netfilter.nf_conntrack_max" = 262144;
+              };
+              laptop = {
+                virtualisation.memorySize = lib.mkForce 1536;
+                virtualisation.cores = 2;
+                environment.etc."load.py".source = ./load.py;
+                environment.systemPackages = [ new.inputs.nixpkgs.legacyPackages.${system}.python3 ];
+              };
+            };
+          testScript = lib.mkForce (
+            "nix = ${
+              builtins.toJSON (
+                {
+                  protects = "";
+                  inherit room;
+                }
+                // config.passthru.scriptEnv
+              )
+            }\n"
+            + builtins.readFile ./room-load.py
+          );
+        }
+      )
+    ];
+  };
   sends =
-    repair:
-    (import ./checks.nix).room-load.extend {
+    release: repair:
+    (room-load release).extend {
       modules = [
         (
           { config, ... }:
@@ -119,70 +186,9 @@ in
     ;
   releases-restart = updated "releases-restart";
   releases-switch = updated "releases-switch";
-  room-load = new.checks.${system}.storage-boxes.extend {
-    modules = [
-      (
-        { config, ... }:
-        let
-          capability = import "${new}/os/services/compute/capability.nix" { inherit lib; };
-          # as an 8 GB box reports itself
-          memoryGiB = 7;
-          room = capability.capacity {
-            cpus = 2;
-            inherit memoryGiB;
-          };
-        in
-        {
-          name = lib.mkForce "room-load";
-          globalTimeout = lib.mkForce 2400;
-          nodes =
-            lib.genAttrs [ "a1" "a2" "b1" "b2" ] (_: {
-              virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
-            })
-            // {
-              a1 =
-                { pkgs, ... }:
-                {
-                  virtualisation.emptyDiskImages = lib.mkForce [ 8192 ];
-                  virtualisation.memorySize = lib.mkForce (memoryGiB * 1024);
-                  # the host cores it has to itself (room-load.py)
-                  virtualisation.cores = 2;
-                  # the ZFS cache such a box has (os/base/system/memory.nix), not the tests'
-                  boot.kernelParams = lib.mkAfter [
-                    "zfs.zfs_arc_min=234881024"
-                    "zfs.zfs_arc_max=469762048"
-                  ];
-                  environment.etc."computer.py".source = ./computer.py;
-                };
-              cloud = {
-                virtualisation.memorySize = lib.mkForce 1024;
-                # it stands in for a Worker, which has no such table to fill
-                boot.kernelModules = [ "nf_conntrack" ];
-                boot.kernel.sysctl."net.netfilter.nf_conntrack_max" = 262144;
-              };
-              laptop = {
-                virtualisation.memorySize = lib.mkForce 1536;
-                virtualisation.cores = 2;
-                environment.etc."load.py".source = ./load.py;
-                environment.systemPackages = [ new.inputs.nixpkgs.legacyPackages.${system}.python3 ];
-              };
-            };
-          testScript = lib.mkForce (
-            "nix = ${
-              builtins.toJSON (
-                {
-                  protects = "";
-                  inherit room;
-                }
-                // config.passthru.scriptEnv
-              )
-            }\n"
-            + builtins.readFile ./room-load.py
-          );
-        }
-      )
-    ];
-  };
-  sends-5 = sends 5;
-  sends-off = sends 1000000;
+  room-load = room-load new;
+  # each on 0.47 itself and on main
+  sends-released = sends old 1000000;
+  sends-main = sends main 1000000;
+  sends-main-300 = sends main 300;
 }

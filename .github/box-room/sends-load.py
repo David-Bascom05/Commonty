@@ -14,7 +14,7 @@ writer, reader, tag, files = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv
 # places, those that answered, refusals, the account's head
 def marks(device):
     try:
-        return {w[0]: w[1:] for w in (x.split() for x in open(f"{device}/keeps-signed"))}
+        return {w[0]: w[1:] for w in (x.split() for x in open(f"{device}/keeps-signed")) if w and w[0].startswith("keep/")}
     except OSError:
         return {}
 
@@ -28,10 +28,8 @@ def run(what, device, *args):
     print(f"{int(time.time())} {tag} {what} {time.monotonic() - at:.2f} {cpu:.2f} {done.returncode}", flush=True)
     if args[0] == "sync":
         after = marks(device)
-        same = [n for n in after if n in before]
-        why = " ".join(f"{k} {sum(before[n][i] != after[n][i] for n in same)}" for i, k in enumerate(["record", "again", "places", "answered", "refused", "head"]))
-        kinds = sorted({(m[2], m[3], m[4]) for m in after.values()})
-        print(f"{int(time.time())} {tag} {what}-marks before {len(before)} after {len(after)} gone {len(set(before) - set(after))}; changed: {why}; {kinds}", flush=True)
+        text = open(f"{device}/keeps-signed").read().splitlines() if after else []
+        print(f"{int(time.time())} {tag} {what}-marks {len(before)} then {len(after)}, {sum(before.get(n) != m for n, m in after.items())} new or signed on something else; {[x[:60] for x in text[:2]]}", flush=True)
         for x in done.stdout.splitlines():
             if x.startswith("storage:"):
                 print(f"{int(time.time())} {tag} {what}-says {x[:400]}", flush=True)
