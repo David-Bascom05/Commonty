@@ -41,6 +41,7 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup, popup } from "./kit/popup.js";
 import { failure, failures, forget as forgetErrors, keep, places, recent, tells } from "./kit/failure.js";
+import { holdsAny } from "./leaving.js";
 import { within } from "./kit/within.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
@@ -269,6 +270,8 @@ export async function refresh() {
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
   const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
+  // a lock that came by itself cannot ask: what was typed and not saved in Passwords is gone with it
+  if (!status.unlocked) passwordsScreens.drop();
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   syncMonty();
@@ -420,23 +423,33 @@ function renderBanner() {
   }
 }
 
-// locking, closing or quitting while Pages holds something no page took: only
-// on the person's yes (the app asks the same way, leaving.rs)
-function askLeaving(what, go) {
+// locking, closing or quitting while something typed is not saved. An entry or a Send
+// in Passwords asks to save it first (Save, Discard, Keep editing); what Pages holds
+// no page took goes only on the person's yes (the app asks the same way, leaving.rs)
+async function askLeaving(what, go) {
+  if (passwordsScreens.holds() && !(await passwordsScreens.settleEdits())) {
+    // Keep editing: the question is over and nothing goes ahead
+    invoke("leave", { holds: holdsAny() }).catch(fail);
+    return;
+  }
+  if (!pagesScreens.holds()) {
+    try { await go(); } catch (e) { fail(e); }
+    return;
+  }
   let gone = false;
   const word = { lock: "lock", close: "close", quit: "quit" }[what];
   confirmPopup({ title: "Something you typed is not saved",
     text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
     yes: word[0].toUpperCase() + word.slice(1),
     onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
-    onclose: () => { if (!gone) invoke("leave", { holds: pagesScreens.holds() }).catch(fail); } });
+    onclose: () => { if (!gone) invoke("leave", { holds: holdsAny() }).catch(fail); } });
 }
 // what was typed is with the app, or 2 s have passed: a lock never hangs on it
 const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
 // closing, quitting or locking from outside the window waits for this
 window.addEventListener("commonty-ending", async () => {
   await sent();
-  invoke("leave", { holds: pagesScreens.holds(), go: "sent" }).catch(fail);
+  invoke("leave", { holds: holdsAny(), go: "sent" }).catch(fail);
 });
 async function lockNow() {
   await invoke("lock");
@@ -444,22 +457,22 @@ async function lockNow() {
 }
 export async function lock() {
   await sent();
-  if (pagesScreens.holds()) askLeaving("lock", lockNow);
+  if (holdsAny()) await askLeaving("lock", lockNow);
   else await lockNow();
 }
 window.addEventListener("commonty-leaving", ({ detail }) =>
   askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
 // a short word after an action, or what went wrong (tone "error": the error
-// itself, so that it can be copied whole)
+// itself, so that it can be copied whole; `undo`: what takes it back)
 let toasts = null; // kit/toast.js, asked for with the first
-export async function toast(text, tone = "") {
+export async function toast(text, tone = "", undo = null) {
   // the lock screen is what says so
   if (tone === "error" && !opened && String(text) === "locked") return;
   const what = tone === "error" ? keep(failure(text)) : text, mine = locks;
   toasts ??= await import("./kit/toast.js");
   // not on a lock that came meanwhile
-  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { ms: tone === "long" ? 12000 : 4000 });
+  if (mine === locks) toasts.toast(what, tone === "error" ? { tone } : { undo, ms: tone === "long" ? 12000 : undo ? 7000 : 4000 });
 }
 let locks = 0;
 function clear() { locks++; toasts?.clear(); }

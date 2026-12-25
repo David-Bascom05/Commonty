@@ -1,11 +1,12 @@
-// Settings, Projects (docs/design/projects.md): a team's settings in one
-// column, under Settings' own sidebar, with the way back to Projects. Drawn
-// from the last answer at once, asked again behind; a change painted at once
+// Projects' own settings (docs/design/projects.md): a page of the app, what
+// is each person's own first, then each team's. Drawn from the last answer
+// at once, asked again behind; a change painted at once
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail } from "../../app.js";
-import { extraSections } from "../projects/settings-extras.js";
+import { el } from "../../kit/dom.js";
+import { invoke, fail } from "../../app.js";
+import { extraSections } from "./settings-extras.js";
+import { actRow, addLine, drawIdle, field, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -13,6 +14,10 @@ const metas = new Map();
 let picked = null;
 const follows = new Map(); // team id -> which Git steps its issues follow
 let root = null;
+let go = null; // to another page of the app
+let form = null; // the New issue form, for a template
+// a lock: what was read goes
+export function forget() { teams = null; metas.clear(); picked = null; follows.clear(); root = null; go = null; form = null; }
 
 function section(title, ...body) {
   return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
@@ -22,11 +27,11 @@ function row(label, control) {
   return el("div", { className: "pj-set-row" }, el("span", { text: label }), control);
 }
 
-async function set(team, field, value, extra = {}) {
+async function set(team, key, value, extra = {}) {
   try {
-    metas.set(team, await ask({ do: "setTeam", team, field, value, ...extra }));
-  } catch (e) { fail(e); }
-  draw();
+    metas.set(team, await ask({ do: "setTeam", team, field: key, value, ...extra }));
+    if (root?.isConnected) drawIdle(root, draw);
+  } catch (e) { fail(e); load(); }
 }
 
 function toggle(label, on, change) {
@@ -39,14 +44,9 @@ const SCALES = [["off", "Off"], ["points", "Points (1, 2, 3, 5, 8)"], ["tshirt",
 
 function body() {
   const m = metas.get(picked);
-  const out = [el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("projects") }, icon("back"), "Back to Projects"))];
+  const out = [];
   if (!teams) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
   if (!teams.length) return [...out, el("p", { className: "pj-set-none", text: "No teams yet" })];
-  if (teams.length > 1) {
-    out.push(el("label", { className: "pj-set-row" }, el("span", { text: "Team" }),
-      el("select", { ariaLabel: "Team", onchange: (e) => { picked = e.target.value; load(); draw(); } },
-        ...teams.map((t) => el("option", { value: t.id, text: t.name, selected: t.id === picked })))));
-  }
   if (!m) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
   const manage = ["manage", "owner"].includes(m.rung);
   const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
@@ -57,10 +57,14 @@ function body() {
     ...[[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === m.cycleWeeks })));
   const start = el("input", { type: "date", value: m.cycleStart ?? "", ariaLabel: "First cycle starts", disabled: !manage,
     onchange: (e) => e.target.value && set(m.id, "cycleStart", e.target.value) });
-  const newLabel = el("input", { placeholder: "New label", ariaLabel: "New label", maxLength: 100, disabled: !manage,
+  const newLabel = field("New label", { readonly: !manage,
     onkeydown: async (e) => {
-      if (e.key !== "Enter" || !e.target.value.trim()) return;
-      try { await ask({ do: "addLabel", team: m.id, name: e.target.value }); e.target.value = ""; await load(); } catch (err) { fail(err); }
+      const name = newLabel.value.trim();
+      if (e.key !== "Enter" || !name) return;
+      m.labels.push({ id: "new", name, color: "" });
+      draw();
+      try { await ask({ do: "addLabel", team: m.id, name }); } catch (err) { fail(err); }
+      load();
     } });
   out.push(
     section("Team",
@@ -82,11 +86,26 @@ function body() {
     section("Statuses", ...m.statuses.map((s) => row(s.name,
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
-    section("Labels", ...m.labels.map((l) => el("c-row", { icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?`,
-      onaction: () => set(m.id, "removeLabel", l.id) })), newLabel),
+    section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
+      () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel),
+    section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),
+      addLine("New template", () => template(m))),
     section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))),
-    ...extraSections(m, manage, section, row, async () => { await load(); draw(); }));
+    ...extraSections(m, manage, section, row, draw, load),
+    section("Deleted", actRow({ icon: "clock", title: "Deleted issues", action: "Open" }, () => go({ kind: "list", team: m.id, scope: "deleted", from: { kind: "settings", team: m.id } }))));
   return out;
+}
+
+// a template made, changed or deleted, shown at once
+function template(m, was) {
+  const send = (list, action) => {
+    const kept = m.issueTemplates;
+    m.issueTemplates = list;
+    draw();
+    ask({ do: "issueTemplate", team: m.id, id: was?.id, ...action }).catch((e) => { m.issueTemplates = kept; fail(e); }).then(load);
+  };
+  const others = (m.issueTemplates ?? []).filter((x) => x !== was);
+  form(m, was, (name, issue) => send([...others, { ...was, name, ...issue }], { name, issue }), () => send(others, { deleted: true }));
 }
 
 const LIMIT = { deleteIssues: "delete issues", editOthers: "edit others' issues", complete: "close issues", editCycles: "edit cycles",
@@ -98,25 +117,34 @@ function draw() {
   root.replaceChildren(...body());
 }
 
-async function load() {
+export async function load() {
   try {
     const h = await ask({ do: "home" });
     teams = h.teams;
-    if (!picked || !teams.some((t) => t.id === picked)) picked = teams[0]?.id ?? null;
-    if (picked) {
-      const [m, f] = await Promise.all([ask({ do: "team", team: picked }), ask({ do: "gitFollow", team: picked })]);
-      metas.set(picked, m);
-      follows.set(picked, f);
+    const id = picked;
+    if (teams.some((t) => t.id === id)) {
+      const [m, f] = await Promise.all([ask({ do: "team", team: id }), ask({ do: "gitFollow", team: id })]);
+      metas.set(id, m);
+      follows.set(id, f);
     }
   } catch (e) { fail(e); }
-  draw();
+  if (root?.isConnected) drawIdle(root, draw);
 }
 
-// Settings' Projects page: what is known now, then asked again
-export function projectsTab(p = {}) {
-  if (p.team) picked = p.team;
-  root = el("div", { className: "pj-settings" });
-  root.append(...body());
-  load();
-  return root;
+// The page at `place`: a team's settings, or with no team the person's own
+// (`mine`, the notification settings). The team's column stays the same
+// element while the page around it is drawn again
+export function page(place, { title, names, mine, moveTo, issueForm }) {
+  go = moveTo;
+  form = issueForm;
+  const tabs = seg("Whose settings", [["", "For me"], ...names.map((t) => [t.id, t.name])], place.team ?? "", (id) => moveTo({ ...place, team: id || undefined }));
+  const box = el("div", { className: "pj-listwrap pj-settings-page" }, el("div", { className: "pj-bar" }, ...title, tabs));
+  if (!place.team) { box.append(mine()); return box; }
+  if (picked !== place.team || !root) {
+    picked = place.team;
+    root = el("div", { className: "pj-settings" });
+    root.append(...body());
+  }
+  box.append(root);
+  return box;
 }

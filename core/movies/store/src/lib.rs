@@ -191,6 +191,9 @@ pub struct Movies {
     changes: AtomicU64,
     // what the last refresh could not read
     unread: std::collections::BTreeSet<String>,
+    // objects this device freed since a refresh last took in all it read: an older read of storage
+    // that still lists them is not brought back by `apply_over`
+    freed: std::collections::BTreeSet<String>,
 }
 
 /// What `refresh` read from storage, without the library held: listed
@@ -244,7 +247,7 @@ impl Movies {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let recent = Recent::new(dir, key, recent, cache::MOVIES)?;
-        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default() })
+        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default(), freed: Default::default() })
     }
 
     /// The recent cache's cap changed: what is past it goes now.
@@ -284,7 +287,7 @@ impl Movies {
 
     pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
         let f = Self::fetch(self.snapshot(), b, mine)?;
-        self.apply(f)?;
+        if let Some(f) = self.apply(f)? { self.apply_over(f)?; }
         self.send_unsent(mine)?;
         Ok(())
     }
@@ -326,10 +329,12 @@ impl Movies {
         Ok(Fetched { from, lists, got, trash, prefs, records, failed })
     }
 
-    /// What `fetch` read, taken in. False, and nothing taken, when this
-    /// device changed the library since: the caller reads again.
-    pub fn apply(&mut self, f: Fetched) -> Result<bool, String> {
-        if f.from.changes != self.changes.load(Ordering::SeqCst) || f.from.space != self.space { return Ok(false); }
+    /// What `fetch` read, taken in: None. When this device changed the
+    /// library since, nothing is taken and what was read is given back: the
+    /// caller reads again, or goes over it with `apply_over`.
+    pub fn apply(&mut self, f: Fetched) -> Result<Option<Fetched>, String> {
+        if f.from.changes != self.changes.load(Ordering::SeqCst) || f.from.space != self.space { return Ok(Some(f)); }
+        self.freed.clear();
         let mut unread: std::collections::BTreeSet<String> = f.failed.into_iter().collect();
         for (kind, listed) in f.lists {
             let prefix = ["movies/t/", "movies/v/", "movies/m/"][usize::from(kind)];
@@ -369,7 +374,49 @@ impl Movies {
         }
         self.unread = unread;
         self.save()?;
-        Ok(true)
+        Ok(None)
+    }
+
+    /// What `fetch` read, gone over once more where this device changed the
+    /// library since, with nothing asked of storage: what another device
+    /// added is taken in; what this device has (it may have changed it), what
+    /// it freed, and anything that only a full read can say (what is gone
+    /// from storage, the trash days, the preferences) is left to the next
+    /// refresh, which reads those entries again. Nothing of the change is lost.
+    pub fn apply_over(&mut self, f: Fetched) -> Result<(), String> {
+        if f.from.space != self.space { return Ok(()); }
+        let mut unread: std::collections::BTreeSet<String> = self.unread.iter().cloned().chain(f.failed).collect();
+        for (kind, listed) in f.lists {
+            let prefix = ["movies/t/", "movies/v/", "movies/m/"][usize::from(kind)];
+            for (name, stamp) in listed {
+                let id = name[prefix.len()..].to_string();
+                if !ok_name(&id) || self.freed.contains(&name) { continue; }
+                let Some(bytes) = f.got.get(&name) else { continue };
+                let new = match kind {
+                    0 => !self.local.lib.titles.contains_key(&id),
+                    1 => !self.local.lib.videos.contains_key(&id),
+                    _ => !self.local.details.contains_key(&id),
+                };
+                if !new { continue; }
+                let read = match kind {
+                    0 => serde_json::from_slice::<Title>(bytes).ok().filter(|t| t.id == id).map(|t| self.local.lib.titles.insert(id, t)).is_some(),
+                    1 => serde_json::from_slice::<Video>(bytes).ok().filter(|v| v.id == id).map(|v| self.local.lib.videos.insert(id, v)).is_some(),
+                    _ => serde_json::from_slice::<Details>(bytes).ok().map(|d| self.local.details.insert(id, d)).is_some(),
+                };
+                if read { self.local.stamps.insert(name, stamp); } else { unread.insert(name); }
+            }
+        }
+        // the person's own records merge, whichever was written last
+        let prefix = progress::Personal::prefix(&self.space).ok_or("not a space")?;
+        for (name, stamp, bytes) in f.records {
+            let Ok(r) = serde_json::from_slice::<Record>(&bytes) else { unread.insert(name); continue };
+            let title = name[prefix.len()..].to_string();
+            let merged = match self.local.records.get(&title) { Some(here) => here.merge(&r), None => r };
+            self.local.records.insert(title, merged);
+            self.local.stamps.insert(name, stamp);
+        }
+        self.unread = unread;
+        self.save()
     }
 
     fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> {
@@ -949,10 +996,11 @@ impl Movies {
         }
         for v in &gone {
             b.delete(&video_name(&v.id))?;
+            self.freed.insert(video_name(&v.id));
             self.local.lib.videos.remove(&v.id);
         }
         let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
-        for t in &empty { b.delete(&title_name(t))?; self.local.lib.titles.remove(t); }
+        for t in &empty { b.delete(&title_name(t))?; self.freed.insert(title_name(t)); self.local.lib.titles.remove(t); }
         self.free(b, now)?;
         self.save()?;
         Ok(gone.len())
