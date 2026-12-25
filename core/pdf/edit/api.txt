@@ -39,6 +39,10 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: Off(usize)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: On(Mark)
+crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Change :: To(usize, Mark)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub enum Shape :: Highlight(Vec<Bounds>)
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Mark
@@ -49,7 +53,7 @@ crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub bounds: 
 crate::marks: #[derive(Clone, Debug, PartialEq)] pub struct Word :: pub run: usize
 crate::marks: impl Out
 crate::marks: pub const MOST: usize
-crate::marks: pub fn mark(doc: &Document, gone: &[(usize, usize)], new: &[(usize, Mark)], cancel: &Cancel) -> Result<Document, Refused>
+crate::marks: pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused>
 crate::marks: pub fn marks(doc: &Document, page: &Page) -> Vec<(usize, Mark)>
 crate::marks: pub fn words(text: &PageText, page: &Page) -> Vec<Word>
 crate::marks: pub type Bounds = [f64; 4]

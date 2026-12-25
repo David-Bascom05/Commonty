@@ -53,7 +53,6 @@ crate: impl std::fmt::Display for Failure
 crate: pub const MAX_HITS: usize
 crate: pub const MAX_OPEN: usize
 crate: pub const MAX_QUERY: usize
-crate: pub fn marked(marks: &Value) -> Option<Marked>
+crate: pub fn marked(marks: &Value) -> Option<Vec<(usize, Change)>>
 crate: pub fn placed(pages: &Value) -> Option<Vec<Placed>>
 crate: pub struct Viewer
-crate: pub type Marked = (Vec<(usize, usize)>, Vec<(usize, Mark)>)

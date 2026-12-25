@@ -21,6 +21,16 @@ pub struct Mark {
     pub shape: Shape,
 }
 
+/// What is to become of a page's marks
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// the mark at this place among the page's annotations taken off
+    Off(usize),
+    On(Mark),
+    /// the mark at this place made like this one: what else it holds (who made it, a comment, answers) stays
+    To(usize, Mark),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// text marked over, a box to a line
@@ -146,33 +156,37 @@ fn color(doc: &Document, d: &Dict) -> [u8; 3] {
     rgb.map(|x| ((1.0 - opacity * (1.0 - x)) * 255.0).round() as u8)
 }
 
-/// `doc` without the marks in `gone` (page, place among its annotations) and
-/// with `new` (page, mark), as an update after its own bytes, read back
-pub fn mark(doc: &Document, gone: &[(usize, usize)], new: &[(usize, Mark)], cancel: &Cancel) -> Result<Document, Refused> {
+/// `doc` with its marks changed, each on its page, as an update after its own bytes, read back
+pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Result<Document, Refused> {
     may_append(doc)?;
     let (_, pages) = whole_tree(doc, cancel)?;
-    if gone.is_empty() && new.is_empty() {
+    if changes.is_empty() {
         return Err(Refused::Unchanged);
     }
-    if gone.len().max(new.len()) > MOST {
+    if changes.len() > MOST {
         return Err(Refused::TooMuch);
     }
-    let mut touched: BTreeMap<usize, (BTreeSet<usize>, Vec<&Mark>)> = BTreeMap::new();
-    for (page, at) in gone {
-        touched.entry(*page).or_default().0.insert(*at);
-    }
-    for (page, m) in new {
-        touched.entry(*page).or_default().1.push(m);
+    let mut touched: BTreeMap<usize, Vec<&Change>> = BTreeMap::new();
+    for (page, change) in changes {
+        touched.entry(*page).or_default().push(change);
     }
     let mut clean = Clean::new(doc, cancel);
     let mut out = Out { changed: BTreeMap::new(), next: doc.size() };
-    for (page, (gone, new)) in touched {
+    for (page, changes) in touched {
         cancel.check()?;
         let page = pages.get(page).ok_or(Refused::OtherFile)?;
         let mut d = dict_of(doc, page.id)?;
-        let there = marks(doc, page);
-        if gone.iter().any(|g| !there.iter().any(|(i, _)| i == g)) {
-            return Err(Refused::OtherFile);
+        let there: BTreeSet<usize> = marks(doc, page).into_iter().map(|(at, _)| at).collect();
+        let (mut gone, mut met) = (BTreeSet::new(), BTreeSet::new());
+        for c in &changes {
+            let (Change::Off(at) | Change::To(at, _)) = c else { continue };
+            // marks alone, and each once
+            if !there.contains(at) || !met.insert(*at) {
+                return Err(Refused::OtherFile);
+            }
+            if let Change::Off(at) = c {
+                gone.insert(*at);
+            }
         }
         let held = d.get(&key("Annots"));
         let whole = match held {
@@ -183,15 +197,31 @@ pub fn mark(doc: &Document, gone: &[(usize, usize)], new: &[(usize, Mark)], canc
         if !whole || !clean.is(page.id.num) {
             return Err(Refused::Damaged("an object to change was not read whole"));
         }
-        let list = annotations(doc, page);
+        let mut list = annotations(doc, page);
+        let mut new = vec![];
+        for c in &changes {
+            let (was, m) = match c {
+                Change::Off(_) => continue,
+                Change::On(m) => (None, m),
+                Change::To(at, m) => (Some(*at), m),
+            };
+            let (made, look) = written(m, page)?;
+            let mut d = was.and_then(|at| doc.resolve(&list[at]).as_dict().cloned()).unwrap_or_default();
+            // its strength was made part of its colour
+            d.remove(&key("CA"));
+            d.extend(made);
+            d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
+            match was.map(|at| (at, list[at].as_ref())) {
+                Some((_, Some(r))) if !clean.is(r.num) => return Err(Refused::Damaged("an object to change was not read whole")),
+                Some((_, Some(r))) => { out.changed.insert(r.num, Object::Dict(d)); }
+                Some((at, None)) => list[at] = out.add(Object::Dict(d))?,
+                None => new.push(out.add(Object::Dict(d))?),
+            }
+        }
         // the window some programs open for a mark goes with it
         let popups: Vec<Object> = gone.iter().filter_map(|g| doc.resolve(&list[*g]).as_dict()?.get(&key("Popup")).cloned()).collect();
         let mut left: Vec<Object> = list.into_iter().enumerate().filter(|(i, o)| !gone.contains(i) && !popups.contains(o)).map(|(_, o)| o).collect();
-        for m in new {
-            let (mut d, look) = written(m, page)?;
-            d.insert(key("AP"), Object::Dict(Dict::from([(key("N"), out.add(Object::Stream(look))?)])));
-            left.push(out.add(Object::Dict(d))?);
-        }
+        left.append(&mut new);
         // the page's own list, even where it was shared with another page
         d.insert(key("Annots"), Object::Array(left));
         out.changed.insert(page.id.num, Object::Dict(d));

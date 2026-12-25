@@ -1,7 +1,7 @@
 //! Marks put on a page and taken off, as other programs read them too
 mod support;
 use commonty_pdf::{Cancel, Document, Limits};
-use commonty_pdf_edit::{mark, marks, save, words, Arrangement, Bounds, Mark, Refused, Shape};
+use commonty_pdf_edit::{mark, marks, save, words, Arrangement, Bounds, Change, Mark, Refused, Shape};
 use support::{objects, open, shown, stream, swap, table};
 
 const YELLOW: [u8; 3] = [255, 230, 109];
@@ -10,7 +10,11 @@ fn over(b: &[Bounds]) -> Mark {
     Mark { color: YELLOW, shape: Shape::Highlight(b.to_vec()) }
 }
 fn put(d: &Document, gone: &[(usize, usize)], new: &[(usize, Mark)]) -> Result<Document, Refused> {
-    let new = mark(d, gone, new, &Cancel::new())?;
+    let off = gone.iter().map(|(page, at)| (*page, Change::Off(*at)));
+    change(d, &off.chain(new.iter().map(|(page, m)| (*page, Change::On(m.clone())))).collect::<Vec<_>>())
+}
+fn change(d: &Document, changes: &[(usize, Change)]) -> Result<Document, Refused> {
+    let new = mark(d, changes, &Cancel::new())?;
     assert!(new.data().starts_with(d.data()), "the original bytes are first, unchanged");
     Ok(open(new.data().to_vec()))
 }
@@ -96,6 +100,25 @@ fn marks_of_other_programs_are_read_and_the_rest_left_alone() {
     let page = &new.pages(&Cancel::new()).unwrap()[0];
     let left = new.dict_get(&page.dict, "Annots").unwrap().as_array().unwrap().len();
     assert_eq!((left, on(&new, 0).len()), (3, 1), "the mark and its window went");
+}
+
+#[test]
+fn a_mark_changed_keeps_what_else_it_holds() {
+    let answer = "<< /Subtype /Text /Rect [0 0 9 9] /IRT 9 0 R /Contents (An answer) >>";
+    let d = with("[9 0 R << /Subtype /Highlight /T (Bo) /Rect [9 8 1 2] >> 10 0 R]", &["null", "<< /Subtype /Highlight /T (Anna) /Contents (A comment) /CA 0.5 /Rect [1 2 9 8] >>", answer]);
+    let green = Mark { color: [168, 230, 176], shape: Shape::Highlight(vec![[1.0, 392.0, 9.0, 398.0]]) };
+    let new = change(&d, &[(0, Change::To(0, green.clone())), (0, Change::To(1, green.clone()))]).unwrap();
+    let got = on(&new, 0);
+    assert_eq!(got, [(0, green.clone()), (1, green.clone())]);
+    let page = &new.pages(&Cancel::new()).unwrap()[0];
+    let list = new.dict_get(&page.dict, "Annots").unwrap().as_array().unwrap().to_vec();
+    let says = |i: usize, k: &str| new.dict_get(new.resolve(&list[i]).as_dict().unwrap(), k);
+    for (i, k, want) in [(0, "T", "Anna"), (0, "Contents", "A comment"), (1, "T", "Bo"), (2, "Contents", "An answer")] {
+        assert!(matches!(says(i, k).as_deref(), Some(commonty_pdf::Object::String(s)) if s.bytes == want.as_bytes()), "{k}");
+    }
+    assert_eq!(says(2, "IRT"), says(0, "Nothing").or(Some(new.resolve(&list[0]))), "the answer is still to it");
+    // each once
+    assert_eq!(change(&d, &[(0, Change::Off(0)), (0, Change::To(0, green))]).err(), Some(Refused::OtherFile));
 }
 
 #[test]
