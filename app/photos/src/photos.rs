@@ -15,6 +15,7 @@ use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
+use crate::photos_draft;
 use crate::photos_fit::Fitted;
 use crate::photos_zoom::Zoomed;
 use std::path::PathBuf;
@@ -306,6 +307,12 @@ pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { phot
 /// Whether the person has used Photos on this device (its key is here).
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
+// an edit as the window sends it; none: no edits
+fn recipe(v: &Value) -> Result<Option<commonty_photos_core::recipe::Recipe>, String> {
+    if v.is_null() { return Ok(None); }
+    serde_json::from_value(v.clone()).map(Some).map_err(|e| e.to_string())
+}
+
 fn opened(device: &Device) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     if let Some(o) = open(&s) { return Ok(o); }
@@ -449,7 +456,10 @@ impl PhotosExt for Device {
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
-            Ok(Some(f)) => eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals),
+            Ok(Some(f)) => {
+                eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals);
+                if let Err(e) = photos_draft::tidy(&lib) { eprintln!("photos: drafts not tidied: {e}"); }
+            }
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
         }
@@ -640,8 +650,23 @@ impl PhotosExt for Device {
         }
         if what == "edits" {
             // its saved edits whole, for the editor to open on
-            let i = p.read().unwrap_or_else(|e| e.into_inner()).get(&id(action)?, shown).ok_or("no such photo")?.clone();
-            return Ok(json!(commonty_photos_store::marks::read(&b, &i)?));
+            let (i, draft) = {
+                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let i = lib.get(&id(action)?, shown).ok_or("no such photo")?.clone();
+                let draft = photos_draft::of(&lib, &i.id);
+                (i, draft)
+            };
+            let mut d = json!(commonty_photos_store::marks::read(&b, &i)?);
+            d["draft"] = json!(draft);
+            return Ok(d);
+        }
+        if what == "draft" {
+            // the editor's work so far, or none of it left
+            let lib = p.read().unwrap_or_else(|e| e.into_inner());
+            let i = id(action)?;
+            lib.get(&i, shown).ok_or("no such photo")?;
+            photos_draft::keep(&lib, &i, recipe(&action["recipe"])?.map(|r| Ok::<_, String>((r, recipe(&action["over"])?))).transpose()?)?;
+            return Ok(json!({ "ok": true }));
         }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
@@ -701,8 +726,8 @@ impl PhotosExt for Device {
             }
             "edit" => {
                 let i = id(action)?;
-                let recipe = if action["recipe"].is_null() { None } else { Some(serde_json::from_value(action["recipe"].clone()).map_err(|e| e.to_string())?) };
-                lib.edit(&b, &i, commonty_app_device::device::now() as i64, recipe)?;
+                lib.edit(&b, &i, commonty_app_device::device::now() as i64, recipe(&action["recipe"])?)?;
+                photos_draft::keep(&lib, &i, None)?;
                 Ok(json!({ "ok": true }))
             }
             "trashDays" => {
@@ -710,7 +735,11 @@ impl PhotosExt for Device {
                 lib.set_trash_days(&b, days)?;
                 Ok(json!({ "ok": true }))
             }
-            "emptyTrash" => Ok(json!({ "gone": lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)? })),
+            "emptyTrash" => {
+                let gone = lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)?;
+                photos_draft::tidy(&lib)?;
+                Ok(json!({ "gone": gone }))
+            }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" => {
                 let album = action["album"].as_str().filter(|a| a.len() == 32 && a.bytes().all(|c| c.is_ascii_hexdigit())).ok_or("say which album")?.to_string();
                 let entries = ids.clone();

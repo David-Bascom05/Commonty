@@ -379,6 +379,12 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   made here. It goes with the photo; one whose photo another version deleted
   for good goes at the weekly clean-up. If it cannot be read, the editor says
   so and does not open the marks as solid.
+- Edits not saved yet are kept on this device, sealed with its other small
+  records and never in storage, half a second after each change, one draft a
+  photo. After a lock that came by itself, or a stop, the editor opens on
+  them with Save waiting, and Undo takes them away. If the saved edits
+  changed since, it opens on those, and Redo brings the draft. Save and
+  Discard end it; a photo deleted for good takes its draft along.
 - The editor opens on what was saved. Rotate turns by quarters, flips, and
   turns by a free angle of up to 45 degrees either way, on a dial with a
   grid over the photo; the photo is drawn larger so no corner shows, and

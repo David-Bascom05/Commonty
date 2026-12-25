@@ -103,7 +103,19 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let marks = kept["edits"]["markup"].clone();
     assert!(marks[0].get("opacity").is_none() && marks[1]["opacity"] == 0.25, "{marks}");
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null })).unwrap();
-    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "made": null }));
+    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "made": null, "draft": null }));
+    // edits not saved are kept on this device through a lock, and end when saved
+    let half = serde_json::json!({ "markup": [mark(0.3, Some(0.5))] });
+    ask(serde_json::json!({ "do": "draft", "id": id, "recipe": half, "over": null })).unwrap();
+    let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
+    assert!(kept["edits"].is_null() && kept["draft"]["recipe"]["markup"][0]["opacity"] == 0.5 && kept["draft"]["over"].is_null(), "{kept}");
+    assert!(ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 9 }, "over": null })).is_err());
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": half })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
+    ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
+    ask(serde_json::json!({ "do": "draft", "id": id, "recipe": null })).unwrap();
+    assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
+    ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null })).unwrap();
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
@@ -153,7 +165,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "summary", "view": "hidden" })).unwrap().as_array().unwrap().is_empty());
     let albums = ask(serde_json::json!({ "do": "albums" })).unwrap();
     assert!(!leaks(&albums) && albums[0]["count"] == 1);
-    for action in ["deep", "pixels", "details", "edits", "favourite", "hide", "trash", "restore", "caption"] {
+    for action in ["deep", "pixels", "details", "edits", "draft", "favourite", "hide", "trash", "restore", "caption"] {
         assert!(ask(serde_json::json!({ "do": action, "id": secret, "on": false, "text": "x" })).is_err(), "{action}");
     }
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());

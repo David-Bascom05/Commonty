@@ -207,6 +207,25 @@ export const photoEdit = {
       revert.disabled = !src || (!marks.typed() && same(recipe, plain()));
       save.disabled = !unsaved();
       tell(invoke, fail);
+      drafted();
+    }
+    // what is not saved is kept on this device half a second after each
+    // change, sealed: a lock that comes by itself takes nothing
+    let due = null, drafts = Promise.resolve(), inDraft = null;
+    let spare = false; // the draft kept is one only Redo brings: it stays until there is another
+    const sendable = (r) => (same(r, plain()) ? null : { ...r, markup: inside(r.markup) });
+    function drafted() {
+      clearTimeout(due);
+      due = src ? setTimeout(draft, 500) : null;
+    }
+    function draft() {
+      clearTimeout(due);
+      due = null;
+      const now = unsaved() ? JSON.stringify({ recipe: { ...marks.whole, markup: inside(marks.whole.markup) }, over: sendable(saved) }) : null;
+      if (now === inDraft || (!now && spare)) return;
+      spare = false;
+      inDraft = now;
+      drafts = drafts.then(() => invoke("photos", { action: { do: "draft", id: p.id, recipe: null, ...JSON.parse(now) } })).catch((e) => { if (!over && String(e) !== "locked") fail(e); });
     }
     const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
     // a phone's back arrow
@@ -219,9 +238,15 @@ export const photoEdit = {
       marks.let();
       save.disabled = true;
       const sent = recipe;
+      // no draft may come after the save it went into
+      clearTimeout(due);
+      due = null;
+      await drafts;
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(sent, plain()) ? null : { ...sent, markup: inside(sent.markup) } } }); } catch (e) { buttons(); fail(e); return false; }
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: sendable(sent) } }); } catch (e) { buttons(); fail(e); return false; }
       saved = sent;
+      inDraft = null; // it went with the save
+      spare = false;
       buttons();
       forgetMonths();
       toast("Saved");
@@ -278,6 +303,7 @@ export const photoEdit = {
     seen.observe(stage);
     photoEdit.leave = () => {
       stepped();
+      if (due) draft();
       over = true;
       open = null;
       tell(invoke, fail);
@@ -302,6 +328,20 @@ export const photoEdit = {
       // another version saved over what was done here: that is one step back
       history = steps(was.made ? { ...plain(), ...was.made } : recipe);
       if (was.made) { history.push(recipe); toast("An older version of Commonty changed or removed this photo's edits. Undo brings the earlier ones back.", "long"); }
+      if (was.draft) {
+        // not saved when the app locked or stopped: one step further
+        const { recipe: mine, over: from } = was.draft;
+        inDraft = JSON.stringify({ recipe: mine, over: from });
+        history.push({ ...plain(), ...mine });
+        if (same(from ?? plain(), saved)) {
+          recipe = { ...plain(), ...mine };
+          toast("Your unsaved edits are back. Undo takes them away.", "long");
+        } else {
+          recipe = history.undo();
+          spare = true;
+          toast("This photo's edits were changed since. Redo brings back the ones you had not saved.", "long");
+        }
+      }
       img.alt = "";
       img.draggable = false;
       picture.replaceChildren(img, pieces);

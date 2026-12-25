@@ -54,7 +54,7 @@ globalThis.page = {
   popup: ({ title, foot, onclose }) => (question = { title, foot, close: () => { question = null; onclose(); } }),
   look: () => ({ view: { s: 1, x: 0, y: 0 }, pic: { w: 400, h: 300 }, original: { w: 400, h: 300 }, box: () => ({ w: 900, h: 600 }), resize() {}, show() {}, fit() {}, by() {} }),
   fitted: () => ({ w: 400, h: 300 }), deep() {},
-  markup: () => ({ tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, drop() {}, typed: () => false }),
+  markup: (ed) => ({ get whole() { return ed.recipe; }, tools: el("div"), idle: () => true, key: () => false, let() {}, leave() {}, draw() {}, drop() {}, typed: () => false }),
 };
 const code = readFileSync(new URL("../../app/web/screens/photos/editor.js", import.meta.url), "utf8")
   .replace(/^import \{(.*)\} from .*$/gm, "const {$1} = globalThis.page;");
@@ -159,4 +159,51 @@ test("edits an older version saved over are one Undo away, and it is said", asyn
   await opened();
   assert.deepEqual(told, []);
   photoEdit.leave();
+});
+
+test("what is not saved is kept as a draft half a second after it, and comes back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const drafts = () => said.filter((a) => a.do === "draft").map((a) => a.recipe?.turns ?? null);
+  const rest = async () => { t.mock.timers.tick(500); await settled(); };
+  let e = await opened();
+  await rest();
+  assert.deepEqual(drafts(), [], "nothing done, nothing kept");
+  await e.press("Turn right");
+  await e.press("Turn right");
+  assert.deepEqual(drafts(), []);
+  await rest();
+  assert.deepEqual([drafts(), said.find((a) => a.do === "draft").over], [[2], null]);
+  // the app locks by itself before the next half second is over
+  await e.press("Turn right");
+  photoEdit.leave();
+  await settled();
+  assert.deepEqual(drafts(), [2, 3]);
+
+  const mine = { ...page.plain(), turns: 3 };
+  kept = { draft: { recipe: mine, over: null } }; told = [];
+  e = await opened();
+  assert.deepEqual([photoEdit.holds(), told.length], [true, 1]);
+  await rest();
+  assert.deepEqual(drafts(), [], "kept already");
+  await e.press("Save");
+  await rest();
+  assert.deepEqual([e.edits()[0].recipe, drafts()], [mine, []], "the save ends it");
+  photoEdit.leave();
+
+  e = await opened();
+  await e.press("Undo");
+  await rest();
+  assert.deepEqual([photoEdit.holds(), drafts()], [false, [null]]);
+  photoEdit.leave();
+
+  // saved elsewhere since: that is shown, the draft is one Redo away and stays kept
+  kept = { edits: { ...page.plain(), flip: true }, draft: { recipe: mine, over: null } };
+  e = await opened();
+  await rest();
+  assert.deepEqual([photoEdit.holds(), drafts()], [false, []]);
+  await e.press("Redo");
+  await e.press("Save");
+  assert.deepEqual(e.edits()[0].recipe, mine);
+  photoEdit.leave();
+  kept = null;
 });

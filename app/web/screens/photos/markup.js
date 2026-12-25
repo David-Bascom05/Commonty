@@ -342,6 +342,14 @@ export function markup(ed) {
   show();
   return {
     tools, draw, key, typed,
+    // the edit with the words being typed on it, as they would be written
+    get whole() {
+      if (!typed()) return ed.recipe;
+      const { input, mark, i } = words, text = input.value.trim(), l = looks(), all = [...marks()];
+      if (text) all.splice(i >= 0 ? i : all.length, 1, { ...mark, text, color: l.color, opacity: l.opacity, size: l.size });
+      else all.splice(i, 1);
+      return { ...ed.recipe, markup: all };
+    },
     // what is being typed is not wanted
     drop() { unwrite(); show(); },
     // whether a press there is for moving the picture: nothing of ours is under it
