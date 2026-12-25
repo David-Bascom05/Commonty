@@ -38,6 +38,7 @@ crate: pub mod api
 crate: pub mod cipher
 crate: pub mod codes
 crate: pub mod crypto
+crate: pub mod draft
 crate: pub mod emergency
 crate: pub mod fit
 crate: pub mod hub
@@ -55,6 +56,7 @@ crate: pub use commonty_loopback::SUPPORTED
 crate::api: impl Api
 crate::api: impl Api :: pub fn approve(&self, id: &str) -> Result<(), String>
 crate::api: impl Api :: pub fn close(&self)
+crate::api: impl Api :: pub fn draft(&self, dir: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::api: impl Api :: pub fn is_open(&self) -> bool
 crate::api: impl Api :: pub fn new(host: Arc<dyn Host>) -> Api
 crate::api: impl Api :: pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String>
@@ -160,6 +162,10 @@ crate::crypto: pub struct Encrypting<R>
 crate::crypto: pub struct Opening<R>
 crate::crypto: pub struct RsaKey(rsa::PrivateKey)
 crate::crypto: pub struct Sealing<R>
+crate::draft: pub fn drop_all(dir: &Path)
+crate::draft: pub fn drop_one(dir: &Path, user: &SymKey, name: &str)
+crate::draft: pub fn keep(dir: &Path, user: &SymKey, name: &str, item: &Value) -> Result<(), String>
+crate::draft: pub fn read_all(dir: &Path, user: &SymKey) -> Vec<Value>
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time :: Boxes { earliest: i64, latest: i64 }
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time :: Worker(i64)
