@@ -166,7 +166,10 @@ class App(unittest.TestCase):
 
     def test_main_s_cache_builds_run_no_test(self):
         for job in ("linux", "platforms"):
-            self.assertIn("NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}", self.jobs[job], job)
+            tests = [s for s in self.jobs[job].split("\n      - ") if re.search(r"test-run\.py|cargo test (?!--no-run)", s)]
+            self.assertTrue(tests, job)
+            for step in tests:
+                self.assertIn("if: env.MODE == 'test'", step, job)
 
 
 class Skipped(unittest.TestCase):
