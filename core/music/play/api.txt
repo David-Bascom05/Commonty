@@ -116,6 +116,7 @@ crate::output: pub struct NullOutput
 crate::output: pub trait Output: Send
 crate::output: pub trait Output: Send :: fn format(&self) -> OutFormat
 crate::output: pub trait Output: Send :: fn start(&mut self, feed: Feed) -> Result<(), Error>
+crate::player: #[derive(Clone)] pub struct Alive(Arc<AliveState>)
 crate::player: #[derive(Clone)] pub struct Feed(Arc<Shared>)
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Empty
@@ -132,6 +133,8 @@ crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub n
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub playing: bool
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub position_ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub track: Option<TrackRef>
+crate::player: impl Alive
+crate::player: impl Alive :: pub fn is(&self) -> bool
 crate::player: impl Drop for Guard<'_>
 crate::player: impl Drop for Player
 crate::player: impl Drop for Stream
@@ -140,6 +143,7 @@ crate::player: impl Feed :: pub fn fill(&self, out: &mut[f32])
 crate::player: impl Feed :: pub fn fill_waiting(&self, out: &mut[f32])
 crate::player: impl Inner
 crate::player: impl Player
+crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
 crate::player: impl Player :: pub fn lock(&self)
 crate::player: impl Player :: pub fn lock_out(&self)
@@ -151,6 +155,7 @@ crate::player: impl Player :: pub fn play_ref(&self, r: &TrackRef) -> Result<(),
 crate::player: impl Player :: pub fn previous(&self) -> Result<(), Refused>
 crate::player: impl Player :: pub fn restore(&self, queue: LockedQueue, state: &State) -> Result<(), Refused>
 crate::player: impl Player :: pub fn seek(&self, ms: u64) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_clock(&self, clock: Clock)
 crate::player: impl Player :: pub fn set_gain(&self, mode: Gain) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_network(&self, network: Network)
 crate::player: impl Player :: pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused>
@@ -166,8 +171,11 @@ crate::player: impl Stream
 crate::player: impl std::ops::Deref for Guard<'_>
 crate::player: impl std::ops::DerefMut for Guard<'_>
 crate::player: pub const AHEAD_MS: u64
+crate::player: pub const CLOCK_BACK_MS: u64
+crate::player: pub const LOCKED_MOST_MS: u64
 crate::player: pub const RESTART_MS: u64
 crate::player: pub struct Player
+crate::player: pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>
 crate::quality: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Network
 crate::quality: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Network :: pub metered: bool
 crate::quality: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Version
