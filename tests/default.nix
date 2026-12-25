@@ -397,6 +397,19 @@ in
         mv log $out
       '';
 
+  # every page of Settings in a real Chromium, filled, empty and refused:
+  # nothing blank, cut off or over anything else (tests/window/settings.mjs)
+  settings-window =
+    pkgs.runCommand "settings-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window}/settings.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+
   # every error the app shows can be copied, without what a person wrote
   # (tests/errors/errors.sh)
   app-errors =

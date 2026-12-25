@@ -2,16 +2,19 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail } from "../../app.js";
+import { says } from "../../kit/failure.js";
+import { invoke } from "../../app.js";
 import { keyRow } from "../files/buckets.js";
 
 export function programsTab() {
-  const list = el("section", { className: "sect" });
+  const card = (...rows) => el("div", { className: "card rows" }, ...rows);
+  const empty = (text) => el("div", { className: "empty", text });
+  const list = el("section", { className: "sect" }, card(empty("Loading…")));
   const draw = (view) => {
-    list.replaceChildren(view.keys.length
-      ? el("div", { className: "card rows" }, ...view.keys.map((k) => keyRow(k, draw)))
-      : el("p", { className: "meta", text: "No program has a key. Make one under Files, Buckets." }));
+    list.replaceChildren(card(...(view.keys.length ? view.keys.map((k) => keyRow(k, draw))
+      : [empty("No program has a key. Make one under Files, Buckets.")])));
   };
-  invoke("buckets", { action: { do: "list" } }).then(draw).catch(fail);
+  invoke("buckets", { action: { do: "list" } }).then(draw)
+    .catch((e) => list.replaceChildren(card(says(empty(), `The keys could not be read: ${e}`))));
   return list;
 }

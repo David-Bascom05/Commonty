@@ -25,11 +25,11 @@ export function montyTab() {
   }
 
   function noteRow(n) {
-    const text = el("input", { type: "text", value: n.text, maxLength: 300, ariaLabel: "What Monty remembers", className: "monty-note" });
+    const text = el("c-field", { value: n.text, maxlength: 300, label: "What Monty remembers", bare: true });
     text.addEventListener("change", () => call({ do: "memory_edit", id: n.id, text: text.value }));
     const del = el("c-button", { label: "Delete", variant: "quiet", size: "tiny" });
     del.addEventListener("click", () => call({ do: "memory_delete", id: n.id }));
-    return el("c-row", { icon: "info", title: "Note", badge: n.new ? "New" : undefined, end: el("span", { className: "monty-note-end" }, text, del) });
+    return el("div", { className: "monty-note" }, text, n.new ? el("c-badge", { text: "New" }) : null, del);
   }
 
   const clear = el("c-button", { label: "Delete all", variant: "danger", size: "small" });
