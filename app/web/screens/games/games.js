@@ -301,7 +301,7 @@ const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
 // a server on its way to end, by server id: the game waited for to say it
 // saved, or the person asked, as it has not (docs/design/games.md)
 const ending = new Map();
-const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"] };
+const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"], resize: ["Resize", "Resize anyway"] };
 
 function redrawHead(id, again) {
   const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
@@ -309,19 +309,25 @@ function redrawHead(id, again) {
   if (at && s) at.replaceWith(head(s, again));
 }
 
-async function end(s, what, again, anyway = false) {
-  const mine = { what, waits: true, anyway };
+// `more`: what the ask carries beside the server; `done`: once it has ended
+async function end(s, what, again, anyway = false, more = {}, done = () => {}) {
+  const mine = { what, waits: true, anyway, more, done };
   ending.set(s.id, mine);
   redrawHead(s.id, again);
   try {
-    const r = await ask({ do: what, id: s.id, anyway });
+    const r = await ask({ do: what, id: s.id, anyway, ...more });
     const now = ending.get(s.id);
     // let go of meanwhile: the question stands, with what the game now says
     if (now !== mine) {
       if (now?.of === mine && r.late) { now.late = true; redrawHead(s.id, again); }
       return;
     }
-    if (r.unsaved) ending.set(s.id, { what, may: r.anyway, late: r.late }); else ending.delete(s.id);
+    if (r.unsaved) {
+      ending.set(s.id, { what, may: r.anyway, late: r.late, more, done });
+    } else {
+      ending.delete(s.id);
+      done();
+    }
   } catch (e) {
     if (ending.get(s.id) !== mine) return;
     ending.delete(s.id);
@@ -340,7 +346,7 @@ function endingRow(s, again) {
         e.anyway ? null : el("button", { type: "button", className: "quiet", text: "Don't wait", onclick: async () => {
           try {
             const r = await ask({ do: "dont-wait", id: s.id });
-            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, may: s.can.delete, of: e }); redrawHead(s.id, again); }
+            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, may: s.can.delete, of: e, more: e.more, done: e.done }); redrawHead(s.id, again); }
           } catch (x) { fail(x); }
         } })));
   }
@@ -348,7 +354,7 @@ function endingRow(s, again) {
     el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
     e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
     el("div", { className: "row" },
-      e.may ? el("button", { type: "button", className: "quiet", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true) }) : null,
+      e.may ? el("button", { type: "button", className: "quiet", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true, e.more, e.done) }) : null,
       el("button", { type: "button", text: "Keep it running", onclick: () => {
         ending.delete(s.id);
         redrawHead(s.id, again);
@@ -399,6 +405,27 @@ function playersSection(s, again) {
     } }) : null, link);
 }
 
+// cores, memory and disk, the owner's to change; the disk only grows
+function sizeForm(s, g, again) {
+  const now = s.size;
+  const pick = (label, all, value, word) => el("select", { ariaLabel: label },
+    ...[...new Set([...all, value])].sort((a, b) => a - b).map((n) => el("option", { value: n, text: word(n), selected: n === value })));
+  const cores = pick("Cores", [1, 2, 4, 6, 8].filter((n) => n >= g.cores), now.cores, (n) => (n === 1 ? "1 core" : `${n} cores`));
+  const mem = pick("Memory", [2048, 4096, 6144, 8192, 12288, 16384].filter((n) => n >= g.memory_mib), now.memory_mib, gb);
+  const disk = el("input", { type: "number", min: now.disk_gib, max: 16384, value: now.disk_gib, className: "mins", ariaLabel: "Disk in GB" });
+  const running = s.state.state === "running";
+  return el("form", { className: "panel-form size-form", onsubmit: (e) => {
+    e.preventDefault();
+    // a running server's game is asked to save first, as for a restart
+    if (running) document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" });
+    end(s, "resize", again, false, { cores: Number(cores.value), memoryMib: Number(mem.value), diskGib: Number(disk.value) },
+      () => toast(running ? "Resized: the server restarts, world kept" : "Resized: it starts at this size"));
+  } }, el("h3", { text: "Size" }),
+  el("div", { className: "row" }, cores, mem, el("label", { className: "check" }, el("span", { text: "Disk" }), disk, el("span", { text: "GB" }))),
+  el("p", { className: "spec", text: "The disk can grow, never shrink." }),
+  el("button", { type: "submit", text: running ? "Resize and restart" : "Resize" }));
+}
+
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
@@ -409,7 +436,7 @@ function settingsSection(s, again) {
   const update = el("input", { type: "checkbox", checked: s.updateOnStart });
   const running = s.state.state === "running";
   const secrets = (s.secrets ?? []).map((x) => el("label", { className: "gfield" }, el("span", { className: "lab", text: x.label }), copyable(x.value, true)));
-  return el("form", { className: "panel-form", onsubmit: async (e) => {
+  const form = el("form", { className: "panel-form", onsubmit: async (e) => {
     e.preventDefault();
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
@@ -423,6 +450,7 @@ function settingsSection(s, again) {
   el("label", { className: "check" }, update, el("span", { text: "Update the game on each start" })),
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
   el("button", { type: "submit", text: running ? "Save and restart" : "Save" }));
+  return s.size ? el("div", {}, form, sizeForm(s, g, again)) : form;
 }
 
 function chipSection(s, again) {

@@ -352,6 +352,22 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     out(&name, w.label(), &tone, why)
 }
 
+/// A refusal in its words, without the controller's code for it
+fn said(e: String) -> String {
+    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.to_string())
+}
+
+/// The page's new size as the controller takes it
+pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String> {
+    let (Some(cores), Some(memory), Some(disk)) = (a["cores"].as_u64(), a["memoryMib"].as_u64(), a["diskGib"].as_u64()) else {
+        return Err("how many cores, and how much memory and disk".into());
+    };
+    if !(1..=64).contains(&cores) || !(512..=524_288).contains(&memory) || !(9..=16_384).contains(&disk) {
+        return Err("1 to 64 cores, memory from 512 MB, a disk from 9 GB".into());
+    }
+    Ok(json!({ "id": id, "do": "resize", "cpuMillis": cores * 1000, "memory": memory << 20, "disk": disk << 30 }))
+}
+
 /// What the member gave a server, and what was given in all, in MiB and cores
 fn res(v: &Value) -> Value {
     json!({ "memory_mib": v["memory"].as_u64().unwrap_or(0) >> 20, "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0 })
@@ -740,6 +756,12 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "backups": h.backups["backups"].as_array().cloned().unwrap_or_default(),
         "worlds": if h.worlds.is_object() { h.worlds.clone() } else { json!({ "kept": [], "others": [] }) },
         "needs": { "memory_mib": memory },
+        // what the owner may change; its disk only grows
+        "size": c.filter(|_| p == Place::Owner).map(|c| json!({
+            "cores": c["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
+            "memory_mib": memory,
+            "disk_gib": (c["rootBytes"].as_u64().unwrap_or(0) + c["homeBytes"].as_u64().unwrap_or(0)) >> 30,
+        })),
         "fits": fits,
         "chips": chips,
         "box": c.map(|c| c["box"].clone()),
@@ -818,6 +840,11 @@ impl Games {
                     let _ = self.ask_in_turn(&*s, &k, json!({ "do": "start" }), CHANGE_WAIT);
                 }));
                 Ok(json!({}))
+            }
+            "resize" => {
+                let k = self.known(&*src, id)?;
+                k.entry.as_ref().ok_or("only the server's owner may")?;
+                self.change(&*src, id, resize_ask(id, a)?, a["anyway"] == true)
             }
             "configure" => self.configure(&*src, id, a),
             "console" => {
@@ -968,9 +995,9 @@ impl Games {
 
     fn change(&self, src: &dyn Source, id: &str, ask: Value, anyway: bool) -> Result<Value, String> {
         // the box powering a server off does not ask its game to save: the
-        // game is stopped its own way first. One that has not said so ends
-        // only once the person, asked, says to go on (`anyway`)
-        let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete"));
+        // game is stopped its own way first (a resize of a running server
+        // restarts it). One that has not said so ends only once the person, asked, says to go on (`anyway`)
+        let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete" | "resize"));
         let starts = ask["do"] == "start";
         let server = if ends || starts { self.known(src, id).ok() } else { None };
         let told = server.as_ref().filter(|k| ends && !anyway && k.entry.as_ref().is_some_and(|c| c["running"] == true));
@@ -980,7 +1007,7 @@ impl Games {
         if let Some(late) = told.and_then(|k| self.unsaved(src, k, id)) {
             return Ok(json!({ "unsaved": true, "late": late, "anyway": true }));
         }
-        let c = src.controller("game-change", &ask).inspect_err(|_| {
+        let c = src.controller("game-change", &ask).map_err(said).inspect_err(|_| {
             // the server stays as it was, and so does its game
             if let Some(k) = told {
                 let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
@@ -1766,7 +1793,7 @@ mod tests {
             let _ = g.change(&*src, id, json!({ "id": id, "do": what }), false);
             f.did.lock().unwrap().clone()
         };
-        for what in ["stop", "restart", "delete"] {
+        for what in ["stop", "restart", "delete", "resize"] {
             running(true);
             assert_eq!(did(what), ["game stop", "controller"], "{what}");
         }
@@ -1948,6 +1975,21 @@ mod tests {
 
     // what the app sends is what the box and its transport take: every ask
     // passed on (game::needs), the settings as the box reads them
+    #[test]
+    fn a_refusal_is_said_without_its_code() {
+        assert_eq!(said("403: not-changed: a disk only grows".into()), "a disk only grows");
+        assert_eq!(said("not signed in".into()), "not signed in");
+    }
+
+    #[test]
+    fn a_resize_is_asked_in_the_controllers_units() {
+        let a = json!({ "cores": 2, "memoryMib": 6144, "diskGib": 40 });
+        assert_eq!(resize_ask("x", &a).unwrap(), json!({ "id": "x", "do": "resize", "cpuMillis": 2000, "memory": 6144u64 << 20, "disk": 40u64 << 30 }));
+        for bad in [json!({}), json!({ "cores": 0, "memoryMib": 6144, "diskGib": 40 }), json!({ "cores": 2, "memoryMib": u64::MAX, "diskGib": 40 }), json!({ "cores": 2, "memoryMib": 6144, "diskGib": u64::MAX })] {
+            assert!(resize_ask("x", &bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn asks_are_what_the_box_takes() {
         use commonty_accounts_guests::access::Action as A;
