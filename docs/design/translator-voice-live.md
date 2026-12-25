@@ -1,6 +1,7 @@
 # The translator's voice, word by word
 
-Status: step 1, measured on a cloud computer on 2026-12-25. Nothing here ships.
+Status: a prototype, measured on a cloud computer on 2026-12-25. Nothing here
+ships.
 Part of the live translator (translator.md).
 
 The wish: one utterance, fed each word as the translator settles it, sound out
@@ -116,6 +117,38 @@ look ahead", not one running utterance.
 
 I would try Kokoro first: it is the smallest that speaks both languages.
 
+## The prototype
+
+- `core/translate/src/voice.rs`: the `Voice` trait, and `Mouth`, which follows
+  the engine's events and gives a voice each final word once, holding back an
+  English word that may still grow. The player pulls the sound as it needs it,
+  so the voice is never far ahead of what has been heard; a voice that ran
+  ahead would have finished, and fallen, before the next word came.
+- `core/translate/native/voice/speak.cpp`: that voice over llama.cpp, as a
+  program. It leaves out the opening silence. The app would need it as a
+  library like the translator's, and the member's own voice (pull request 412)
+  is not in it.
+- `core/translate/examples/speak_live.rs`: writes six samples, three
+  sentences each fed word by word and in pieces.
+
+The samples are on a clock on which computing takes no time, so they are what
+a fast enough device would sound like, **not this computer or a phone**. "In
+pieces" is the same model standing in for the phone's voice.
+
+| Sample | Word by word: first sound, end | In pieces: first sound, end |
+| --- | --- | --- |
+| English, last word at 6.2 s | 0.0, 10.3 s | 1.0, 13.2 s |
+| Mandarin, last word at 7.2 s | 0.0, 7.9 s | 1.5, 9.8 s |
+| English with a word 4 s late, last at 8.8 s | 0.0, 11.5 s | 0.0, 12.3 s |
+
+Qwen3-ASR read all six back as written, but for one word in the third in
+pieces.
+
+**Mandarin that just stops makes the model babble.** Two of four pieces cut in
+mid-sentence ran to their longest (9.8 s for 8 characters), with pull request
+412's program too; with a mark at the end all four took 2.3 to 3.1 s. `Mouth`
+closes a Mandarin line that ends without one.
+
 ## Reproducing this
 
 llama.cpp as in llama-cpp-python 0.3.38's source package, with
@@ -123,4 +156,6 @@ llama.cpp as in llama-cpp-python 0.3.38's source package, with
 412's `fetch.py`, `convert_tts.sh` and `shrink_predictor.py`; then
 `tests/translate/voice/` (`make_in.py`, `probe.cpp`, `score.py`). The rows
 "nothing is made", "no text" and "up to 3 frames" came from earlier forms of
-the probe and the patch, which are not kept.
+the probe and the patch, which are not kept. The prototype:
+`cmake -S core/translate/native/voice`, then `tests/translate/voice/check.py`
+with the program and the models, and the line at the top of `speak_live.rs`.

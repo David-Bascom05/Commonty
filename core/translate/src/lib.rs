@@ -14,6 +14,7 @@
 //! - `engine`: the whole interface
 //! - `pack`: the models' files, their hashes and licences
 //! - `standin` (feature `stand-in`): scripted words, for screens and tests
+//! - `voice`: the translations spoken while they are made (a prototype)
 
 mod audio;
 mod commit;
@@ -28,6 +29,7 @@ pub mod pack;
 pub mod standin;
 mod talk;
 mod text;
+pub mod voice;
 
 pub use engine::{Engine, Error, Event, Talk};
 

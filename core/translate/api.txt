@@ -5,6 +5,7 @@ crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub 
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Lang :: Zh
 crate: pub mod engine
 crate: pub mod pack
+crate: pub mod voice
 crate: pub use engine::
 crate::audio: #[derive(Debug, Clone, Copy)] pub struct Noise
 crate::audio: impl Default for Noise
@@ -129,3 +130,20 @@ crate::text: pub fn ends_sentence(s: &str) -> bool
 crate::text: pub fn is_han(c: char) -> bool
 crate::text: pub fn key(unit: &str) -> String
 crate::text: pub fn units(s: &str) -> Vec<String>
+crate::voice: #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)] pub enum State
+crate::voice: #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)] pub enum State :: Over
+crate::voice: #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)] pub enum State :: Speaking
+crate::voice: #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)] pub enum State :: Waiting
+crate::voice: #[derive(Debug, Default, PartialEq, Eq)] pub struct Sound
+crate::voice: #[derive(Debug, Default, PartialEq, Eq)] pub struct Sound :: pub pcm: Vec<i16>
+crate::voice: #[derive(Debug, Default, PartialEq, Eq)] pub struct Sound :: pub state: State
+crate::voice: impl<V: Voice> Mouth<V>
+crate::voice: impl<V: Voice> Mouth<V> :: pub fn hear(&mut self, event: &Event)
+crate::voice: impl<V: Voice> Mouth<V> :: pub fn is_quiet(&self) -> bool
+crate::voice: impl<V: Voice> Mouth<V> :: pub fn new(voice: V) -> Self
+crate::voice: impl<V: Voice> Mouth<V> :: pub fn pull(&mut self, most: usize) -> Result<Vec<i16>, Error>
+crate::voice: pub struct Mouth<V>
+crate::voice: pub struct Mouth<V> :: pub voice: V
+crate::voice: pub trait Voice: Send
+crate::voice: pub trait Voice: Send :: fn pull(&mut self, most: usize) -> Result<Sound, Error>
+crate::voice: pub trait Voice: Send :: fn say(&mut self, lang: Lang, words: &str, last: bool) -> Result<(), Error>
