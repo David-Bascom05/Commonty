@@ -28,6 +28,13 @@ fn what_each_home_and_settings_action_does_while_a_sync_never_returns() {
     laptop.with_client_mut(|c| c.put("notes.txt", b"a note").map(drop).map_err(|e| e.to_string())).unwrap();
 
     let laptop = &laptop;
+    // a box that never answers, even a list: the sync asks it on a copy, and
+    // the client stays for whoever wants it
+    with_a_deaf_box(laptop, || {
+        crate::device::PROBE.with(|p| p.set(Some(false)));
+        laptop.with_client_mut(|c| c.put("notes.txt", b"while it asks").map(drop).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(crate::device::PROBE.with(|p| p.take()), Some(false), "the client went out to ask the box");
+    });
     with_a_silent_box(laptop, &["status", "activity", "list_things", "open_thing", "rename_box", "remove_box", "set_setting", "apps", "change_pin", "lock", "unlock"], |does| {
         does.act("status", "-", move || { laptop.status(); Ok(()) });
         does.act("activity", "-", move || { laptop.activity(); Ok(()) });

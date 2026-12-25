@@ -3,7 +3,7 @@ use crate::stripe::Stripe;
 use crate::Error;
 use commonty_storage_core::history::Policy;
 use crate::pieces::{Files, Map};
-use commonty_storage_core::index::{sort_ids, Version, VersionId};
+use commonty_storage_core::index::{contains_id, sort_ids, Version, VersionId};
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::ratio::Rule;
 use std::collections::{BTreeMap, BTreeSet};
@@ -475,6 +475,88 @@ impl Catalog {
         Ok(c)
     }
 
+    // Whether `other`'s place for a chunk is taken over the one here: a
+    // location in a bundle marked for cleanup (repacked away) loses, then one
+    // under an older generation (rewritten after a revoke); otherwise two
+    // devices that stored one chunk settle on the lower bundle
+    fn takes_place(&self, other: &Catalog, id: &Hash, loc: &ChunkLoc) -> bool {
+        let Some(mine) = self.chunks.get(id) else { return true };
+        let doomed = |b: &Hash| self.condemned.contains_key(b) || other.condemned.contains_key(b);
+        let older = |b: &Hash| u64::MAX - self.bundles.get(b).or_else(|| other.bundles.get(b)).map_or(0, |r| r.gen);
+        (doomed(&loc.bundle), older(&loc.bundle), loc.bundle) < (doomed(&mine.bundle), older(&mine.bundle), mine.bundle)
+    }
+
+    /// What of `other` would change this catalog, and nothing else: absorbing
+    /// it does what absorbing `other` does. Worked out on a copy, off any
+    /// lock, so the absorb under one costs what is new and not what there is.
+    /// Each new file comes with everything it reads through, held here
+    /// already or not, so that a clean-up here meanwhile leaves none of it
+    /// out
+    pub fn news(&self, other: &Catalog) -> Catalog {
+        let mut n = Catalog { device: other.device, device_name: other.device_name.clone(), ..Catalog::default() };
+        let mut contents = BTreeSet::new();
+        for v in &other.index.versions {
+            if !self.index.versions.has(v) {
+                contents.insert(v.content);
+                n.index.versions.insert(v.clone());
+            }
+        }
+        let forgotten: Vec<VersionId> = other.index.forgotten.iter().filter(|id| !contains_id(&self.index.forgotten, id)).copied().collect();
+        n.index.forget(&forgotten);
+        let mut chunks = BTreeSet::new();
+        for (h, refs) in &other.manifests {
+            if contents.contains(h) || !self.manifests.contains_key(h) {
+                chunks.extend(refs.iter().map(|r| r.id));
+                n.manifests.insert(*h, refs.clone());
+            }
+        }
+        n.gone.extend(other.gone.keys().filter(|g| !self.gone.contains_key(g)).map(|g| (*g, ())));
+        let mut bundles = BTreeSet::new();
+        for (id, loc) in &other.chunks {
+            if !self.gone.contains_key(&loc.bundle) && (chunks.contains(id) || self.takes_place(other, id, loc)) {
+                bundles.insert(loc.bundle);
+                n.chunks.insert(*id, *loc);
+            }
+        }
+        for (id, b) in &other.bundles {
+            if b.state != BundleState::Stored || self.gone.contains_key(id) {
+                continue;
+            }
+            let newer = self.bundles.get(id).is_none_or(|mine| {
+                mine.state != BundleState::Stored
+                    || match (&mine.stripe, &b.stripe) {
+                        (Some(a), Some(o)) => (o.rev, o.k, o.m) > (a.rev, a.k, a.m),
+                        (None, Some(_)) => true,
+                        _ => false,
+                    }
+            });
+            if newer || bundles.contains(id) {
+                n.bundles.insert(*id, b.clone());
+            }
+        }
+        fn later<T: Clone>(mine: &[Setting<T>], theirs: &[Setting<T>]) -> Vec<Setting<T>> {
+            let newer = |s: &&Setting<T>| mine.iter().find(|m| m.folder == s.folder).is_none_or(|m| (s.time, s.device) > (m.time, m.device));
+            theirs.iter().filter(newer).cloned().collect()
+        }
+        n.ratios = later(&self.ratios, &other.ratios);
+        n.keep = later(&self.keep, &other.keep);
+        n.boxes = other.boxes.iter().filter(|b| !self.boxes.iter().any(|m| m.place == b.place)).cloned().collect();
+        n.devices = other.devices.iter().filter(|(d, _)| !self.devices.contains_key(d)).map(|(d, v)| (*d, v.clone())).collect();
+        for (b, seen_by) in &other.condemned {
+            let said = self.condemned.get(b).is_some_and(|mine| seen_by.is_subset(mine));
+            // and of a bundle a chunk above is in: its mark decides which
+            // copy of the chunk wins
+            if !said || bundles.contains(b) {
+                n.condemned.insert(*b, seen_by.clone());
+            }
+        }
+        n.seen = other.seen.iter().filter(|(p, t)| self.seen.get(p).is_none_or(|mine| mine < t)).map(|(p, t)| (*p, *t)).collect();
+        n.device_keys = other.device_keys.iter().filter(|(d, _)| !self.device_keys.contains_key(d)).map(|(d, k)| (*d, k.clone())).collect();
+        n.retired = other.retired.difference(&self.retired).copied().collect();
+        n.pins = other.pins.iter().filter(|(c, t)| self.pins.get(*c).is_none_or(|mine| mine < t)).map(|(c, t)| (*c, *t)).collect();
+        n
+    }
+
     // Takes in what another device published. The index merges by the core's
     // rules; the rest is content-addressed or last-writer-wins per setting.
     pub fn absorb(&mut self, other: &Catalog) {
@@ -514,26 +596,8 @@ impl Catalog {
             if self.gone.contains_key(&loc.bundle) {
                 continue;
             }
-            // a location in a bundle marked for cleanup (repacked away) loses,
-            // then one under an older generation (rewritten after a revoke);
-            // otherwise two devices that stored one chunk settle on the lower bundle
-            let doomed =
-                |b: &Hash| self.condemned.contains_key(b) || other.condemned.contains_key(b);
-            let older = |b: &Hash| {
-                let g = self
-                    .bundles
-                    .get(b)
-                    .or_else(|| other.bundles.get(b))
-                    .map_or(0, |r| r.gen);
-                u64::MAX - g
-            };
-            match self.chunks.get(id) {
-                Some(mine)
-                    if (doomed(&mine.bundle), older(&mine.bundle), mine.bundle)
-                        <= (doomed(&loc.bundle), older(&loc.bundle), loc.bundle) => {}
-                _ => {
-                    self.chunks.insert(*id, *loc);
-                }
+            if self.takes_place(other, id, loc) {
+                self.chunks.insert(*id, *loc);
             }
         }
         merge_settings(&mut self.ratios, &other.ratios);

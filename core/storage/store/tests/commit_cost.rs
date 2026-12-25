@@ -35,12 +35,25 @@ fn a_commit_at_a_hundred_thousand_files() {
         }
         theirs.absorb(&other.cat);
         let snapshot = c.cat.clone();
+        let t = Instant::now();
+        let news = snapshot.news(&theirs);
+        println!("news, {more} new, off the lock: {:.1} ms", ms(t));
+        let mut mine = c.cat.clone();
+        let t = Instant::now();
+        mine.absorb(&news);
+        println!("absorb the news: {:.1} ms", ms(t));
         let mut mine = c.cat.clone();
         let t = Instant::now();
         mine.absorb(&theirs);
-        println!("absorb, {more} new: {:.1} ms", ms(t));
-        drop(snapshot);
+        println!("absorb the whole: {:.1} ms", ms(t));
     }
+
+    // a device just added: everything is new to it
+    let mut empty = Client::create(&tmp.path().join("e"), "new", keys.clone()).unwrap();
+    let news = empty.cat.news(&c.cat);
+    let t = Instant::now();
+    empty.cat.absorb(&news);
+    println!("absorb, all 100000 new: {:.0} ms", ms(t));
 
     let t = Instant::now();
     let plain = c.cat.encode(true);

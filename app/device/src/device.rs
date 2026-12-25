@@ -1058,11 +1058,14 @@ impl Device {
         self.net.probe();
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
+        // what the boxes hold of the other devices, read on the read copy:
+        // the client stays home, however long a box takes to answer
+        let fetched = self.read_copy().map(|c| c.fetch_others()).unwrap_or_default();
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
             }
-            client.sync_take()
+            client.sync_take_fetched(fetched)
         })?;
         match took {
             Ok(t) => {
@@ -1247,7 +1250,8 @@ impl Device {
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
             let before = self.read_copy().ok();
-            let Some(took) = commonty_storage_net::relay_budget::background(|| self.client_away(true, |client| client.sync_take())) else {
+            let fetched = before.as_ref().map(|c| commonty_storage_net::relay_budget::background(|| c.fetch_others())).unwrap_or_default();
+            let Some(took) = commonty_storage_net::relay_budget::background(|| self.client_away(true, |client| client.sync_take_fetched(fetched))) else {
                 return false;
             };
             match took {

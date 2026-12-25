@@ -350,7 +350,7 @@ impl Versions {
         (piece, self.pieces.get(piece).map_or(0, |p| p.partition_point(before)))
     }
 
-    fn has(&self, v: &Version) -> bool {
+    pub(crate) fn has(&self, v: &Version) -> bool {
         let (piece, at) = self.at(|x| compare_version(x, v) == Ordering::Less);
         self.pieces.get(piece).and_then(|p| p.get(at)) == Some(v)
     }

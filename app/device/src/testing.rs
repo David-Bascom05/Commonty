@@ -277,14 +277,20 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
 
 /// A box that answers that it has nothing until it goes silent, and then
 /// answers no call until the test is over
-#[derive(Default)]
 struct Silent {
+    held: commonty_storage::boxes::MemStore,
+    // nothing is answered, not a read either
+    deaf: bool,
     // (silent, a call is waiting, the test is over)
     state: std::sync::Mutex<(bool, bool, bool)>,
     changed: std::sync::Condvar,
 }
 
 impl Silent {
+    fn new(deaf: bool) -> Arc<Silent> {
+        Arc::new(Silent { held: commonty_storage::boxes::MemStore::new(1 << 30), deaf, state: Default::default(), changed: Default::default() })
+    }
+
     fn set(&self, f: impl FnOnce(&mut (bool, bool, bool))) {
         f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
         self.changed.notify_all();
@@ -297,52 +303,79 @@ impl Silent {
         }
     }
 
-    fn call<T>(&self) -> std::io::Result<T> {
+    // returns at once until silent, then when the test is over
+    fn wait(&self) {
         if self.state.lock().unwrap_or_else(|e| e.into_inner()).0 {
             self.set(|s| s.1 = true);
             self.until(|s| s.2);
         }
-        Err(std::io::ErrorKind::NotFound.into())
     }
 }
 
 macro_rules! silent {
-    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {
+    (reads { $($read:ident($($a:ident: $at:ty),*) -> $ro:ty;)* } writes { $($write:ident($($b:ident: $bt:ty),*) -> $wo:ty;)* }) => {
         impl commonty_storage::boxes::PieceStore for Silent {
-            $(fn $name(&self, $($arg: $ty),*) -> std::io::Result<$out> {
-                $(let _ = $arg;)*
-                self.call()
+            $(fn $read(&self, $($a: $at),*) -> std::io::Result<$ro> {
+                if self.deaf {
+                    self.wait();
+                }
+                self.held.$read($($a),*)
+            })*
+            $(fn $write(&self, $($b: $bt),*) -> std::io::Result<$wo> {
+                self.wait();
+                self.held.$write($($b),*)
             })*
         }
     };
 }
 silent! {
-    put(name: &str, bytes: &[u8]) -> ();
-    get(name: &str) -> Vec<u8>;
-    get_range(name: &str, offset: u64, len: u64) -> Vec<u8>;
-    exists(name: &str) -> bool;
-    delete(name: &str) -> ();
-    list(prefix: &str) -> Vec<String>;
-    list_page(prefix: &str, after: &str, limit: usize) -> Vec<String>;
-    free() -> u64;
-    space() -> (u64, u64);
-    disks() -> Vec<(u64, u64, u64, bool)>;
-    takes_checkpoints() -> bool;
-    retention_capability() -> bool;
-    commit_recovery(name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> ();
-    commit_recovery_listed(name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> ();
-    retention_protected(namespace: &str) -> bool;
-    latch_protection(namespace: &str) -> ();
-    protection_receipt(namespace: &str) -> Vec<u8>;
-    authority_key() -> [u8; 32];
-    shared_challenge(namespace: &str) -> [u8; 32];
-    authorize_shared(namespace: &str, commit: [u8; 32], authorization: &[u8]) -> ();
-    retirement_proof(name: &str) -> Vec<u8>;
-    recovery_receipt(name: &str, epoch: u64) -> Vec<u8>;
-    admit_recovery_certificate(name: &str, bytes: &[u8]) -> ();
-    reserve_capacity(namespace: &str, desired_total_bytes: u64) -> u64;
-    capacity_grant(namespace: &str) -> u64;
-    charged_usage(namespace: &str) -> u64;
+    reads {
+        get(name: &str) -> Vec<u8>;
+        get_range(name: &str, offset: u64, len: u64) -> Vec<u8>;
+        exists(name: &str) -> bool;
+        list(prefix: &str) -> Vec<String>;
+        list_page(prefix: &str, after: &str, limit: usize) -> Vec<String>;
+        free() -> u64;
+        space() -> (u64, u64);
+        disks() -> Vec<(u64, u64, u64, bool)>;
+        takes_checkpoints() -> bool;
+        retention_capability() -> bool;
+        retention_protected(namespace: &str) -> bool;
+        protection_receipt(namespace: &str) -> Vec<u8>;
+        authority_key() -> [u8; 32];
+        retirement_proof(name: &str) -> Vec<u8>;
+        recovery_receipt(name: &str, epoch: u64) -> Vec<u8>;
+        capacity_grant(namespace: &str) -> u64;
+        charged_usage(namespace: &str) -> u64;
+    }
+    writes {
+        put(name: &str, bytes: &[u8]) -> ();
+        delete(name: &str) -> ();
+        commit_recovery(name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> ();
+        commit_recovery_listed(name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> ();
+        latch_protection(namespace: &str) -> ();
+        shared_challenge(namespace: &str) -> [u8; 32];
+        authorize_shared(namespace: &str, commit: [u8; 32], authorization: &[u8]) -> ();
+        admit_recovery_certificate(name: &str, bytes: &[u8]) -> ();
+        reserve_capacity(namespace: &str, desired_total_bytes: u64) -> u64;
+    }
+}
+
+/// `region` while a sync waits on a box that never answers anything
+pub fn with_a_deaf_box(laptop: &Device, region: impl FnOnce()) {
+    let silent = Silent::new(true);
+    laptop.with_client_mut(|c| {
+        c.attach(99, "r", "silent", "silent", silent.clone());
+        Ok(())
+    }).unwrap();
+    silent.set(|s| s.0 = true);
+    std::thread::scope(|scope| {
+        scope.spawn(|| laptop.sync_steps());
+        silent.until(|s| s.1);
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(region));
+        silent.set(|s| s.2 = true);
+        out.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    });
 }
 
 // How long an action may take to answer at all: one that waits for the box
@@ -391,11 +424,11 @@ impl<'scope> Actions<'scope, '_> {
 }
 
 /// `region` while a sync holds the client and never returns, because a box
-/// takes its calls and answers none. Then what each action did is held to
+/// answers its reads and takes no write. Then what each action did is held to
 /// app/actions.tsv: of `commands`, every row that is not `unproven` was done,
 /// and did what its row says
 pub fn with_a_silent_box<'env>(laptop: &'env Device, commands: &[&str], region: impl for<'s> FnOnce(&mut Actions<'s, 'env>)) {
-    let silent = Arc::new(Silent::default());
+    let silent = Silent::new(false);
     laptop.with_client_mut(|c| {
         c.attach(99, "r", "silent", "silent", silent.clone());
         Ok(())

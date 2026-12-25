@@ -162,6 +162,18 @@ pub struct Taken {
     by: Option<Arc<crate::writes::Writes>>,
 }
 
+/// What a sync reads from the places, got on a read copy with nothing held
+/// (`Client::fetch_others`), so that a place slow to answer keeps nobody
+/// waiting. `sync_take_fetched` uses what is here and asks for the rest
+#[derive(Default)]
+pub struct Fetched {
+    // the client it was got beside
+    by: Option<Arc<crate::writes::Writes>>,
+    listed: HashMap<u64, Vec<String>>,
+    // by place and name: the catalog, and what of it was new to the copy
+    catalogs: HashMap<(u64, String), (Catalog, Catalog)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GcReport {
     // mostly-unused bundles whose live chunks moved to a new bundle
@@ -245,6 +257,16 @@ fn keep_mark(st: &Stripe) -> String {
     blake3::hash(&st.encode()).to_hex()[..32].to_string()
 }
 // a device's catalog's name under index/: its device id, 16 hex digits
+// each device's mark in a place's list; more than one (an old one not yet
+// taken away) says nothing, and its catalog is read
+fn marks_of(names: &[String]) -> HashMap<&str, &str> {
+    let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (d, k) in names.iter().filter_map(|n| n.strip_prefix(MARKS)?.split_once('.')) {
+        all.entry(d).or_default().push(k);
+    }
+    all.into_iter().filter(|(_, ks)| ks.len() == 1).map(|(d, ks)| (d, ks[0])).collect()
+}
+
 fn device_name_ok(d: &str) -> bool {
     d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
@@ -5788,6 +5810,44 @@ impl Client {
     /// commit in between saves the whole catalog, flushed. A client dropped
     /// in between takes it all in again at its next sync.
     pub fn sync_take(&mut self) -> Result<Taken, Error> {
+        self.sync_take_fetched(Fetched::default())
+    }
+
+    /// The lists and the other devices' changed catalogs, from every place,
+    /// for `sync_take_fetched`. Asked of a read copy: nothing waits for it.
+    /// Only a place that lists this device's catalog is read, so that nothing
+    /// is taken in before the others can know of this device
+    pub fn fetch_others(&self) -> Fetched {
+        let mut fetched = Fetched { by: Some(self.writes.clone()), ..Fetched::default() };
+        let mine = format!("index/{:016x}", self.cat.device);
+        for (place, s) in &self.stores {
+            let Ok(names) = s.list("index/") else { continue };
+            if names.contains(&mine) {
+                let marks = marks_of(&names);
+                for name in names.iter().filter(|n| **n != mine) {
+                    let Some(dev) = name.strip_prefix("index/").filter(|d| device_name_ok(d)) else { continue };
+                    let id = u64::from_str_radix(dev, 16).ok();
+                    let known = id.and_then(|d| self.taken.get(&d));
+                    if id.is_some_and(|d| self.taken_off(d)) || marks.get(dev).is_some_and(|m| known.map(String::as_str) == Some(*m)) {
+                        continue;
+                    }
+                    let Ok(sealed) = s.get(name) else { continue };
+                    let Some(c) = self.open_catalog(name, &sealed) else { continue };
+                    let news = self.cat.news(&c);
+                    fetched.catalogs.insert((*place, name.clone()), (c, news));
+                }
+            }
+            fetched.listed.insert(*place, names);
+        }
+        fetched
+    }
+
+    /// `sync_take`, with what `fetch_others` got already
+    pub fn sync_take_fetched(&mut self, mut fetched: Fetched) -> Result<Taken, Error> {
+        // got beside a client since replaced: all of it asked again
+        if !fetched.by.as_ref().is_some_and(|w| Arc::ptr_eq(w, &self.writes)) {
+            fetched = Fetched::default();
+        }
         let mut report = SyncReport::default();
         // an earlier take not finished yet: on the disk before anything is told
         if self.unsaved {
@@ -5835,7 +5895,8 @@ impl Client {
         // longer lists this device's catalog is told again
         let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
         for (place, s) in &self.stores {
-            match s.list("index/") {
+            let list = fetched.listed.remove(place).map(Ok).unwrap_or_else(|| s.list("index/"));
+            match list {
                 Ok(names) => {
                     if !names.contains(&mine) {
                         self.told.remove(place);
@@ -5857,18 +5918,14 @@ impl Client {
         // A box's list is not trusted: a name that is not a device's catalog
         // is passed over
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
+        // what is new of each, where that was worked out already
+        let mut news: HashMap<u64, Catalog> = HashMap::new();
         // those of devices taken off the account: each box's own, since one
         // may hold more than another (last_word.rs)
         let (mut last, mut left) = (Vec::new(), Vec::new());
         for (place, names) in &listed {
             let Some(s) = self.stores.get(place).cloned() else { continue };
-            // a device's marks; more than one (an old one not yet taken
-            // away) says nothing, and its catalog is read
-            let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
-            for (d, k) in names.iter().filter_map(|n| n.strip_prefix(MARKS)?.split_once('.')) {
-                all.entry(d).or_default().push(k);
-            }
-            let marks: HashMap<&str, &str> = all.into_iter().filter(|(_, ks)| ks.len() == 1).map(|(d, ks)| (d, ks[0])).collect();
+            let marks = marks_of(names);
             for name in names {
                 if *name == mine {
                     continue;
@@ -5891,8 +5948,14 @@ impl Client {
                 if mark.is_some() && known.map(String::as_str) == mark {
                     continue;
                 }
-                let Ok(sealed) = s.get(name) else { continue };
-                let Some(c) = self.open_catalog(name, &sealed) else { continue };
+                let (c, new) = match fetched.catalogs.remove(&(*place, name.clone())) {
+                    Some((c, new)) => (c, Some(new)),
+                    None => {
+                        let Ok(sealed) = s.get(name) else { continue };
+                        let Some(c) = self.open_catalog(name, &sealed) else { continue };
+                        (c, None)
+                    }
+                };
                 // moving a chunk or marking a bundle is a save of the catalog
                 // that numbers no version
                 let old = theirs.get(&c.device);
@@ -5903,6 +5966,10 @@ impl Client {
                     self.taken.insert(c.device, m.to_string());
                 }
                 if newer {
+                    match new {
+                        Some(n) => news.insert(c.device, n),
+                        None => news.remove(&c.device),
+                    };
                     theirs.insert(c.device, c);
                 }
             }
@@ -5927,7 +5994,7 @@ impl Client {
         // the catalog of a device retired by hand is not taken in any more
         for c in theirs.values() {
             if !self.cat.retired.contains(&c.device) {
-                self.cat.absorb(c);
+                self.cat.absorb(news.get(&c.device).unwrap_or(c));
             }
         }
         // what an unlock held back goes now, before it is told of as sent

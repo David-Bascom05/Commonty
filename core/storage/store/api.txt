@@ -383,6 +383,7 @@ crate::catalog: impl Catalog :: pub fn decode(bytes: &[u8]) -> Result<Catalog, E
 crate::catalog: impl Catalog :: pub fn encode(&self, shared: bool) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn encode_bounded(&self, shared:bool, limit:usize) -> Result<Vec<u8>, Error>
 crate::catalog: impl Catalog :: pub fn encode_notes(&self) -> Vec<u8>
+crate::catalog: impl Catalog :: pub fn news(&self, other: &Catalog) -> Catalog
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn quiet_digest(&self, shared:bool) -> [u8;32]
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
@@ -512,6 +513,7 @@ crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub t
 crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub version: VersionId
 crate::client: #[derive(Debug, Default)] pub struct Taken
 crate::client: #[derive(Debug, Default)] pub struct Taken :: pub report: SyncReport
+crate::client: #[derive(Default)] pub struct Fetched
 crate::client: impl Client
 crate::client: impl Client :: pub fn access(&self) -> Access
 crate::client: impl Client :: pub fn account(&self) -> &Account
@@ -539,6 +541,7 @@ crate::client: impl Client :: pub fn dir(&self) -> &Path
 crate::client: impl Client :: pub fn drain(&mut self, place: u64) -> Result<Drain, Error>
 crate::client: impl Client :: pub fn effective_for(&self, places: &[Place], target: (u64, u64), len: u64) -> Option<(u64, u64)>
 crate::client: impl Client :: pub fn fetch_bundle(&self, stripe: &Stripe) -> Result<Vec<u8>, Error>
+crate::client: impl Client :: pub fn fetch_others(&self) -> Fetched
 crate::client: impl Client :: pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn fingerprint(&self) -> String
 crate::client: impl Client :: pub fn fleet(&self) -> Fleet
@@ -638,6 +641,7 @@ crate::client: impl Client :: pub fn stores(&self) -> HashMap<u64, Arc<dyn Piece
 crate::client: impl Client :: pub fn sync(&mut self) -> Result<SyncReport, Error>
 crate::client: impl Client :: pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error>
 crate::client: impl Client :: pub fn sync_take(&mut self) -> Result<Taken, Error>
+crate::client: impl Client :: pub fn sync_take_fetched(&mut self, mut fetched: Fetched) -> Result<Taken, Error>
 crate::client: impl Client :: pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error>
 crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
