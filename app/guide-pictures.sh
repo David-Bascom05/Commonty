@@ -27,6 +27,10 @@ picture() {
     Movies) echo apps/movies/library ;;
     MoviesRibbon) echo apps/movies/title ;;
     MoviesImportPicked) echo apps/movies/add ;;
+    OrgList) echo sharing/list ;;
+    OrgAcme) echo sharing/organisation ;;
+    SettingsHardware) echo your-boxes/boxes ;;
+    AddBox) echo your-boxes/add ;;
     PasswordsCode) echo apps/passwords/item ;;
     PasswordsSettingsAgain) echo apps/passwords/settings ;;
     PagesOpen) echo apps/pages/page ;;

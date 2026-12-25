@@ -1,5 +1,5 @@
 [
-  { "title": "Start here", "pages": ["start-here/install", "start-here/join", "start-here/first-day", "start-here/add-a-device", "start-here/recovery-key", "start-here/lock-and-pin"] },
+  { "title": "Start here", "pages": ["start-here/what-commonty-is", "start-here/install", "start-here/join", "start-here/first-day", "start-here/add-a-device", "start-here/recovery-key", "start-here/lock-and-pin"] },
   { "title": "Apps", "groups": [
     { "title": "Files", "pages": ["apps/files/index", "apps/files/find-and-open", "apps/files/command-line", "apps/files/buckets"] },
     { "title": "Photos", "pages": ["apps/photos/index", "apps/photos/add", "apps/photos/view", "apps/photos/edit-a-photo", "apps/photos/albums", "apps/photos/share-an-album", "apps/photos/map", "apps/photos/hidden", "apps/photos/trash", "apps/photos/backup", "apps/photos/import", "apps/photos/command-line", "apps/photos/shortcuts"] },
@@ -11,6 +11,8 @@
     { "title": "Mail", "pages": ["apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"] },
     { "title": "Games", "pages": ["apps/games/index", "apps/games/start", "apps/games/invite", "apps/games/manage", "apps/games/worlds", "apps/games/mods"] }
   ] },
+  { "title": "Sharing", "pages": ["sharing/index", "sharing/organisations", "sharing/people", "sharing/folders-and-albums"] },
+  { "title": "Your boxes", "pages": ["your-boxes/index", "your-boxes/add-a-box", "your-boxes/storage", "your-boxes/away", "your-boxes/replace"] },
   { "title": "Developers", "groups": [
     { "title": "CI", "pages": ["developers/ci/failures"] }
   ] }
