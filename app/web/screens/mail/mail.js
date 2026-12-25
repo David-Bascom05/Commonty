@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure } from "../../kit/failure.js";
 import { keeps } from "../../kit/keeps.js";
 import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
@@ -40,7 +41,7 @@ const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inb
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
-const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // Mail opens on it once more, nothing else
+const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {});
 
 const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
 
@@ -233,7 +234,7 @@ function drawList() {
 function drawDrafts() {
   // (also ends the drawing of a longer list shown before)
   rows(screen.items, screen.drafts, (d) => {
-    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) },
+    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) }, // a row of the list, as a message is
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
       el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
@@ -435,13 +436,16 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =
 let writing = null;
 // the last save of the screen left, waited for before a draft is read again
 let settling = Promise.resolve();
-// what was typed and is not saved yet: said until it is
+// what was typed and is not saved yet: said until it is, but not on the lock
+// screen; it is tried again there too, and said again once unlocked
 let banner = null;
 function unsaved(why) {
   banner?.remove();
-  banner = why === null ? null : el("div", { className: "mail-unsaved", role: "alert", text: `This draft is not saved yet (${why}). Trying again…` });
+  banner = why === null || !status.unlocked || !status.setUp || status.needsLock ? null
+    : el("c-notice", { className: "mail-unsaved", failure: failure(`This draft is not saved yet. Trying again: ${why}`) });
   if (banner) document.body.append(banner);
 }
+window.addEventListener("commonty-locked", () => unsaved(null));
 // hidden, or closing: what was typed is saved at once
 const flush = () => writing?.atOnce();
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
