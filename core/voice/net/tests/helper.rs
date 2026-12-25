@@ -68,6 +68,7 @@ async fn rig(texts: Vec<Vec<Event>>) -> (Rig, Arc<dyn Transport>) {
         backend: backend.clone() as Arc<dyn Backend>,
         devices: Arc::new(move || d.lock().unwrap().clone()),
         power: Arc::new(move || { let p = o.lock().unwrap(); Power { battery: p.battery, charging: p.charging, own_dictation: p.own_dictation } }),
+        gate_within: None,
     });
     {
         let (d, en, o, b) = (devices.clone(), enabled.clone(), own.clone(), backend.clone());
@@ -87,7 +88,7 @@ fn seg(t: &str) -> Vec<Event> {
 }
 
 fn req(pcm: &[f32]) -> Request<'_> {
-    Request { languages: vec!["en".into()], vocabulary: vec!["Commonty".into()], model: "m1".into(), pcm }
+    Request { languages: vec!["en".into()], vocabulary: vec!["Commonty".into()], model: "m1".into(), pcm, wait: None }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -224,12 +225,12 @@ async fn a_helper_that_never_answers_is_given_up_within_the_time_the_audio_allow
             });
         }
     });
-    commonty_voice_net::set_answer(std::time::Duration::from_millis(700));
     let t = std::time::Instant::now();
-    let e = ask(asker.as_ref(), &silent.addr(), req(&[0.1; 1600])).await.expect_err("no answer");
+    let mut request = req(&[0.1; 1600]);
+    request.wait = Some(std::time::Duration::from_millis(150));
+    let e = ask(asker.as_ref(), &silent.addr(), request).await.expect_err("no answer");
     assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
     assert!(e.to_string().contains("timed out"), "{e}");
-    commonty_voice_net::set_answer(std::time::Duration::from_secs(20));
     drop(r);
 }
 
@@ -245,6 +246,14 @@ async fn a_device_that_will_not_say_who_may_use_it_makes_the_helper_busy_and_sto
     let helper_t: Arc<dyn Transport> = hub.node(key(1), roster.clone(), vec![ALPN.as_bytes().to_vec()]);
     let asker: Arc<dyn Transport> = hub.node(key(2), roster, vec![ALPN.as_bytes().to_vec()]);
     let stuck = Arc::new(AtomicBool::new(true));
+    // let go when the test ends, however it ends: a closure that never returns would hold the runtime's end for ever
+    struct Release(Arc<AtomicBool>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _release = Release(stuck.clone());
     let st = stuck.clone();
     let backend = Arc::new(Scripted::answering(vec![seg("hello")]));
     let h = Arc::new(Helper {
@@ -258,12 +267,13 @@ async fn a_device_that_will_not_say_who_may_use_it_makes_the_helper_busy_and_sto
             vec![key(2).hex()]
         }),
         power: Arc::new(|| power(Some(90), true, false)),
+        gate_within: Some(std::time::Duration::from_millis(300)),
     });
     tokio::spawn(h.serve(helper_t.clone()));
     let t = std::time::Instant::now();
     let e = ask(asker.as_ref(), &helper_t.addr(), req(&[0.1; 1600])).await.expect_err("busy");
     assert!(matches!(&e, Error::Refused(w) if w.contains("Busy")), "{e}");
-    assert!(t.elapsed() < std::time::Duration::from_secs(8), "{:?}", t.elapsed());
+    assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
     // the transport's own two threads were free all along: a task on the runtime runs at once, and when the device lets
     // go the next request is served
     let ran = tokio::time::timeout(std::time::Duration::from_secs(1), tokio::spawn(async { 1 + 1 })).await;

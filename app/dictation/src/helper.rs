@@ -135,6 +135,7 @@ fn take(device: &Device, conn: Conn) {
         // the account's list as the newest check of its log names it, asked again at each request
         devices: Arc::new(move || g3.net.own().hex()),
         power: Arc::new(move || g2.power()),
+        gate_within: None,
     });
     tokio::spawn(async move { helper.handle(conn).await });
 }
@@ -156,7 +157,7 @@ pub fn ask(device: &Device, pcm: &[f32], languages: Vec<String>, vocabulary: Vec
         let Some(key) = hex::decode(&h.device).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()) else { continue };
         // a record is believed only for a device the account's list names now
         let Some((addr, transport, rt)) = device.net.own_dial(&key) else { continue };
-        let r = Request { languages: languages.clone(), vocabulary: vocabulary.clone(), model: model.into(), pcm };
+        let r = Request { languages: languages.clone(), vocabulary: vocabulary.clone(), model: model.into(), pcm, wait: None };
         match rt.block_on(async { commonty_voice_net::ask(transport.as_ref(), &addr, r).await }) {
             Ok(answer) => return Ok(answer),
             Err(e) => last = e.to_string(),

@@ -859,6 +859,18 @@ looped in the same test, the guard refused its answers, and the text was typed a
 Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: built, not
 run), the Android input method.
 
+## Waiting on a helper, and what may stop it
+
+- Every wait in the helper path has a limit, and one that does not end says where it is stuck (the waits in flight, each
+  thread's state, the rigs' state). An asker reaches a helper in 8 s or finishes alone; a helper has 20 s and four more
+  per second of audio to answer; a helper that goes quiet mid-way is given up.
+- What a helper must ask its own device (who may use it, the switch, the power) is asked on a thread of its own and given
+  three seconds: a device that is busy with a lock of its own makes the helper say it is busy, and never stops the
+  transport's two threads (which every other connection of the app also runs on).
+- A test that waits on something it must release (a closure that blocks until the test lets go) releases it when the test ends,
+  however it ends: a runtime waits for its blocking threads when it is dropped, so a failed test would hang instead of failing.
+  Tests do not share timings through globals.
+
 ## Speed, first use and what it costs (measured)
 
 Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a computer with a GPU (Vulkan: built, not run

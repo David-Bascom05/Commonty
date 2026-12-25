@@ -137,14 +137,10 @@ async fn bound_for<T>(label: &'static str, limit: Duration, f: impl std::future:
 const GATE: Duration = Duration::from_secs(3);
 /// How long an asker waits for a helper to be reached.
 const CONNECT: Duration = Duration::from_secs(8);
-/// How long a helper has to answer after the last of the audio: a fixed part, and some per second of audio.
-static ANSWER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(20_000);
+/// How long a helper has to answer after the last of the audio: a fixed part, and some per second of audio
+/// (`Request::wait` says otherwise).
+const ANSWER: Duration = Duration::from_secs(20);
 const ANSWER_PER_SECOND: f32 = 4.0;
-
-/// Shortens the fixed part of the time a helper has to answer; for tests.
-pub fn set_answer(d: Duration) {
-    ANSWER_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
-}
 /// Raw audio bytes in one frame (base64 makes it a third larger, inside `MOST_FRAME`).
 const CHUNK_BYTES: usize = 32 * 1024;
 
@@ -221,6 +217,8 @@ pub struct Helper {
     /// the member's own devices' keys, hex, from the newest account link
     pub devices: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     pub power: Arc<dyn Fn() -> Power + Send + Sync>,
+    /// how long the device has to say whom it may serve before the helper says it is busy; None: three seconds
+    pub gate_within: Option<Duration>,
 }
 
 impl Helper {
@@ -253,7 +251,7 @@ impl Helper {
             return Err(Refusal::NotMine);
         }
         let (devices, power, enabled) = (self.devices.clone(), self.power.clone(), self.enabled.clone());
-        let asked = bound_for("gate", GATE, tokio::task::spawn_blocking(move || (devices(), power(), enabled()))).await;
+        let asked = bound_for("gate", self.gate_within.unwrap_or(GATE), tokio::task::spawn_blocking(move || (devices(), power(), enabled()))).await;
         let Ok(Ok((devices, power, enabled))) = asked else { return Err(Refusal::Busy) };
         helper::admit(&conn.key().hex(), &devices, power.battery, power.charging, power.own_dictation)?;
         if !enabled {
@@ -354,6 +352,8 @@ pub struct Request<'a> {
     pub vocabulary: Vec<String>,
     pub model: String,
     pub pcm: &'a [f32],
+    /// how long to wait for the answer once the audio is sent; None: as long as recognition of that much audio takes on a slow computer
+    pub wait: Option<Duration>,
 }
 
 /// Asks a helper to recognise `pcm`: the recognised text and its language.
@@ -368,7 +368,7 @@ pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> R
 /// The same over a connection already made (a few dictations in a row use one).
 pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error> {
     // the answer is waited for as long as recognition on a slow computer takes, and no longer
-    let answer_within = Duration::from_millis(ANSWER_MS.load(std::sync::atomic::Ordering::Relaxed)) + Duration::from_secs_f32(r.pcm.len() as f32 / 16_000.0 * ANSWER_PER_SECOND);
+    let answer_within = r.wait.unwrap_or(ANSWER + Duration::from_secs_f32(r.pcm.len() as f32 / 16_000.0 * ANSWER_PER_SECOND));
     async {
         let mut s = bound("open", conn.open()).await??;
         let mut bytes = helper::encode_pcm(r.pcm);
