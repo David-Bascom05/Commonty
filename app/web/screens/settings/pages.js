@@ -14,7 +14,7 @@ function toggle(label, on, change) {
 }
 
 export function pagesTab() {
-  const body = el("div", { className: "tab pages-tab" }, el("div", { className: "empty", text: "Loading…" }));
+  const body = el("c-sections", { className: "tab pages-tab" }, el("div", { className: "empty", text: "Loading…" }));
   ask({ do: "prefs_read" }).then((p) => {
     const save = (change) => { Object.assign(p, change); ask({ do: "prefs", ...change }).catch(fail); };
     body.replaceChildren(

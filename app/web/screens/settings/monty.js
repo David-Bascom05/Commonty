@@ -7,7 +7,7 @@ import { invoke, fail } from "../../app.js";
 
 export function montyTab() {
   const list = el("div", { className: "card rows" });
-  const tab = el("div", { className: "tab" });
+  const tab = el("c-sections", { className: "tab" });
   const switchRow = el("div", { className: "card rows" });
   let state = { on: true, notes: [] };
 

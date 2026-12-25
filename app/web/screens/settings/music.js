@@ -21,7 +21,7 @@ function toggle(label, on, change) {
 }
 
 export function musicTab() {
-  const body = el("div", { className: "tab music-tab" }, el("div", { className: "empty", text: "Loading…" }));
+  const body = el("c-sections", { className: "tab music-tab" }, el("div", { className: "empty", text: "Loading…" }));
   ask({ do: "prefs" }).then((p) => {
     const save = (key, on) => ask({ do: "prefs", [key]: on }).then((n) => (p = n)[key], (e) => { fail(e); return p[key]; });
     body.replaceChildren(
