@@ -114,3 +114,50 @@ fn a_refresh_from_a_slow_box_keeps_no_change_waiting_and_loses_none() {
     drop(lib);
     all(&Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
 }
+
+// each time a refresh asks its box for a record, a change overtakes it, as an
+// import does second by second
+struct Overtaken<'a> { mem: &'a Mem, lib: &'a Shared, id: [u8; 32], asked: Mutex<u32>, held: Mutex<bool> }
+impl Blobs for Overtaken<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> {
+        let (tx, done) = channel();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let k = { let mut asked = self.asked.lock().unwrap(); *asked += 1; *asked };
+                self.lib.write().change(self.mem, &self.id, T + 10 + i64::from(k), |l| l.caption(&self.id, Some("x".repeat(k as usize)))).unwrap();
+                let _ = tx.send(());
+            });
+            // a change waiting here waits for this box
+            if done.recv_timeout(Duration::from_secs(2)).is_err() { *self.held.lock().unwrap() = true; }
+            self.mem.get(n)
+        })
+    }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn a_refresh_overtaken_again_and_again_ends_and_holds_no_change() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, ids) = library(dir.path(), &mem);
+    drop(p);
+    let there = tempfile::tempdir().unwrap();
+    let mut other = Photos::open(there.path(), [1; 32], [2; 32]).unwrap();
+    other.refresh(&mem).unwrap();
+    other.change(&mem, &ids[0], T + 1, |l| l.caption(&ids[0], Some("from another device".into()))).unwrap();
+    let lib = Shared::new(Photos::open(dir.path(), [1; 32], [2; 32]).unwrap());
+    let b = Overtaken { mem: &mem, lib: &lib, id: ids[1], asked: Mutex::new(0), held: Mutex::new(false) };
+    let (ended, end) = channel();
+    std::thread::scope(|s| {
+        s.spawn(|| { lib.refresh(&b).unwrap(); let _ = ended.send(()); });
+        if end.recv_timeout(HANGS).is_err() { eprintln!("the refresh never ended"); std::process::abort(); }
+    });
+    let asked = *b.asked.lock().unwrap();
+    assert!(!*b.held.lock().unwrap(), "a change waited for the box");
+    assert!(asked > 1, "it was never overtaken");
+    let now = lib.read();
+    assert_eq!(now.get(&ids[0], false).unwrap().caption.as_deref(), Some("from another device"), "nothing new was taken in");
+    assert_eq!(now.get(&ids[1], false).unwrap().caption.as_ref().map(String::len), Some(asked as usize), "a change was taken back");
+}
