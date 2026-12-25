@@ -167,6 +167,10 @@ impl Source for Stand {
             "game-change" => {
                 let id = p["id"].as_str().unwrap_or_default();
                 let what = p["do"].as_str().unwrap_or_default();
+                if what == "purge" {
+                    let at = w.games.iter().position(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
+                    return Ok(w.games.remove(at));
+                }
                 let e = w.games.iter_mut().find(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
                 match what {
                     "resize" => e["memory"] = p["memory"].clone(),

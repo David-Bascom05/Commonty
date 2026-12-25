@@ -733,9 +733,12 @@ impl Games {
         let short = |id: &str, name: &str, game: &str, owner: Option<&str>, c: Option<&Value>| {
             json!({ "id": id, "name": name, "game": game, "owner": owner, "state": state(c, heard.get(id), joining.contains_key(id)) })
         };
-        let mine: Vec<Value> = mine.iter().filter(|c| c["trashed"].as_u64().unwrap_or(0) == 0)
-            .map(|c| short(c["id"].as_str().unwrap_or_default(), c["name"].as_str().unwrap_or_default(), c["game"].as_str().unwrap_or_default(), None, Some(c)))
-            .collect();
+        // the deleted ones apart: Restore and Delete forever until they are gone
+        let (trash, mine): (Vec<_>, Vec<_>) = mine.iter().partition(|c| c["trashed"].as_u64().unwrap_or(0) != 0);
+        let own = |l: Vec<&Value>| -> Vec<Value> {
+            l.into_iter().map(|c| short(c["id"].as_str().unwrap_or_default(), c["name"].as_str().unwrap_or_default(), c["game"].as_str().unwrap_or_default(), None, Some(c))).collect()
+        };
+        let (trash, mine) = (own(trash), own(mine));
         let invited: Vec<Value> = invited.iter()
             .map(|i| short(&i.node, &i.name, heard.get(&i.node).and_then(|h| h.status["game"].as_str()).unwrap_or_default(), Some(&i.owner), None))
             .collect();
@@ -744,7 +747,7 @@ impl Games {
                 self.look_later(src, s["id"].as_str().unwrap_or_default(), false);
             }
         }
-        Ok(json!({ "mine": mine, "invited": invited, "listed": listed, "failed": failed }))
+        Ok(json!({ "mine": mine, "invited": invited, "trash": trash, "listed": listed, "failed": failed }))
     }
 
     /// A server's page, as last heard; its box asked again behind it
@@ -2010,6 +2013,28 @@ mod tests {
         }
         g.handle(src.clone(), &json!({ "do": "invite", "id": id, "who": " m4 " })).unwrap();
         assert!(f.signed.lock().unwrap().contains(&[4; 32]));
+    }
+
+    // a deleted server is Restore's and Delete forever's until it is gone:
+    // the list has it, apart from the ones that run or could
+    #[test]
+    fn a_deleted_server_stays_listed_until_it_is_gone() {
+        let (g, _, src) = fake(1_000);
+        g.load(&src, "ann");
+        let server = |id: &str, name: &str, more: Value| {
+            let mut c = json!({ "id": id, "name": name, "game": "minecraft", "boxKey": hex::encode([2u8; 32]), "trashed": 0 });
+            c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            c
+        };
+        g.at(&*src, |st| {
+            st.asked = Some(1_000);
+            st.list = Some(json!({ "games": [server("00000000000000a1", "craft", json!({})), server("00000000000000a2", "old", json!({ "trashed": 900 })),
+                server("00000000000000a3", "going", json!({ "trashed": 900, "purging": true }))] }));
+        }).unwrap();
+        let l = g.servers(&src).unwrap();
+        let ids = |v: &Value| v.as_array().unwrap_or(&vec![]).iter().map(|s| (s["name"].as_str().unwrap().to_string(), s["state"]["state"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        assert_eq!(ids(&l["mine"]).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["craft"]);
+        assert_eq!(ids(&l["trash"]), [("old".to_string(), "trash".to_string()), ("going".to_string(), "purging".to_string())]);
     }
 
     #[test]

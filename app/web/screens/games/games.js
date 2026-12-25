@@ -120,6 +120,17 @@ function serverCard(s) {
       s.owner ? el("span", { className: "game", text: `${s.owner}'s` }) : null));
 }
 
+// a deleted server: back again, or gone for good
+function trashRow(s, again) {
+  const going = s.state.state === "purging";
+  const row = el("c-row", { icon: "game", title: s.name, meta: going ? "Deleting" : byId.get(s.game)?.name ?? s.game,
+    action: going ? "" : "Delete forever", danger: true, confirm: "Delete forever? Its world on the server is erased.",
+    action2: going ? "" : "Restore" });
+  row.onaction = () => ask({ do: "purge", id: s.id }).then(again, fail);
+  row.onaction2 = () => ask({ do: "restore", id: s.id }).then(again, fail);
+  return row;
+}
+
 // one setting, by the egg's rules: a choice list, yes and no, a number, a password
 function field(f, value) {
   const v = value ?? f.default;
@@ -313,10 +324,16 @@ export const games = {
       for (const t of tiles) { const hit = !s || t.dataset.n.includes(s); t.hidden = !hit; if (hit) n++; }
       none.hidden = n > 0;
     });
+    const trash = el("details", { className: "trash", hidden: true });
+    let again = null;
     const drawServers = (list) => {
       const all = [...list.mine, ...list.invited];
-      mine.hidden = all.length === 0;
-      mine.replaceChildren(el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard)));
+      const gone = list.trash ?? [];
+      mine.hidden = all.length + gone.length === 0;
+      trash.hidden = gone.length === 0;
+      trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "count", text: String(gone.length) })),
+        ...gone.map((s) => trashRow(s, () => again())));
+      mine.replaceChildren(...(all.length ? [el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard))] : []), trash);
       // each server's page read ahead, so opening one is instant
       for (const s of all) if (!pages.has(s.id)) ask({ do: "server", id: s.id }).then((v) => pages.set(s.id, v)).catch(() => {});
     };
@@ -324,14 +341,16 @@ export const games = {
     if (servers) drawServers(servers);
     // the last answer at once, a newer one behind it while the page is open
     let seen = "";
-    const again = () => {
+    let next = null;
+    again = () => {
+      clearTimeout(next);
       if (!page.isConnected && seen) return;
       ask({ do: "servers" }).then((l) => {
         servers = l;
         const now = JSON.stringify(l);
         if (now !== seen && page.isConnected) drawServers(l);
         seen = now;
-      }).catch(() => {}).finally(() => { if (page.isConnected) setTimeout(again, 5000); });
+      }).catch(() => {}).finally(() => { if (page.isConnected) { clearTimeout(next); next = setTimeout(again, 5000); } });
     };
     again();
     page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" }), q),

@@ -528,7 +528,8 @@ Built:
   with the catalogue's cores, memory and disk (the game's twice over and
   room for worlds), then gives its box the form's settings once it is
   placed; the box makes the passwords, which the owner alone sees on
-  Settings. Start, Stop, Restart, Delete (to Trash), Restore and Delete
+  Settings. Start, Stop, Restart, Delete (to Trash, listed under My
+  servers until it is deleted forever), Restore and Delete
   forever for the owner, the game started and stopped for managers;
   settings with auto-stop on or off and its delay, the backup interval and
   update on start, a running server restarted to take them; the console;
