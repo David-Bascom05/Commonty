@@ -73,6 +73,7 @@ class Web(unittest.TestCase):
 
     def test_file_previews_of_any_bytes(self):
         self.run_node("tests/web/preview.test.mjs")
+        self.run_node("tests/web/pictures.test.mjs")
 
     def test_movies_refresh_behind_the_page(self):
         self.run_node("tests/web/movies.test.mjs")
