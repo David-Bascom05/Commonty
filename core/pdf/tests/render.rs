@@ -648,6 +648,38 @@ fn tiling_patterns_repeat_their_cell_over_the_shape() {
     assert_eq!(g.pixel(15, 95), WHITE);
 }
 
+#[test]
+fn colour_spaces_set_by_cs_paint_in_their_own_components() {
+    let page = |res_cs: &str, content: &str| {
+        let cc = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+        let objs: Vec<(u32, String)> = vec![
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+            (3, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ColorSpace << {res_cs} >> >> >>")),
+            (4, cc),
+            (5, "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".into()),
+            (6, "<< /N 1 /Length 0 >>\nstream\n\nendstream".into()),
+            (7, "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>".into()),
+        ];
+        let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+        draw(support::classic(&refs)).pixel(50, 50)
+    };
+    // a tint of 1 in a Separation is the darkest the alternate has (here a gray that goes to black)
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S cs 1 scn 0 0 100 100 re f"), [0, 0, 0, 255]);
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S cs 0 scn 0 0 100 100 re f"), WHITE);
+    // the same for the stroke operators
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S CS 1 SCN 0 0 100 100 re f /S cs 1 scn 0 0 100 100 re f"), [0, 0, 0, 255]);
+    // a spot colour that goes through CMYK
+    assert_eq!(page("/S [/Separation /Cyan /DeviceCMYK 7 0 R]", "/S cs 1 scn 0 0 100 100 re f"), [0, 255, 255, 255]);
+    // ICCBased with one component is a gray: 1 is white; with three, RGB
+    assert_eq!(page("/I [/ICCBased 6 0 R]", "/I cs 0.2 sc 0 0 100 100 re f"), [51, 51, 51, 255]);
+    // Indexed: component 1 is the second entry of the table
+    assert_eq!(page("/X [/Indexed /DeviceRGB 1 <ff0000 0000ff>]", "/X cs 1 sc 0 0 100 100 re f"), [0, 0, 255, 255]);
+    // the starting colour of Indexed is its first entry, and of a Separation the full tint
+    assert_eq!(page("/X [/Indexed /DeviceRGB 1 <ff0000 0000ff>]", "/X cs 0 0 100 100 re f"), [255, 0, 0, 255]);
+    assert_eq!(page("/S [/Separation /Black /DeviceGray 5 0 R]", "/S cs 0 0 100 100 re f"), [0, 0, 0, 255]);
+}
+
 // a TrueType font whose only character table is the Macintosh one, by the code itself (what many
 // subsetters write): Tinos with its `cmap` replaced
 fn mac_only(font: &[u8], codes: &[(u8, u16)]) -> Vec<u8> {
