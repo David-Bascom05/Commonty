@@ -77,6 +77,7 @@ impl World {
                 users_url,
                 storage_url: None,
                 storage_key: None,
+                control: None,
                 transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },
@@ -110,9 +111,11 @@ pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
 
 /// The device of `dir` as a new start of the app finds it
 pub fn again(dir: &Path) -> Device {
-    let mut cfg = Config::from_fleet();
-    cfg.storage_url = None;
-    cfg.storage_key = None;
+    again_in(dir, Config::nowhere())
+}
+
+/// The same, in the fleet `cfg` says
+pub fn again_in(dir: &Path, cfg: Config) -> Device {
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 

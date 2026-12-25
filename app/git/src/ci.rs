@@ -73,11 +73,10 @@ impl Ci<'_> {
     /// Pins the controller for statements of who owns a check's runner and
     /// lets git ask it with this device's key (commonty_git::checks)
     pub fn ask_runner_owners(&self) {
-        let Ok(control) = Control::from_fleet() else { return };
+        let Ok(control) = self.controller() else { return };
         commonty_git::checks::pin_controller(&control.key, &control.fleet);
         let Ok((me, subject)) = self.device_signer() else { return };
         commonty_git::checks::set_asker(Box::new(move |runner: &str, author: &str| {
-            let control = Control::from_fleet()?;
             let sign = |m: &[u8]| me.sign(m);
             let ask = serde_json::json!({ "runner": runner, "author": author }).to_string();
             serde_json::from_str(&control.call(&sign, &subject, "runner-owner", ask)?).map_err(|e| e.to_string())
@@ -104,7 +103,7 @@ impl Ci<'_> {
     /// through the controller. Returns the job's id
     pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String> {
         use commonty_ci_client::{Architecture, Input, Os, Target};
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
         let offer = self.job_offer(&control, &a)?;
 
@@ -159,7 +158,7 @@ impl Ci<'_> {
     /// Stops a job sent by hand: its box ends it and nothing it made is
     /// collected. A queued job stops with its run
     pub fn stop_private_job(&self, job: &str) -> Result<(), String> {
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = self.pending()?;
         let at = list.iter().position(|p| p.kept.job == job).ok_or("no such job waiting")?;
@@ -365,7 +364,7 @@ impl Ci<'_> {
     /// is opened and stored as a CI run of its repository (its log and
     /// artifacts, encrypted like the repository); returns what is still out
     pub fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let mut still = Vec::new();
         let mut done = Vec::new();
         let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -845,7 +844,7 @@ impl Ci<'_> {
             Some(b) => b.username,
             None => return Ok(()),
         };
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let (key, subject) = self.device_signer()?;
         let sign = |m: &[u8]| key.sign(m);
         let account = hex::encode(self.account_key()?);

@@ -25,6 +25,25 @@ class NoLive(unittest.TestCase):
         for h in ("storage", "users", "controller", "mail", "alerts", "unlock", "git", "crash"):
             self.assertIn(f"{h}.commonty.org", real)
 
+    def test_only_the_app_itself_is_set_up_with_the_live_services(self):
+        # a test's device takes Config::nowhere(), or names what it serves
+        # itself: what the app does by itself after an unlock asks the services
+        # its device was set up with
+        live = re.compile(r"\bConfig::from_fleet\(\)(?!\.names_key)|\bDevice::(?:open|with_store)\(")
+        found = {}
+        for path in sorted((GITHUB.parent / "app").rglob("*.rs")):
+            n = len(live.findall(path.read_text()))
+            if n:
+                found[str(path.relative_to(GITHUB.parent))] = n
+        self.assertEqual(found, {
+            # the app's own start, and that signin.rs reads the file whole
+            "app/device/src/device.rs": 2,
+            "app/device/src/signin.rs": 1,
+            "app/tauri/src/lib.rs": 1,
+            # --live-check, started by hand to look at the live services
+            "app/tauri/src/livecheck.rs": 1,
+        })
+
     def test_both_families_lead_nowhere(self):
         self.assertEqual(no_live.lines(["a.org"]), "0.0.0.0 a.org\n:: a.org\n")
 

@@ -7,7 +7,6 @@
 use crate::prelude::*;
 pub use commonty_app_device::ask_pace::openssh_public;
 use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY, LIST_MOST_WAIT};
-use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, OfSitting, Sitting};
 use serde_json::{json, Value};
@@ -398,7 +397,7 @@ impl ComputersExt for Device {
     }
 
     fn computer_call(&self, op: &str, payload: String) -> Result<Value, String> {
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let key = self.controller_key()?;
         let device = hex::encode(key.public());
         let answer = control.call(&|m| key.sign(m), &device, op, payload)?;

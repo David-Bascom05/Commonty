@@ -6,7 +6,6 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use crate::computers::{paced_list, Paced};
-use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::Held;
 use serde_json::{json, Value};
@@ -32,7 +31,7 @@ impl ImagesExt for Device {
         // never asked with BUILDS held: a lock takes it, and does not wait on
         // the controller
         let out = paced_list(&BUILDS, || sitting.stands(), &me, now, || {
-            let control = Control::from_fleet()?;
+            let control = self.controller()?;
             let key = self.with_client(|c| Ok(c.device_key()))?;
             let answer = control.call(&|m| key.sign(m), &hex::encode(key.public()), "image-builds", "null".into())?;
             serde_json::from_str(&answer).map_err(|e| e.to_string())

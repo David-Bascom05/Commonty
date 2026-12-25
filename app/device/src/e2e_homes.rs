@@ -168,6 +168,7 @@ fn a_device_learns_its_boxes_homes_and_its_files_become_protected() {
                 users_url: None,
                 storage_url: Some(storage.clone()),
                 storage_key: Some(worker.verifying_key().to_bytes()),
+                control: None,
                 transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },

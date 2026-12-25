@@ -429,7 +429,7 @@ pub fn run() {
                     }
                 }
             }
-            let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
+            let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else if walk::on() || frametest::on() { Device::open_nowhere(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the page's process ending: reported, and the page loaded again

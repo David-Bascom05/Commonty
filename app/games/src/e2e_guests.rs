@@ -67,6 +67,7 @@ fn a_guest_signs_up_by_link_joins_two_servers_leaves_one_and_is_taken_off() {
                 users_url: None,
                 storage_url: None,
                 storage_key: None,
+                control: None,
                 transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },

@@ -61,6 +61,7 @@ fn updated(release: &Path, service: Option<serde_json::Value>) -> (tempfile::Tem
             users_url: None,
             storage_url: None,
             storage_key: None,
+            control: None,
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         },

@@ -1509,7 +1509,7 @@ impl Source for Live {
 
     fn controller(&self, op: &str, payload: &Value) -> Result<Value, String> {
         let d = self.on()?;
-        let control = commonty_app_device::control::Control::from_fleet()?;
+        let control = d.controller()?;
         let key = d.with_client(|c| Ok(c.device_key()))?;
         let device = hex::encode(key.public());
         let answer = control.call(&|m| key.sign(m), &device, op, payload.to_string())?;

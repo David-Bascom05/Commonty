@@ -233,7 +233,7 @@ impl GitExt for Device {
         // Worker, asked by this device for its account
         let users = self.users().ok();
         let account = self.account_key().ok();
-        let names_key = commonty_app_device::signin::Config::from_fleet().names_key;
+        let names_key = self.cfg.names_key;
         // whose another member's repository is, from the names log checked whole
         let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
         let run = |c: &mut dyn commonty_git::storage::Storage| {
@@ -324,7 +324,7 @@ impl GitExt for Device {
         let Some(sitting) = self.this_sitting() else { return };
         let (Ok(users), Ok(account)) = (self.users(), self.account_key()) else { return };
         let Ok((device, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) else { return };
-        commonty_git::order::set_for(&owner, std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() }), || sitting.stands());
+        commonty_git::order::set_for(&owner, std::sync::Arc::new(Ordering { users, account, device, control: self.controller().ok(), placed: Default::default() }), || sitting.stands());
     }
 }
 
@@ -342,6 +342,7 @@ struct Ordering {
     users: std::sync::Arc<commonty_accounts::Users>,
     account: [u8; 32],
     device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+    control: Option<commonty_app_device::control::Control>,
     // what the controller last said, asked at most once a minute
     placed: std::sync::Mutex<Option<(std::time::Instant, Option<Vec<String>>)>>,
 }
@@ -369,7 +370,7 @@ impl commonty_git::order::Order for Ordering {
 
 impl Ordering {
     fn ask_placed(&self) -> Option<Vec<String>> {
-        let control = commonty_app_device::control::Control::from_fleet().ok()?;
+        let control = self.control.as_ref()?;
         let subject = hex::encode(self.device.public());
         let sign = |m: &[u8]| self.device.sign(m);
         #[derive(serde::Deserialize)]

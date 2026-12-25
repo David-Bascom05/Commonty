@@ -158,6 +158,10 @@ crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String
 crate::buckets: pub struct Address
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static :: fn device(&self) -> &Device
+crate::control: #[derive(Clone)] pub struct Control
+crate::control: #[derive(Clone)] pub struct Control :: pub epoch: u64
+crate::control: #[derive(Clone)] pub struct Control :: pub fleet: String
+crate::control: #[derive(Clone)] pub struct Control :: pub key: String
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub box_key: String
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub seed: String
@@ -180,7 +184,6 @@ crate::control: impl Control
 crate::control: impl Control :: pub fn call(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<String, String>
 crate::control: impl Control :: pub fn call_envelope(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<Envelope, String>
 crate::control: impl Control :: pub fn call_with(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String>
-crate::control: impl Control :: pub fn from_fleet() -> Result<Control, String>
 crate::control: impl Device
 crate::control: impl Device :: pub fn added(&self) -> Result<Vec<Added>, String>
 crate::control: impl Device :: pub fn admin_boxes(&self) -> Result<serde_json::Value, String>
@@ -190,6 +193,7 @@ crate::control: impl Device :: pub fn change_box(&self, box_key: &str, change: &
 crate::control: impl Device :: pub fn claim_box(&self, code: &str) -> Result<JoinedBox, String>
 crate::control: impl Device :: pub fn claim_pinned(&self) -> Result<Vec<String>, String>
 crate::control: impl Device :: pub fn complete_claims(&self) -> Result<Vec<String>, String>
+crate::control: impl Device :: pub fn controller(&self) -> Result<Control, String>
 crate::control: impl Device :: pub fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String>
 crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
 crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
@@ -197,10 +201,6 @@ crate::control: impl Device :: pub fn owner_call(&self, control: &Control, a: &A
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
 crate::control: pub static PENDING_LOCK: std::sync::Mutex<()>
-crate::control: pub struct Control
-crate::control: pub struct Control :: pub epoch: u64
-crate::control: pub struct Control :: pub fleet: String
-crate::control: pub struct Control :: pub key: String
 crate::crash: #[cfg(any(target_os = "android", test))] pub fn java_report(v: &Value) -> Option<Report>
 crate::crash: impl Out
 crate::crash: pub fn about() -> (String, String, String)
@@ -249,6 +249,7 @@ crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::a
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
 crate::device: impl Device :: pub fn lock(&self, why: Why)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
+crate::device: impl Device :: pub fn open_nowhere(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>>
 crate::device: impl Device :: pub fn read_copy(&self) -> Result<Arc<Client>, String>
@@ -698,6 +699,7 @@ crate::signin: impl Bound :: pub fn key(&self) -> Option<Key>
 crate::signin: impl Config
 crate::signin: impl Config :: pub fn fleet(&self) -> commonty_storage::FleetConfig
 crate::signin: impl Config :: pub fn from_fleet() -> Config
+crate::signin: impl Config :: pub fn nowhere() -> Config
 crate::signin: impl PieceStore for FallbackMailbox
 crate::signin: impl PieceStore for Mailbox
 crate::signin: impl Speaker for Speak<'_>
@@ -713,6 +715,7 @@ crate::signin: pub fn write_bound(dir: &Path, b: &Bound) -> Result<(), String>
 crate::signin: pub struct Config
 crate::signin: pub struct Config :: pub admins: Vec<String>
 crate::signin: pub struct Config :: pub boxes: Vec<commonty_storage::catalog::BoxRec>
+crate::signin: pub struct Config :: pub control: Option<crate::control::Control>
 crate::signin: pub struct Config :: pub domain: String
 crate::signin: pub struct Config :: pub mail_keys: Vec<Key>
 crate::signin: pub struct Config :: pub mail_url: Option<String>
@@ -782,6 +785,7 @@ crate::testing: pub const KNOWN: [Known; 5]
 crate::testing: pub const PIN: &str
 crate::testing: pub const PLACE: u64
 crate::testing: pub fn again(dir: &Path) -> Device
+crate::testing: pub fn again_in(dir: &Path, cfg: Config) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf

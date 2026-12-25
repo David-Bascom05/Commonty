@@ -179,6 +179,7 @@ impl World {
                 users_url: None,
                 storage_url: None,
                 storage_key: None,
+                control: None,
                 transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },

@@ -94,6 +94,7 @@ fn a_photo_from_before_chunk_keys_goes_into_an_album() {
             users_url: None,
             storage_url: None,
             storage_key: None,
+            control: None,
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         }, None, None)
@@ -229,7 +230,7 @@ fn a_shared_change_members_see_is_never_said_to_have_failed() {
     let dir = tmp.path().join("ann");
     let ann = Device::with_parts(&dir, Box::new(FileStore::new(dir.join("keys"))), Config {
         transport: Arc::new(Http::new(&url)), owner: Some(owner_key), admins: vec![admin_public.clone()], boxes: vec![],
-        mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None,
+        mail_url: None, mail_keys: vec![], names_key: Some(names_key), users_url: None, storage_url: None, storage_key: None, control: None,
         transport_relays: Vec::new(), domain: "commonty.org".into(),
     }, None, None);
     let secret = new_secret().unwrap();

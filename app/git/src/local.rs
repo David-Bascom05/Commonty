@@ -32,8 +32,10 @@ mod tests {
     #[test]
     fn the_running_apps_repositories_are_read_with_the_names_key() {
         let tmp = tempfile::tempdir().unwrap();
-        let device = commonty_app_device::testing::again(tmp.path());
-        let named = commonty_app_device::signin::Config::from_fleet().names_key;
+        use commonty_app_device::signin::Config;
+        // the key alone of the shipped settings: no address of a live service
+        let named = Config::from_fleet().names_key;
+        let device = commonty_app_device::testing::again_in(tmp.path(), Config { names_key: named, ..Config::nowhere() });
         assert!(named.is_some(), "fleet.json names the counter's key");
         assert_eq!(super::local(&device, &tmp.path().join("git"), "ann").names_key, named);
     }

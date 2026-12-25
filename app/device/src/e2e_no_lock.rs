@@ -61,6 +61,7 @@ fn without_a_screen_lock_every_way_in_says_to_set_one_first() {
         users_url: None,
         storage_url: None,
         storage_key: None,
+        control: None,
         transport_relays: Vec::new(),
         domain: "commonty.org".into(),
     };

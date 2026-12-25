@@ -57,6 +57,7 @@ fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
             users_url: None,
             storage_url: None,
             storage_key: None,
+            control: None,
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         },

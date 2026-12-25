@@ -82,7 +82,7 @@ pub fn device(dir: &Path) -> Device {
         commonty_app_device::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
     }
     let store = commonty_app_keystore::FileStore::new(dir.join("keys"));
-    Device::with_store(dir, Box::new(store))
+    Device::with_parts(dir, Box::new(store), commonty_app_device::signin::Config::nowhere(), None, None)
 }
 
 struct T {

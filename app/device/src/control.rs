@@ -5,7 +5,7 @@
 //! by the key this device made for one box; every answer is checked against
 //! the controller's key from fleet.json.
 use crate::device::{now, Device};
-use crate::signin::{Speak, FLEET};
+use crate::signin::Speak;
 use commonty_accounts::ownership;
 use commonty_control_worker::{
     authority::{Challenge, ClientRequest},
@@ -19,6 +19,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 /// The controller as fleet.json names it
+#[derive(Clone)]
 pub struct Control {
     endpoint: String,
     pub fleet: String,
@@ -27,14 +28,14 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn from_fleet() -> Result<Control, String> {
-        let f: serde_json::Value = serde_json::from_str(FLEET).map_err(|e| e.to_string())?;
-        let text = |k: &str| f[k].as_str().map(str::to_string).ok_or(format!("fleet.json names no {k}"));
-        Ok(Control {
+    /// The controller a fleet.json names; none when it names none whole
+    pub(crate) fn of(fleet: &serde_json::Value) -> Option<Control> {
+        let text = |k: &str| fleet[k].as_str().map(str::to_string);
+        Some(Control {
             endpoint: text("controlUrl")?,
             fleet: text("usersOwner")?,
             key: text("controlKey")?,
-            epoch: f["controlEpoch"].as_u64().unwrap_or(1),
+            epoch: fleet["controlEpoch"].as_u64().unwrap_or(1),
         })
     }
 
@@ -231,6 +232,12 @@ impl Device {
         self.ownership_save(key.as_ref(), ADDED, &bytes)
     }
 
+    /// The controller this device was set up with (Config::control): a test's
+    /// device has none, so nothing it does can reach the live one
+    pub fn controller(&self) -> Result<Control, String> {
+        self.cfg.control.clone().ok_or_else(|| "this app names no control service".into())
+    }
+
     /// A box onto this account by the code its screen shows: the box's key
     /// from the code, an ownership record sealed to every current admin
     /// (checked here against the names log, not taken on the Worker's word),
@@ -240,7 +247,7 @@ impl Device {
         if code.len() < 6 || code.len() > 16 {
             return Err("type the code the box shows, letters and digits".into());
         }
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let account = self.account_key()?;
         let st = self.fresh_state()?;
         let count = self.users()?.count();
@@ -287,7 +294,7 @@ impl Device {
         if st.names.owner != account {
             return Ok(vec![]);
         }
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let count = self.users()?.count();
         let fleet = commonty_accounts::users::hex32(&control.fleet)?;
         let (me, subject) = self.device_signer()?;
@@ -369,7 +376,7 @@ impl Device {
     /// here (the app completes the claim with it) and written beside the
     /// user's files for `commonty stick --claim`. Returns where it went
     pub fn make_claim_ticket(&self) -> Result<String, String> {
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let account = hex::encode(self.account_key()?);
         let (me, device) = self.device_signer()?;
         let mut id = [0u8; 32];
@@ -429,7 +436,7 @@ impl Device {
         if tickets.iter().all(|t| t.expires <= now()) {
             return Ok(vec![]);
         }
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let account = self.account_key()?;
         let st = self.fresh_state()?;
         let count = self.users()?.count();
@@ -509,7 +516,7 @@ impl Device {
         if added.is_empty() {
             return Ok(vec![]);
         }
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let account = self.account_key()?;
         let fleet = commonty_accounts::users::hex32(&control.fleet)?;
         let (me, _) = self.device_signer()?;
@@ -540,7 +547,7 @@ impl Device {
 
     /// The boxes this device added, each as the controller has it now
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
             key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, on_battery: false, battery_percent: None, notice: None,
         })).collect())
@@ -551,7 +558,7 @@ impl Device {
         if !matches!(change, "pause" | "resume" | "retire") {
             return Err("pause, resume or retire".into());
         }
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
         self.owner_call(&control, &a, "box-owner",
             serde_json::json!({ "box_key": box_key, "change": change }).to_string())?;
@@ -586,7 +593,7 @@ impl Device {
     /// members' apps seal each new box's record to it
     pub fn publish_admin_key(&self) -> Result<String, String> {
         let (account, _) = self.admin_only()?;
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let fleet = commonty_accounts::users::hex32(&control.fleet)?;
         let secret = self.admin_secret(true)?.ok_or("no admin key")?;
         let public = *secret.public_key().as_bytes();
@@ -599,7 +606,7 @@ impl Device {
 
     fn admin_order(&self, action: &str, remove: Vec<String>, reseal: BTreeMap<String, Vec<ownership::Sealed>>) -> Result<serde_json::Value, String> {
         let (account, _) = self.admin_only()?;
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let fleet = commonty_accounts::users::hex32(&control.fleet)?;
         let (me, subject) = self.device_signer()?;
         let at = now();
@@ -628,7 +635,7 @@ impl Device {
     /// those who are now, on the way.
     pub fn admin_boxes(&self) -> Result<serde_json::Value, String> {
         let (_, st) = self.admin_only()?;
-        let control = Control::from_fleet()?;
+        let control = self.controller()?;
         let fleet = commonty_accounts::users::hex32(&control.fleet)?;
         let secret = self.admin_secret(false)?;
         let mine = secret.as_ref().map(|s| hex::encode(s.public_key().as_bytes()));

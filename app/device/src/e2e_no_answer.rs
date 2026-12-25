@@ -157,6 +157,7 @@ fn with_every_service_silent_each_way_in_is_told_within_one_limit() {
         users_url: Some(url.clone()),
         storage_url: Some(url),
         storage_key: Some([4; 32]),
+        control: None,
         transport_relays: Vec::new(),
         domain: "commonty.org".into(),
     };

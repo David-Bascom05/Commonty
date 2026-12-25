@@ -423,13 +423,17 @@ impl Device {
     }
 
     pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device {
-        Device::with_parts(
-            dir,
-            store,
-            Config::from_fleet(),
-            commonty_app_authn::security_key(),
-            commonty_app_authn::native_passkey(),
-        )
+        Device::with_config(dir, store, Config::from_fleet())
+    }
+
+    /// The walk's and the window tests' device: as the app opens it, in a
+    /// fleet that is nowhere
+    pub fn open_nowhere(dir: &Path) -> Device {
+        Device::with_config(dir, keystore::open(dir), Config::nowhere())
+    }
+
+    fn with_config(dir: &Path, store: Box<dyn KeyStore>, cfg: Config) -> Device {
+        Device::with_parts(dir, store, cfg, commonty_app_authn::security_key(), commonty_app_authn::native_passkey())
     }
 
     pub fn with_parts(
@@ -2279,19 +2283,15 @@ pub(crate) mod tests {
         keys
     }
 
-    // the live storage Worker is never asked: its signed box list would add
-    // the fleet's real boxes to the device under test. The PIN file's Argon2
+    // no live service is ever asked (Config::nowhere). The PIN file's Argon2
     // is cheap here (the key store's own tests hold the real cost): at the
     // real 128 MiB, the unlocks of the tests side by side took 4 to 6 s on a
     // macos-15-intel runner, and the unlock timings measured that, not boxes
     pub(crate) fn device(dir: &Path) -> Device {
-        let mut cfg = Config::from_fleet();
-        cfg.storage_url = None;
-        cfg.storage_key = None;
         Device::with_parts(
             dir,
             Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
-            cfg,
+            Config::nowhere(),
             commonty_app_authn::security_key(),
             commonty_app_authn::native_passkey(),
         )

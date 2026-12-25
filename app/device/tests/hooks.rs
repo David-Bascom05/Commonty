@@ -98,10 +98,7 @@ fn alone(dir: &Path) -> Device {
         let _ = std::fs::remove_file(storage.join(f));
     }
     std::fs::write(storage.join("key"), keys.master()).unwrap();
-    let mut cfg = Config::from_fleet();
-    cfg.storage_url = None;
-    cfg.storage_key = None;
-    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), Config::nowhere(), None, None)
 }
 
 fn read(path: PathBuf) -> String {

@@ -55,6 +55,8 @@ pub struct Config {
     pub storage_key: Option<Key>,
     /// the mail domain (fleet.json `sshDomain`)
     pub domain: String,
+    /// the controller (fleet.json `controlUrl`), asked nowhere else
+    pub control: Option<crate::control::Control>,
     /// relays on our boxes for the transport (fleet.json `transportRelays`)
     pub transport_relays: Vec<String>,
 }
@@ -72,6 +74,26 @@ impl Config {
             return Config::from_json(&test);
         }
         Config::from_json(FLEET)
+    }
+
+    /// A fleet that is nowhere: no service of it has an address that answers.
+    /// What a test's device is set up with
+    pub fn nowhere() -> Config {
+        Config {
+            transport: Arc::new(Http::new("http://127.0.0.1:9")),
+            owner: None,
+            admins: Vec::new(),
+            boxes: Vec::new(),
+            mail_url: None,
+            mail_keys: Vec::new(),
+            names_key: None,
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            control: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        }
     }
 
     fn from_json(fleet: &str) -> Config {
@@ -105,6 +127,7 @@ impl Config {
             storage_key: fleet["storageWorkerKey"]
                 .as_str()
                 .and_then(|h| commonty_accounts::users::hex32(h).ok()),
+            control: crate::control::Control::of(&fleet),
             domain: fleet["sshDomain"].as_str().unwrap_or("commonty.org").to_string(),
             transport_relays: fleet["transportRelays"]
                 .as_array()
@@ -358,6 +381,17 @@ pub fn device_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // the app is asked for its services where fleet.json says, and a test's
+    // device nowhere: this machine's own port 9, which nothing listens on
+    #[test]
+    fn a_tests_fleet_names_no_service() {
+        let real = Config::from_fleet();
+        assert!(real.control.is_some() && real.storage_url.is_some() && real.users_url.is_some());
+        let c = Config::nowhere();
+        assert!(c.control.is_none() && c.storage_url.is_none() && c.users_url.is_none() && c.mail_url.is_none());
+        assert!(c.boxes.is_empty() && c.transport_relays.is_empty());
+    }
 
     #[test]
     fn the_qr_code_is_square() {

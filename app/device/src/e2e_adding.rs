@@ -46,6 +46,7 @@ fn cuttable(w: &World, name: &str) -> (Device, Arc<AtomicBool>) {
             users_url: None,
             storage_url: None,
             storage_key: None,
+            control: None,
             transport_relays: Vec::new(),
             domain: "commonty.org".into(),
         },
