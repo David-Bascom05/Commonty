@@ -25,8 +25,6 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import "../../kit/iconbutton.js";
-import "../../kit/select.js";
 import { confirmPopup } from "../../kit/popup.js";
 import { arrangePages } from "./arrange.js";
 import { pdfForm } from "./fill.js";
@@ -214,7 +212,8 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       if (closed) return;
       side.replaceChildren(...headings.map((h) => h.page === undefined
         ? el("span", { text: h.title, style: `--deep: ${Math.min(h.depth, 6)}` })
-        : el("button", { type: "button", text: h.title || `Page ${h.page + 1}`, title: h.title, style: `--deep: ${Math.min(h.depth, 6)}`, onclick: () => {
+        // a line of a list that goes as deep as the file says: the kit's rows and trees are of files and sections
+        : el("button", { type: "button", text: h.title || `Page ${h.page + 1}`, title: h.title, style: `--deep: ${Math.min(h.depth, 6)}`, onclick: () => { // a line of the list
           // on a phone it lies over the pages
           if (getComputedStyle(side).position === "absolute") listTo(false);
           follow(h.page, h.down);
@@ -311,7 +310,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
       ask({ do: "links", page: i }).then((r) => {
         if (closed) return;
         const { w, h } = sizes[i];
-        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`,
+        st.links.replaceChildren(...r.links.map((l, k) => el("button", { type: "button", title: l.address ?? `Page ${l.page + 1}`, ariaLabel: l.address ?? `To page ${l.page + 1}`, // a place on the picture
           style: `left:${l.box[0] / w * 100}%;top:${l.box[1] / h * 100}%;width:${(l.box[2] - l.box[0]) / w * 100}%;height:${(l.box[3] - l.box[1]) / h * 100}%`,
           onclick: () => { if (l.address) leaveFor(i, k, l.address); else follow(l.page, l.down); } })));
       }).catch(() => {}); // a page whose links cannot be read is read without them
