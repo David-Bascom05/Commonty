@@ -11,7 +11,7 @@ mod e2e_restore;
 pub mod beside;
 pub mod ci;
 #[cfg(all(test, unix))]
-mod no_wait;
+mod e2e_no_wait;
 pub mod git;
 pub mod gitworld;
 pub mod local;
