@@ -137,14 +137,20 @@ fn write_marks(dir: &Dir, marks: &Marks) {
 // place: how often in a row it did not answer, and until when it is left out
 type Quiet = BTreeMap<u64, (u32, u64)>;
 
-fn read_quiet(dir: &Dir) -> Quiet {
-    let text = std::fs::read_to_string(dir.join(QUIET)).unwrap_or_default();
-    text.lines()
+// None: the file is there but could not be read, so it is neither used nor
+// written over; only a missing one is no box left out
+fn read_quiet(dir: &Dir) -> Option<Quiet> {
+    let bytes = match crate::kept::read(&dir.join(QUIET)) {
+        Ok(bytes) => bytes.unwrap_or_default(),
+        Err(_) => return None,
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Some(text.lines()
         .filter_map(|l| {
             let mut w = l.split(' ');
             Some((w.next()?.parse().ok()?, (w.next()?.parse().ok()?, w.next()?.parse().ok()?)))
         })
-        .collect()
+        .collect())
 }
 
 fn write_quiet(dir: &Dir, quiet: &Quiet) {
@@ -162,7 +168,7 @@ fn pause(times: u32) -> u64 {
 // room: left out until its pause is over, then asked for one record, and only
 // an answer to that brings it back
 fn leave_quiet(dir: &Dir, stores: &mut Stores, stripes: &[Stripe], at: u64) {
-    let mut quiet = read_quiet(dir);
+    let Some(mut quiet) = read_quiet(dir) else { return };
     let before = quiet.clone();
     quiet.retain(|place, (times, until)| {
         let Some(store) = stores.get(place) else { return true };
@@ -369,9 +375,10 @@ impl Keeps {
                     let times = unheard.entry(p).or_default();
                     *times += 1;
                     if *times == UNHEARD && !self.over() {
-                        let mut quiet = read_quiet(&self.dir);
-                        quiet.entry(p).or_insert((1, self.at.saturating_add(pause(1))));
-                        write_quiet(&self.dir, &quiet);
+                        if let Some(mut quiet) = read_quiet(&self.dir) {
+                            quiet.entry(p).or_insert((1, self.at.saturating_add(pause(1))));
+                            write_quiet(&self.dir, &quiet);
+                        }
                     }
                 }
             }
