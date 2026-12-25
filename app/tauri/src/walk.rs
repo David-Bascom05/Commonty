@@ -2192,7 +2192,10 @@ fn desktop() -> Vec<Step> {
         s("PasswordsFailOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'failSave', on: false } })).then(() => __w.click('.pw-ihead c-button', 'Cancel'))", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsFailDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsClosedDrops", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 4'); window.dispatchEvent(new CustomEvent('commonty-passwords-closed'))", "=!document.querySelector('.pw')"),
-        s("PasswordsReopen", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.pw') && !document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
+        // closed by itself while typing: what was typed is kept sealed, and the form opens again where it was
+        s("PasswordsReopen", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.pw-name-input')?.value === 'Bank 4' && !document.querySelector('.pw-unsaved').hidden && !document.querySelector('.c-popup')"),
+        s("PasswordsReopenCancel", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsReopenDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && !document.querySelector('.c-popup')"),
         // Close now (in Passwords' own settings, pressed by hand) asks too
         s("PasswordsTypedForClose", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 5')", "=document.querySelector('.pw-name-input')?.value === 'Bank 5'"),
         s("PasswordsToSettings", "import('./app.js').then((m) => m.go('passwordsSettings'))", "=!!document.querySelector('.pw-set-head')"),
@@ -2218,7 +2221,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsDraftNewerType", "__w.type('.pw-name-input', 'Newer one')", "=document.querySelector('.pw-name-input')?.value === 'Newer one'"),
         s("PasswordsDraftNewerWait", "new Promise((r) => setTimeout(r, 2200))", ".pw-name-input"),
         s("PasswordsDraftClosedByItself", "window.dispatchEvent(new CustomEvent('commonty-passwords-closed'))", "=!document.querySelector('.pw')"),
-        s("PasswordsDraftReopen", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.pw-name-input')?.value === 'Newer one' && !document.querySelector('.pw-unsaved').hidden && document.querySelector('.pw-unfinished .pw-rn')?.textContent === 'Older one'"),
+        s("PasswordsDraftReopen", "__w.click('.apps .app[data-key=passwords]'); new Promise((r) => setTimeout(r, 600))", "=document.querySelector('.pw-name-input')?.value === 'Newer one' && !document.querySelector('.pw-unsaved').hidden && document.querySelector('.pw-unfinished .pw-rn')?.textContent === 'Older one'"),
         s("PasswordsDraftNewerCancel", "__w.click('.pw-ihead c-button', 'Cancel')", ".pw-ask"),
         s("PasswordsDraftNewerDiscard", "__w.click('.pw-ask c-button', 'Discard')", "=!document.querySelector('.pw-name-input') && document.querySelector('.pw-unfinished .pw-rn')?.textContent === 'Older one'"),
         s("PasswordsDraftBlankNew", "__w.click('.pw-head c-button', 'New item')", ".pw-name-input"),
