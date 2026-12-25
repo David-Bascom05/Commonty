@@ -5,6 +5,7 @@
 import "../../kit/button.js";
 import "../../kit/tabs.js";
 import "./parts.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, status } from "../../app.js";
@@ -43,7 +44,7 @@ function later(box, url) {
   near.observe(box);
 }
 const button = (label, onclick, more = {}) => el("c-button", { label, size: "small", onclick, ...more });
-const act = (label, name, onclick, more = {}) => el("c-icon-button", { label, icon: name, onclick, ...more });
+const act = (label, name, onclick, className = "") => iconButton(label, name, onclick, { className: `ph-plain ${className}`.trim() });
 function menu(label, options, picked, more = {}) {
   const m = el("c-menu", { label, options, value: picked, ...more });
   m.addEventListener("change", (e) => more.pick(e.detail));
@@ -100,7 +101,7 @@ export const photoAlbums = {
       setTimeout(() => undo.remove(), UNDO_FOR);
     }
     return el("div", { className: "ph-page" }, side("albums"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), el("span", { className: "grow" }), order, act("New album", "plus", make, { variant: "primary" })),
+      el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), el("span", { className: "grow" }), order, act("New album", "plus", make, "ph-primary")),
       tabs,
       grid,
       undo));
@@ -186,6 +187,36 @@ const pickTile = (e) => {
   return b;
 };
 
+// A download of several goes on behind the window: how far it is, a way to
+// stop it, and at its end the files that were not saved. Followed again on
+// coming back to an album
+let downloading = false;
+function progress(box) {
+  let shown = false;
+  const end = () => { downloading = false; shown = false; };
+  const look = async () => {
+    let s;
+    try { s = await ask({ do: "downloadState" }); } catch { end(); box.replaceChildren(); return; }
+    if (!box.isConnected) { shown = false; return; }
+    if (s.running) {
+      box.hidden = false;
+      box.replaceChildren(el("span", { text: `Saving ${s.done} of ${s.total}` }), button("Stop", () => ask({ do: "downloadStop" }).catch(fail), { variant: "secondary" }));
+      setTimeout(look, 500);
+      return;
+    }
+    end();
+    if (s.failed?.length) {
+      box.hidden = false;
+      box.replaceChildren(el("span", { className: "names", text: `Not saved: ${s.failed.join(", ")}` }), act("Close", "x", () => { box.hidden = true; }));
+    } else {
+      box.hidden = true;
+      box.replaceChildren();
+      toast(s.stopped ? `Stopped, ${s.saved} saved` : "Saved");
+    }
+  };
+  return () => { if (downloading && !shown) { shown = true; look(); } };
+}
+
 export const photoAlbum = {
   frame: "app",
   service: "Photos",
@@ -193,18 +224,32 @@ export const photoAlbum = {
     const id = p.album;
     let a = null;
     let left = false;
+    // the plus made it, and nothing has been asked of it since
+    let fresh = p.fresh;
+    // saves what is typed in the title and description and not yet told
+    let typed = () => {};
+    const change = (action) => { fresh = false; return ask(action); };
     const main = el("main", { className: "ph-main ph-album-page" });
+    const saving = el("div", { className: "ph-undo ph-saving", role: "status" });
+    saving.hidden = true;
+    const follow = progress(saving);
 
-    const edit = async (change) => {
-      try { await ask({ do: "albumEdit", album: id, ...change }); Object.assign(a, change); } catch (e) { fail(e); }
+    // taken as done at once, so leaving meanwhile neither loses nor repeats it
+    const edit = async (to) => {
+      const now = a, was = Object.fromEntries(Object.keys(to).map((k) => [k, a[k]]));
+      Object.assign(now, to);
+      try { await change({ do: "albumEdit", album: id, ...to }); } catch (e) { Object.assign(now, was); fail(e); }
     };
 
     function drawAlbum(selecting = false) {
       const entries = a.entries;
       const title = el("c-inline-field", { label: "Album title", value: a.name });
-      title.addEventListener("change", () => { const name = title.value.trim(); if (name) edit({ name }); else title.value = a.name; });
+      const named = () => { const name = title.value.trim(); if (name && name !== a.name) edit({ name }); else if (!name) title.value = a.name; };
+      title.addEventListener("change", named);
       const about = el("c-inline-field", { label: "Description", placeholder: "Add a description", value: a.about ?? "" });
-      about.addEventListener("change", () => edit({ about: about.value.trim() }));
+      const described = () => { const text = about.value.trim(); if (text !== (a.about ?? "")) edit({ about: text }); };
+      about.addEventListener("change", described);
+      typed = () => { named(); described(); };
       const dates = entries.length ? span(Math.min(...entries.map((e) => e.taken)), Math.max(...entries.map((e) => e.taken))) : "";
       const cover = el("div", { className: "ph-album-cover" });
       const first = a.cover ?? entries[0]?.id;
@@ -226,7 +271,7 @@ export const photoAlbum = {
         const n = el("h2", { text: "0 selected" });
         const items = [{ value: "cover", label: "Set as cover" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
         const remove = button("Remove", async () => {
-          try { await ask({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
+          try { await change({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
           if (v === "download") download([...pick.chosen]);
@@ -247,7 +292,9 @@ export const photoAlbum = {
       }
       for (const e of entries) {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${day(local(e))}`, dataset: { id: e.id },
-          onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media }) });
+          // the viewer stays among this album's photos, and comes back here
+          onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media, tapped: performance.now(),
+            list: a.entries, from: { album: id, at: document.getElementById("view").scrollTop || 0 } }) });
         later(b, tileUrl(e.id));
         grid.append(b);
       }
@@ -256,7 +303,8 @@ export const photoAlbum = {
       const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
         phone() ? null : { value: "download", label: "Download" },
         { value: "delete", label: "Delete album" }].filter(Boolean);
-      const share = act("Share", "invite", () => shareAlbum(orgs), { hidden: true });
+      const share = act("Share", "invite", () => shareAlbum(orgs));
+      share.hidden = true;
       let orgs = [];
       invoke("org", { action: { do: "list" } }).then((l) => {
         orgs = l.filter((o) => !o.error && o.sections?.includes("photos"));
@@ -275,7 +323,7 @@ export const photoAlbum = {
     }
 
     const phone = () => Boolean(status?.canScan);
-    const download = (ids) => ask({ do: "download", ids }).then((r) => r?.saved && toast("Saved"), fail);
+    const download = (ids) => ask({ do: "download", ids }).then((r) => { if (r?.saved) { downloading = true; follow(); } }, fail);
     const remove = async () => {
       try {
         const name = a.name;
@@ -292,10 +340,11 @@ export const photoAlbum = {
       const to = async (org) => {
         p2.close();
         try {
-          theirs ??= (await ask({ do: "sharedNew", org: org.id, name: a.name })).album;
+          theirs ??= (await change({ do: "sharedNew", org: org.id, name: a.name })).album;
           const ids = a.entries.map((e) => e.id);
           for (let i = 0; i < ids.length; i += 1000) await ask({ do: "sharedAdd", album: theirs, ids: ids.slice(i, i + 1000) });
-          await ask({ do: "albumDelete", album: id });
+          // hidden here, or added elsewhere meanwhile: the own one stays
+          if ((await change({ do: "albumDelete", album: id, shared: ids }))?.kept) toast("Your album is kept too");
           a = null;
           go("photoShared", { album: theirs });
         } catch (e) { fail(e); }
@@ -339,7 +388,7 @@ export const photoAlbum = {
           const now = ids();
           if (now.join() === from.was) return;
           try {
-            await ask({ do: "albumOrder", album: id, ids: now });
+            await change({ do: "albumOrder", album: id, ids: now });
             a.entries = now.map((x) => a.entries.find((e2) => e2.id === x));
           } catch (ev) { fail(ev); drawAlbum(); }
         };
@@ -358,7 +407,7 @@ export const photoAlbum = {
       const done = button("Add", async () => {
         done.disabled = true;
         const ids = [...pick.chosen];
-        try { await ask({ do: "albumAdd", album: id, ids }); a = await ask({ do: "album", album: id }); drawAlbum(); } catch (e) { fail(e); done.disabled = false; }
+        try { await change({ do: "albumAdd", album: id, ids }); a = await ask({ do: "album", album: id }); drawAlbum(); } catch (e) { fail(e); done.disabled = false; }
       });
       done.disabled = true;
       const days = el("div", { className: "ph-days" });
@@ -408,13 +457,20 @@ export const photoAlbum = {
       a = await ask({ do: "album", album: id });
       if (left) return;
       drawAlbum();
+      if (p.at) document.getElementById("view").scrollTop = p.at;
       if (p.fresh) { const t = main.querySelector("c-inline-field"); t.focus(); t.select(); }
     }).catch(fail);
     // an album made by the plus and left as it was made goes away again
     photoAlbum.leave = () => {
       left = true;
-      if (p.fresh && a && !a.entries.length && a.name === UNTITLED && !a.about) ask({ do: "albumDelete", album: id }).catch(() => {});
+      if (!a) return;
+      typed();
+      // the device checks again that it is empty and untouched
+      if (fresh && !a.entries.length && a.name === UNTITLED) ask({ do: "albumDiscard", album: id, name: UNTITLED }).catch(() => {});
     };
-    return el("div", { className: "ph-page" }, side("albums"), main);
+    const root = el("div", { className: "ph-page" }, side("albums"), main, saving);
+    // once it is on screen
+    ready().then(follow).catch(fail);
+    return root;
   },
 };

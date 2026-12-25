@@ -12,6 +12,7 @@ crate::computers: #[cfg(target_os = "linux")] pub fn terminals(chosen: Option<St
 crate::computers: #[derive(Default)] pub struct Paced
 crate::computers: impl ComputersExt for Device
 crate::computers: impl OfSitting for KeptKey
+crate::computers: impl OfSitting for Said
 crate::computers: impl Paced
 crate::computers: impl Paced :: pub const fn new() -> Paced
 crate::computers: impl Paced :: pub fn changed(&mut self, who: &str, now: u64, c: &Value)

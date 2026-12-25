@@ -1,8 +1,8 @@
 // An album's slideshow: its photos one after another, over the page
 "use strict";
 
-import "./parts.js";
 import { el } from "../../kit/dom.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { screenUrl, decoded } from "./photos.js";
 
 const EVERY = 4000;
@@ -21,14 +21,15 @@ export function slideshow(ids) {
     if (playing) timer = setTimeout(() => step(1), img ? EVERY : 0);
   };
   const step = (by) => { at = (at + by + ids.length) % ids.length; draw(); };
-  const play = el("c-icon-button", { label: "Pause", icon: "pause", onclick: () => toggle() });
+  let play = iconButton("Pause", "pause", () => toggle());
   const toggle = () => {
     playing = !playing;
-    const next = el("c-icon-button", { label: playing ? "Pause" : "Play", icon: playing ? "pause" : "play", onclick: () => toggle() });
-    bar.querySelector("c-icon-button").replaceWith(next);
+    const next = iconButton(playing ? "Pause" : "Play", playing ? "pause" : "play", () => toggle());
+    play.replaceWith(next);
+    play = next;
     draw();
   };
-  const bar = el("div", { className: "ph-show-bar" }, play, el("c-icon-button", { label: "Close", icon: "x", onclick: close }));
+  const bar = el("div", { className: "ph-show-bar" }, play, iconButton("Close", "x", close));
   const keys = (e) => {
     if (!box.isConnected) return close();
     const act = { Escape: close, ArrowRight: () => step(1), ArrowLeft: () => step(-1), " ": toggle }[e.key];

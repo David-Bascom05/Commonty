@@ -4,20 +4,6 @@
 
 import { Kit, el, icon, prop } from "../../kit/dom.js";
 
-// a square button with an icon alone; `label` names it. variant: secondary
-// (default), primary
-class IconButton extends Kit {
-  build() {
-    const label = this.opt("label", "");
-    this.classList.toggle("primary", this.opt("variant") === "primary");
-    this.button = el("button", { type: "button", ariaLabel: label, title: label, disabled: Boolean(this._disabled) }, icon(this.opt("icon"), 18));
-    this.replaceChildren(this.button);
-  }
-  get disabled() { return Boolean(this._disabled); }
-  set disabled(v) { this._disabled = v; if (this.button) this.button.disabled = Boolean(v); }
-}
-prop(IconButton, "label", "icon", "variant");
-
 // a button that opens a short list: options [{ value, label, disabled }].
 // With `icon` it is a list of things to do; without, it shows the picked
 // `value`. Picking one fires "change" (detail: its value)
@@ -80,6 +66,6 @@ class InlineField extends Kit {
 }
 prop(InlineField, "label", "placeholder");
 
-for (const [name, cls] of [["c-icon-button", IconButton], ["c-menu", Menu], ["c-inline-field", InlineField]]) {
+for (const [name, cls] of [["c-menu", Menu], ["c-inline-field", InlineField]]) {
   if (!customElements.get(name)) customElements.define(name, cls);
 }

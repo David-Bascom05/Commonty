@@ -42,6 +42,15 @@ struct Opened {
     fitted: Arc<Fitted>,
     // albums deleted in this sitting, so a delete can be taken back
     deleted: Arc<Mutex<Deleted>>,
+    // the one photo zoomed into, its original decoded (render's Deep)
+    deep: Arc<Mutex<Zoomed>>,
+}
+// which photo the window is zoomed into, and its pixels once they are here;
+// never held while they are read, so leaving it never waits for a box
+#[derive(Default)]
+struct Zoomed { id: Option<[u8; 32]>, deep: Option<Arc<commonty_photos_render::Deep>> }
+impl Opened {
+    fn zoomed(&self) -> std::sync::MutexGuard<'_, Zoomed> { self.deep.lock().unwrap_or_else(|e| e.into_inner()) }
 }
 type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
@@ -178,8 +187,7 @@ impl Blobs for Store<'_> {
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -359,7 +367,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted, deleted: Default::default() };
+    let o = Opened { lib: p, token, fitted, deep: Arc::default(), deleted: Default::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -407,9 +415,17 @@ pub trait PhotosExt {
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
-    fn photos_save_originals(&self, action: &Value, folder: &std::path::Path) -> Result<usize, String>;
-    #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
+    #[cfg(not(target_os = "android"))]
+    fn photos_original_from(&self, action: &Value, fetch: Fetch) -> Result<(String, Vec<u8>), String>;
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_start(&self, action: &Value, folder: PathBuf) -> Result<usize, String>;
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_from(&self, action: &Value, folder: PathBuf, fetch: Fetch) -> Result<usize, String>;
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_state(&self) -> Result<Value, String>;
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_stop(&self) -> Result<Value, String>;
     #[cfg(not(target_os="android"))]
     fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>;
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String>;
@@ -454,7 +470,10 @@ impl PhotosExt for Device {
 
     /// Hidden locked again (the person left it): its next opening asks again.
     fn photos_close_hidden(&self) -> Result<Value, String> {
-        if let Some(s) = self.this_sitting() { s.memory(|h: &mut HiddenUntil| h.0 = 0); }
+        if let Some(s) = self.this_sitting() {
+            s.memory(|h: &mut HiddenUntil| h.0 = 0);
+            if let Some(o) = open(&s) { *o.zoomed() = Zoomed::default(); }
+        }
         Ok(json!({ "ok": true }))
     }
 
@@ -463,6 +482,8 @@ impl PhotosExt for Device {
     /// storage's state, only for a person who has used Photos on this device.
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        // it frees originals: only on what the others wrote, taken in lately
+        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
@@ -536,33 +557,71 @@ impl PhotosExt for Device {
         lib.album(&b, &album, |l| l.album_add(&album, ids))
     }
 
-    /// Several originals into a folder the person picked (an album, or what
-    /// is selected in it). Nothing there is written over. How many were saved.
-    #[cfg(not(target_os = "android"))]
-    fn photos_save_originals(&self, action: &Value, folder: &std::path::Path) -> Result<usize, String> {
-        self.photos_unlocked()?;
-        let p = photos(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        let shown = self.hidden_open();
-        let ids = checked(&lib, action, shown)?;
-        for i in &ids {
-            let name = lib.get(i, shown).ok_or("no such photo")?.name.clone();
-            let bytes = lib.original(&Store(self), i, shown)?;
-            save_new(folder, &name, &bytes)?;
-        }
-        Ok(ids.len())
-    }
-
     /// A photo's original, byte for byte, and its name: what Download saves.
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
+        self.photos_original_from(action, fetch_original())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn photos_original_from(&self, action: &Value, fetch: Fetch) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        let shown = self.hidden_open();
         let i = id(action)?;
-        let name = lib.get(&i, shown).ok_or("no such photo")?.name.clone();
-        Ok((name, lib.original(&Store(self), &i, shown)?))
+        // the library is let go before the file is read: it may come from a box
+        let (name, at) = {
+            let lib = p.read().unwrap_or_else(|e| e.into_inner());
+            let shown = self.hidden_open();
+            (lib.get(&i, shown).ok_or("no such photo")?.name.clone(), lib.original_at(&i, shown)?)
+        };
+        let bytes = fetch(self, &at)?;
+        Ok((name, bytes))
+    }
+
+    /// Several originals into a folder the person picked (an album, or what
+    /// is selected in it), behind the window. Nothing there is written over.
+    /// How many there are to save.
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_start(&self, action: &Value, folder: PathBuf) -> Result<usize, String> {
+        self.photos_download_from(action, folder, fetch_original())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_from(&self, action: &Value, folder: PathBuf, fetch: Fetch) -> Result<usize, String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let ids = checked(&p.read().unwrap_or_else(|e| e.into_inner()), action, self.hidden_open())?;
+        let total = ids.len();
+        let slot = self.this_sitting().and_then(|s| s.memory(|d: &mut Downloads| d.0.clone())).ok_or("locked")?;
+        let job = Arc::new(Mutex::new(Job { total, running: true, ..Job::default() }));
+        {
+            let mut now = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if now.as_ref().is_some_and(|j| j.lock().unwrap_or_else(|e| e.into_inner()).running) { return Err("a download is already going".into()); }
+            *now = Some(job.clone());
+        }
+        self.behind("photos", move |s| download(s, &p, &ids, &folder, fetch, &job));
+        Ok(total)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_state(&self) -> Result<Value, String> {
+        self.photos_unlocked()?;
+        let job = self.this_sitting().and_then(|s| s.memory(|d: &mut Downloads| d.0.clone())).ok_or("locked")?;
+        let job = job.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let j = job.map(|j| j.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default();
+        Ok(json!({ "running": j.running, "stopped": j.stopped, "total": j.total, "done": j.done, "saved": j.done - j.failed.len(), "failed": j.failed }))
+    }
+
+    /// No more of it: the file being fetched is not written either.
+    #[cfg(not(target_os = "android"))]
+    fn photos_download_stop(&self) -> Result<Value, String> {
+        self.photos_unlocked()?;
+        let slot = self.this_sitting().and_then(|s| s.memory(|d: &mut Downloads| d.0.clone())).ok_or("locked")?;
+        if let Some(job) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+            if j.running { j.running = false; j.stopped = true; }
+        }
+        Ok(json!({ "ok": true }))
     }
 
     /// Native file picks keep at most one bounded original resident; large
@@ -640,6 +699,40 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
+        if what == "deep" {
+            // the person zoomed in: the original, from this device or read
+            // from the boxes, decoded for its pieces ("/<token>/d/...")
+            let i = id(action)?;
+            let at = p.read().unwrap_or_else(|e| e.into_inner()).original_at(&i, shown)?;
+            let o = opened(self)?;
+            let had = {
+                let mut z = o.zoomed();
+                // the last one's memory goes before this one's is taken
+                if z.id != Some(i) { *z = Zoomed { id: Some(i), deep: None }; }
+                z.deep.clone()
+            };
+            let deep = match had {
+                Some(d) => d,
+                None => {
+                    let made = Arc::new(commonty_photos_render::Deep::open(&commonty_photos_store::library::read_original(&b, &at)?)?);
+                    let mut z = o.zoomed();
+                    // left meanwhile, or Hidden closed: nothing is kept
+                    if z.id != Some(i) { return Err("no longer shown".into()); }
+                    z.deep = Some(made.clone());
+                    made
+                }
+            };
+            let (width, height) = deep.size();
+            return Ok(json!({ "width": width, "height": height }));
+        }
+        if what == "deepDone" {
+            // left, or another photo shown: its memory is let go
+            let i = id(action)?;
+            let o = opened(self)?;
+            let mut z = o.zoomed();
+            if z.id == Some(i) { *z = Zoomed::default(); }
+            return Ok(json!({ "ok": true }));
+        }
         if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "album" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
@@ -707,8 +800,23 @@ impl PhotosExt for Device {
                 lib.album_restore(&b, &album, was)?;
                 Ok(json!({ "ok": true }))
             }
-            "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" => {
+            "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" | "albumDiscard" => {
                 let album = album_id(action)?;
+                // what a delete may depend on is what is stored, not a page's list
+                let stored = || Blobs::get(&b, &format!("photos/a/{album}")).ok().and_then(|x| serde_json::from_slice::<commonty_photos_core::library::Album>(&x).ok());
+                // a new album left alone: it goes only if nothing was done to it
+                if what == "albumDiscard" {
+                    let untouched = lib.album_kept(&album).is_some_and(|(_, d)| d == Default::default())
+                        && stored().is_some_and(|a| a.items.is_empty() && action["name"] == a.name.as_str());
+                    if untouched { lib.album(&b, &album, |l| { l.albums.remove(&album); Ok(()) })?; }
+                    return Ok(json!({ "discarded": untouched }));
+                }
+                // shared, and given up only if every photo in it went along
+                if let ("albumDelete", Some(shared)) = (what, action["shared"].as_array()) {
+                    let gone: std::collections::HashSet<&str> = shared.iter().filter_map(Value::as_str).collect();
+                    let kept = stored().ok_or("no such album")?.items.iter().filter(|i| !gone.contains(hex::encode(i).as_str())).count();
+                    if kept > 0 { return Ok(json!({ "kept": kept })); }
+                }
                 let was = (what == "albumDelete").then(|| lib.album_kept(&album)).flatten();
                 let entries = ids.clone();
                 let name = action["name"].as_str().unwrap_or("").to_string();
@@ -727,15 +835,15 @@ impl PhotosExt for Device {
             // its name, description, cover and kind of order: what is given
             "albumEdit" => {
                 let album = album_id(action)?;
+                // all of it is checked first: nothing is half done
+                let has = lib.library().albums.get(&album).ok_or("no such album")?;
+                if action["name"].as_str().is_some_and(|n| n.trim().is_empty() || n.len() > 256) { return Err("an album needs a name".into()); }
+                if action["cover"].as_str().is_some_and(|c| !has.items.iter().any(|i| hex::encode(i) == c)) { return Err("that photo is not in the album".into()); }
                 if let Some(name) = action["name"].as_str() {
                     lib.album(&b, &album, |l| l.album_rename(&album, name))?;
                 }
                 let about: Option<String> = action["about"].as_str().map(|t| t.chars().take(1000).collect());
-                let cover = match action["cover"].as_str() {
-                    Some(c) if lib.library().albums.get(&album).is_some_and(|a| a.items.iter().any(|i| hex::encode(i) == c)) => Some(c.to_string()),
-                    Some(_) => return Err("that photo is not in the album".into()),
-                    None => None,
-                };
+                let cover = action["cover"].as_str().map(str::to_string);
                 let by_hand = action["manual"].as_bool();
                 if about.is_some() || cover.is_some() || by_hand.is_some() {
                     lib.album_details(&b, &album, |d| {
@@ -768,6 +876,16 @@ impl PhotosExt for Device {
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
         if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
+        if kind == "d" {
+            // a piece of the photo zoomed into: "<level>/<column>-<row>/<id>"
+            let mut at = rest.splitn(3, '/');
+            let level = at.next().and_then(|l| l.parse().ok()).ok_or("no such picture")?;
+            let (c, r) = at.next().and_then(|p| p.split_once('-')).and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))).ok_or("no such picture")?;
+            let i = at.next().and_then(commonty_photos_core::fingerprint::parse).ok_or("no such picture")?;
+            o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&[i], self.hidden_open())?;
+            let held = { let z = o.zoomed(); z.deep.clone().filter(|_| z.id == Some(i)) }.ok_or("no such picture")?;
+            return Ok((held.piece(level, c, r)?, "image/jpeg", false));
+        }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),
@@ -836,6 +954,67 @@ fn checked(lib: &Photos, action: &Value, shown: bool) -> Result<Vec<[u8; 32]>, S
     Ok(ids)
 }
 
+/// Reads the original kept under a name, from this device or a box.
+#[cfg(not(target_os = "android"))]
+pub type Fetch = Box<dyn Fn(&Device, &str) -> Result<Vec<u8>, String> + Send>;
+#[cfg(not(target_os = "android"))]
+fn fetch_original() -> Fetch { Box::new(|d, at| commonty_photos_store::library::read_original(&Store(d), at)) }
+
+// the download of several originals under way, or the last one
+#[cfg(not(target_os = "android"))]
+#[derive(Clone, Default)]
+struct Job { total: usize, done: usize, failed: Vec<String>, running: bool, stopped: bool }
+#[cfg(not(target_os = "android"))]
+#[derive(Default)]
+struct Downloads(Arc<Mutex<Option<Arc<Mutex<Job>>>>>);
+#[cfg(not(target_os = "android"))]
+impl OfSitting for Downloads {
+    const APP: &'static str = "photos";
+}
+
+// one original at a time, the library held only to look each one up: a box
+// that does not answer holds up nothing else. A file that fails is named and
+// the rest go on
+#[cfg(not(target_os = "android"))]
+fn download(s: &Sitting, p: &RwLock<Photos>, ids: &[[u8; 32]], folder: &std::path::Path, fetch: Fetch, job: &Mutex<Job>) {
+    let job = || job.lock().unwrap_or_else(|e| e.into_inner());
+    for i in ids {
+        if !s.now() || !job().running { break; }
+        let found = {
+            let lib = p.read().unwrap_or_else(|e| e.into_inner());
+            let shown = s.device().hidden_open();
+            lib.get(i, shown).map(|item| item.name.clone()).zip(lib.original_at(i, shown).ok())
+        };
+        let (name, saved) = match found {
+            Some((name, at)) => {
+                let saved = fetch(s.device(), &at).and_then(|bytes| {
+                    // stopped or locked while it was fetched: not written
+                    if !s.now() || !job().running { return Ok(()); }
+                    save_new(folder, &name, &bytes)
+                });
+                (name, saved)
+            }
+            None => ("A photo no longer here".into(), Err("gone".into())),
+        };
+        let mut j = job();
+        if !j.running { break; }
+        j.done += 1;
+        if let Err(e) = saved {
+            eprintln!("photos: {name} not downloaded: {e}");
+            j.failed.push(name);
+        }
+    }
+    job().running = false;
+}
+
+// Windows takes these for devices, whatever follows the first dot
+#[cfg(not(target_os = "android"))]
+fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}"));
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || port("COM") || port("LPT")
+}
+
 // A new file in `folder`, named as the photo is: only the last part of the
 // name (it may come from another device or an import), numbered if taken
 #[cfg(not(target_os = "android"))]
@@ -845,6 +1024,8 @@ fn save_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), St
     let name: String = name.chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).take(180).collect();
     let name = name.trim_start_matches('.').trim_end_matches(['.', ' ']);
     let name = if name.is_empty() { "photo" } else { name };
+    let name = if reserved(name) { format!("_{name}") } else { name.to_string() };
+    let name = name.as_str();
     let (stem, ext) = match name.rfind('.') { Some(i) => name.split_at(i), None => (name, "") };
     for n in 1..10_000 {
         let file = if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") };
@@ -957,11 +1138,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let into = tmp.path().join("in");
         std::fs::create_dir(&into).unwrap();
-        for name in ["a.jpg", "a.jpg", "../../a.jpg", "..\\..\\b.jpg", "/etc/c.jpg", "..", ".hidden", "n:u\0l?.jpg"] {
+        for name in ["a.jpg", "a.jpg", "../../a.jpg", "..\\..\\b.jpg", "/etc/c.jpg", "..", ".hidden", "n:u\0l?.jpg",
+            "con", "Com1.jpg", "lpt9.tar.gz", "aux .txt", "COM\u{b2}", "console.jpg", "com10.jpg"] {
             super::save_new(&into, name, name.as_bytes()).unwrap();
         }
         let names: std::collections::BTreeSet<String> = std::fs::read_dir(&into).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        let want = ["a.jpg", "a (2).jpg", "a (3).jpg", "b.jpg", "c.jpg", "photo", "hidden", "nul.jpg"];
+        let want = ["a.jpg", "a (2).jpg", "a (3).jpg", "b.jpg", "c.jpg", "photo", "hidden", "_nul.jpg",
+            "_con", "_Com1.jpg", "_lpt9.tar.gz", "_aux .txt", "_COM\u{b2}", "console.jpg", "com10.jpg"];
         assert_eq!(names, want.iter().map(|n| n.to_string()).collect());
         assert_eq!(std::fs::read(into.join("a.jpg")).unwrap(), b"a.jpg", "the first is as it was");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "nothing outside the folder");

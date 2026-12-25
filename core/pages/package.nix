@@ -6,25 +6,9 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  src = root: files: lib.fileset.toSource { inherit root; fileset = lib.fileset.unions files; };
   members =
     lib.getAttrs [ "commonty-pages-core" "commonty-pages-engine" ]
-      (rust.workspace {
-        commonty-pages-core = src ./core [
-          ./core/Cargo.toml
-          ./core/src
-          ./core/tests
-        ];
-        commonty-pages-engine = src ./engine [
-          ./engine/Cargo.toml
-          ./engine/src
-          ./engine/tests
-        ];
-        commonty-accounts-core = src ../accounts/core [
-          ../accounts/core/Cargo.toml
-          ../accounts/core/src
-        ];
-      }).workspaceMembers;
+      (rust.workspace { }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-pages-tests" (

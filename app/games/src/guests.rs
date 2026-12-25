@@ -205,7 +205,7 @@ impl GuestsExt for Device {
         let carrier = keeper.facts(now()).hosted.iter().find(|h| h.thing == thing)?.carrier;
         let (addr, t, rt) = self.with_client(|c| self.net.box_dial_key(c, &carrier.0).ok_or_else(String::new)).ok()?;
         let ask = json!({ "node": node, "req": req }).to_string();
-        let got = rt.block_on(async move {
+        let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(ASK_WAIT, async {
                 let conn = t.dial(&addr, commonty_storage_net::game::ALPN).await.ok()?;
@@ -219,7 +219,7 @@ impl GuestsExt for Device {
             .await
             .ok()
             .flatten()
-        })?;
+        }))?;
         serde_json::from_slice::<Value>(&got).ok()?.get("ok").cloned()
     }
 
@@ -253,9 +253,9 @@ impl GuestsExt for Device {
         let address = s["address"].as_str().unwrap_or_default().to_string();
         let (stack, ip) = self.privnet.reach(&address).ok_or("not on the server's network yet: the app is still connecting")?;
         let (_, rt, _) = self.net.router().ok_or("not connected")?;
-        rt.block_on(async move {
+        commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), stack.open(std::net::SocketAddr::new(ip, 1))).await;
-        });
+        }));
         Ok(json!({ "address": address }))
     }
 }

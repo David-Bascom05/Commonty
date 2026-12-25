@@ -6,6 +6,7 @@
 import "../../kit/button.js";
 import "../../kit/field.js";
 import "./parts.js";
+import { iconButton } from "../../shared/photo/parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, toast, fail } from "../../app.js";
@@ -91,7 +92,7 @@ export function librarySelect({ scroller, head, view, months }) {
   const count = el("h2");
   const add = el("c-button", { label: "Add to album", size: "small", onclick: () => chooseAlbum([...chosen], () => start(false)) });
   const bar = el("div", { className: "ph-head ph-pick-bar", hidden: true },
-    el("c-icon-button", { label: "Done", icon: "x", onclick: () => start(false) }), count, el("span", { className: "grow" }), add);
+    iconButton("Done", "x", () => start(false), { className: "ph-plain" }), count, el("span", { className: "grow" }), add);
   const toggle = el("c-button", { label: "Select", size: "small", variant: "secondary", onclick: () => start(true) });
   head.after(bar);
   const mark = (t) => {

@@ -9,35 +9,9 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   member =
-    (rust.workspace {
-      commonty-transport = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./src
-          ./tests
-          # the box's QUIC firewall, which tests/preaccept_memory.rs reads
-          ./firewall.nft
-        ];
-      };
-    }).workspaceMembers.commonty-transport;
+    (rust.workspace { }).workspaceMembers.commonty-transport;
   nat =
-    (rust.workspace {
-      commonty-transport-testing = lib.fileset.toSource {
-        root = ./testing;
-        fileset = lib.fileset.unions [
-          ./testing/Cargo.toml
-          ./testing/src
-        ];
-      };
-      commonty-transport = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./src
-        ];
-      };
-    }).workspaceMembers.commonty-transport-testing.build;
+    (rust.workspace { }).workspaceMembers.commonty-transport-testing.build;
 in
 if testing then
   nat

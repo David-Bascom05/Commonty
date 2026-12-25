@@ -9,11 +9,13 @@
 import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
-import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
+import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photoAlbums, photoAlbum } from "./albums.js";
 import { librarySelect } from "./pick.js";
+import { photo, playIn } from "./viewer.js";
+import { photoEdit } from "./editor.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -33,9 +35,11 @@ const hi = devicePixelRatio > 1.5;
 export const tileBase = () => base;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
+// a piece of a photo's original at its own size, for a zoomed view (look.js)
+export const deepUrl = (id, level, c, r) => `${base}d/${level}/${c}-${r}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
-const videoUrl = (id) => `${base}m/${id}`;
+export const videoUrl = (id) => `${base}m/${id}`;
 // The videos on screen when the grid stops, readied to play before a tap
 // (video.js, hold): each a paused player in the page, out of sight, that
 // the viewer takes over.
@@ -57,19 +61,16 @@ function readyVideos(ids, url = videoUrl) {
 }
 
 // What opening a photo shows: the screen picture fitted to the viewer's
-// stage in device pixels (photos.css, .ph-stage), made by the device as a
+// stage in device pixels (viewer.css, .ph-stage), made by the device as a
 // bitmap, so the window only copies pixels and draws them one for one.
-const INFO = 340, BAR = 60, PAD_X = 16, PAD_T = 8, PAD_B = 20;
 function stageBox() {
   const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header")) || 0;
-  const w = innerWidth - (innerWidth > 720 ? INFO : 0) - 2 * PAD_X;
-  const h = innerHeight - header - BAR - PAD_T - PAD_B;
-  return [Math.max(1, Math.round(w * devicePixelRatio)), Math.max(1, Math.round(h * devicePixelRatio))];
+  return [Math.max(1, Math.round(innerWidth * devicePixelRatio)), Math.max(1, Math.round((innerHeight - header) * devicePixelRatio))];
 }
-const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${id}`; };
+export const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${id}`; };
 // the device fits these to the viewer next, on its own threads, before
 // anything asked earlier (photos_fit.rs)
-function fitAhead(ids) {
+export function fitAhead(ids) {
   if (!ids.length) return;
   const [w, h] = stageBox();
   invoke("photos", { action: { do: "ahead", ids: ids.slice(0, 200), fit: `${w}x${h}` } }).catch(() => {});
@@ -88,12 +89,13 @@ export function decoded(url) {
 }
 
 // The grid's pictures (photos.md, Browsing): each read, decoded and fitted
-// to its tile's size in device pixels by a worker (tiles.js), off the
-// page's thread, and drawn into a canvas of its own that keeps its pixels.
-// An <img> the window had decoded was decoded again on the page's thread
-// as it came on screen (WebKit lets go of small pictures' pixels and
-// decodes them as it paints): 2.6 ms of every frame of a scroll, all of a
-// frame on a laptop busy with builds (2026-12-19). At most DECODING_MOST
+// to its tile's size in device pixels by the page (createImageBitmap, then
+// one draw into a canvas of its own that keeps its pixels). An <img> the
+// window had decoded was decoded again on the page's thread as it came on
+// screen (WebKit lets go of small pictures' pixels and decodes them as it
+// paints): 2.6 ms of every frame of a scroll, all of a frame on a laptop
+// busy with builds (2026-12-19). Decoded here, not in a worker: WebKitGTK's
+// worker does not hold createImageBitmap in a composited window. At most DECODING_MOST
 // at once, the most wanted first: what a tile waits on before what is read
 // ahead, and a newer read-ahead drops what of the last still waits. Kept
 // within a budget in bytes, the least recently wanted out first; one made
@@ -103,43 +105,48 @@ const tiles = new Map(); // url -> { p, key, url, px, urgent, waiting }
 let tileBytes = 0;
 const MOST_TILE_BYTES = 160 * 2 ** 20;
 const DECODING_MOST = 6;
-let waiting = [], decodingTiles = 0, jobs = 0;
-const asked = new Map(); // job -> entry
-let worker = null;
-// where no worker can read the pictures (an engine without one, or that
-// refuses its reads), the window decodes them as before
-let noWorker = typeof Worker === "undefined" || typeof createImageBitmap === "undefined";
-function tileWorker() {
-  // the walk's way back to decoding on the page's thread, which
-  // PhotosScrollLoad must tell apart (walk.rs)
-  if (window.__walkTilesByWindow) return null;
-  if (worker || noWorker) return worker;
-  try {
-    worker = new Worker(new URL("./tiles.js", import.meta.url));
-    worker.onmessage = ({ data }) => {
-      const r = asked.get(data.job);
-      asked.delete(data.job);
-      if (!r) return;
-      if (data.cannot) { noWorker = true; worker?.terminate(); worker = null; for (const x of asked.values()) byWindow(x); asked.clear(); byWindow(r); return; }
-      done(r, data.bitmap ? canvasOf(data.bitmap, r.px) : null);
-    };
-  } catch { noWorker = true; }
-  return worker;
-}
-function canvasOf(bitmap, px) {
-  const c = el("canvas", { width: px, height: px });
-  const flat = c.getContext("bitmaprenderer");
-  if (flat) flat.transferFromImageBitmap(bitmap);
-  else { c.getContext("2d").drawImage(bitmap, 0, 0); bitmap.close(); }
+let waiting = [], decodingTiles = 0;
+// the picture of a tile as the page decodes it: its bytes read and made a
+// bitmap, cut square from the middle and fitted to the tile's size in one
+// draw, the bitmap let go
+function cropOf(bitmap, px) {
+  const c = el("canvas", { width: px, height: px }), side = Math.min(bitmap.width, bitmap.height);
+  // in memory, not on the GPU: WebKitGTK draws nothing of a GPU canvas that
+  // was taken out of the page and put back (every tile, after the viewer)
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingQuality = "high";
+  g.drawImage(bitmap, Math.floor((bitmap.width - side) / 2), Math.floor((bitmap.height - side) / 2), side, side, 0, 0, px, px);
+  bitmap.close();
   return c;
 }
-// what the grid did, for the walk's PhotosScrollLoad: tiles the page's own
-// thread decoded, the most decodes at once, draws, and videos read ahead
-export const tileStats = { byPage: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
-function byWindow(r) {
-  tileStats.byPage++;
+async function byBitmap(r) {
+  let answer;
+  try {
+    answer = await fetch(r.url);
+  } catch {
+    // a read the page may not make: the window's own <img> reads it
+    return byImage(r);
+  }
+  let c = null;
+  try {
+    if (!answer.ok) throw new Error(String(answer.status));
+    c = cropOf(await createImageBitmap(await answer.blob()), r.px);
+  } catch {
+    // no picture for this one (none made, or one this engine cannot read)
+  }
+  done(r, c);
+}
+// what the grid did, for the walk's PhotosScrollLoad: tiles decoded, the most decodes at once, draws, and videos read ahead
+export const tileStats = { decodes: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
+function byImage(r) {
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
+}
+// where the engine has no bitmaps the window decodes them as before (the
+// walk's way back to that, which PhotosScrollLoad must tell apart: walk.rs)
+function decodeTile(r) {
+  tileStats.decodes++;
+  if (window.__walkTilesByImage || typeof createImageBitmap === "undefined") byImage(r); else byBitmap(r);
 }
 function done(r, got) {
   decodingTiles--;
@@ -182,15 +189,11 @@ function pumpTiles() {
     r.waiting = false;
     decodingTiles++;
     tileStats.inFlightMost = Math.max(tileStats.inFlightMost, decodingTiles);
-    if (!tileWorker()) { byWindow(r); continue; }
-    const job = ++jobs;
-    asked.set(job, r);
-    // the app's one message to a worker of its own (audit.rs, OWN_WORKER_CALLS)
-    worker.postMessage({ job, url: r.url, px: r.px });
+    decodeTile(r);
   }
 }
 // a tile's picture, `px` device pixels square: a canvas, an <img> where no
-// worker could make one, or null when there is none to draw
+// bitmap could be made, or null when there is none to draw
 function tilePicture(url, px) {
   const r = tileEntry(url, px, true);
   pumpTiles();
@@ -208,10 +211,10 @@ const tilePx = (cssPx) => Math.max(1, Math.round(cssPx * devicePixelRatio));
 // Screen pictures decoded ahead, within a budget in bytes of decoded
 // pixels: what is on screen and near it in the grid, the neighbours of the
 // open photo. The least recently wanted go first.
-const views = new Map(); // url -> { p, bytes }
+export const views = new Map(); // url -> { p, bytes }
 let viewBytes = 0;
 const MOST_VIEW_BYTES = Math.min(256, (navigator.deviceMemory ?? 8) * 32) * 2 ** 20;
-function picture(id) {
+export function picture(id) {
   const url = viewUrl(id);
   let v = views.get(url);
   if (v) { views.delete(url); views.set(url, v); return v.p; }
@@ -231,7 +234,7 @@ function picture(id) {
 // the photos to have ready, most wanted first: as many as the budget holds,
 // a few decoding at once; a new list replaces what still waits
 let wanted = [], decoding = 0;
-function ahead(ids) {
+export function ahead(ids) {
   const [w, h] = stageBox();
   if (window.__photos) window.__photos.aheadSize = `${w}x${h}`;
   const fit = ids.slice(0, Math.max(1, Math.floor(MOST_VIEW_BYTES / (w * h * 4))));
@@ -245,12 +248,6 @@ function pump() {
     decoding++;
     picture(wanted.shift()).finally(() => { decoding--; pump(); });
   }
-}
-// a picture shown at its own size in device pixels
-function oneForOne(img) {
-  img.style.width = `${img.naturalWidth / devicePixelRatio}px`;
-  img.style.height = `${img.naturalHeight / devicePixelRatio}px`;
-  return img;
 }
 
 // view/month -> { count, p }: a month read again when the summary counts
@@ -298,39 +295,6 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
-// Words on a photo drawn by this device's renderer (photos-render, layer),
-// the one its export uses, so the editor shows exactly what saving makes on
-// every window engine: the words alone, laid over the editor's canvas. A
-// layer not made yet is asked for and `then` called once it is
-const layers = new Map(); // what and where -> { canvas, left, top } | null | "asked"
-const MOST_LAYERS = 32;
-function wordsLayer(text, x, y, px, color, then) {
-  const key = JSON.stringify([text, x, y, px, color]);
-  const had = layers.get(key);
-  if (had !== undefined) return had === "asked" ? null : had;
-  layers.set(key, "asked");
-  while (layers.size > MOST_LAYERS) layers.delete(layers.keys().next().value);
-  window.__wordsAsked = (window.__wordsAsked ?? 0) + 1;
-  const asked = performance.now();
-  invoke("photos", { action: { do: "textLayer", text, x, y, px } }).then((l) => {
-    window.__wordsMs = performance.now() - asked;
-    window.__wordsRenderMs = (l.renderUs ?? 0) / 1000;
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
-    const cover = Uint8Array.from(atob(l.cover), (c) => c.charCodeAt(0));
-    let made = null;
-    if (l.width && l.height) {
-      const d = new ImageData(l.width, l.height);
-      for (let i = 0; i < cover.length; i++) { d.data[4 * i] = r; d.data[4 * i + 1] = g; d.data[4 * i + 2] = b; d.data[4 * i + 3] = cover[i]; }
-      const canvas = el("canvas", { width: l.width, height: l.height });
-      canvas.getContext("2d").putImageData(d, 0, 0);
-      made = { canvas, left: l.left, top: l.top };
-    }
-    layers.set(key, made);
-    then();
-  }).catch((e) => { layers.delete(key); fail(e); }).finally(() => { window.__wordsDrawn = (window.__wordsDrawn ?? 0) + 1; });
-  return null;
-}
-
 const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
@@ -349,7 +313,8 @@ const VIEWS = [
 // Hidden and its photos
 let hiddenOpen = false;
 let inHidden = false;
-function leftHidden() {
+export function nowIn(hidden) { inHidden = hidden; }
+export function leftHidden() {
   inHidden = false;
   setTimeout(() => {
     if (inHidden || !hiddenOpen) return;
@@ -449,6 +414,7 @@ export const photos = {
     const GAP = 4, HEAD = 44;
     let summary = [];
     const rows = new Map(); // index -> element
+    let left = false; // another screen is shown
     const began = performance.now();
     // readying: screen pictures still to decode; aheadAt, scrolledAt and
     // resizedAt say whether the grid has asked for them since it last moved
@@ -503,6 +469,11 @@ export const photos = {
     async function fill(rowEl, r) {
       let entries;
       try { entries = await month(view, r.month, r.count); } catch { return; }
+      // a row taken out meanwhile (scrolled past, the grid built again or
+      // left) fills nothing: a picture is one canvas, and it would take it
+      // from the tile on screen
+      const gone = () => left || rowEl.parentNode !== sizer;
+      if (gone()) return;
       const part = entries.slice(r.start, r.start + cols);
       for (const e of part) {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
@@ -523,6 +494,7 @@ export const photos = {
         if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
         tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
+          if (gone()) return;
           if (!pic) { none(); return; }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
@@ -671,7 +643,7 @@ export const photos = {
     // photos, so the first screen waits on a single round trip. Slow or
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
-    let asking = 0, again = 0, left = false;
+    let asking = 0, again = 0;
     const open = () => {
       if (left) return;
       const n = ++asking;
@@ -730,250 +702,6 @@ function duration(ms) {
   const s = Math.round(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-
-// One photo: its screen picture, already decoded when it was opened from
-// the grid; the details beside it; neighbours decoded ahead.
-// A stored video played in `stage` (the viewer's, or a shared album's):
-// the player readied from the grid when there is one, else made now; one
-// this window cannot play says so and offers the original (`download`, the
-// download request's ids). `opened` is when it was asked for: the walk
-// times its start from it. Returns its stop.
-function playIn(stage, url, id, opened, download) {
-  const got = takeVideo(url);
-  const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
-  const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
-  const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id } });
-  v.controls = true;
-  v.ariaLabel = "Video";
-  v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
-  stage.replaceChildren(v);
-  const cannot = (why) => {
-    if (stage.firstChild !== v) return;
-    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
-    stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
-    URL.revokeObjectURL(address);
-  };
-  if (!source) { cannot("this window has no MediaSource"); return null; }
-  // turned in the viewer when the window does not turn it: fitted to the
-  // stage the other way round
-  const turned = (deg) => {
-    const quarter = deg === 90 || deg === 270;
-    const pad = 32;
-    // fitted again whenever the stage changes size (a window made smaller)
-    const fit = () => {
-      if (!stage.isConnected) { seen.disconnect(); return; }
-      const box = stage.getBoundingClientRect();
-      const [w, h] = [v.videoWidth, v.videoHeight];
-      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
-      v.style.width = `${w * s}px`;
-      v.style.height = `${h * s}px`;
-    };
-    const seen = new ResizeObserver(fit);
-    v.style.maxWidth = v.style.maxHeight = "none";
-    fit();
-    seen.observe(stage);
-    v.style.transform = `rotate(${deg}deg)`;
-    v.dataset.turned = String(deg);
-    // the window's own controls would turn with the picture: these stay upright
-    v.controls = false;
-    const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-    const toggle = el("button", { type: "button", className: "ph-act", ariaLabel: "Pause", onclick: () => (v.paused ? v.play() : v.pause()) }, icon("pause", 20));
-    const shows = (what) => { toggle.ariaLabel = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
-    const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
-      oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
-    const time = el("span", { className: "ph-time", text: "0:00" });
-    v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
-    v.addEventListener("play", () => shows("pause"));
-    v.addEventListener("pause", () => shows("play"));
-    stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
-  };
-  return got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
-}
-
-export const photo = {
-  frame: "app",
-  service: "Photos",
-  render(p) {
-    // from the tap that opened it, to the frame that shows its picture
-    const opened = p.tapped ?? performance.now();
-    window.__photoShown = -1;
-    window.__videoStarted = -1;
-    // where the time went, ms from the tap, for the walk's PhotoOpen note
-    const had = views.get(viewUrl(p.id));
-    const phases = (window.__photoPhases = { render: Math.round(performance.now() - opened),
-      had: had ? (had.done ? "decoded" : "decoding") : "none", views: views.size, size: viewUrl("").split("/").slice(-2)[0], aheadSize: window.__photos?.aheadSize });
-    const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
-    const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
-    const view = p.view ?? "timeline";
-    const stage = el("div", { className: "ph-stage" });
-    const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
-    const bar = el("div", { className: "ph-bar" });
-    const wrap = el("div", { className: "ph-viewer" }, el("div", { className: "ph-left" }, bar, stage), info);
-    let list = [], at = 0;
-    // a video plays at once, at full quality, from where it was tapped
-    // the stop of the video playing now, if one is
-    let stopVideo = null;
-    inHidden = view === "hidden";
-    photo.leave = () => { stopVideo?.(); leftHidden(); };
-    const play = (e) => {
-      stopVideo?.();
-      wrap.querySelector(".ph-controls")?.remove();
-      stopVideo = playIn(stage, videoUrl(e.id), e.id, opened, { id: e.id });
-    };
-    const show = (i) => {
-      at = i;
-      const e = list[i];
-      if (!e) return;
-      if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
-      const had = views.has(viewUrl(e.id));
-      picture(e.id).then((img) => {
-        phase(had ? "ready" : "decoded");
-        if (list[at] !== e) return;
-        if (img && stage.firstChild === img) return;
-        stage.replaceChildren(img ? oneForOne(img) : el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
-        if (img) shownNow();
-      });
-      const next = [i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id);
-      fitAhead(next);
-      ahead(next);
-      details(e);
-    };
-    const act = (label, ic, f) => el("button", { type: "button", className: "ph-act", ariaLabel: label, title: label, onclick: f }, icon(ic, 20));
-    const change = async (what, extra = {}) => {
-      try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
-    };
-    bar.append(
-      act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
-      el("span", { className: "grow" }),
-      act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
-      act("Edit", "code", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
-      act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
-      view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-        : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
-    );
-    async function details(e) {
-      let d;
-      try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
-      const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
-      const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
-      info.replaceChildren(el("h2", { text: "Details" }), el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
-        row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from));
-    }
-    stage.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
-    wrap.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
-    // the picture first, from what was decoded on the way here
-    if (p.media === 1) ready().then(() => { if (!stage.firstChild) play({ id: p.id }); });
-    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
-    // the month around it, for swiping; one not in that month (moved, or just
-    // added) stays what is shown, alone, never replaced by another
-    ready().then(() => month(view, p.month)).then((entries) => {
-      const i = entries.findIndex((e) => e.id === p.id);
-      list = i >= 0 ? entries : [{ id: p.id, media: p.media ?? 0 }];
-      show(Math.max(0, i));
-    });
-    // built: this function done; task: the opening's whole task done (the
-    // grid taken out, the viewer put in and laid out)
-    phase("built");
-    queueMicrotask(() => phase("task"));
-    return wrap;
-  },
-};
-
-// Editing: rotate, crop and straighten, the four adjustments and markup,
-// kept as a recipe; the original is never touched.
-export const photoEdit = {
-  frame: "app",
-  service: "Photos",
-  render(p) {
-    inHidden = p.view === "hidden";
-    photoEdit.leave = leftHidden;
-    const recipe = { turns: 0, flip: false, straighten: 0, brightness: 0, contrast: 0, warmth: 0, saturation: 0, markup: [] };
-    const holder = el("div", { className: "ph-edit-img" });
-    ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) { i.alt = ""; holder.replaceChildren(i); drawMarks(); } });
-    // markup is drawn on a canvas over the picture, from the recipe
-    const svg = el("canvas", { className: "ph-mark" });
-    const canvas = el("div", { className: "ph-edit-stage" }, holder, svg);
-    const look = () => {
-      holder.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
-      canvas.style.transform = `rotate(${recipe.turns * 90 + recipe.straighten}deg) scaleX(${recipe.flip ? -1 : 1})`;
-    };
-    const slider = (label, key, min = -100, max = 100) => el("label", { className: "ph-slider" }, el("span", { text: label }),
-      el("input", { type: "range", min, max, value: 0, oninput: (e) => { recipe[key] = key === "straighten" ? Number(e.target.value) : e.target.value / 100; look(); } }));
-    let tool = "pen", colour = "#E0A21B", drawing = null;
-    const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" });
-    const tools = el("div", { className: "ph-tools" }, ...["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) =>
-      el("button", { type: "button", className: "ph-btn", text: t === "rect" ? "Rectangle" : t[0].toUpperCase() + t.slice(1), onclick: () => { tool = t; } })));
-    const colours = el("div", { className: "ph-colours" }, ...["#E0A21B", "#B3401F", "#FFFFFF", "#1A1F1C", "#1D5C42", "#1D4470"].map((c) =>
-      el("button", { type: "button", ariaLabel: `Colour ${c}`, style: `background:${c}`, onclick: () => { colour = c; } })));
-    const at = (e) => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
-    const drawMarks = () => {
-      const r = svg.getBoundingClientRect();
-      svg.width = Math.max(1, Math.round(r.width * devicePixelRatio));
-      svg.height = Math.max(1, Math.round(r.height * devicePixelRatio));
-      const g = svg.getContext("2d");
-      const W = svg.width, H = svg.height;
-      for (const m of recipe.markup) {
-        g.strokeStyle = g.fillStyle = m.color;
-        g.lineWidth = (m.width ?? 0.01) * W;
-        g.lineCap = g.lineJoin = "round";
-        g.globalAlpha = m.highlighter ? 0.45 : 1;
-        g.beginPath();
-        if (m.kind === "pen") { m.points.forEach((p, i) => (i ? g.lineTo(p.x * W, p.y * H) : g.moveTo(p.x * W, p.y * H))); g.stroke(); }
-        else if (m.kind === "arrow") {
-          const [x1, y1, x2, y2] = [m.from.x * W, m.from.y * H, m.to.x * W, m.to.y * H];
-          const a = Math.atan2(y2 - y1, x2 - x1), h = g.lineWidth * 4;
-          g.moveTo(x1, y1); g.lineTo(x2, y2);
-          g.moveTo(x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)); g.lineTo(x2, y2); g.lineTo(x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5));
-          g.stroke();
-        } else if (m.kind === "rect") { g.strokeRect(m.rect.x * W, m.rect.y * H, m.rect.w * W, m.rect.h * H); }
-        else if (m.kind === "ellipse") { g.ellipse((m.rect.x + m.rect.w / 2) * W, (m.rect.y + m.rect.h / 2) * H, m.rect.w * W / 2, m.rect.h * H / 2, 0, 0, 2 * Math.PI); g.stroke(); }
-        else {
-          // drawn by this device as its export draws them, laid on when ready
-          const l = wordsLayer(m.text, m.at.x * W, m.at.y * H, m.size * W, m.color, drawMarks);
-          if (l) g.drawImage(l.canvas, l.left, l.top);
-        }
-      }
-      g.globalAlpha = 1;
-    };
-    svg.addEventListener("pointerdown", (e) => {
-      const a = at(e);
-      if (tool === "text") { const text = words.value.trim(); if (text) { recipe.markup.push({ kind: "text", at: a, text, color: colour, size: 0.05 }); drawMarks(); } else words.focus(); return; }
-      drawing = tool === "pen" || tool === "highlighter" ? { kind: "pen", points: [a], color: colour, width: tool === "highlighter" ? 0.03 : 0.008, highlighter: tool === "highlighter" }
-        : tool === "arrow" ? { kind: "arrow", from: a, to: a, color: colour, width: 0.008 } : { kind: tool, rect: { x: a.x, y: a.y, w: 0.001, h: 0.001 }, color: colour, width: 0.008, start: a };
-      recipe.markup.push(drawing);
-      svg.setPointerCapture(e.pointerId);
-    });
-    svg.addEventListener("pointermove", (e) => {
-      if (!drawing) return;
-      const a = at(e);
-      if (drawing.kind === "pen") drawing.points.push(a);
-      else if (drawing.kind === "arrow") drawing.to = a;
-      else { const s = drawing.start; drawing.rect = { x: Math.min(s.x, a.x), y: Math.min(s.y, a.y), w: Math.max(0.001, Math.abs(a.x - s.x)), h: Math.max(0.001, Math.abs(a.y - s.y)) }; }
-      drawMarks();
-    });
-    svg.addEventListener("pointerup", () => { if (drawing) delete drawing.start; drawing = null; });
-    const save = async () => {
-      const r = { ...recipe, markup: recipe.markup.map(({ start, ...m }) => m) };
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
-    };
-    const revert = async () => {
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: null } }); toast("Back to the original"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
-    };
-    const panel = el("aside", { className: "ph-edit-panel" },
-      el("h2", { text: "Crop and rotate" }),
-      el("div", { className: "ph-tools" }, el("button", { type: "button", className: "ph-btn", text: "Rotate", onclick: () => { recipe.turns = (recipe.turns + 1) % 4; look(); } }),
-        el("button", { type: "button", className: "ph-btn", text: "Flip", onclick: () => { recipe.flip = !recipe.flip; look(); } })),
-      slider("Straighten", "straighten", -45, 45),
-      el("h2", { text: "Adjust" }), slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"),
-      el("h2", { text: "Markup" }), tools, words, colours,
-      el("button", { type: "button", className: "ph-btn", text: "Undo", onclick: () => { recipe.markup.pop(); drawMarks(); } }),
-      el("span", { className: "grow" }),
-      el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: revert }),
-      el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: save }));
-    return el("div", { className: "ph-edit" }, el("div", { className: "ph-edit-left" }, canvas), panel);
-  },
-};
 
 // A shared album's picture: its tile ("t") or its screen picture ("s"),
 // read by the device through the album (photos_albums.rs)

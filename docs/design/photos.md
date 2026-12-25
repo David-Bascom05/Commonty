@@ -180,11 +180,28 @@ at the size it is shown. It is met by making loading and drawing fast:
   epoch key (storage.md, Key hierarchy). A device reads which photos each
   pack holds from its table alone, and a pack's pictures when the screen
   shows its month: the visible screen first, read ahead at most a screen.
-  One read per pack, however many tiles ask at once. They are decoded off the main thread
-  with SIMD or hardware decoders and kept decoded in memory around the
-  viewport, with a prefetch window that grows with scroll speed. A tile not
-  decoded by the time it is on screen is a bug to fix, never something to
-  mask.
+  One read per pack, however many tiles ask at once. They are decoded
+  (`createImageBitmap`, by the page: the engine decodes with SIMD or hardware
+  decoders) and kept decoded in memory around the viewport, drawn once into a
+  canvas that keeps its pixels, with a prefetch window that grows with scroll
+  speed. A tile not decoded by the time it is on screen is a bug to fix,
+  never something to mask.
+  - Each canvas is kept in memory (`willReadFrequently`), not on the GPU:
+    WebKitGTK paints nothing of a GPU canvas taken out of the page and put
+    back, which is every tile after the viewer. Only a real GPU shows it.
+  - A picture is one canvas, so a row already taken out of the grid fills
+    nothing when its month comes late: it would take it from the tile shown.
+  - Not in a worker: the page decodes the tiles itself, as it must keep doing
+    in WebKitGTK's composited window. An `<img>` is not it either: WebKit
+    decodes it again on the page's thread as it paints (2.6 ms a frame,
+    2026-12-19). Measured by the walk's PhotosScrollLoad (300 frames of a
+    fling, llvmpipe, the same machine, 3 walks each): the worker 6.3 to 6.9
+    ms of the page's thread a frame and frame gaps p50 21 to 22, p95 40 to 42,
+    max 47 to 51 ms; the page decoding in two bitmaps 8.4 to 8.7 ms, gaps p50
+    25 to 26; the page decoding in one bitmap and one draw (what ships) 8.5 to
+    8.9 ms, gaps p50 21, p95 35 to 37, max 42 to 66 ms; `<img>` 5.6 to 6.5 ms,
+    gaps p50 20 to 23, p95 34 to 36. The fling is as smooth, the page's thread
+    does 2 ms more a frame.
 - Home readies Photos while it shows: the first screen's tiles, decoded, and,
   a moment later, the first video among them in a paused player. The window
   loads its video engine from disk the first time a video is readied, on the
@@ -231,7 +248,28 @@ at the size it is shown. It is met by making loading and drawing fast:
   100 ms; no frame over 16 ms, and no undecoded tile flinging at 50 photos a
   second; opening a photo shows the screen-resolution image under 50 ms; a
   video starts under 300 ms.
-- Full screen with swiping and pinch to zoom.
+- Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
+  shows): the photo fills the window. Arrows at its sides, and zoom buttons
+  with the percentage, come as the pointer moves and go once it rests 2
+  seconds; there is none at the first and last photo. The arrow keys and a
+  swipe go on too. The details are under the photo: scrolling down, the
+  info button or "i" brings them up.
+- Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a
+  double click goes to 100 % (one of the photo's pixels to one of the
+  screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
+  a drag or the plain wheel moves the photo, never past its edges, and
+  nothing goes to another photo.
+- A zoomed photo shows its original's own pixels. The device decodes the
+  original (photos-render, `Deep`), turned upright, and cuts it and halves
+  of it into pieces of 512 pixels; the window decodes only those in sight,
+  over the picture already there, so it never holds a large photo whole.
+  An original not on this device is read from the boxes meanwhile, and the
+  viewer says "Loading the original".
+- Threats, each with a test (app/photos `e2e.rs`, render `deep.rs`): a piece
+  of a hidden photo is refused while Hidden is closed, and what was decoded
+  of one goes as Hidden closes and at a lock; a piece of any photo but the
+  one zoomed into is refused; a piece outside the photo is an error; no
+  piece is kept by the window's cache.
 - Details: date, place, camera, size, albums.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
@@ -240,7 +278,7 @@ at the size it is shown. It is met by making loading and drawing fast:
   JPEG's, a raw's, a HEIC's Exif item), a video's movie header (mvhd); the
   file's own time only when it says nothing. Versions before 0.14 read
   neither for videos and HEIC, so those fell in the month their files were
-  copied (David's library, 2026-12-14). After an unlock, a computer reads
+  copied. After an unlock, a computer reads
   each such entry once (`dated` in the entry, synced) and moves it to its
   own date when the one it had is more than a day later, never otherwise
   (`app/tauri/src/photos_mend.rs`).
@@ -333,6 +371,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe.
+- The editor opens on what was saved, and every step can be undone until
+  Save. "Revert to original" is a step too: it undoes every edit where it
+  stands, and saving then takes the recipe off the photo, on every device.
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 
@@ -400,9 +441,24 @@ Threats, each with its test:
   filled, ordered and deleted with the client away, then read again from a
   closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
 - A deleted album coming back from what storage still lists: the same test.
+- An album page deleting on what it last read: the device deletes a new
+  album left alone only if it is empty and untouched, and one that was shared
+  only if nothing would stay behind
+  (`photos_an_album_is_discarded_only_empty_and_untouched`,
+  `photos_an_album_is_given_up_only_if_nothing_would_stay_behind`; the page,
+  tests/web/albums.test.mjs).
+- A change refused because another device's newer one is beside this
+  device's unsent one: both are taken in
+  (`photos_an_album_changed_on_two_devices_is_never_refused`).
+- An older app rewriting an album dropping its description, cover or order
+  (`an_older_app_rewriting_an_album_leaves_its_details`, core/photos/store).
+- A box that does not answer holding up the library while originals are
+  downloaded: the library is held only to look each one up; what was not
+  saved is named, and a download can be stopped
+  (`photos_a_download_holds_nothing_up_and_says_what_it_did_not_save`).
 - A photo's name writing outside the folder an album is downloaded to, or
   over a file there (names come from imports and other devices): only the
-  name's last part, always a new file
+  name's last part, always a new file, Windows' device names marked
   (`a_saved_original_stays_in_the_folder_and_writes_over_nothing`).
 
 ## Programs and services (the Photos API)
@@ -497,7 +553,7 @@ namespace must not learn which account reads or writes it.
 
 1. Shared content: boxes do not learn who; then organisations switched on.
 2. The library: what is kept, fingerprints, thumbnails, the timeline index.
-3. Import: Ente and Google Takeout; then David's 4,748 rescued photos.
+3. Import: Ente and Google Takeout; then an existing library.
 4. Backup: computers, then Android.
 5. The app: timeline, viewer, details, albums, favourites, map, hidden,
    Trash, search (version one), editing and markup.
@@ -587,7 +643,7 @@ The recent cache is one budget, "Keep recently viewed" (200 MB by default,
 0 allowed), shared by Photos, Movies, the map and Games' covers. Storage's cache keeps a
 bundle only until every piece of it is on a box that holds it now
 (`Cached::stored_safely`); the uploader lets it go then, and a one-time
-pass does the same for bundles stored before (David's 21 GB). A bundle not
+pass does the same for bundles stored before. A bundle not
 Stored is never let go.
 
 Git's mirrors are the one gap: whether a mirror can be let go safely
