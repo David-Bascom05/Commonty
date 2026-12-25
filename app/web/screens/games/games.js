@@ -18,7 +18,7 @@ const pages = new Map();
 // a lock: what was read of the person's servers and guests goes (the
 // catalogue is the app's own and stays)
 export function forgetSession() {
-  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); came.clear(); drawnAt = 0;
+  servers = null; pages.clear(); guestList = null; guestLists.clear(); modded.clear(); came.clear(); drawnAt = 0; asked = null;
 }
 
 export function loadLibrary() {
@@ -276,12 +276,19 @@ function doing(label, action, done, quiet = true) {
   return b;
 }
 
+// the one question open now, by its key: a redraw draws it open again
+let asked = null;
+
 // a destructive action confirmed in place
-function confirmed(label, sure, action, done) {
+function confirmed(key, label, sure, action, done) {
   const wrap = el("span", { className: "row confirm" });
-  const first = el("button", { type: "button", className: "quiet", text: label, onclick: () => wrap.replaceChildren(
-    typeof action === "function" ? el("button", { type: "button", text: sure, onclick: action }) : doing(sure, action, done, false), el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => wrap.replaceChildren(first) })) });
-  wrap.append(first);
+  const first = el("button", { type: "button", className: "quiet", text: label, onclick: () => { asked = key; open(); } });
+  const open = () => wrap.replaceChildren(
+    typeof action === "function"
+      ? el("button", { type: "button", text: sure, onclick: () => { asked = null; action(); } })
+      : doing(sure, () => { asked = null; return action; }, done, false),
+    el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => { asked = null; wrap.replaceChildren(first); } }));
+  if (asked === key) open(); else wrap.append(first);
   return wrap;
 }
 
@@ -436,7 +443,7 @@ function chipSection(s, again) {
 
 function worldRow(s, w, again, from) {
   return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
-    confirmed(from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
+    confirmed(`${s.id} world ${w.from ?? ""} ${w.version ?? w.save}`, from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
     w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
 
@@ -526,12 +533,12 @@ function head(s, again) {
   const join = s.can.join && !["running", "trash", "purging"].includes(st)
     ? doing("Join", { do: "join", id: s.id }, () => { toast("Waking it: the game connects once it is up"); again(); }, !owner) : null;
   const actions = st === "trash"
-    ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed("Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
+    ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed(`${s.id} purge`, "Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
       s.can.startStop ? (up ? el("button", { type: "button", className: "quiet", text: "Stop", onclick: () => end(s, "stop", again) }) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
       s.can.startStop && st === "running" ? el("button", { type: "button", className: "quiet", text: "Restart", onclick: () => end(s, "restart", again) }) : null,
       join,
-      owner ? confirmed("Delete", "Delete it", () => end(s, "delete", again)) : null,
+      owner ? confirmed(`${s.id} delete`, "Delete", "Delete it", () => end(s, "delete", again)) : null,
     ];
   return el("div", { className: "spanel", dataset: { id: s.id } }, cover(g),
     el("div", { className: "body" },
@@ -605,7 +612,7 @@ export const gameServer = {
     if (library) ready(); else loadLibrary().then(ready);
     return root;
   },
-  leave() { document.querySelector(".gsection")?.firstChild?.stop?.(); },
+  leave() { asked = null; document.querySelector(".gsection")?.firstChild?.stop?.(); },
 };
 
 // A guest's server page: its address and Join, whether it is up, who plays
