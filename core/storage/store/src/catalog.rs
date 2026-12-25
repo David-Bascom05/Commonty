@@ -238,6 +238,14 @@ impl Catalog {
 
     pub fn check_encoded_budget(&self,limit:usize)->Result<(),Error> {self.encode_writer(false,Writer::hashing_bounded(limit),false).finish().map(|_|())}
     pub fn quiet_digest(&self,shared:bool)->[u8;32] {self.encode_writer(shared,Writer::hashing(),true).digest()}
+    /// As `quiet_digest` of what is shared, without whose catalog it is (the
+    /// device, its name, its count of changes): equal on two devices that
+    /// would tell the others the same
+    pub fn said_digest(&self) -> [u8; 32] {
+        let mut c = self.clone();
+        (c.device, c.device_name, c.seq) = (0, String::new(), 0);
+        c.quiet_digest(true)
+    }
     fn encode_writer(&self,shared:bool,mut w:Writer,quiet:bool)->Writer {
         w.raw(MAGIC);
         w.u64(self.device);

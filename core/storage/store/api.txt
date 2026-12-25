@@ -401,6 +401,7 @@ crate::catalog: impl Catalog :: pub fn encode_notes(&self) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn quiet_digest(&self, shared:bool) -> [u8;32]
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
+crate::catalog: impl Catalog :: pub fn said_digest(&self) -> [u8; 32]
 crate::catalog: impl Catalog :: pub fn take_notes(&mut self, bytes: &[u8])
 crate::catalog: impl From<Catalog> for Shared
 crate::catalog: impl Shared

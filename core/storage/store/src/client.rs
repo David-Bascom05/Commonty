@@ -468,6 +468,12 @@ pub struct Client {
     // marks): a sync with nothing new writes and reads no catalog
     told: HashMap<u64, (String, u64)>,
     taken: HashMap<u64, String>,
+    // what each of those catalogs said (`Catalog::said_digest`): one that
+    // says what this device would is not said again (`tell`)
+    said: HashMap<u64, [u8; 32]>,
+    // on a place, the two that said what this device would at a change key:
+    // nothing more is written there while both their catalogs stay
+    quiet_for: HashMap<u64, (String, Vec<u64>)>,
     // when the catalog of a device taken off the account was first seen on a
     // place (last_word.rs)
     left_seen: HashMap<(u64, u64), u64>,
@@ -1069,6 +1075,8 @@ impl Client {
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
+            said: HashMap::new(),
+            quiet_for: HashMap::new(),
             left_seen: HashMap::new(),
             health_told: Mutex::new(None),
             saved: None,
@@ -1627,10 +1635,13 @@ impl Client {
         let mut reached = false;
         let mut all_answered = true;
         let mut gave_way = false;
-        for s in self.stores.values() {
+        // what each box holds, so it is not read again to push to it
+        let mut held: HashMap<u64, Vec<u8>> = HashMap::new();
+        for (place, s) in &self.stores {
             match s.get(ACCOUNT) {
                 Ok(b) => {
                     reached = true;
+                    held.insert(*place, b.clone());
                     // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
                         if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) && self.handed_over_ok(&a) {
@@ -1774,7 +1785,7 @@ impl Client {
         if !self.account.protected() && self.protection_state()? == Protection::Established {
             self.mark_account_protected()?;
         }
-        self.push_account();
+        self.push_account_why(&held);
         // the relay takes this device's requests once the Worker has an
         // account listing it: told now, not at the boxes' next round
         if self.account != before {
@@ -1819,11 +1830,12 @@ impl Client {
     // the account on every reachable box that holds an older one or none;
     // how many hold this one now
     fn push_account(&self) -> usize {
-        self.push_account_why().0
+        self.push_account_why(&HashMap::new()).0
     }
 
     // the same, with why each box that did not take it did not
-    fn push_account_why(&self) -> (usize, Vec<String>) {
+    // `held`: what boxes were just read to hold
+    fn push_account_why(&self, held: &HashMap<u64, Vec<u8>>) -> (usize, Vec<String>) {
         if self.account.links.is_empty() {
             return (0, vec!["this device has no account yet".into()]);
         }
@@ -1836,6 +1848,10 @@ impl Client {
         let mut places: Vec<_> = self.stores.iter().collect();
         places.sort_by_key(|(p, _)| **p);
         for (place, s) in places {
+            if held.get(place) == Some(&bytes) {
+                taken += 1;
+                continue;
+            }
             let refused = match s.get(ACCOUNT) {
                 Ok(b) if b == bytes => None,
                 Ok(b) if Account::decode(&b).is_ok_and(|a| !self.account.replaces(&a)) => {
@@ -1952,7 +1968,7 @@ impl Client {
             let devices = self.account.devices().to_vec();
             self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
         }
-        let (taken, why) = self.push_account_why();
+        let (taken, why) = self.push_account_why(&HashMap::new());
         if taken == 0 {
             self.account = before;
             return Err(self.untaken("it", &why));
@@ -2013,7 +2029,7 @@ impl Client {
             Some(&old),
             &[],
         )?;
-        let (taken, why) = self.push_account_why();
+        let (taken, why) = self.push_account_why(&HashMap::new());
         if taken == 0 {
             self.account = before;
             return Err(self.untaken("the revoke", &why));
@@ -2566,7 +2582,7 @@ impl Client {
                     None,
                     &[req.public],
                 )?;
-                let (taken, why) = self.push_account_why();
+                let (taken, why) = self.push_account_why(&HashMap::new());
                 if taken == 0 {
                     self.account = before;
                     return Err(self.untaken("the new device", &why));
@@ -2640,7 +2656,7 @@ impl Client {
             None,
             &[seal],
         )?;
-        let (taken, why) = self.push_account_why();
+        let (taken, why) = self.push_account_why(&HashMap::new());
         if taken == 0 {
             self.account = before;
             return Err(self.untaken("the new way in", &why));
@@ -2684,6 +2700,8 @@ impl Client {
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
+            said: self.said.clone(),
+            quiet_for: self.quiet_for.clone(),
             left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             saved: self.saved,
@@ -5363,6 +5381,11 @@ impl Client {
     // when there is no going on (no box yet, or the budget is spent)
     fn flush_send(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         self.refresh_account()?;
+        self.send_bundles(report, began)
+    }
+
+    // `flush_send` with the account just refreshed (a sync's)
+    fn send_bundles(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         if self.account.member(&self.device.public()).is_none() {
             report
                 .warnings
@@ -6029,13 +6052,15 @@ impl Client {
             self.resync = false;
             self.told.clear();
             self.taken.clear();
+            self.said.clear();
+            self.quiet_for.clear();
             self.save()?;
             self.dir.remove(self.dir.join("resync"))?;
         }
         steps.done("signed again");
         let mut sent = FlushReport::default();
         let began = std::time::Instant::now();
-        let rest = match self.flush_send(&mut sent, began) {
+        let rest = match self.send_bundles(&mut sent, began) {
             Ok(go_on) => go_on,
             Err(e) => {
                 report.flush = Some(e.to_string());
@@ -6136,6 +6161,7 @@ impl Client {
                 // that is the one taken in, from this box or another
                 if let Some(m) = mark.filter(|m| *m == change_key_of(&c) && (newer || old.is_some_and(|old| *m == change_key_of(old)))) {
                     self.taken.insert(c.device, m.to_string());
+                    self.said.insert(c.device, c.said_digest());
                 }
                 if newer {
                     theirs.insert(c.device, c);
@@ -6326,12 +6352,39 @@ impl Client {
         let mut sealed = None;
         let mut have = 0;
         let mut told = Vec::new();
+        let mut said = None;
+        let mut quiet = Vec::new();
         for (place, s) in &self.stores {
             // a place that did not answer the list is not written to
-            if !listed.contains_key(place) {
+            let Some(names) = listed.get(place) else {
+                continue;
+            };
+            if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
+                have += 1;
                 continue;
             }
-            if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
+            // What two other devices' catalogs there say already is not said
+            // again: every device that took a change in would write its own,
+            // each a signal, and each would read all of them. Two, not one: a
+            // device whose folder is put back from an older copy writes its
+            // catalog over, and another's on the box still says what it said.
+            // A device not on the place yet tells it in any case: the others
+            // know it by that
+            let stays = |d: &u64| !self.cat.retired.contains(d) && !self.taken_off(*d) && names.contains(&format!("index/{d:016x}"));
+            let as_before = self.quiet_for.get(place).is_some_and(|(k, two)| k == key && two.iter().all(stays));
+            let mut others_say_it = || {
+                let mine = *said.get_or_insert_with(|| self.cat.said_digest());
+                let saying = self.said.iter().filter(|(d, h)| {
+                    **h == mine && stays(d) && self.taken.get(d).is_some_and(|k| names.contains(&format!("{MARKS}{d:016x}.{k}")))
+                });
+                let two: Vec<u64> = saying.take(2).map(|(d, _)| *d).collect();
+                let enough = two.len() == 2;
+                if enough {
+                    quiet.push((*place, (key.to_string(), two)));
+                }
+                enough
+            };
+            if names.contains(&name) && (as_before || others_say_it()) {
                 have += 1;
                 self.refused.remove(place);
                 continue;
@@ -6367,6 +6420,7 @@ impl Client {
             told.push(*place);
             have += 1;
         }
+        self.quiet_for.extend(quiet);
         for place in told {
             self.told.insert(place, (key.to_string(), now));
         }
@@ -7710,7 +7764,7 @@ pub fn join_with_way_at(
         None,
         &[device.seal_public()],
     )?;
-    let (taken, why) = c.push_account_why();
+    let (taken, why) = c.push_account_why(&Default::default());
     if taken == 0 {
         return Err(c.untaken("this device", &why));
     }

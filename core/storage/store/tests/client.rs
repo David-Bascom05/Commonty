@@ -2043,3 +2043,74 @@ fn a_device_that_never_saw_the_others_catalogs_deletes_nothing_of_theirs() {
     assert_eq!(r.get("laptop's").unwrap(), theirs);
     assert_eq!(r.get("phone's").unwrap(), mine);
 }
+
+// Eight devices of one account, one saves: each other takes it in once, one
+// of them writes it too, as the second copy, and none reads more for there
+// being many.
+#[test]
+fn a_change_among_many_devices_is_written_twice_however_many_there_are() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let store = Arc::new(MemStore::default());
+    store.capacity.store(1 << 30, Ordering::SeqCst);
+    let attach = |c: &mut Client| c.attach(100, "claimed", "claimed", "box0", store.clone());
+    let (mut first, key) = Client::init(&t.path().join("0"), "d0").unwrap();
+    attach(&mut first);
+    first.sync().unwrap();
+    let mut ds = vec![first];
+    for i in 1..8 {
+        let mut c = Client::recover(&t.path().join(i.to_string()), &format!("d{i}"), &key).unwrap();
+        attach(&mut c);
+        c.sync().unwrap();
+        ds.push(c);
+    }
+    for _ in 0..3 {
+        for d in &mut ds {
+            d.sync().unwrap();
+        }
+    }
+    let catalogs = || store.list("index/").unwrap();
+    for who in [0usize, 5] {
+        let before = catalogs();
+        ds[who].put("note", format!("saved by {who}").as_bytes()).unwrap();
+        ds[who].flush().unwrap();
+        ds[who].sync().unwrap();
+        let told = catalogs();
+        assert_ne!(told, before);
+        let reads = store.reads.load(Ordering::SeqCst);
+        // what the first round leaves: one more catalog than the writer's
+        let mut kept = Vec::new();
+        for round in 0..2 {
+            for (i, d) in ds.iter_mut().enumerate() {
+                if i != who {
+                    d.sync().unwrap();
+                    assert_eq!(d.get("note").unwrap(), format!("saved by {who}").as_bytes(), "device {i}, round {round}");
+                }
+            }
+            if round == 0 {
+                kept = catalogs();
+            }
+        }
+        // a catalog written again has a new mark
+        let written = |from: &[String]| from.iter().filter(|n| !told.contains(n)).count();
+        assert_eq!(catalogs(), kept, "written again");
+        assert_eq!(written(&kept), 1, "one device that took it in writes its own, for the second copy: {kept:?}");
+        // each of seven: two catalogs, and in two syncs and opening the file
+        // the account, the settings and the piece's record, however many
+        // devices there are
+        let reads = store.reads.load(Ordering::SeqCst) - reads;
+        assert!(reads <= 7 * 13, "{reads} reads");
+    }
+    // the box loses the writer's catalog: the second copy has it, with no
+    // other device syncing
+    let catalog = format!("index/{:016x}", ds[5].cat.device);
+    let of = |n: &String, catalog: &str| n == catalog || n.starts_with(&format!("{catalog}."));
+    for n in catalogs().into_iter().filter(|n| of(n, &catalog)) {
+        store.delete(&n).unwrap();
+    }
+    let mut new = Client::recover(&t.path().join("new"), "new", &key).unwrap();
+    attach(&mut new);
+    new.sync().unwrap();
+    assert_eq!(new.get("note").unwrap(), b"saved by 5");
+}
