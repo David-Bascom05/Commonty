@@ -1192,7 +1192,9 @@ impl Photos {
         // write, the photo is still in Trash and the next pass finishes it.
         // Their tiles leave their packs first: their month's, and the pack a
         // tile went into before its photo was dated again
-        let ids: BTreeSet<[u8; 32]> = leaving.iter().map(|i| i.id).collect();
+        let mut ids: BTreeSet<[u8; 32]> = leaving.iter().map(|i| i.id).collect();
+        // held until each entry is gone, for one restored meanwhile
+        let mut tiles: BTreeMap<[u8; 32], Vec<(Size, Vec<u8>)>> = BTreeMap::new();
         for size in [Size::Grid, Size::Grid2x] {
             let mut months: BTreeSet<u32> = leaving.iter().map(month_of).collect();
             for id in &ids {
@@ -1206,15 +1208,25 @@ impl Photos {
                 let mut seen = BTreeSet::new();
                 for n in &names {
                     let bytes = self.pack_bytes(b, n)?;
-                    for (id, r) in pack::table(&bytes)? { if !ids.contains(&id) && seen.insert(id) { all.push((id, bytes[r].to_vec())); } }
+                    for (id, r) in pack::table(&bytes)? {
+                        if !seen.insert(id) { continue; }
+                        if ids.contains(&id) { tiles.entry(id).or_default().push((size, bytes[r].to_vec())); } else { all.push((id, bytes[r].to_vec())); }
+                    }
                 }
                 for id in &ids { self.packs.at.remove(&at_key(size, id)); }
                 self.write_packs(b, size, *month, Vec::new(), 0, all)?;
             }
         }
-        let gone = leaving.len();
+        let mut gone = 0;
         for item in leaving {
             let id = item.id;
+            // the packs took a while: another device may have taken it out of
+            // Trash, so it is read again before anything of it is deleted
+            if let Some(back) = self.still_stays(b, &id, leaves)? {
+                self.keep_after_all(b, back, tiles.remove(&id), false)?;
+                ids.remove(&id);
+                continue;
+            }
             for name in [screen_name(&id), half_name(&id)] {
                 // not there is as good as gone
                 if let Err(e) = b.delete(&name) {
@@ -1232,12 +1244,48 @@ impl Photos {
                 b.put(&mark(&item.content), now.to_string().as_bytes())?;
                 self.seen_marks.insert(item.content.clone(), now);
             }
+            if let Some(back) = self.still_stays(b, &id, leaves)? {
+                self.keep_after_all(b, back, tiles.remove(&id), true)?;
+                ids.remove(&id);
+                continue;
+            }
             b.delete(&entry_name(&id))?;
             self.lib.drop_entry(&id);
+            gone += 1;
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !ids.contains(x)); }
         if let Err(e) = self.save() { eprintln!("photos: emptied, this device's note of it not kept: {e}"); }
         Ok(gone)
+    }
+
+    // the entry as storage has it now, when it no longer leaves; None when it
+    // still does, or is already gone. Unsure (there and not read) is an error
+    fn still_stays(&self, b: &dyn Blobs, id: &[u8; 32], leaves: impl Fn(&Item) -> bool) -> Result<Option<Item>, String> {
+        let name = entry_name(id);
+        match read_json::<Item>(b, &name) {
+            Ok(now) => Ok((!leaves(&now)).then_some(now)),
+            Err(e) => if b.list(&name)?.iter().any(|(n, _)| *n == name) { Err(e) } else { Ok(None) },
+        }
+    }
+
+    // an entry restored while Trash was being emptied: its thumbnails go back,
+    // its original is not to be freed, and pictures already deleted are made
+    // again from the original (a still this device can draw)
+    fn keep_after_all(&mut self, b: &dyn Blobs, item: Item, tiles: Option<Vec<(Size, Vec<u8>)>>, remake: bool) -> Result<(), String> {
+        let (id, month, content) = (item.id, month_of(&item), item.content.clone());
+        self.lib.take(item);
+        for (size, tile) in tiles.into_iter().flatten() { self.add_tiles(b, size, month, vec![(id, tile)])?; }
+        let marked = mark(&content);
+        if b.list(&marked)?.iter().any(|(n, _)| *n == marked) { b.delete(&marked)?; }
+        self.seen_marks.remove(&content);
+        if remake {
+            if let Ok(r) = self.original(b, &id, true).and_then(|x| commonty_photos_render::make(&x)) {
+                b.put_source(&screen_name(&id), &mut std::io::Cursor::new(&r.screen), r.screen.len() as u64)?;
+                b.put_source(&half_name(&id), &mut std::io::Cursor::new(&r.half), r.half.len() as u64)?;
+                b.sources_done()?;
+            }
+        }
+        Ok(())
     }
 
     /// Free originals marked at least GRACE ago that no entry in storage

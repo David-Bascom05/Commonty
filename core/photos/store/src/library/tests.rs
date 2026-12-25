@@ -832,3 +832,48 @@ fn emptying_trash_is_finished_later_wherever_the_disk_fills() {
         if done { break; }
     }
 }
+
+// Another device takes a photo out of Trash while this one is emptying it:
+// the store hands the restored entry over at the first write that matches
+struct RestoredAt<'a> { mem: &'a Mem, on_put: &'a str, on_delete: &'a str, entry: (String, Vec<u8>) }
+impl RestoredAt<'_> {
+    fn restore(&self) { self.mem.put(&self.entry.0, &self.entry.1).unwrap(); }
+}
+impl Blobs for RestoredAt<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b)?; if n.starts_with(self.on_put) { self.restore(); } Ok(()) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n)?; if n.starts_with(self.on_delete) { self.restore(); } Ok(()) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+#[test]
+fn a_photo_restored_while_trash_is_emptied_is_kept_whole() {
+    // once right after the thumbnails leave their packs, once after its
+    // screen picture has already gone
+    for (on_put, on_delete) in [("photos/p/", "never"), ("never", "photos/s/")] {
+        let b = Mem::default();
+        let d = tempfile::tempdir().unwrap();
+        let mut p = device(d.path());
+        let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T), up("c.jpg", jpeg(3), T)], T).unwrap());
+        for i in &a[..2] { p.change(&b, i, T, |l| l.trash(i, T)).unwrap(); }
+        // the one emptying goes to first (the other case restores it at the
+        // first screen picture deleted)
+        let back = *a[..2].iter().min().unwrap();
+        let gone = if back == a[0] { a[1] } else { a[0] };
+        let at = a.iter().position(|i| *i == back).unwrap();
+        let mut entry: Item = serde_json::from_slice(&b.get(&entry_name(&back)).unwrap()).unwrap();
+        entry.trashed = None;
+        entry.changed += 1;
+        let other = RestoredAt { mem: &b, on_put, on_delete, entry: (entry_name(&back), serde_json::to_vec(&entry).unwrap()) };
+
+        assert_eq!(p.purge(&other, T + 1, true, false).unwrap(), 1, "{on_delete}");
+        assert!(has(&b, &entry_name(&back)), "the restored photo was deleted: {on_delete}");
+        assert!(!has(&b, &entry_name(&gone)));
+        assert!(p.library().get(&back).is_some_and(|i| i.trashed.is_none()));
+        assert_eq!(in_packs(&b, &back), 2, "without its thumbnails: {on_delete}");
+        assert!(has(&b, &screen_name(&back)) && has(&b, &half_name(&back)), "without its pictures: {on_delete}");
+        assert!(!has(&b, &mark(&entry.content)), "its original is still marked: {on_delete}");
+        assert_eq!(p.original(&b, &back, false).unwrap(), jpeg(at as u32 + 1));
+    }
+}
