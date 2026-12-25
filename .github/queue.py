@@ -18,9 +18,8 @@ import time
 import urllib.error
 import urllib.request
 
-# the rule the release gates use too, kept in gate.py: it runs alone elsewhere
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release"))
-from gate import advisory, classify, unstarted  # noqa: E402
+from gate import classify, unstarted  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
@@ -53,8 +52,6 @@ QUEUE_ACTORS = {"github-actions[bot]"}
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
          "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
          "storage.yml": "storage-required", "vm.yml": "vm-required"}
-# jobs with continue-on-error (ADVISORY, advisory()): kept in gate.py, which
-# the release gates read too
 # the workflows whose run on main builds the caches queue runs read, and
 # runs no test (main runs no CI, docs/design/ci.md)
 CACHES = ("app.yml", "storage.yml", "proofs.yml")
@@ -227,7 +224,7 @@ def parse_time(s):
 def broken(wf, job):
     """A job that ran and failed, and counts: what decides a combination"""
     return (job.get("conclusion") in ("failure", "timed_out") and not unstarted(job)
-            and job.get("name") != GATES[wf] and not advisory(wf, job))
+            and job.get("name") != GATES[wf])
 
 
 def run_url(run):
@@ -378,8 +375,6 @@ class Queue:
     # timed out: that is a result, never asked for again
     def no_machine(self, r, wf, jobs=None):
         jobs = self.jobs(r) if jobs is None else jobs
-        jobs = [j for j in jobs if not advisory(wf, j)]
-        # the rule the release gates use too (.github/release/gate.py)
         said, lost = classify(jobs, GATES[wf])
         return lost if said == "no machine" else None
 
@@ -428,8 +423,7 @@ class Queue:
             if ok:
                 latest[wf] = max(ok, key=lambda r: r["id"])
         # a job that got a machine and failed or timed out decides at once,
-        # whether its run is over or not (app.yml's stop job cancels its own
-        # run once a job fails): the combination failed, and its other runs are
+        # whether its run is over or not: the combination failed, and its other runs are
         # stopped rather than left to use machines. A job
         # GitHub never gave a machine is no failure (asked for again below),
         # the gate job only reports, a job left out or skipped ran nothing,

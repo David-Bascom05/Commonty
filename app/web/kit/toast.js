@@ -29,8 +29,10 @@ let place = null;
 export function toast(text, { tone = "", undo = null, undoLabel = "Undo", ms = tone === "error" ? 30000 : undo ? 7000 : 4000 } = {}) {
   const wrong = tone === "error" ? keep(failure(text)) : null;
   const words = wrong ? wrong.text : text;
-  // there before the first words are, or a screen reader misses them
-  if (!place?.isConnected) { place = el("div", { className: "c-toasts", role: "status", ariaLive: "polite" }); document.body.append(place); }
+  // the page has it from its start (index.html): a place made together with
+  // its first words is missed by a screen reader
+  place = document.querySelector(".c-toasts");
+  if (!place) { place = el("div", { className: "c-toasts", role: "status", ariaLive: "polite" }); document.body.append(place); }
   // the same error again takes the place of the one showing
   if (wrong) for (const x of [...place.children]) if (x.says === words) x.remove();
   let timer = 0;

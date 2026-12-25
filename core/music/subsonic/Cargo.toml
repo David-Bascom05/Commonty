@@ -1,0 +1,11 @@
+[package]
+name = "commonty-music-subsonic"
+description = "Music's OpenSubsonic API (docs/design/music.md, The in-app Subsonic server): the requests a Subsonic client makes, answered from the open library, behind the loopback server's walls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-loopback = { path = "../../loopback" }
+serde_json = "1"

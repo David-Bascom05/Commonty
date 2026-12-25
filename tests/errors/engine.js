@@ -21,6 +21,7 @@ window.__TAURI__ = {
       if (name === "activity" || name === "lock") return null;
       // as app/tauri/src/explain.rs answers
       if (name === "explain") return { app: { version: "0.14.0", commit: "abc1234", system: "NixOS 26.05" }, ...(args.text.includes("could not open") ? { plain: args.text.replaceAll(MARK, "…"), where: "app/device/src/files.rs:12", causes: ["no box answered (app/device/src/net.rs:3)"] } : {}) };
+      await args?.action?.when;
       throw `could not open ${MARK}`;
     },
   },

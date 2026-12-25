@@ -84,6 +84,10 @@ pub trait Objects {
     fn age_secs(&self, _path: &str) -> Option<u64> {
         None
     }
+    /// which writing of it each object under `prefix` is, where storage can tell
+    fn stamps(&self, _prefix: &str) -> HashMap<String, (u64, u64)> {
+        HashMap::new()
+    }
     fn get(&self, path: &str) -> Result<Vec<u8>, String>;
     fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
     fn delete(&mut self, _path: &str) -> Result<(), String> {
@@ -158,6 +162,8 @@ pub(super) fn parse_path(path: &str) -> Option<(DocId, Put, DeviceKey, u64)> {
 
 // the last number a name has room for
 const LAST: u64 = 9_999_999_999_999_999;
+// how far past the number before it a name that cannot be read counts
+const NEAR: u64 = 1_000;
 
 // not an object that `dev` signed for this document under this number
 fn not_signed(bytes: &[u8], id: &DocId, dev: &DeviceKey, seq: u64) -> bool {
@@ -228,6 +234,8 @@ pub struct Syncing {
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
     refused_at: HashMap<String, (u64, Vec<u8>)>,
+    // which writing of an object was refused: another under its name is read
+    refused_as: HashMap<String, Option<(u64, u64)>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -534,10 +542,12 @@ impl Pages {
     fn not_taken(&self, o: &dyn Objects) -> Vec<(DocId, Put, DeviceKey, u64, String)> {
         let side = sidebar_id(PRIVATE);
         let now = self.context(&o.chain());
+        let stamps = if self.sync.refused_at.is_empty() { HashMap::new() } else { o.stamps(ROOT) };
+        let other = |p: &String| self.sync.refused_as.get(p).is_some_and(|s| *s != stamps.get(p).copied());
         let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
             .filter(|p| !self.sync.seen.contains(p))
             // refused before and nothing it could wait on has changed: not asked again
-            .filter(|p| self.sync.refused_at.get(p).is_none_or(|c| *c != now))
+            .filter(|p| self.sync.refused_at.get(p).is_none_or(|c| *c != now) || other(p))
             .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
             .filter(|f| self.sync.waits.get(&f.4).is_none_or(|v| self.doc_ref(&f.0).is_none_or(|d| d.version() != *v)))
             .collect();
@@ -566,6 +576,7 @@ impl Pages {
         self.sync.named.clear();
         for (of, mut names) in mine {
             names.sort();
+            let mut unread = vec![];
             while let Some((seq, path)) = names.pop() {
                 match o.get(&path) {
                     Ok(b) if not_signed(&b, &of.0, &me, seq) => { self.sync.foreign.insert(path); continue }
@@ -573,9 +584,16 @@ impl Pages {
                         let last = if of.1 { self.sync.own_seq.entry(of.0) } else { self.sync.snap_seq.entry(of.0) }.or_insert(0);
                         *last = (*last).max(seq);
                     }
-                    Err(_) => { self.sync.named.insert(of, seq); }
+                    Err(_) => { unread.push(seq); continue }
                 }
                 break;
+            }
+            // numbers follow one another: a name far past the last one counts for none
+            let mut last = if of.1 { self.sync.own_seq.get(&of.0) } else { self.sync.snap_seq.get(&of.0) }.copied().unwrap_or(0);
+            for seq in unread.into_iter().rev() {
+                if seq > last.saturating_add(NEAR) { break; }
+                last = last.max(seq);
+                self.sync.named.insert(of, last);
             }
         }
     }
@@ -595,6 +613,7 @@ impl Pages {
         self.sync.waits.remove(path);
         self.sync.missed.remove(path);
         self.sync.refused_at.remove(path);
+        self.sync.refused_as.remove(path);
         self.sync.seen.insert(path.to_string());
     }
 
@@ -607,6 +626,7 @@ impl Pages {
         let side = sidebar_id(PRIVATE);
         let me = o.device();
         self.number_on(o);
+        let mut stamps: Option<HashMap<String, (u64, u64)>> = None;
         let mut found = self.not_taken(o);
         let mut fresh: Vec<DocId> = vec![];
         // the sidebar read back from storage, not one this device already holds (with edits of its own to send)
@@ -668,6 +688,8 @@ impl Pages {
                         self.sync.waits.remove(&path);
                         if not_signed(&bytes, &id, &dev, seq) { self.sync.foreign.insert(path.clone()); } else { self.sync.foreign.remove(&path); }
                         self.sync.refused_at.insert(path.clone(), at);
+                        let of = stamps.get_or_insert_with(|| o.stamps(ROOT)).get(&path).copied();
+                        self.sync.refused_as.insert(path.clone(), of);
                         self.problem(format!("{} ({}) {why}", short(&path), what_is(what)));
                         continue;
                     }
@@ -684,6 +706,8 @@ impl Pages {
                     self.sync.refused += 1;
                     let at = self.context(&chain);
                     self.sync.refused_at.insert(path.clone(), at);
+                    let of = stamps.get_or_insert_with(|| o.stamps(ROOT)).get(&path).copied();
+                    self.sync.refused_as.insert(path.clone(), of);
                     self.problem(format!("{} ({}) the engine took none of it ({e})", short(&path), what_is(what)));
                     continue;
                 }
