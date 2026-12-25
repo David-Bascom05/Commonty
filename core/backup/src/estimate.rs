@@ -230,7 +230,7 @@ impl TimeLeft {
                 return Some(0.0);
             }
             let speed = done.saturating_sub(then) as f64 / dt;
-            (speed > 0.0).then(|| rest / speed)
+            (speed > 0.0).then_some(rest / speed)
         };
         let raw = match (left(read, read_total, r0), left(uploaded, upload_total, u0)) {
             (Some(a), Some(b)) => a.max(b),
