@@ -75,13 +75,13 @@ pub struct Word {
     pub run: usize,
 }
 
-fn key(s: &str) -> Name {
+pub(crate) fn key(s: &str) -> Name {
     Name::new(s)
 }
-fn name(s: &str) -> Object {
+pub(crate) fn name(s: &str) -> Object {
     Object::Name(key(s))
 }
-fn reals(v: &[f64]) -> Object {
+pub(crate) fn reals(v: &[f64]) -> Object {
     // a hundredth of a point is finer than anyone sees
     Object::Array(v.iter().map(|x| Object::Real((x * 100.0).round() / 100.0)).collect())
 }
@@ -101,7 +101,7 @@ fn from_view(page: &Page, x: f64, y: f64) -> (f64, f64) {
 fn bounds(a: (f64, f64), b: (f64, f64)) -> Bounds {
     [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
 }
-fn to_view(page: &Page, b: Bounds) -> Bounds {
+pub(crate) fn to_view(page: &Page, b: Bounds) -> Bounds {
     bounds(page.to_view(b[0], b[1]), page.to_view(b[2], b[3]))
 }
 
@@ -138,7 +138,7 @@ pub fn words(text: &PageText, page: &Page) -> Vec<Word> {
     out
 }
 
-fn annotations(doc: &Document, page: &Page) -> Vec<Object> {
+pub(crate) fn annotations(doc: &Document, page: &Page) -> Vec<Object> {
     doc.dict_get(&page.dict, "Annots").and_then(|a| a.as_array().map(<[Object]>::to_vec)).unwrap_or_default()
 }
 
@@ -175,14 +175,14 @@ fn answers(doc: &Document, list: &[(Object, Dict)]) -> BTreeMap<usize, usize> {
     }).collect()
 }
 
-fn text(doc: &Document, d: &Dict, k: &str) -> String {
+pub(crate) fn text(doc: &Document, d: &Dict, k: &str) -> String {
     match doc.dict_get(d, k).as_deref() {
         Some(Object::String(s)) => text_string(&s.bytes).replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| *c == '\n' || !c.is_control()).take(MOST_TEXT).collect(),
         _ => String::new(),
     }
 }
 
-fn numbers(doc: &Document, d: &Dict, k: &str) -> Vec<f64> {
+pub(crate) fn numbers(doc: &Document, d: &Dict, k: &str) -> Vec<f64> {
     let list = doc.dict_get(d, k);
     let list = list.as_deref().and_then(Object::as_array).unwrap_or_default();
     list.iter().take(MOST * 8).map_while(|x| doc.resolve(x).as_f64().filter(|x| x.is_finite())).collect()
@@ -226,7 +226,8 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
             return None;
         }
         let [l, t, r, _] = rect()?;
-        let (size, rgb) = dressed(doc, d);
+        let (size, rgb) = dressed(&text(doc, d, "DA"));
+        let size = if size > 0.0 { size } else { 12.0 };
         let shape = Shape::Text { at: [l, t], size, wide: r - l };
         return Some(Mark { color: rgb, shape, text: text(doc, d, "Contents") }).filter(|m| !m.text.trim().is_empty());
     }
@@ -260,17 +261,16 @@ fn read(doc: &Document, page: &Page, d: &Dict) -> Option<Mark> {
 
 // a mark's colour on white paper: grey, RGB or CMYK, made lighter by its opacity
 // how large and in what colour a text box writes (12.7.4.3): operators, of
-// which the last of each kind counts
-fn dressed(doc: &Document, d: &Dict) -> (f64, [u8; 3]) {
-    let da = text(doc, d, "DA");
-    let (mut size, mut rgb, mut nums) = (12.0, [0.0; 3], vec![]);
+// which the last of each kind counts; 0 for as large as fits
+pub(crate) fn dressed(da: &str) -> (f64, [u8; 3]) {
+    let (mut size, mut rgb, mut nums) = (0.0, [0.0; 3], vec![]);
     for word in da.split_ascii_whitespace().take(1000) {
         if let Some(n) = word.parse::<f64>().ok().filter(|n| n.is_finite()) {
             nums.push(n);
             continue;
         }
         match (word, &nums[..]) {
-            ("Tf", [.., s]) if *s > 0.0 => size = s.min(1000.0),
+            ("Tf", [.., s]) => size = s.clamp(0.0, 1000.0),
             ("g", [.., g]) => rgb = [*g; 3],
             ("rg", [.., r, g, b]) => rgb = [*r, *g, *b],
             ("k", [.., c, m, y, k]) => rgb = [c, m, y].map(|x| (1.0 - x) * (1.0 - k)),
@@ -391,6 +391,12 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
         d.insert(key("Annots"), Object::Array(left));
         out.changed.insert(page.id.num, Object::Dict(d));
     }
+    finish(doc, &pages, out, words_went, dead, cancel)
+}
+
+// the update made and read back; where words were taken off, the file then
+// written anew without them
+pub(crate) fn finish(doc: &Document, pages: &[Page], out: Out, words_went: bool, dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused> {
     let new = Document::open(append(doc, &out.changed), doc.limits().clone(), cancel)?;
     check(doc, &new, &out.changed)?;
     let (root, there) = whole_tree(&new, cancel).map_err(|_| Refused::ReadBack("its pages"))?;
@@ -408,7 +414,7 @@ pub fn mark(doc: &Document, changes: &[(usize, Change)], cancel: &Cancel) -> Res
 }
 
 // a text string (7.9.2.2): as it is, or in UTF-16
-fn said(s: &str) -> Object {
+pub(crate) fn said(s: &str) -> Object {
     let s = s.replace('\n', "\r");
     let plain = s.bytes().all(|b| b == b'\r' || (b' '..=b'~').contains(&b));
     let bytes = if plain { s.into_bytes() } else { [0xfeffu16].into_iter().chain(s.encode_utf16()).flat_map(u16::to_be_bytes).collect() };
@@ -416,14 +422,14 @@ fn said(s: &str) -> Object {
 }
 
 /// The objects of the update, new ones numbered after the file's own
-struct Out {
-    changed: BTreeMap<u32, Object>,
-    next: u32,
+pub(crate) struct Out {
+    pub(crate) changed: BTreeMap<u32, Object>,
+    pub(crate) next: u32,
 }
 
 impl Out {
     // a reference to what was added
-    fn add(&mut self, o: Object) -> Result<Object, Refused> {
+    pub(crate) fn add(&mut self, o: Object) -> Result<Object, Refused> {
         // one is left for the cross-reference stream
         if self.next >= MOST_NUMBER {
             return Err(Refused::Damaged("its object numbers are too high"));
@@ -456,7 +462,7 @@ fn annotation(kind: &str, rect: &Bounds, rgb: [f64; 3], page: &Page) -> Dict {
     ])
 }
 
-fn form(look: String, rect: &Bounds, more: Dict) -> Stream {
+pub(crate) fn form(look: String, rect: &Bounds, more: Dict) -> Stream {
     let mut dict = Dict::from([(key("Type"), name("XObject")), (key("Subtype"), name("Form")), (key("BBox"), reals(rect)), (key("Length"), Object::Int(look.len() as i64))]);
     dict.extend(more);
     Stream { dict, data: StreamData::Owned(look.into_bytes()) }
@@ -504,6 +510,16 @@ pub fn laid(text: &str, size: f64, x: f64, page_wide: f64) -> Result<(Vec<String
     Ok((lines, wide))
 }
 
+// what stands upright in a box turned by so many quarters
+pub(crate) const UPRIGHT: [[f64; 6]; 4] = [[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0], [0.0, -1.0, 1.0, 0.0, 0.0, 0.0]];
+
+// the resources of a look whose words are in /Helv (lines.rs)
+pub(crate) fn helvetica() -> Object {
+    let font = Dict::from([(key("Type"), name("Font")), (key("Subtype"), name("Type1")), (key("BaseFont"), name("Helvetica")), (key("Encoding"), name("WinAnsiEncoding"))]);
+    let fonts = Object::Dict(Dict::from([(key("Helv"), Object::Dict(font))]));
+    Object::Dict(Dict::from([(key("Font"), fonts)]))
+}
+
 fn text_box(m: &Mark, [x, y]: [f64; 2], size: f64, wide: f64, page: &Page) -> Result<(Dict, Stream), Refused> {
     let (w, h) = page.size();
     if !y.is_finite() || !(0.0..=1e6).contains(&wide) || m.text.trim().is_empty() {
@@ -525,17 +541,9 @@ fn text_box(m: &Mark, [x, y]: [f64; 2], size: f64, wide: f64, page: &Page) -> Re
         look += &format!("1 0 0 1 {PAD} {:.2} Tm <{hex}> Tj\n", high - PAD - size * (RISE + i as f64 * PITCH));
     }
     look += "ET\n";
-    let font = Dict::from([(key("Type"), name("Font")), (key("Subtype"), name("Type1")), (key("BaseFont"), name("Helvetica")), (key("Encoding"), name("WinAnsiEncoding"))]);
-    let fonts = Object::Dict(Dict::from([(key("Helv"), Object::Dict(font))]));
-    let mut more = Dict::from([(key("Resources"), Object::Dict(Dict::from([(key("Font"), fonts)])))]);
     // upright on the page as it is turned
-    let turn = match page.rotate {
-        90 => [0.0, 1.0, -1.0, 0.0, 0.0, 0.0],
-        180 => [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0],
-        270 => [0.0, -1.0, 1.0, 0.0, 0.0, 0.0],
-        _ => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-    };
-    more.insert(key("Matrix"), reals(&turn));
+    let turn = UPRIGHT[page.rotate.rem_euclid(360) as usize / 90];
+    let more = Dict::from([(key("Resources"), helvetica()), (key("Matrix"), reals(&turn))]);
     let mut d = annotation("FreeText", &rect, rgb, page);
     // that would be the colour behind the text
     d.remove(&key("C"));
