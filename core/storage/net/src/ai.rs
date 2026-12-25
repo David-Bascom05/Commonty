@@ -238,6 +238,10 @@ mod tests {
             while let Ok((mut c, _)) = l.accept().await {
                 let mut ask = String::new();
                 c.read_to_string(&mut ask).await.unwrap();
+                // only looked whether it is there, and gone again
+                if ask.is_empty() {
+                    continue;
+                }
                 c.write_all(format!("{who} {ask}\n").as_bytes()).await.unwrap();
             }
         });
