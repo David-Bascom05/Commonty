@@ -181,7 +181,7 @@ impl Blobs for Store<'_> {
         let mut all: Vec<(String, String)> = self.0.with_client(|c| Ok(match &c.heads_of(prefix)[..] {
             // one file, by its whole name: looked up, the others not gone through
             [one] => vec![(prefix.to_string(), stamp(&one.id))],
-            _ => c.list().into_iter().filter(|l| l.name.starts_with(prefix)).map(|l| (l.name, stamp(&l.version))).collect(),
+            _ => c.list_under(prefix).into_iter().map(|l| (l.name, stamp(&l.version))).collect(),
         }))?;
         // what storage has not heard of yet: made, changed or let go here
         self.saves().overlay(prefix, &mut all)?;
