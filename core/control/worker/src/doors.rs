@@ -34,8 +34,16 @@ const FINISH: u64 = 60;
 pub struct Sites {
     pub domain: String,
     pub zone: String,
+    /// members' own domains (domains.rs). None: there are none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<crate::domains::Limits>,
 }
 impl Sites {
+    /// Where members' own domains lead. No site has this name: a site's has
+    /// "--" in it
+    pub fn target(&self) -> String {
+        format!("domains.{}", self.domain)
+    }
     /// Every site's name, in DNS and in the tunnel's one rule
     pub fn name(&self) -> String {
         format!("*.{}", self.domain)

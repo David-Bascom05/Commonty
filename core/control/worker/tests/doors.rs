@@ -225,12 +225,12 @@ fn doors_are_at_most_what_a_tunnel_takes_and_one_owner_does_not_fill_them() {
 
 #[test]
 fn sites_are_never_under_commontys_own_domain() {
-    let at = |d: &str| Sites { domain: d.into(), zone: "z".into() }.check(Some("commonty.org"));
+    let at = |d: &str| Sites { domain: d.into(), zone: "z".into(), own: None }.check(Some("commonty.org"));
     assert!(at("sites.example").is_ok());
     for d in ["commonty.org", "sites.commonty.org", "org", "", "Sites.example", "sites..example", "sites.example/x", "*.example"] {
         assert!(at(d).is_err(), "{d}");
     }
-    assert_eq!(Sites { domain: "sites.example".into(), zone: "z".into() }.name(), "*.sites.example");
+    assert_eq!(Sites { domain: "sites.example".into(), zone: "z".into(), own: None }.name(), "*.sites.example");
 }
 
 #[test]

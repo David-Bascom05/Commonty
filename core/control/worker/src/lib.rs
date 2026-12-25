@@ -17,6 +17,7 @@ pub mod authority;
 pub mod boxowner;
 pub mod compute;
 pub mod deployment;
+pub mod domains;
 pub mod doors;
 pub mod durable;
 pub mod engine;
