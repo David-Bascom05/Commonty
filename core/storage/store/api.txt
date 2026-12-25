@@ -1241,6 +1241,7 @@ crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub
 crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub chain:[u8;32]
 crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub chunks:u64
 crate::outbox: #[derive(Clone, Serialize, Deserialize)] pub struct Source :: pub id:[u8;32]
+crate::outbox: impl Drop for Lock
 crate::outbox: impl Staged
 crate::outbox: impl Staged :: pub fn keep(self)
 crate::outbox: impl Staged :: pub fn source(&self) -> &Source
