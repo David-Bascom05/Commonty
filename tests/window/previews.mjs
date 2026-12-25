@@ -237,11 +237,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
 }
 {
   // a worker that lives on after the picture has a time to answer in as well
-  const p = await open({ width: 1000, height: 700 }, `window.setTimeout = ((real) => (f, ms, ...a) => real(f, ms === 20000 ? 700 : ms, ...a))(window.setTimeout); window.mute = false; window.readers = new Set();
+  const p = await open({ width: 1000, height: 700 }, `window.mute = false; window.due = new Set();
+    { const real = window.setTimeout, end = window.clearTimeout; window.setTimeout = (f, ms, ...a) => { const n = real(() => { due.delete(n); f(...a); }, mute && ms === 20000 ? 300 : ms); if (ms === 20000) due.add(n); return n; }; window.clearTimeout = (n) => { due.delete(n); end(n); }; }
+    window.readers = new Set();
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } postMessage(...a) { if (!mute) super.postMessage(...a); } terminate() { readers.delete(this); super.terminate(); } }; }`);
   await p.show("stock.csv");
   await p.until("p.querySelectorAll('.r:not(.top) .c').length", "the first cells");
-  await new Promise((r) => setTimeout(r, 1000));
+  await p.until("due.size === 0", "each answer ends its wait");
   hold(await p.run("p.dataset.state === 'done' && readers.size === 1"), "a table that answers stays, and so does its reader");
   await p.run("mute = true, p.querySelector('.pv-table').scrollTop = 90000");
   await p.until("p.dataset.state === 'plain'", "a table that answers no more gives way");
