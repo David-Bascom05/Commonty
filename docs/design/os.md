@@ -590,12 +590,14 @@ Built 2026-12-08 (workers/alerts, `Fleet.rollout`; proofs/model/Fleet/Waves.lean
   new boot that it is healthy on the release, or has gone back. One that has
   not restarted after 20 minutes has lost its turn and asks again an hour
   later. Nor does any go while another has been silent for 20 minutes. No box
-  holds up the others for more than a day a release: then it is passed over,
-  and the owners are told, as they are of a turn not used.
+  holds up the others for more than a day a release, only the time it was away
+  counted: then it is passed over, and the owners are told, as they are of a
+  turn not used. Its first turn has a day of its own.
 - A restart that only proves a boot asks for its turn alone, whatever the
-  newest release is. If it cannot ask, it goes by itself after three nights
-  and as many more as its place in the release's order, so no two listed boxes
-  choose the same night. A new release is never started without an answer.
+  newest release is, and waits while the release it proves is paused. If it
+  cannot ask, it goes by itself after three nights and as many more as its
+  place in the release's order, so no two listed boxes choose the same night;
+  one that cannot read its place never does. A new release is never started without an answer.
 - The next wave starts a day after the one before began, once nine in ten of
   that wave's weighed boxes have been healthy on the release for a full day,
   with fresh reports throughout; a reboot or a gap starts the day again.

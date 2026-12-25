@@ -68,7 +68,14 @@ const NIGHTS: u64 = 3;
 /// Whether a box that cannot ask restarts by itself: the first box NIGHTS days
 /// after it could not ask for the first time, each other a night later
 pub fn alone(file: &Path, counter: u64, now: u64, place: u64) -> bool {
-    let kept = fs::read(file).ok().and_then(|b| serde_json::from_slice::<(u64, u64)>(&b).ok());
+    let kept = match fs::read(file) {
+        Ok(b) => serde_json::from_slice::<(u64, u64)>(&b).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(why) => {
+            println!("since when the alerts service is away cannot be read ({why})");
+            return false;
+        }
+    };
     let since = match kept {
         Some((c, at)) if c == counter && at <= now => at,
         _ => {
@@ -169,6 +176,9 @@ mod tests {
         // another release, or a clock that went back, counts from anew
         assert!(!alone(&dir.join("a"), 6, 1_000 + 30 * day, 0));
         assert!(!alone(&dir.join("a"), 6, 1_000, 0));
+        // kept, but not to be read (a folder in its place): not by itself
+        fs::create_dir(dir.join("c")).unwrap();
+        assert!(!alone(&dir.join("c"), 5, 1_000 + 30 * day, 0));
         fs::remove_dir_all(&dir).unwrap();
     }
 

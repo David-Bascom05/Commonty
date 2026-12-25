@@ -372,20 +372,25 @@ fn asked(cli: &Cli, asker: &str, counter: u64, turn: bool) -> bool {
             );
             // the release has been let through its wave already: only the turn
             // is not known, and that does not hold a box for ever
-            turn && rollout::alone(&away, counter, now, place(cli))
+            turn && place(cli).is_some_and(|place| rollout::alone(&away, counter, now, place))
         }
     }
 }
 
 // Where this box stands among those the newest release lists: each goes by
-// itself on a night of its own
-fn place(cli: &Cli) -> u64 {
-    let order = fs::read(cli.state.join("newest.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Release>(&b).ok())
-        .map(|r| r.order)
-        .unwrap_or_default();
-    rollout::place(&order, &cli.name)
+// itself on a night of its own, and none that cannot tell which is its own
+fn place(cli: &Cli) -> Option<u64> {
+    let file = cli.state.join("newest.json");
+    let release = fs::read(&file)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| Ok(serde_json::from_slice::<Release>(&b)?));
+    match release {
+        Ok(r) => Some(rollout::place(&r.order, &cli.name)),
+        Err(why) => {
+            println!("no night of its own to restart without asking: {} ({why})", file.display());
+            None
+        }
+    }
 }
 
 /// A release switched to is not healthy until the box has booted it: restart

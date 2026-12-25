@@ -813,8 +813,16 @@ export class Fleet {
       first.length <= MOST_FIRST && first.every((n) => typeof n === 'string' && NAME.test(n));
     if (!good) return text(400, 'not a question about a rollout');
     if (!list || !Object.hasOwn(list.boxes, box)) return text(403, 'not a box I know');
-    // a restart into a release the box runs already: no wave holds it
-    if (turn) return this.turn(list, box, counter, bootId, PROOF);
+    // a restart into a release the box runs already: no wave holds it, a
+    // pause of that release does. The box runs on as it is meanwhile, and a
+    // release that is stopped is not one to find out about by booting it
+    if (turn) {
+      const into = (await (await tell(this.env.BOX, box, '/rollout')).json()).release?.kept ?? counter;
+      if ((await this.pausedNow())[into]) {
+        return text(200, JSON.stringify({ go: false, why: `release 0.${into} is paused: no restart to prove it`, after: now() + seconds(this.env.ASK, ASK) }));
+      }
+      return this.turn(list, box, counter, bootId, PROOF, into);
+    }
     const ask = seconds(this.env.ASK, ASK);
     const wave = seconds(this.env.WAVE, WAVE);
     // no box starts a release its owners were not told of, these very bytes
@@ -946,15 +954,17 @@ export class Fleet {
   // at once can leave it unreadable. The one let go has the turn until it is
   // up on the release and healthy, or has gone back. One that has not
   // restarted by TURN has lost its turn, and asks again an hour later. No box
-  // holds up the others for more than a day a release, however it does it:
-  // then it is passed over and the owners are told.
+  // holds up the others for more than a day a release, all its silences
+  // together: then it is passed over and the owners are told. Its first turn
+  // has a day of its own, so what it held up before never lets another go
+  // while it restarts.
   // Fleet.fetch takes one question at a time, so two never go on one answer
-  async turn(list, box, counter, bootId, why = '') {
+  async turn(list, box, counter, bootId, why = '', into = counter) {
     const day = seconds(this.env.WAVE, WAVE);
     const view = async (name) => (await tell(this.env.BOX, name, '/rollout')).json();
     const wait = (reason, after = now() + TURN_ASK) => text(200, JSON.stringify({ go: false, why: `${reason}: one box restarts at a time`, after }));
     const kept = await this.storage.get('delays');
-    const delays = kept && kept.counter >= counter ? kept : { counter, since: {}, told: [] };
+    const delays = kept && kept.counter >= counter ? kept : { counter, held: {}, turns: [], told: [] };
     const say = async (what, name, line) => {
       if (delays.told.includes(`${what} ${name}`)) return;
       try {
@@ -971,10 +981,15 @@ export class Fleet {
       written = JSON.stringify(delays);
       await this.storage.put('delays', delays);
     };
-    // whether `name`, away since `from`, holds the others up still
+    // whether `name`, away since `from`, holds the others up still. What it
+    // held them up is added up, `upto` when it was last counted: the time it
+    // was back in between is not
     const holds = async (name, from) => {
-      delays.since[name] ??= from;
-      const over = now() - delays.since[name] >= day;
+      const before = delays.held[name] ?? { total: 0, upto: 0 };
+      const total = before.total + now() - Math.max(from, before.upto);
+      // no write for every question
+      if (before.upto <= from || now() - before.upto >= TURN_ASK) delays.held[name] = { total, upto: now() };
+      const over = total >= day;
       if (over) await say('is passed over', name, `${name} held up the restarts of the other boxes for a day: they go on without it.`);
       await save();
       return !over;
@@ -999,8 +1014,8 @@ export class Fleet {
       } else if (!mine && !lost) {
         const up = !same && v.when > held.at && v.release?.trial === null && v.release.booted &&
           ((v.healthy?.bootId === v.release.bootId && v.healthy.counter >= held.counter) || v.release.failed >= held.counter);
-        if (up) delete delays.since[held.box];
-        else if ((recent || delays.since[held.box] !== undefined) && await holds(held.box, held.at)) return wait(`${held.box} is restarting`);
+        const counted = (delays.held[held.box]?.upto ?? 0) > held.at;
+        if (!up && (recent || counted) && await holds(held.box, held.at)) return wait(`${held.box} is restarting`);
       }
     }
     for (const name of Object.keys(list.boxes)) {
@@ -1009,9 +1024,12 @@ export class Fleet {
       const quiet = now() - v.when;
       if (v.known && v.release && quiet >= seconds(this.env.SILENCE, SILENCE) && quiet < day && await holds(name, v.when)) return wait(`${name} does not answer`);
     }
+    if (!delays.turns.includes(box)) {
+      delays.turns.push(box);
+      delete delays.held[box];
+      delays.told = delays.told.filter((t) => t !== `is passed over ${box}`);
+    }
     await save();
-    // a restart that proves a boot is into the release the box runs already
-    const into = why === PROOF ? (await view(box)).release?.kept ?? 0 : counter;
     await this.storage.put('turn', { box, at, boot: await boot(), counter: into });
     return text(200, JSON.stringify({ go: true, why: why === PROOF ? '' : why }));
   }
