@@ -599,7 +599,9 @@ mod tests {
 
     // A change told as failed is not made, then or later: whichever write of
     // it found no room, the old password stays, through the next save and the
-    // next start, and trying again changes it with no copy beside it
+    // next start, and trying again changes it with no copy beside it.
+    // Otherwise: locked out of a site, having never changed it there
+    #[cfg(unix)]
     #[test]
     fn a_change_that_failed_never_happens() {
         for at in 0..4 {
@@ -643,8 +645,10 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     struct One(commonty_app_device::device::Device);
 
+    #[cfg(unix)]
     impl super::Shell for One {
         fn device(&self, f: &mut dyn FnMut(&commonty_app_device::device::Device)) {
             f(&self.0)
@@ -654,7 +658,9 @@ mod tests {
     }
 
     // An import's changes are one: whichever write finds no room, all of them
-    // are made or none, then and after the next save
+    // are made or none, then and after the next save.
+    // Otherwise: an import that says it failed leaves some logins, or takes some
+    #[cfg(unix)]
     #[test]
     fn several_changes_are_made_together_or_not_at_all() {
         use commonty_app_device::testing::{alone, PIN};

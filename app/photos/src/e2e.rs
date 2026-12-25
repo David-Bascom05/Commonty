@@ -584,11 +584,11 @@ fn photos_import_goes_on_once_the_disk_has_room() {
 }
 
 // A delete or a hide told as failed is not made, then or later, whichever
-// write of it found no room
+// write of it found no room.
+// Otherwise: photos gone for good after being told they were not deleted
 #[test]
 fn photos_a_delete_or_hide_that_failed_never_happens() {
     crate::register();
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();

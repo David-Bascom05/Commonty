@@ -907,7 +907,9 @@ mod tests {
     }
 
     // A put or a delete from the command line told as failed is not made, then
-    // or later, whichever write of it found no room
+    // or later, whichever write of it found no room.
+    // Otherwise: a file removed or replaced after being told it was not
+    #[cfg(unix)]
     #[test]
     fn a_file_change_that_failed_never_happens() {
         use commonty_app_device::testing::{again, alone, PIN};
