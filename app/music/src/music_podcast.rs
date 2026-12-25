@@ -21,11 +21,14 @@ use std::time::Duration;
 /// lock lets them go; a test in a table
 pub(crate) trait Ready {
     fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>);
-    fn get(&self, id: &str) -> Option<(Arc<Playing>, Arc<Remote>)>;
+    fn get(&self, id: &str) -> Option<Pair>;
 }
 
+/// What is ready of one: its look and its stream
+pub(crate) type Pair = (Arc<Playing>, Arc<Remote>);
+
 #[derive(Default)]
-pub(crate) struct Readied(HashMap<String, (Arc<Playing>, Arc<Remote>)>);
+pub(crate) struct Readied(HashMap<String, Pair>);
 impl commonty_app_device::sitting::OfSitting for Readied {
     const APP: &'static str = "music";
 }
@@ -33,7 +36,7 @@ impl Ready for commonty_app_device::sitting::Sitting {
     fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) {
         self.memory(|r: &mut Readied| r.0.insert(id.to_string(), (playing, source)));
     }
-    fn get(&self, id: &str) -> Option<(Arc<Playing>, Arc<Remote>)> { self.memory(|r: &mut Readied| r.0.get(id).cloned()).flatten() }
+    fn get(&self, id: &str) -> Option<Pair> { self.memory(|r: &mut Readied| r.0.get(id).cloned()).flatten() }
 }
 
 /// The space an episode's `TrackRef` is in: the web's, not a library's.
@@ -145,10 +148,10 @@ pub(crate) mod tests {
 
     struct Table(BTreeMap<&'static str, String>);
     #[derive(Default)]
-    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, (Arc<Playing>, Arc<Remote>)>>);
+    pub(crate) struct Kept(std::sync::Mutex<HashMap<String, Pair>>);
     impl Ready for Kept {
         fn put(&self, id: &str, playing: Arc<Playing>, source: Arc<Remote>) { self.0.lock().unwrap().insert(id.into(), (playing, source)); }
-        fn get(&self, id: &str) -> Option<(Arc<Playing>, Arc<Remote>)> { self.0.lock().unwrap().get(id).cloned() }
+        fn get(&self, id: &str) -> Option<Pair> { self.0.lock().unwrap().get(id).cloned() }
     }
     impl Feeds for Table {
         fn text(&self, url: &str) -> Result<String, String> { self.0.get(url).cloned().ok_or_else(|| "404".to_string()) }
