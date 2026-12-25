@@ -1,12 +1,12 @@
 # One device's work until /tmp/load-stop is there: a new file saved and sent,
-# then read on a device that has nothing of it. load.py <n>; a line an
-# operation: what, seconds, exit code
+# then read on a device that has nothing of it. load.py <n> <files>
+# (0: no end of its own); a line an operation: what, seconds, exit code
 import os
 import subprocess
 import sys
 import time
 
-n = sys.argv[1]
+n, files = sys.argv[1], int(sys.argv[2])
 writer, reader = f"/tmp/writer{n}", f"/tmp/reader{n}"
 
 
@@ -20,7 +20,7 @@ def run(what, device, *args):
 
 
 i = 0
-while not os.path.exists("/tmp/load-stop"):
+while not os.path.exists("/tmp/load-stop") and (not files or i < files):
     i += 1
     name, src, out = f"load{n}-{i}", f"/tmp/src{n}", f"/tmp/out{n}"
     data = os.urandom(4 << 20)

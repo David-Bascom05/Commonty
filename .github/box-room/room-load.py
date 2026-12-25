@@ -5,8 +5,11 @@
 # rebuild's lease, and nothing of storage is killed or restarted.
 import json
 import os
+import statistics
 import time
 from typing import Any, cast
+
+print("measured:", nix["measured"])
 
 # core/storage/net/src/resource.rs, FRAME_TIME; core/storage/store/src/repair.rs, LEASE_FOR
 REQUEST, REBUILD = 60, 600
@@ -46,21 +49,29 @@ def alive():
     return {u: a1.succeed(f"systemctl show -P MainPID -P NRestarts -P ActiveState {u}").split() for u in units}
 
 
-# of each load, the part of its time in which storage waited for a processor
-waited: dict[str, float] = {}
+# of each kind of load, the seconds storage waited for a processor, of how many
+waited: dict[str, list[float]] = {}
 
 
-def load(what, seconds, during=None):
+# every device `files` files, or as many as it can in `seconds`
+def load(what, seconds=0, during=None, files=0):
     laptop.succeed("systemctl reset-failed 'load*' 2>/dev/null || true", f"mkdir -p /tmp/logs/{what}")
     for n in range(DEVICES):
-        laptop.succeed(f"systemd-run --unit=load{n} --setenv=PATH=$PATH sh -c 'exec python3 /etc/load.py {n} > /tmp/logs/{what}/{n}'")
+        laptop.succeed(f"systemd-run --unit=load{n} --setenv=PATH=$PATH sh -c 'exec python3 /etc/load.py {n} {files} > /tmp/logs/{what}/{n}'")
     at, had = time.time(), spent()
     if during:
         during()
+    for n in range(DEVICES if files else 0):
+        laptop.wait_until_fails(f"systemctl is-active --quiet load{n}", timeout=files * 4 * REQUEST)
     time.sleep(max(0, seconds - (time.time() - at)))
     now, for_ = spent(), time.time() - at
-    waited[what] = (now["storage cpu wait"] - had["storage cpu wait"]) / for_
+    total = waited.setdefault(what.split("-")[0], [0.0, 0.0])
+    total[0] += now["storage cpu wait"] - had["storage cpu wait"]
+    total[1] += for_
     print(f"{what}: {for_:.0f} s; " + "; ".join(f"{k} {(now[k] - had[k]):.1f}" for k in now))
+    # the fault ends with the measured time: a file under way could not end under it
+    if what == "fault":
+        weights(50, 20)
     laptop.succeed("touch /tmp/load-stop")
     for n in range(DEVICES):
         laptop.wait_until_fails(f"systemctl is-active --quiet load{n}", timeout=4 * REQUEST)
@@ -203,66 +214,71 @@ def a_round(took):
     return sum(t[len(t) // 2] for t in took.values())
 
 
-def slower(what, beside, *without):
-    ratio = beside / (sum(without) / len(without))
-    print(f"{what}: {beside:.1f} s beside computers, {'/'.join(f'{w:.1f}' for w in without)} s without: {ratio:.2f} times")
-    return ratio
-
-
 def weights(storage, theirs):
     for which, weight in [("storage", storage), ("computers", theirs)]:
         a1.succeed(f"systemctl set-property --runtime commonty-{which}.slice CPUWeight={weight} IOWeight={weight}")
 
 
-# each load with computers between two without: the devices have more files
-# with every round, and are slower for it. The storage keeps at least half
-# its speed, whatever the machine under this test
+def waits(kind):
+    return waited[kind][0] / waited[kind][1]
+
+
 load("first", 30)
-rounds: list[float] = []
-for what, full in [("without-1", False), ("with", True), ("without-2", False), ("computers-first", True), ("without-3", False)]:
-    with subtest(f"storage beside computers: {what}"):
-        computers(full, full)
-        # the fault this must show: computers before storage
-        if what == "computers-first":
-            weights(1, 10000)
-        took, bad = load(what, 60)
-        weights(50, 20)
-        assert not bad, bad
-        rounds.append(a_round(took))
-kept = slower("a round", rounds[1], rounds[0], rounds[2])
-slower("a round, computers first", rounds[3], rounds[2], rounds[4])
-
-with subtest("the same load and a lost box with no computers, for comparison"):
-    before, bad = load("alone", 60, lose("b1"))
-    assert not bad, bad
-    b1.succeed("systemctl reset-failed commonty-storage 2>/dev/null || true", "systemctl start commonty-storage")
-    b1.wait_for_open_port(7480)
-    cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 5", timeout=120)
-    laptop.succeed("commonty-storage sync")
-
-with subtest("computers hold all the room it offers"):
-    computers(True, True)
+if nix["part"] == "round":
+    # Blocks of three files a device, with computers and without, turn about: the
+    # two of a pair have about as many files stored, and which of them comes
+    # first changes from pair to pair
+    pairs: list[float] = []
     was = alive()
-
-with subtest("storage under full load and a repair beside them: in time, and nothing of it killed"):
-    earlier = grants()
-    after, bad = load("beside-computers", 60, lose("b2"))
-    print(a1.succeed("free -m; cat /proc/pressure/memory /proc/pressure/io; systemctl status 'commonty-computer-*' --no-pager -n 3 || true"))
-    events = a1.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-storage.slice/memory.events")
-    print(events, a1.succeed("systemctl show commonty-storage.slice -p MemoryPeak -p MemoryMax"))
-    print(a1.execute("journalctl -k -u systemd-oomd -o cat --no-pager | grep -iE 'killed|out of memory'")[1])
-    print(a1.execute("journalctl -u commonty-storage -o cat --no-pager | grep -iE 'busy|unavailable|timed out' | sort | uniq -c | sort -rn | head")[1])
-    by = grants()
-    for g in earlier:
-        by.remove(g)
-    print("rebuilds by box:", {n: by.count(b["key"]) for n, b in boxes.items()})
-    assert slower("rebuild of a lost box", rebuilt["b2"], rebuilt["b1"]) <= 2
-    slower("a round while a box is rebuilt", a_round(after), a_round(before))
-    assert kept <= 2
+    for i, order in enumerate([(False, True), (True, False)] * 3):
+        whole: dict[bool, float] = {}
+        for full in order:
+            computers(full, full)
+            took, bad = load(f"{'with' if full else 'without'}-{i}", files=3)
+            assert not bad, bad
+            whole[full] = a_round(took)
+        pairs.append(whole[True] / whole[False])
+        print(f"pair {i}: {whole[True]:.1f} s beside computers, {whole[False]:.1f} s without: {pairs[-1]:.2f} times")
+    kept = statistics.median(pairs)
+    # the fault this must show: computers before storage
+    computers(True, True)
+    weights(1, 10000)
+    load("fault", 60)
+    print(f"a round: {kept:.2f} times, the middle of {[round(p, 2) for p in pairs]}")
+    print("storage waited for a processor, of the time:", {k: round(waits(k), 2) for k in waited})
+    assert kept <= 2, pairs
+    assert waits("with") < 0.25, waited
+    assert waits("fault") > 0.25, "computers before storage, and nothing here noticed"
     assert alive() == was, (was, alive())
-    assert "oom_kill 0" in events.splitlines(), events
-    assert boxes["a1"]["key"] in by, "the full box rebuilt nothing: this proves nothing of it"
-    assert not bad, bad
-    print("storage waited for a processor, of the time:", {k: round(v, 2) for k, v in waited.items()})
-    assert max(waited["with"], waited["beside-computers"]) < 0.25, waited
-    assert waited["computers-first"] > 0.25, "computers before storage, and nothing here noticed"
+else:
+    # each of two boxes lost once beside computers and once without them
+    took_by: dict[bool, list[float]] = {False: [], True: []}
+    was = alive()
+    for i, (name, full) in enumerate([("b1", False), ("b2", True), ("b1", True), ("b2", False)]):
+        with subtest(f"{name} lost {'beside computers' if full else 'without computers'}"):
+            computers(full, full)
+            earlier = grants()
+            _, bad = load(f"{'with' if full else 'without'}-{i}", 60, lose(name))
+            assert not bad, bad
+            took_by[full].append(rebuilt[name])
+            by = grants()
+            for g in earlier:
+                if g in by:
+                    by.remove(g)
+            print("rebuilds by box:", {n: by.count(b["key"]) for n, b in boxes.items()})
+            if full:
+                assert boxes["a1"]["key"] in by, "the full box rebuilt nothing: this proves nothing of it"
+            named[name].succeed("systemctl reset-failed commonty-storage 2>/dev/null || true", "systemctl start commonty-storage")
+            named[name].wait_for_open_port(7480)
+            cloud.wait_until_succeeds(f"test $(journalctl -u storage-worker | grep -c 'connected ') -ge {5 + i}", timeout=120)
+            laptop.succeed("commonty-storage sync")
+    ratio = sum(took_by[True]) / sum(took_by[False])
+    print(f"rebuild of a lost box: {took_by[True]} s beside computers, {took_by[False]} s without: {ratio:.2f} times")
+    print("storage waited for a processor, of the time:", {k: round(waits(k), 2) for k in waited})
+    assert ratio <= 2, took_by
+    assert waits("with") < 0.25, waited
+    assert alive() == was, (was, alive())
+events = a1.succeed("cat /sys/fs/cgroup/commonty.slice/commonty-storage.slice/memory.events")
+print(events, a1.succeed("free -m; systemctl show commonty-storage.slice -p MemoryPeak -p MemoryMax"))
+print(a1.execute("journalctl -k -u systemd-oomd -o cat --no-pager | grep -iE 'killed|out of memory'")[1])
+assert "oom_kill 0" in events.splitlines(), events
