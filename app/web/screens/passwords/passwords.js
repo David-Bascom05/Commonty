@@ -312,7 +312,7 @@ function editor(page, r) {
       toast("Saved");
     } catch (e) { fail(e); }
   };
-  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Delete from the shared folder" : "Move to Trash", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
+  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Shared folder" : "Remove this item", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
     try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); editing = null; picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
     catch (e) { fail(e); }
