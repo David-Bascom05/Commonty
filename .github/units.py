@@ -88,20 +88,27 @@ READ_BY = {
     "app/tauri/Cargo.toml": ["app/device", "app/updater"],
 }
 
-# files outside a crate whose change starts that crate's tests, but not its
-# walk: app/core's page audits (tests/config.rs) read the window's pages
-TESTS_READ = {"app/web": ["app/core"], "app/isolation": ["app/core"]}
+# files outside a crate that its tests read: a change there starts them, not
+# its walk. .github/tests/test_units_read.py holds the list complete
+TESTS_READ = {
+    "app/web": ["app/core", "core/monty/all", "core/monty/w5", "core/monty/w9"],
+    "app/web/screens/mail": ["app/mail"],
+    "app/isolation": ["app/core"],
+    "app/tauri/tauri.conf.json": ["app/core", "core/monty/w9"],
+    "app/tauri/capabilities": ["app/core"],
+    "app/tauri/src/services.rs": ["app/device"],
+    "app/device/tests/data/releases": ["app/updater"],
+    "core/photos/import/tests": ["app/photos"],
+    "docs/guide": ["core/monty/docs"],
+    "fleet/fleet.json": ["app/core"],
+    "tests/monty": ["core/monty/w8"],
+    "workers/mail": ["core/accounts/mailtest"],
+}
 
 # what else a unit's tests read, for whether an earlier pass still stands
 # (reads, below); a change here alone does not start them in the queue
 ALSO_READ = {
-    "core/monty/docs": ["docs"],
-    "core/monty/w5": ["app/web"],
-    "core/monty/w8": ["tests/monty"],
-    "core/monty/w9": ["app/web", "app/tauri/tauri.conf.json"],
-    "core/accounts/mailtest": ["workers/mail"],
-    "app/core": ["app/web"],
-    "app/tauri": ["app"],
+    "app/tauri": ["app", "docs/guide"],
     "core/cli": ["tests/updates/sim", "os/base"],
 }
 # a change here may change what every unit builds or how its tests are run
@@ -208,12 +215,10 @@ def plan(files, names, deps):
     if files is None or any(matches(f, p) for f in files for p in EVERYTHING):
         return {"all": True, "units": sorted(names[d] for d in dirs), "touched": [], "promised": [], "audits": [],
                 "sections": list(SECTIONS), "walk": True}
+    tested = {x for f in files for p, ds in TESTS_READ.items() if matches(f, p) for x in ds if x in deps}
     files = [f for f in files if not any(matches(f, p) for p in NOTHING)]
-    touched, promised, sections, tested = set(), set(), set(), set()
+    touched, promised, sections = set(), set(), set()
     for f in files:
-        for p, ds in TESTS_READ.items():
-            if matches(f, p):
-                tested.update(x for x in ds if x in deps)
         for p, ds in READ_BY.items():
             if matches(f, p):
                 touched.update(x for x in ds if x in deps)
