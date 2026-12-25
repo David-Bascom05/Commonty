@@ -295,15 +295,20 @@ const tests = {
     const rgb = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return { a, l: [r, g, b].map((v) => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0) }; };
     const ground = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a === 1) return c.l; } return 1; };
     answers.open_thing = ({ name }) => ({ name, size: 5, text: /\.(md|py|txt)$/.test(name) ? "words" : null });
+    await fresh(kinds);
+    for (const t of device.things) t.size = 5;
+    window.dispatchEvent(new CustomEvent("commonty-changed", { detail: { services: ["files"] } }));
+    await until("their sizes", () => all(".fs-body [data-id]").every((r) => r.textContent.includes("5 B")));
     try {
       for (const name of kinds) {
-        go("file", { name, size: 5 });
+        go("file", { name }); // as from the search over every app, which says no size
         const words = () => all(".fv-stage *").filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length);
         await until(`${name} open`, () => words().length);
         for (const e of words()) {
           const [a, b] = [rgb(getComputedStyle(e).color).l, ground(e)].sort((x, y) => y - x), contrast = (a + .05) / (b + .05);
           check(`${name}: "${e.textContent.slice(0, 20)}" can be read`, contrast >= 4.5, contrast.toFixed(1));
         }
+        if (!/words/.test(document.querySelector(".fv-stage").textContent)) check(`${name}: its size`, /, 5 B$/.test(document.querySelector(".fv-other").textContent), document.querySelector(".fv-other").textContent);
         check(`${name}: the stage is the viewer's own dark`, ground(document.querySelector(".fv-stage")) < .05, kindOf(name));
       }
     } finally { delete answers.open_thing; }
