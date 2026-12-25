@@ -326,6 +326,9 @@ pages	deleted	ok
 pages	duplicate	ok
 pages	edit	ok
 pages	export	ok
+pages	file_add	unproven	no test yet
+pages	file_dropped	unproven	no test yet
+pages	file_save	unproven	no test yet
 pages	history	ok
 pages	history_restore	unproven	no test yet
 pages	history_view	unproven	no test yet
@@ -333,8 +336,11 @@ pages	html	unproven	no test yet
 pages	import	unproven	no test yet
 pages	import_enex	unproven	no test yet
 pages	import_folder	unproven	no test yet
+pages	link	ok
+pages	links_to	ok
 pages	mark	unproven	no test yet
 pages	merge	unproven	no test yet
+pages	move_block	ok
 pages	move_page	ok
 pages	name	unproven	no test yet
 pages	namespace	unproven	no test yet
