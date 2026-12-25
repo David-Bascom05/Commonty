@@ -1192,17 +1192,30 @@ impl Client {
         if self.copy {
             return Ok(());
         }
-        self.take_items(Some(path))?;
+        self.take_items(Some(&|p| p == path))?;
         if let Some(give) = self.kept_elsewhere.clone() {
             give(self, path);
         }
         Ok(())
     }
 
-    // whether the save in the inbox is of `path`. One that does not open is
+    /// The same before one change of several files
+    pub(super) fn earlier_first_all<'a>(&mut self, paths: impl Iterator<Item = &'a str>) -> Result<(), Error> {
+        if self.copy {
+            return Ok(());
+        }
+        let paths = paths.map(clean_path).collect::<Result<BTreeSet<_>, _>>()?;
+        self.take_items(Some(&|p| paths.contains(p)))?;
+        if let Some(give) = self.kept_elsewhere.clone() {
+            paths.iter().for_each(|p| give(self, p));
+        }
+        Ok(())
+    }
+
+    // whether the save in the inbox is of a path that `is`. One that does not open is
     // of no known file, and left to `take_inbox`; one the disk does not give
     // may be of this one: `take_items` holds it, so it never goes on top later
-    fn item_is_of(&mut self, name: &str, path: &str) -> bool {
+    fn item_is_of(&mut self, name: &str, is: &dyn Fn(&str) -> bool) -> bool {
         if !self.inbox_paths.contains_key(name) {
             let sealed = match crate::kept::read(&inbox::at(&self.dir, name)) {
                 Ok(Some(b)) => b,
@@ -1212,11 +1225,11 @@ impl Client {
             let Some(of) = inbox::open_item(&self.ring, &sealed).ok().and_then(|(p, _)| clean_path(&p).ok()) else { return false };
             self.inbox_paths.insert(name.to_string(), of);
         }
-        self.inbox_paths.get(name).is_some_and(|p| p == path)
+        self.inbox_paths.get(name).is_some_and(|p| is(p))
     }
 
-    // those of one path, or all
-    pub(super) fn take_items(&mut self, only: Option<&str>) -> Result<usize, Error> {
+    // those of the paths `only` says, or all
+    pub(super) fn take_items(&mut self, only: Option<&dyn Fn(&str) -> bool>) -> Result<usize, Error> {
         let mut n = 0;
         inbox::set_apart(&self.dir)?;
         let names = inbox::items(&self.dir)?;
@@ -1227,7 +1240,7 @@ impl Client {
             if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
                 continue;
             }
-            if only.is_some_and(|path| !self.item_is_of(&name, path)) {
+            if only.is_some_and(|is| !self.item_is_of(&name, is)) {
                 continue;
             }
             let at = inbox::at(&self.dir, &name);
@@ -4376,7 +4389,7 @@ impl Client {
     /// `merged` knows later what the save was made from
     pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error> {
         let path = clean_path(path)?;
-        self.take_items(Some(&path))?;
+        self.take_items(Some(&|p| p == path))?;
         let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
         if live.first().copied() != base || over.iter().any(|o| !live.contains(o) || Some(*o) == base) {
             return Err(Error::Refused(format!("{path} changed while it was being merged")));

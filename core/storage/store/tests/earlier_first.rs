@@ -148,3 +148,55 @@ fn what_is_kept_elsewhere_is_asked_for_by_path() {
     assert!(c.list().is_empty());
     assert_eq!(*asked.lock().unwrap(), ["a", "a"]);
 }
+
+type Change = fn(&mut Client);
+
+// the files there with their texts, after everything waiting was taken in
+fn left(change: Change) -> Vec<(String, String)> {
+    let tmp = TempDir::new().unwrap();
+    let mut c = client(tmp.path());
+    for name in ["d/a", "d/z"] {
+        c.put(name, b"before").unwrap();
+    }
+    keep(tmp.path(), "d/a", "waiting", NOW);
+    keep(tmp.path(), "d/new", "waiting", NOW);
+    keep(tmp.path(), "else", "waiting", NOW);
+    change(&mut c);
+    c.take_inbox().unwrap();
+    let names: Vec<String> = c.list().into_iter().map(|l| l.name).collect();
+    names.into_iter().map(|n| { let t = c.get(&n).unwrap(); (n, String::from_utf8(t).unwrap()) }).collect()
+}
+
+fn are(want: &[(&str, &str)]) -> Vec<(String, String)> {
+    want.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect()
+}
+
+#[test]
+fn a_file_or_folder_deleted_stays_deleted() {
+    let folder: Change = |c| { c.delete_folder("d").unwrap(); };
+    assert_eq!(left(folder), are(&[("else", "waiting")]));
+    let all: Change = |c| { c.delete_all(&["d/a".into(), "d/new".into()]).unwrap(); };
+    assert_eq!(left(all), are(&[("d/z", "before"), ("else", "waiting")]));
+}
+
+#[test]
+fn a_file_or_folder_moved_has_the_text_that_waited() {
+    let one: Change = |c| { c.rename("d/a", "b").unwrap(); };
+    assert_eq!(left(one), are(&[("b", "waiting"), ("d/new", "waiting"), ("d/z", "before"), ("else", "waiting")]));
+    let all: Change = |c| { c.rename_all(&[("d/a".into(), "b".into()), ("d/new".into(), "n".into())]).unwrap(); };
+    assert_eq!(left(all), are(&[("b", "waiting"), ("d/z", "before"), ("else", "waiting"), ("n", "waiting")]));
+    let folder: Change = |c| { c.rename_folder("d", "e").unwrap(); };
+    assert_eq!(left(folder), are(&[("e/a", "waiting"), ("e/new", "waiting"), ("e/z", "before"), ("else", "waiting")]));
+    // onto a file something waits for: the one moved there is on top
+    let over: Change = |c| { c.rename("d/z", "else").unwrap(); };
+    assert_eq!(left(over), are(&[("d/a", "waiting"), ("d/new", "waiting"), ("else", "before")]));
+}
+
+#[test]
+fn files_put_back_are_over_what_waited() {
+    let back: Change = |c| {
+        let v = c.heads_of("d/a")[0].id;
+        c.restore_all(&[("d/a".into(), v)]).unwrap();
+    };
+    assert_eq!(left(back), are(&[("d/a", "before"), ("d/new", "waiting"), ("d/z", "before"), ("else", "waiting")]));
+}

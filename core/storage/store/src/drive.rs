@@ -58,6 +58,7 @@ impl Client {
     }
 
     fn rename_file(&mut self, from: &str, to: &str, base: Base) -> Result<VersionId, Error> {
+        self.earlier_first_all([from, to].into_iter())?;
         self.settle()?;
         let to = usable_name(to)?;
         let src = self.resolve(from)?.clone();
@@ -86,7 +87,10 @@ impl Client {
         if to == from || to.starts_with(&format!("{from}/")) {
             return Err(Error::Refused(format!("{from:?} cannot move into itself")));
         }
+        self.earlier_first_under(&from)?;
         let moving = self.under(&from);
+        let onto: Vec<String> = moving.iter().map(|(v, _)| format!("{to}{}", String::from_utf8_lossy(&v.path[from.len()..]))).collect();
+        self.earlier_first_all(onto.iter().map(|p| p.as_str()).filter(|p| !p.ends_with('/')))?;
         if moving.is_empty() {
             return Err(Error::NotFound(from));
         }
@@ -98,6 +102,7 @@ impl Client {
     /// name they are listed under, folder entries by their name with a slash
     /// after it. For a folder that shares its place with files that stay
     pub fn rename_all(&mut self, moves: &[(String, String)]) -> Result<usize, Error> {
+        self.earlier_first_all(moves.iter().flat_map(|(a, b)| [a.as_str(), b]).filter(|p| !p.ends_with('/')))?;
         self.settle()?;
         let mut plan = Vec::with_capacity(moves.len());
         for (from, to) in moves {
@@ -143,6 +148,14 @@ impl Client {
         }
         self.commit_new(&made)?;
         Ok(n)
+    }
+
+    // `earlier_first` for what is under a folder, a file only kept so far too
+    fn earlier_first_under(&mut self, folder: &str) -> Result<(), Error> {
+        let prefix = format!("{folder}/");
+        self.take_items(Some(&|p| p.starts_with(&prefix)))?;
+        let here: Vec<String> = self.under(folder).iter().map(|(v, _)| String::from_utf8_lossy(&v.path).into_owned()).collect();
+        self.earlier_first_all(here.iter().map(|p| p.as_str()).filter(|p| !p.ends_with('/')))
     }
 
     // every live head under a folder (its own entry too), and whether it is
@@ -223,6 +236,7 @@ impl Client {
     pub fn delete_folder(&mut self, path: &str) -> Result<usize, Error> {
         self.settle()?;
         let path = clean_path(path)?;
+        self.earlier_first_under(&path)?;
         let going = self.under(&path);
         if going.is_empty() {
             return Err(Error::NotFound(path));
@@ -232,6 +246,7 @@ impl Client {
 
     /// Exactly these deleted, as one commit; named as for `rename_all`
     pub fn delete_all(&mut self, names: &[String]) -> Result<usize, Error> {
+        self.earlier_first_all(names.iter().map(|n| n.as_str()).filter(|n| !n.ends_with('/')))?;
         self.settle()?;
         let going = names.iter().map(|n| self.entry(n).map(|(v, _)| v)).collect::<Result<Vec<_>, _>>()?;
         self.delete_these(going)
@@ -254,6 +269,7 @@ impl Client {
     /// file, as `restore` makes it. A version put back at another path than its
     /// own is no longer in Trash either
     pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error> {
+        self.earlier_first_all(back.iter().map(|(p, _)| p.as_str()))?;
         self.settle()?;
         let wanted: BTreeSet<VersionId> = back.iter().map(|(_, v)| *v).collect();
         let idx = &self.cat.index;
