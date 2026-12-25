@@ -570,7 +570,8 @@ impl<'a> Content<'a> {
         let mut disks = Vec::new();
         // the boxes side by side, each one's pieces one after another: a piece
         // sets its room aside from what the box holds then
-        let mut lines: Vec<(Key, Vec<(&BoxStore, String, &Vec<u8>)>)> = Vec::new();
+        type Line<'b> = Vec<(&'b BoxStore, String, &'b Vec<u8>)>;
+        let mut lines: Vec<(Key, Line<'_>)> = Vec::new();
         for (p, b) in pieces.iter().zip(stores) {
             let hash = hex::encode(digest(p));
             let name=format!("{}pieces/{hash}",prefix(&self.namespace));
@@ -581,7 +582,7 @@ impl<'a> Content<'a> {
             hashes.push(hash);
             disks.push(b.disk);
         }
-        let send = |line: &[(&BoxStore, String, &Vec<u8>)]| line.iter().filter(|(b, name, p)| {
+        let send = |line: &Line<'_>| line.iter().filter(|(b, name, p)| {
             commonty_storage::recovery::reserve_write(b.store.as_ref(),name,p).is_ok() && b.store.put(name,p).is_ok()
         }).count();
         let way = commonty_storage::boxes::carried();
