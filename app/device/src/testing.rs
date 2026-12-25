@@ -138,8 +138,8 @@ pub fn between(reads: impl FnOnce(&Device)) {
     reads(&d);
 }
 
-// what a person's app is told: Ok, or why not
-type Change<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+/// A change an app makes: Ok when it is told that it is kept
+pub type Change<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
 
 /// `change` made by an app that ends at each step it takes, one after the
 /// other: those to this device's disk, of the save and of the storage client,

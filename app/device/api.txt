@@ -829,6 +829,7 @@ crate::testing: pub struct World :: pub key: Arc<Fake>
 crate::testing: pub struct World :: pub owner: Key
 crate::testing: pub struct World :: pub tmp: tempfile::TempDir
 crate::testing: pub struct World :: pub url: String
+crate::testing: pub type Change<'a> = &'a(dyn Fn(&Device) -> Result<(), String> + Sync)
 crate::testing: pub use commonty_storage_net::config::place_id
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
