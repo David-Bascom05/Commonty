@@ -33,6 +33,8 @@ pub enum Action {
     Delete { names: Vec<String> },
     /// into the folder `to`, beside what is there
     Copy { names: Vec<String>, to: String },
+    /// kept at hand, or no longer
+    Star { names: Vec<String>, on: bool },
     /// a file's versions, the newest first
     Versions { name: String },
     /// an earlier one made the file's newest
@@ -215,6 +217,8 @@ fn relocate(c: &mut Client, wanted: &[(String, String)], keep: bool) -> Result<V
         keep_folders(c, &all, &picked, &going)?;
     }
     c.rename_all(&moves).map_err(|e| e.to_string())?;
+    let moved: Vec<(String, String)> = wanted.iter().zip(&got).map(|((from, _), to)| (from.clone(), to.clone())).collect();
+    stars_follow(c, &moved)?;
     Ok(json!({ "names": got }))
 }
 
@@ -259,6 +263,58 @@ fn restore(c: &mut Client, name: &str, version: &str) -> Result<Value, String> {
     let at = crate::device::persons_file(c, name)?;
     c.restore_all(&[(at, id)]).map_err(|e| e.to_string())?;
     Ok(json!({ "names": [name] }))
+}
+
+// a star is a small file of its own that holds the name shown, so two devices
+// star and unstar without writing over each other's
+const STARS: &str = ".commonty/files/stars/";
+
+fn star_at(name: &str) -> String {
+    use sha2::Digest;
+    format!("{STARS}{}", hex::encode(&sha2::Sha256::digest(name.as_bytes())[..16]))
+}
+
+fn stars(c: &Client) -> BTreeSet<String> {
+    let of = c.list().into_iter().filter(|l| l.path.starts_with(STARS) && !l.conflict);
+    of.filter_map(|l| String::from_utf8(c.get(&l.name).ok()?).ok()).collect()
+}
+
+fn star(c: &mut Client, names: &[String], on: bool) -> Result<Value, String> {
+    let had = stars(c);
+    if on {
+        let all = entries(c);
+        if let Some(n) = names.iter().find(|n| of(&all, n).next().is_none()) {
+            return Err(none(n));
+        }
+        for n in names.iter().filter(|n| !had.contains(*n)) {
+            c.put(&star_at(n), n.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    } else {
+        let going: Vec<String> = names.iter().filter(|n| had.contains(*n)).map(|n| star_at(n)).collect();
+        if !going.is_empty() {
+            c.delete_all(&going).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(json!({ "names": names }))
+}
+
+// the stars of what moved go with it: `moved` is (from, to), as shown
+fn stars_follow(c: &mut Client, moved: &[(String, String)]) -> Result<(), String> {
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    for s in stars(c) {
+        let to = moved.iter().find_map(|(from, to)| if is_folder(from) { s.strip_prefix(from.as_str()).map(|r| format!("{to}{r}")) } else { (s == *from).then(|| to.clone()) });
+        if let Some(to) = to.filter(|to| *to != s) {
+            old.push(star_at(&s));
+            new.push(to);
+        }
+    }
+    for n in new {
+        c.put(&star_at(&n), n.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    if !old.is_empty() {
+        c.delete_all(&old).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn delete(c: &mut Client, names: &[String]) -> Result<Value, String> {
@@ -356,7 +412,7 @@ impl Device {
                 let (folders, files): (Vec<Entry>, Vec<Entry>) = entries(&c).into_iter().partition(|e| is_folder(&e.shown));
                 let things: Vec<Value> = files.iter().map(|e| json!({ "name": e.shown, "size": e.size, "time": e.time })).collect();
                 let folders: BTreeSet<&str> = folders.iter().map(|e| e.shown.as_str()).collect();
-                Ok(json!({ "things": things, "folders": folders, "token": self.files_token()?, "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
+                Ok(json!({ "things": things, "folders": folders, "stars": stars(&c), "token": self.files_token()?, "apps": if settings.files_apps { apps(&c) } else { Vec::new() } }))
             }
             Action::Trash {} => {
                 let c = self.read_copy()?;
@@ -367,6 +423,7 @@ impl Device {
                 let of = versions(&c, name)?;
                 Ok(json!(of.iter().map(|h| json!({ "version": version_said(h.version), "size": h.size, "time": h.time, "device": h.device })).collect::<Vec<_>>()))
             }
+            Action::Star { names, on } => change(&|c| star(c, names, *on)),
             Action::Copy { names, to } => change(&|c| copy(c, names, to)),
             Action::Restore { name, version } => change(&|c| restore(c, name, version)),
             Action::NewFolder { name } => change(&|c| new_folder(c, name)),
@@ -542,6 +599,31 @@ mod tests {
             assert!(ask(&d, bad.clone()).is_err(), "{bad}");
             assert_eq!(all(&d), before);
         }
+    }
+
+    // seen on every device, gone with neither a move nor a rename, and none
+    // for what is not the person's
+    #[test]
+    fn a_star_stays_with_what_it_is_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        put(&d, &["f/a.txt", "f/b.txt", "c.txt", "photos/state"]);
+        let of = || ask(&d, json!({ "do": "list" })).unwrap()["stars"].clone();
+        let star = |names: Value, on: bool| ask(&d, json!({ "do": "star", "names": names, "on": on }));
+        star(json!(["f/a.txt", "f/", "c.txt"]), true).unwrap();
+        star(json!(["c.txt"]), true).unwrap();
+        assert_eq!(of(), json!(["c.txt", "f/", "f/a.txt"]));
+        ask(&d, json!({ "do": "rename", "name": "f/", "to": "g" })).unwrap();
+        ask(&d, json!({ "do": "move", "names": ["c.txt"], "to": "g" })).unwrap();
+        assert_eq!(of(), json!(["g/", "g/a.txt", "g/c.txt"]));
+        star(json!(["g/", "never.txt"]), false).unwrap();
+        assert_eq!(of(), json!(["g/a.txt", "g/c.txt"]));
+        // deleted and put back, it has its star again
+        let undo = ask(&d, json!({ "do": "delete", "names": ["g/a.txt"] })).unwrap()["undo"].clone();
+        ask(&d, undo).unwrap();
+        assert_eq!(of(), json!(["g/a.txt", "g/c.txt"]));
+        for bad in [json!(["photos/state"]), json!(["none"])] { assert!(star(bad, true).is_err()); }
+        assert!(all(&d).iter().all(|n| !n.contains("stars")), "{:?}", all(&d));
     }
 
     // every version, also from before a rename; one put back is the newest,
