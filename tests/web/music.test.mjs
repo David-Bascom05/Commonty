@@ -47,6 +47,20 @@ function music() {
 const settled = () => new Promise((ok) => setImmediate(ok));
 const LYRICS = { synced: [[0, "one"], [5000, "two"]] };
 
+test("a song's menu takes it out of the music, in a playlist too", () => {
+  const all = readFileSync(new URL("../../app/web/screens/music/playlists.js", import.meta.url), "utf8");
+  const code = all.replace(/^import .*$/gm, "").replace("export function playlists(", "function playlists(");
+  let items, gone;
+  const lists = new Function("el", "popup", "confirmPopup", "toast", `${code}\nreturn playlists;`)(el, () => {}, () => {}, () => {})(
+    { library: () => ({ playlists: [], folders: [] }), change: () => {}, show: () => {}, menu: (_, list) => { items = list.filter(Boolean); }, trash: (id) => { gone = id; } });
+  for (const p of [undefined, { id: "p1", tracks: ["s2"] }]) {
+    gone = null;
+    lists.ofSong(null, "s2", p, 0);
+    items.find((i) => i.label === "Move to Trash")?.onpick();
+    assert.equal(gone, "s2");
+  }
+});
+
 test("lyrics that come once the player has stopped draw nothing and throw nothing", async () => {
   const m = music();
   m.set({ track: "t1", ms: 6000, order: [], queue: [], at: 0 }, "lyrics");

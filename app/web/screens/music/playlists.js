@@ -11,8 +11,8 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 const MOST = 100; // letters of a name
 
 // `library()` as it is now; `change(op, here)` keeps an op, `here` being the
-// library with it done; `menu(button, items)`; `show(view)`
-export function playlists({ library, change, menu, show }) {
+// library with it done; `menu(button, items)`; `show(view)`; `trash(song)`
+export function playlists({ library, change, menu, show, trash }) {
   // a name asked for; `keep(name)` once there is one
   function ask(title, yes, value, keep) {
     const f = el("c-field", { label: "Name", value });
@@ -67,7 +67,8 @@ export function playlists({ library, change, menu, show }) {
     // a song's row; in a playlist, `at` is its place there
     ofSong: (button, song, p, at) => menu(button, [
       { label: "Add to a playlist…", onpick: () => addTo(button, [song]) },
-      p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null]),
+      p ? { label: "Remove from this playlist", onpick: () => change({ op: "take", id: p.id, at, song }, edit(p.id, (x) => ({ tracks: x.tracks.filter((_, i) => i !== at) }))) } : null,
+      { label: "Move to Trash", onpick: () => trash(song) }]),
     addTo,
   };
 }
