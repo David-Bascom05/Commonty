@@ -7,7 +7,7 @@ import { MOST_ROWS, Sheet, compared, shape } from "./read/csv.js";
 const AROUND = 2; // rows shown round a change
 let old = null, now = null, rows = null, columns = null, said = null, changes = null;
 
-serve(async (file) => {
+serve(["csv", "tsv"], async (file) => {
   now = new Sheet(file.now, file.kind);
   if (file.old) {
     old = new Sheet(file.old, file.kind);

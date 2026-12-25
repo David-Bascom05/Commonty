@@ -26,6 +26,7 @@ const made = {
   "rich.svg": rich, "long.svg": svgOf(`<g transform="translate(1 1)">${many.slice(1).map((i) => `<rect x="${(i % 100) * 2}" y="${Math.floor(i / 100) * 2}" width="1.5" height="1.5" fill="hsl(${i % 360}, 60%, 45%)"/>`).join("").repeat(3)}</g>`),
   "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
   "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
+  "photo.avif": Buffer.from("not looked at"),
   "stock.csv": list(many, (i) => line(i)),
   "stock2.csv": list(many.filter((i) => i !== 40 && i !== 41).flatMap((i) => (i === 900 ? [900, 9001] : [i])), (i) => line(i, i % 1000 === 7 ? 2 : 1)),
   "wide.csv": list(many.slice(0, 300), (i) => Array.from({ length: 400 }, (_, c) => (i ? String(i * c) : `Column ${c + 1}`))),
@@ -42,7 +43,7 @@ const SCRIPT = `window.show = async (name, other) => {
   const { el } = await import("/kit/dom.js");
   const bytes = (n) => async () => window.made[n];
   const plain = () => el("pre", { text: "the text of " + name });
-  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), text: true, plain }) : preview({ id: name, name, size: 1, text: true, bytes: bytes(name), plain });
+  window.p = other ? changed({ id: name + other, name, old: bytes(name), now: bytes(other), text: true, plain }) : preview({ id: name, name, size: 1, text: !name.endsWith(".avif"), bytes: bytes(name), plain });
   document.body.replaceChildren(window.p);
 };`;
 const failed = [];
@@ -130,6 +131,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
     await p.show(name);
     hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
   }
+  // none that can be checked first: no picture, and the file itself to keep
+  await p.show("photo.avif");
+  hold(await p.run("p.innerText.replace(/\\s+/g, ' ').trim()") === "This kind of picture can't be shown here. Download", `an AVIF is not shown ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.keep(`avif-${width}`);
+  await p.run(`window.saved = null, window.realUrl = URL.createObjectURL, URL.createObjectURL = (b) => { URL.createObjectURL = realUrl; window.blob = b; return URL.createObjectURL(b); }, HTMLAnchorElement.prototype.click = function () { delete HTMLAnchorElement.prototype.click; blob.text().then((t) => { saved = this.download + ": " + t; }); }, (p.querySelector("c-button button") ?? p.querySelector("c-button")).click()`);
+  await p.until("saved", "the file is handed over to be saved");
+  hold(await p.run("saved") === "photo.avif: not looked at", `it can be saved ${at}: ${await p.run("saved")}`);
   // tables
   const rows = () => p.run("JSON.stringify([...p.querySelectorAll('.r:not(.top)')].map((r) => [r.className, ...[...r.children].map((c) => c.textContent)].join('|')))").then(JSON.parse);
   const filled = (what) => p.until("p.querySelectorAll('.r:not(.top)').length && [...p.querySelectorAll('.r')].every((r) => r.children.length)", what);
@@ -225,6 +233,21 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const p = await open({ width: 1000, height: 700 }, "CanvasRenderingContext2D.prototype.getImageData = ((real) => function (...a) { const t = performance.now(); while (performance.now() - t < 1500); return real.apply(this, a); })(CanvasRenderingContext2D.prototype.getImageData);");
   await p.show("long.svg");
   hold(await p.run("p.innerText") === "This drawing takes too long to be shown here.\nthe text of long.svg", `a drawing that takes too long gives way: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.close();
+}
+{
+  // a reader's answer that comes once the text stands in its place
+  const p = await open({ width: 1000, height: 700 }, `window.told = [];
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); this.addEventListener("message", ({ data }) => { if (data.is === "done") told.push([this, data]); }); } }; }`);
+  await p.show("plate.stl");
+  await p.run("p.view.lose().loseContext()");
+  await p.until("p.dataset.state === 'plain'", "the text stands in the picture's place");
+  const shown = await p.run("p.innerHTML");
+  await p.run("told[0][0].dispatchEvent(new MessageEvent('message', { data: told[0][1] })), told[0][0].dispatchEvent(new ErrorEvent('error', { message: 'late' }))");
+  await p.rest();
+  hold(shown.includes("the text of plate.stl") && await p.run("p.innerHTML") === shown && await p.run("p.dataset.state") === "plain", "a late answer draws nothing over the text");
+  // an ending that is a word of the language is no kind of file
+  hold(await p.run(`import("/shared/preview/preview.js").then(({ preview, changed }) => ["a.constructor", "a.__proto__", "a.toString", "stl", "a.stl.txt"].every((name) => [preview, changed].every((f) => f({ id: name, name, bytes: 1, now: 1, plain: () => null }) === null)))`), "a file of no known kind has no viewer");
   await p.close();
 }
 {
