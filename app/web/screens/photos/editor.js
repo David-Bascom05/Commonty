@@ -7,10 +7,12 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
+import { popup } from "../../kit/popup.js";
+import { hold, tell } from "../../leaving.js";
 import { ready, screenUrl, decoded, deepUrl, forgetMonths, nowIn, leftHidden } from "./photos.js";
 import { iconButton } from "../../shared/photo/parts.js";
 import { look, deep, fitted } from "../../shared/photo/look.js";
-import { left, toSource, css, carried, placeIn } from "./frame.js";
+import { left, toSource, css, carried, inside, placeIn } from "./frame.js";
 import { steps, plain, same } from "./steps.js";
 import { markup } from "./markup.js";
 
@@ -18,9 +20,21 @@ import { markup } from "./markup.js";
 const EDGE = 16;
 const PER_DEGREE = 8; // the angle dial's pixels to a degree
 
+let open = null; // the editor on the page: what is unsaved, and the question about it
+
 export const photoEdit = {
   frame: "app",
   service: "Photos",
+  // whether something done here is not saved, for a lock, a close or a quit
+  holds: () => Boolean(open?.unsaved()),
+  // the question about it: whether to go ahead, all saved or discarded
+  settle: async () => !open || open.settle(),
+  // leaving for another screen: `then` goes there once that is answered
+  asks(then) {
+    if (!photoEdit.holds()) return false;
+    open.settle().then((ahead) => { if (ahead) then(); });
+    return true;
+  },
   render(p) {
     nowIn(p.view === "hidden");
     let recipe = plain(), saved = plain(), history = steps(recipe);
@@ -123,7 +137,10 @@ export const photoEdit = {
       paint();
       controls();
     };
-    const quarter = (way) => { turnTo({ turns: (recipe.turns + way + 4) % 4 }); ed.done(); };
+    // turned by the dial and not a step yet: it is one now
+    let turning = null;
+    const stepped = () => turning?.();
+    const quarter = (way) => { stepped(); turnTo({ turns: (recipe.turns + way + 4) % 4 }); ed.done(); };
 
     // the free angle: a dial dragged under its needle, or typed
     function angle() {
@@ -139,9 +156,9 @@ export const photoEdit = {
         show();
       };
       let from = null;
-      dial.addEventListener("pointerdown", (e) => { from = { x: e.clientX, recipe }; dial.setPointerCapture(e.pointerId); stage.classList.add("turning"); });
+      dial.addEventListener("pointerdown", (e) => { stepped(); turning = end; from = { x: e.clientX, recipe }; dial.setPointerCapture(e.pointerId); stage.classList.add("turning"); });
       dial.addEventListener("pointermove", (e) => { if (from) set(from.recipe.straighten - (e.clientX - from.x) / PER_DEGREE, from.recipe); });
-      const end = () => { if (!from) return; from = null; stage.classList.remove("turning"); ed.done(); };
+      const end = () => { if (!from) return; from = turning = null; stage.classList.remove("turning"); ed.done(); };
       dial.addEventListener("pointerup", end);
       dial.addEventListener("pointercancel", end);
       let resting = 0;
@@ -152,7 +169,8 @@ export const photoEdit = {
         set(by ? recipe.straighten + by : 0, recipe);
         stage.classList.add("turning");
         clearTimeout(resting);
-        resting = setTimeout(() => { stage.classList.remove("turning"); ed.done(); }, 500);
+        turning = () => { clearTimeout(resting); turning = null; stage.classList.remove("turning"); ed.done(); };
+        resting = setTimeout(turning, 500);
       });
       show();
       return el("div", { className: "ph-angle" }, el("span", { text: "Angle" }), dial, el("label", {}, number, "°"));
@@ -169,33 +187,61 @@ export const photoEdit = {
         // the dial stays where it is while it is in hand
         if (stage.classList.contains("turning")) return;
         strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
-          act("Flip", "flip", () => { turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten }); ed.done(); }), el("i", { className: "ph-ed-line" }), angle());
+          act("Flip", "flip", () => { stepped(); turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten }); ed.done(); }), el("i", { className: "ph-ed-line" }), angle());
       } else if (part === "Adjust") strip.replaceChildren(slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"));
       else strip.replaceChildren(marks.tools);
       fit();
     }
 
     // where the person is in what they did
-    const to = (r) => { if (!r) return; recipe = r; marks.let(); paint(); controls(); buttons(); };
-    const undo = act("Undo", "undo", () => to(history.undo()), "Ctrl+Z"), redo = act("Redo", "redo", () => to(history.redo()), "Ctrl+Shift+Z");
-    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { recipe = plain(); marks.let(); paint(); controls(); ed.done(); } });
-    const save = el("c-button", { label: "Save", size: "tiny", onclick: () => keep() });
+    const to = (way) => { stepped(); const r = history[way](); if (!r) return; recipe = r; marks.let(); paint(); controls(); buttons(); };
+    const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
+    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); recipe = plain(); marks.let(); paint(); controls(); ed.done(); } });
+    const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
+    const unsaved = () => Boolean(src) && !same(recipe, saved);
     function buttons() {
       undo.disabled = !history.canUndo;
       redo.disabled = !history.canRedo;
       revert.disabled = !src || same(recipe, plain());
-      save.disabled = !src || same(recipe, saved);
+      save.disabled = !unsaved();
+      tell(invoke, fail);
     }
     const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
-    async function keep() {
+    // saved, one save at a time: whether it was
+    let saving = null;
+    const keep = () => (saving ??= doKeep().finally(() => { saving = null; }));
+    async function doKeep() {
+      stepped();
       marks.let();
       save.disabled = true;
+      const sent = recipe;
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(recipe, plain()) ? null : recipe } }); } catch (e) { buttons(); fail(e); return; }
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(sent, plain()) ? null : { ...sent, markup: inside(sent.markup) } } }); } catch (e) { buttons(); fail(e); return false; }
+      saved = sent;
+      buttons();
       forgetMonths();
       toast("Saved");
-      back();
+      return true;
     }
+    const done = async () => { if (await keep()) back(); };
+    // asked once at a time; closing the question is Keep editing
+    let asking = null;
+    const question = () => (asking ??= new Promise((answered) => {
+      const end = (answer) => { if (!asking) return; asking = null; box.close(); answered(answer); };
+      const box = popup({ title: "Save this photo's edits?", className: "small", body: el("p", { className: "c-popup-text", text: "They are not saved yet." }), onclose: () => end("keep"),
+        foot: [["Save", "save", "primary"], ["Discard", "discard", "secondary"], ["Keep editing", "keep", "secondary"]].map(([label, answer, variant]) => el("c-button", { label, variant, onclick: () => end(answer) })) });
+    }));
+    open = {
+      unsaved,
+      async settle() {
+        stepped();
+        if (!unsaved()) return true;
+        const answer = await question();
+        if (answer === "save") return keep();
+        if (answer === "discard") { recipe = saved; paint(); controls(); ed.done(); }
+        return answer === "discard";
+      },
+    };
     const parts = el("div", { className: "ph-ed-parts", role: "tablist" }, ...["Rotate", "Adjust", "Markup"].map((name) =>
       el("button", { type: "button", role: "tab", text: name, ariaSelected: String(name === part), onclick: (e) => {
         part = name;
@@ -206,14 +252,15 @@ export const photoEdit = {
       } })));
 
     const keys = (e) => {
+      if (asking) return;
       if (e.key === " " && !e.target.closest?.("button, input, textarea")) { space = e.type === "keydown"; stage.classList.toggle("moving", space); e.preventDefault(); return; }
       if (e.type === "keyup" || e.target.closest?.("textarea, input:not([type=range])")) return;
       const k = e.key.toLowerCase();
       const hit = (f) => { e.preventDefault(); f(); };
       if (e.ctrlKey || e.metaKey) {
-        if (k === "z") hit(() => to(e.shiftKey ? history.redo() : history.undo()));
-        else if (k === "y") hit(() => to(history.redo()));
-        else if (k === "s") hit(() => { if (!save.disabled) keep(); });
+        if (k === "z") hit(() => to(e.shiftKey ? "redo" : "undo"));
+        else if (k === "y") hit(() => to("redo"));
+        else if (k === "s") hit(() => { stepped(); if (!save.disabled) done(); });
         return;
       }
       if (part === "Markup" && marks.key(e)) { e.preventDefault(); return; }
@@ -226,7 +273,10 @@ export const photoEdit = {
     const seen = new ResizeObserver(fit);
     seen.observe(stage);
     photoEdit.leave = () => {
+      stepped();
       over = true;
+      open = null;
+      tell(invoke, fail);
       document.removeEventListener("keydown", keys);
       document.removeEventListener("keyup", keys);
       seen.disconnect();
@@ -259,3 +309,4 @@ export const photoEdit = {
       el("div", { className: "ph-ed-top" }, act("Close", "x", back), parts, el("span", { className: "grow" }), undo, redo, revert, save), stage, strip);
   },
 };
+hold("photos", photoEdit.holds);
