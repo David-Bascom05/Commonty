@@ -212,6 +212,12 @@ pub const COMMANDS: &[Command] = &[
     Command { group: "site", verb: "previews", usage: "<repo> on | off", note: "(asked in the app first)", about: "Gives pull requests' previews public addresses, or takes them away.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "mine-only", usage: "<repo> on | off", note: "(asked in the app first)", about: "Keeps the site on your own boxes only, or lets other members' boxes hold it too.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "let-back", usage: "<repo>", note: "(asked in the app first)", about: "Lets boxes that were taken out for a wrong answer hold the site again.", opts: &[], does: Does::Asks, prints: SITE },
+    Command {
+        group: "site", verb: "domain", usage: "<repo> [<domain> | --remove <domain>]", note: "(a change is asked in the app first)",
+        about: "Shows the site at a domain of your own. Prints each domain, the DNS records it needs and which of them are seen.",
+        opts: &[opt("remove", "<domain>", "The domain that shows the site no more.")],
+        does: Does::Asks, prints: "One line a domain: its name and how it stands. Under it one line a DNS record: its type, name, value and whether it is seen.",
+    },
     Command { group: "site", verb: "forget", usage: "<repo> <deployment>", note: "(asked in the app first)", about: "Deletes a deployment that is not live, and its files.", opts: &[], does: Does::Asks, prints: SITE },
     Command { group: "site", verb: "remove", usage: "<repo>", note: "(asked in the app first)", about: "Takes the site down and deletes its deployments. The repository stays.", opts: &[], does: Does::Asks, prints: SITE },
     // pull requests

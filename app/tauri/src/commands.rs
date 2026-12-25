@@ -418,7 +418,8 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
 
 /// A repository's site in the member's own browser: one deployment of it
 /// (`open`), or its public address (`visit`). The address is made here, never
-/// one the window names. Or how often it was opened (`visits`)
+/// one the window names. Or how often it was opened
+/// (`visits`), or its own domains (`domains`)
 #[tauri::command(async)]
 pub fn git_site(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     use tauri_plugin_opener::OpenerExt;
@@ -426,6 +427,9 @@ pub fn git_site(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     let repo = action["repo"].as_str().filter(|_| action["do"] == "site").ok_or("not a site to open")?;
     if action["visits"] == true {
         return commonty_app_git::sites::visits(&device, repo);
+    }
+    if let Some(wish) = action.get("domains").filter(|d| !d.is_null()) {
+        return commonty_app_git::domains::asked(&device, repo, &serde_json::from_value(wish.clone()).map_err(|e| e.to_string())?);
     }
     let address = match (action["open"].as_str(), action["visit"].as_object()) {
         (Some(id), None) => commonty_app_git::sites::open(&device, repo, id)?,

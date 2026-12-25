@@ -940,6 +940,11 @@ fn walk_git() -> Result<&'static commonty_app_git::gitworld::World, String> {
 }
 
 fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
+    if let (Some(repo), Some(wish)) = (action["repo"].as_str(), action.get("domains").filter(|d| !d.is_null())) {
+        commonty_app_git::git::action(action.clone())?;
+        let site = walk_git()?.run(commonty_git::app::Action::Site { repo: repo.into(), change: None })?["site"].clone();
+        return crate::walk_domains::domains(&site, &serde_json::from_value(wish.clone()).map_err(|e| e.to_string())?);
+    }
     let a = commonty_app_git::git::action(action)?;
     let picked = world().space.clone();
     if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
@@ -1375,6 +1380,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         // whether this device has the whole copy
         if let Some(repo) = value["gitWhole"].as_str() {
             return Ok(json!({ "whole": !walk_git()?.local().cold(repo) }));
+        }
+        // what stands in the made-up DNS of members' domains
+        if let Some(dns) = value["siteDns"].as_str() {
+            crate::walk_domains::dns(dns);
         }
         if let Some(wrong) = value["clockWrong"].as_bool() {
             w.clock_wrong = wrong;
@@ -2668,6 +2677,11 @@ fn desktop() -> Vec<Step> {
         s("GitSiteNext", "__w.world({ gitSite: 'garden', page: 'The second page' }).then(() => { __w.click('c-repohead .tabs a', 'Issues'); setTimeout(() => __w.click('c-repohead .tabs a', 'Site'), 300); })", "=[...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/Live,The first page/'"),
         s("GitSiteLog", "__w.click('.site-row .outs button', 'Build log')", "=document.querySelector('.site-row .run-log pre')?.textContent === 'built: The second page'"),
         s("GitSiteSchedule", "const often = document.querySelector('.site-again c-select'); often.value = 'day'; often.dispatchEvent(new Event('change'))", "=document.querySelector('.site-again c-select')?.value === 'day' && !document.querySelector('.site-again c-select').disabled"),
+        s("GitSiteDomainBad", "__w.type('.site-domains c-field input', 'nothing'); __w.click('.site-domains c-button button', 'Add domain')", "=document.querySelector('.site-domains c-notice')?.textContent.includes('example.com') && !document.querySelector('.site-domain')"),
+        s("GitSiteDomain", "__w.type('.site-domains c-field input', 'https://Example.com/'); __w.click('.site-domains c-button button', 'Add domain')", "=document.querySelector('.site-domain')?.querySelector('.head b').textContent === 'example.com' && [...document.querySelectorAll('.site-record c-badge')].map((b) => b.textContent).join() === 'Not seen yet,Not seen yet,Not seen yet'"),
+        s("GitSiteDomainProof", "__w.world({ siteDns: 'proof' }).then(() => __w.click('.site-domain c-button button', 'Check now'))", "=[...document.querySelectorAll('.site-record c-badge')].map((b) => b.textContent).join() === 'Seen,Not seen yet,Not seen yet' && [...document.querySelectorAll('.site-record .head b')].map((b) => b.textContent).join() === 'TXT,ALIAS,CNAME'"),
+        s("GitSiteDomainWorks", "__w.world({ siteDns: 'all' }).then(() => __w.click('.site-domain c-button button', 'Check now'))", "=document.querySelector('.site-domain')?.querySelector('.head c-badge').textContent === 'Works' && [...document.querySelectorAll('.site-record c-badge')].map((b) => b.textContent).join() === 'Seen,Seen,Seen'"),
+        s("GitSiteDomainGone", "__w.click('.site-domain c-button button', 'Remove'); setTimeout(() => __w.click('.c-popup-foot button', 'Remove'), 300)", "=!document.querySelector('.c-popup') && !document.querySelector('.site-domain') && !document.querySelector('.site-domains').hidden"),
         s("GitSiteBackAsked", "__w.click('.site-row c-button button', 'Go back to this')", "=document.querySelector('.c-popup h2')?.textContent === 'Go back to this?'"),
         s("GitSiteBack", "__w.click('.c-popup-foot button', 'Go back')", "=!document.querySelector('.c-popup') && [...document.querySelectorAll('.site-row')].map((r) => `${r.querySelector('b').textContent}/${r.querySelector('c-badge')?.textContent ?? ''}`).join() === 'The second page/,The first page/Live' && document.querySelector('c-notice')?.textContent.includes('New pushes wait')"),
         s("GitSiteMineOnly", "document.querySelector('c-toggle button[aria-label=\\'My hardware only\\']').click()", "=document.querySelector('c-toggle button[aria-label=\\'My hardware only\\']')?.ariaChecked === 'true' && document.querySelector('c-toggle button[aria-label=\\'Anyone can open previews\\']')?.ariaChecked === 'false'"),

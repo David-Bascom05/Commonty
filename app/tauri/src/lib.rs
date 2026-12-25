@@ -37,6 +37,7 @@ mod walk_projects;
 mod walk_computers;
 #[cfg(target_os = "linux")]
 mod walk_ssh;
+mod walk_domains;
 mod walk_passwords;
 mod walk_emoji;
 mod walk_pages;

@@ -10,6 +10,7 @@ import "../../kit/field.js";
 import "../../kit/notice.js";
 import "../../kit/toggle.js";
 import { followLog, logOf } from "./ci.js";
+import { domainsCard } from "./domains.js";
 
 export function siteData(call, k, at, me) {
   const key = (r) => at(me(), r, "site");
@@ -19,6 +20,7 @@ export function siteData(call, k, at, me) {
     // the public address in the person's browser: the app makes it
     visitSite: (r, pull) => call({ do: "site", repo: r, visit: pull ? { pull } : {} }),
     siteVisits: (r) => call({ do: "site", repo: r, visits: true }),
+    siteDomains: (r, wish) => call({ do: "site", repo: r, domains: wish }),
     // answered with the site as it is after it
     changeSite: (r, change) => call({ do: "site", repo: r, change }).then((v) => { k.put(key(r), v); return v; }),
   };
@@ -68,6 +70,7 @@ const nothing = (title) => el("c-empty", { title, quiet: true });
 const card = (title, ...rest) => el("section", { className: "card set" }, el("h2", { text: title }), ...rest);
 
 export function sitePage(p, host, main, show) {
+  const domains = domainsCard(p, host, show);
   // read once a page, behind it: boxes that are away answer late
   const visits = el("section", { className: "card set site-visits", hidden: true });
   const drawVisits = (n) => {
@@ -209,6 +212,7 @@ export function sitePage(p, host, main, show) {
         : now ? [] : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, open(d), link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
+      domains(site),
       schedule(site),
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, only you can open them, here in the app.", site.openPreviews, (open) => ({ to: "previews", open })),
       toggle("My hardware only", "Only your own boxes hold the site. When they are offline, so is the site.", site.mineOnly, (on) => ({ to: "mineOnly", on })),
