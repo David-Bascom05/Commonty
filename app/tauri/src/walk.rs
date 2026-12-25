@@ -90,6 +90,8 @@ struct World {
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
+    // a program's key is waiting to be answered
+    asks: bool,
     // no account known (the users service never heard from)
     no_account: bool,
     password: bool,
@@ -486,7 +488,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let some = world().space.is_none() && things().as_array().is_some_and(|t| !t.is_empty());
             Ok(if some { json!(["my-backups"]) } else { json!([]) })
         }
-        "buckets" if args["action"]["do"] == "asked" => Ok(json!(0)),
+        "buckets" if args["action"]["do"] == "asked" => Ok(json!(u32::from(world().asks))),
         "buckets" if args["action"]["do"] == "files" => Ok(json!([{ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 }])),
         "buckets" if args["action"]["do"] == "open" => Ok(json!({ "name": "2025/notes.txt", "size": 120, "text": "notes" })),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
@@ -1017,6 +1019,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                     let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
                 }
             }
+        }
+        if let Some(asks) = value["asks"].as_bool() {
+            w.asks = asks;
         }
         if let Some(ms) = value["gitSlow"].as_u64() {
             w.git_slow_ms = ms;
@@ -1613,6 +1618,9 @@ fn desktop() -> Vec<Step> {
         // a bucket is a folder of Files: opened, and a file in it read
         s("FilesBucket", "__w.click('.viewer-bar .back-link'); setTimeout(() => __w.click('.files-page .pick', 'my-backups'), 500)", "=document.querySelector('.files-top h1')?.textContent === 'Files/my-backups' && [...document.querySelectorAll('.files-page .pick')].some((e) => e.textContent.trim() === '2025')"),
         s("FilesBucketFile", "__w.click('.files-page .pick', '2025'); setTimeout(() => __w.click('.files-page .pick', 'notes.txt'), 500)", "=document.querySelector('.viewer .page')?.textContent === 'notes' && document.querySelector('.viewer-bar .back-link')?.textContent === '2025'"),
+        // a key's question on any of the account's devices is said on Home
+        s("HomeAsks", "__w.world({ asks: true }).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page c-notice')].some((n) => !n.hidden && n.textContent.includes('waiting for your answer'))"),
+        s("HomeAsksAnswered", "__w.world({ asks: false }).then(() => __w.click('.home-page .app', 'Files'))", ".files-page .pick"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
