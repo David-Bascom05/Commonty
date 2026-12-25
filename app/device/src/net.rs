@@ -1065,6 +1065,7 @@ impl Net {
     /// choice signed with the device key, handed to each box named over the
     /// transport or a shared network and never the Cloudflare relay; a box
     /// that is not the member's is paid with allowance tokens (`tokens`).
+    /// Those in `out` are not chosen, and told to let go if they held it.
     /// Fewer than two homes for a service that wants two is said by the
     /// caller from `homes_used` ("reduced redundancy: every copy in one home").
     // no page places an always-on service yet (sites and databases are
@@ -1075,14 +1076,17 @@ impl Net {
         ask: &commonty_storage_net::copies::Ask,
         gen: u64,
         held: &[Key],
+        out: &std::collections::BTreeSet<Key>,
         tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
     ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
         use commonty_storage_net::copies::{place_member, Reached};
         let base = relay(c).ok_or("no storage service known to this device")?;
-        let book = {
+        let mut book = {
             let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
             held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
         };
+        // no room said: as one that declined
+        out.iter().for_each(|k| if let Some(r) = book.records.get_mut(k) { r.room = None });
         let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
         let keys: Vec<Key> = reached.iter().map(|r| r.key).collect();
         let mine: std::collections::BTreeSet<Key> = keys.iter().copied().collect();

@@ -35,6 +35,8 @@ pub enum Change {
     Live { id: String, hold: bool },
     Previews { open: bool },
     MineOnly { on: bool },
+    /// Boxes that were taken out may hold the site again.
+    LetBack,
     Forget { id: String },
     /// Takes the site down. The repository stays, its build too.
     Remove,
@@ -94,7 +96,7 @@ fn show(local: &Local, repo: &str, branch: &str, at: Option<Now>) -> Result<Valu
     let s = at.site;
     Ok(json!({ "domain": local.sites, "site": {
         "label": s.label, "branch": s.branch, "openPreviews": s.open_previews, "mineOnly": s.mine_only, "held": s.choice.held, "deployments": kept,
-        "wrong": wrong(local, repo)?, "suspended": suspended_file(local, repo).exists(),
+        "wrong": wrong(local, repo)?, "out": s.out.len(), "suspended": suspended_file(local, repo).exists(),
     } }))
 }
 
@@ -120,14 +122,20 @@ fn wrong(local: &Local, repo: &str) -> Result<Option<Wrong>, String> {
 /// Holds the live site against what the member signed, and keeps what is
 /// wrong for the member to see. A site on My hardware only has no public
 /// address yet.
-pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<String>, String> {
+pub fn check(c: &mut dyn Storage, local: &Local, repo: &str, pick: u64) -> Result<Option<sites::Wrong>, String> {
     let Some(domain) = &local.sites else { return Ok(None) };
     let Some(at) = sites::now(c, repo)?.filter(|n| !n.site.mine_only) else { return Ok(None) };
     let found = sites::check(c, repo, &format!("https://{}.{domain}", at.site.label), pick, commonty_sites::way::TUNNEL)?;
-    if let Some(path) = &found {
-        note_wrong(local, repo, path)?;
+    if let Some(w) = &found {
+        note_wrong(local, repo, &w.path)?;
     }
     Ok(found)
+}
+
+/// Takes boxes that changed the site out of it.
+pub fn take_out(c: &mut dyn Storage, local: &Local, repo: &str, boxes: &[[u8; 32]]) -> Result<(), String> {
+    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
+    sites::take_out(c, repo, boxes, &fresh)
 }
 
 fn suspended_file(local: &Local, repo: &str) -> std::path::PathBuf {
@@ -232,6 +240,7 @@ pub fn run(c: &mut dyn Storage, local: &Local, repo: &str, change: Option<Change
         }
         Change::Previews { open } => sites::open_previews(c, repo, open, &fresh)?,
         Change::MineOnly { on } => sites::mine_only(c, repo, on, &fresh)?,
+        Change::LetBack => sites::let_back(c, repo, &fresh)?,
         Change::Forget { id } => sites::forget(c, repo, &id, &fresh)?,
         Change::Remove => {
             sites::remove(c, repo, &fresh)?;

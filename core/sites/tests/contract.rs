@@ -185,6 +185,18 @@ fn a_repository_is_built_as_its_framework_and_package_manager_say() {
 }
 
 #[test]
+fn a_wrong_answer_is_laid_to_a_box_only_when_another_gave_the_right_one() {
+    use commonty_sites::checks::{who, By};
+    let by = |by: &str, door: &str| By { by: by.into(), door: door.into() };
+    assert_eq!(who(&by("a", "a"), &[]), [""; 0], "everyone's is wrong: changed on the way");
+    assert_eq!(who(&by("a", "a"), &[by("a", "d")]), [""; 0], "right from itself only");
+    assert_eq!(who(&by("a", "a"), &[by("b", "a")]), ["a"]);
+    assert_eq!(who(&by("a", "d"), &[by("b", "d")]), ["a"], "the door passes on right ones");
+    assert_eq!(who(&by("a", "d"), &[by("b", "e")]), ["a", "d"], "either may have changed it");
+    assert_eq!(who(&by("a", "b"), &[by("b", "e")]), ["a"], "the one that answers rightly stays");
+}
+
+#[test]
 fn a_site_that_needs_a_server_is_said_to_and_not_built_wrong() {
     let next = |config: &str| {
         detect(&["package.json", "next.config.mjs"], |n| {
