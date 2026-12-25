@@ -130,7 +130,7 @@ export const photoEdit = {
     const keep = async () => {
       const r = { ...recipe, markup: recipe.markup.map(({ start, ...m }) => m) };
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(r, plain()) ? null : r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(r, plain()) ? null : r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month, from: p.from, list: p.list }); } catch (e) { fail(e); }
     };
     const revert = el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: () => { to(plain()); done(); } });
     const save = el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: keep });

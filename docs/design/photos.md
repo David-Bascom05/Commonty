@@ -428,12 +428,27 @@ change was made on, and a description, cover or order is joined field by
 field with what is stored. An album past a save's 1 MiB (about
 15,000 photos) is written as other files are, and waits for a sync.
 
+In the app (screens/photos): the plus in Albums makes one at once and opens
+its page; photos are picked by click, shift-click, drag, a day's circle or a
+held finger. In the timeline, selected photos go to an album from "Add to
+album", and a photo dragged with the mouse can be dropped on one. An album
+is ordered by date or by dragging. Delete can be undone. Sharing one from
+its page moves its photos into a new shared album of the family or
+organisation picked, and only then removes the person's own; its
+description, cover and order do not go with it.
+
 Threats, each with its test:
 
 - A change lost because storage was busy or out of reach: made, named,
   filled, ordered and deleted with the client away, then read again from a
   closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
 - A deleted album coming back from what storage still lists: the same test.
+- An album page deleting on what it last read: the device deletes a new
+  album left alone only if it is empty and untouched, and one that was shared
+  only if nothing would stay behind
+  (`photos_an_album_is_discarded_only_empty_and_untouched`,
+  `photos_an_album_is_given_up_only_if_nothing_would_stay_behind`; the page,
+  tests/web/albums.test.mjs).
 - A change refused because another device's newer one is beside this
   device's unsent one: both are taken in
   (`photos_an_album_changed_on_two_devices_is_never_refused`).

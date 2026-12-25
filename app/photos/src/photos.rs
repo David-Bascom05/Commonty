@@ -802,8 +802,23 @@ impl PhotosExt for Device {
                 deleted().remove(&album);
                 Ok(json!({ "ok": true }))
             }
-            "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" => {
+            "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" | "albumDiscard" => {
                 let album = album_id(action)?;
+                // what a delete may depend on is what is stored, not a page's list
+                let stored = || Blobs::get(&b, &format!("photos/a/{album}")).ok().and_then(|x| serde_json::from_slice::<commonty_photos_core::library::Album>(&x).ok());
+                // a new album left alone: it goes only if nothing was done to it
+                if what == "albumDiscard" {
+                    let untouched = lib.album_kept(&album).is_some_and(|(_, d)| d == Default::default())
+                        && stored().is_some_and(|a| a.items.is_empty() && action["name"] == a.name.as_str());
+                    if untouched { lib.album(&b, &album, |l| { l.albums.remove(&album); Ok(()) })?; }
+                    return Ok(json!({ "discarded": untouched }));
+                }
+                // shared, and given up only if every photo in it went along
+                if let ("albumDelete", Some(shared)) = (what, action["shared"].as_array()) {
+                    let gone: std::collections::HashSet<&str> = shared.iter().filter_map(Value::as_str).collect();
+                    let kept = stored().ok_or("no such album")?.items.iter().filter(|i| !gone.contains(hex::encode(i).as_str())).count();
+                    if kept > 0 { return Ok(json!({ "kept": kept })); }
+                }
                 let was = (what == "albumDelete").then(|| lib.album_kept(&album)).flatten();
                 let entries = ids.clone();
                 let name = action["name"].as_str().unwrap_or("").to_string();
