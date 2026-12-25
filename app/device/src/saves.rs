@@ -752,14 +752,20 @@ impl Folder {
             return;
         }
         let mut busy = self.busy(file);
-        let (next, failed) = {
+        let next = {
             let mut s = guard(&self.state);
             let Some(t) = s.turns.get_mut(file) else { return };
-            let Some(next) = t.next.take() else { return };
+            let Some(mut next) = t.next.take() else { return };
             t.writing = Some(next.at);
-            (next, t.failed)
+            // typed on a text that was not written: on what that was typed on
+            if let Some((at, was)) = t.failed {
+                if next.on.is_some_and(|s| s.at == at) {
+                    next.on = was;
+                }
+            }
+            next
         };
-        let out = self.put(file, &next, failed);
+        let out = self.put(file, &next);
         if let Some(t) = guard(&self.state).turns.get_mut(file) {
             t.failed = out.is_err().then_some((next.at, next.on));
         }
@@ -781,13 +787,9 @@ impl Folder {
         rx.recv_timeout(most).is_ok()
     }
 
-    fn put(&self, file: &str, next: &Next, failed: Option<(u64, Option<Stamp>)>) -> Result<(), NotSaved> {
+    fn put(&self, file: &str, next: &Next) -> Result<(), NotSaved> {
         let old = self.kept(file).map_err(|e| NotSaved::Refused(e.to_string()))?;
-        // typed on a text that was not written: on what that was typed on
-        let on = match (next.on, failed) {
-            (Some(s), Some((at, was))) if s.at == at => was,
-            (on, _) => on,
-        };
+        let on = next.on;
         if next.grows && old.as_ref().map_or(on.is_some(), |k| k.kind != Kind::Text) {
             return Err(NotSaved::Sent);
         }
@@ -2042,6 +2044,27 @@ mod tests {
         f.give(&mut a, true);
         assert_eq!(a.list().iter().filter(|l| l.path.starts_with("mail/n/")).count(), 1000);
         assert!(!f.waits(None));
+    }
+
+    // Several in a row that found no room: the next goes on from the last text
+    // that was written, and is not taken for one from another window
+    #[test]
+    fn typing_goes_on_after_saves_that_failed_one_after_the_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _b) = two_devices(tmp.path());
+        let f = at(&a);
+        let mut on = f.save("mail", N, b"one", None).unwrap();
+        let full = f.faults.get_or_init(Default::default);
+        full.full_after(0);
+        for text in ["one two", "one two three"] {
+            let (stamp, told) = f.later("mail", N, text.into(), Some(on)).unwrap();
+            assert_eq!(told.recv().unwrap(), Err(NotSaved::DiskFull));
+            on = stamp;
+        }
+        full.disarm();
+        let (_, told) = f.later("mail", N, b"one two three four".to_vec(), Some(on)).unwrap();
+        assert_eq!(told.recv().unwrap(), Ok(()));
+        assert_eq!(f.read(&a, "mail", N).unwrap().unwrap().bytes, b"one two three four");
     }
 
     #[test]
