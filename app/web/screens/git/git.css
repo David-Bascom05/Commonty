@@ -10,8 +10,8 @@
 .git .said:empty { display: none; }
 .git .label { font-size: 14px; font-weight: 600; }
 .git form label, .git .confirm label { display: flex; flex-direction: column; gap: 8px; }
-.git input:not([type]), .git form input:not([type="radio"]):not([type="search"]), .git .set input, .git select {
-  height: 44px; padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); font: 15px var(--sans); color: var(--ink); outline-color: var(--amber);
+.git input:not([type]), .git form input:not([type="radio"]):not([type="search"]), .git .set input {
+  height: 46px; padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); font: 15px var(--sans); color: var(--ink); outline-color: var(--amber);
 }
 .git .buttons { display: flex; gap: 12px; flex-wrap: wrap; }
 
@@ -315,9 +315,9 @@ c-repohead .forked a { color: var(--link); }
 .git .talk-form h1 { font-size: 22px; font-weight: 700; }
 .git textarea { padding: 12px 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); font: 15px/1.5 var(--sans); color: var(--ink); outline-color: var(--amber); resize: vertical; }
 .git .talk-form .compare { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.git .talk-form .compare > .icon { margin-bottom: 14px; color: var(--ink-3); }
-.git .talk-form .compare .arrow { height: 44px; display: flex; align-items: center; color: var(--ink-3); }
-.git .talk-form .compare select { min-width: 200px; }
+.git .talk-form .compare > .icon { margin-bottom: 15px; color: var(--ink-3); }
+.git .talk-form .compare .arrow { height: 46px; display: flex; align-items: center; color: var(--ink-3); }
+.git .talk-form .compare c-select, .git .new-branch c-select { width: auto; min-width: 200px; }
 .git form .check, .git .verdicts .check { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; }
 .thread-main { gap: 14px; }
 .git .thead { display: flex; align-items: flex-start; gap: 12px; }
@@ -369,7 +369,7 @@ c-repohead .forked a { color: var(--link); }
 .git .tside.merge.ready { border-color: var(--green); }
 .git .tside.merge .why { color: var(--ink-2); }
 .git .tside.merge .row { display: flex; gap: 10px; }
-.git .tside.merge select { flex: 1; height: 36px; }
+.git .tside.merge c-select { flex: 1; min-width: 0; }
 
 /* notifications */
 .git .gbtn.bell { position: relative; padding: 0 10px; }
@@ -388,7 +388,6 @@ c-repohead .forked a { color: var(--link); }
 .git .nrow.unread .head { font-weight: 600; }
 .git .nrow .dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--link); }
 .git .watch-box { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; color: var(--ink-2); }
-.git .watch-box select.watch { height: 36px; padding: 0 8px; font-size: 14px; }
 
 .git .notfound { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px; text-align: center; color: var(--ink-3); }
 .git .notfound b { font-size: 18px; color: var(--ink); }
