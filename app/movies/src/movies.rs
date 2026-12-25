@@ -1191,6 +1191,36 @@ mod kept_when_busy {
     use super::*;
     use commonty_app_device::testing::{alone, hold_client, PIN};
 
+    // A file changed, made and deleted, and a record changed, by an app that
+    // ends at every step; the change also while a sync has the storage
+    #[test]
+    fn a_change_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        crate::register();
+        let (one, gone, new) = ("movies/x/one".to_string(), "movies/x/gone".to_string(), "movies/x/new".to_string());
+        let shows = |d: &Device| {
+            let s = Store(d);
+            let all: Vec<String> = s.list("movies/x/").unwrap().into_iter().map(|(n, _)| format!("{n} {}", String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
+            format!("{all:?}")
+        };
+        let before = |d: &Device| {
+            Store(d).put(&one, b"one").unwrap();
+            Store(d).put(&gone, b"old").unwrap();
+        };
+        let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+        let changes: [Step; 5] = [
+            &|d| Store(d).put(&one, b"two"),
+            &|d| { let _sync = hold_client(d); Store(d).put(&one, b"two") },
+            &|d| Store(d).put(&new, b"new"),
+            &|d| Store(d).delete(&gone),
+            &|d| Store(d).update(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop),
+        ];
+        for change in changes {
+            ended_at_every_step(&before, change, &shows);
+        }
+    }
+
     #[test]
     fn a_write_and_a_delete_are_kept_while_a_sync_holds_the_storage() {
         crate::register();

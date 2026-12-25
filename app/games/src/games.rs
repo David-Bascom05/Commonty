@@ -2084,6 +2084,28 @@ mod kept_when_busy {
     use super::*;
     use commonty_app_device::testing::{alone, hold_client, PIN};
 
+    // The list of a game's backups changed by an app that ends at every step,
+    // also while a sync has the storage
+    #[test]
+    fn a_backup_list_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::device::Device;
+        use commonty_app_device::testing::ended_at_every_step;
+        crate::register();
+        const LIST: &str = ".commonty/games/1/worlds.json";
+        let live = |d: &Device| Live(d.this_sitting());
+        let before = |d: &Device| live(d).store_write(LIST, b"one").unwrap();
+        let shows = |d: &Device| format!("{:?} {:?}", live(d).store_read(LIST).unwrap(), live(d).store_list(".commonty/games/"));
+        ended_at_every_step(&before, &|d| live(d).store_write(LIST, b"two"), &shows);
+        ended_at_every_step(
+            &before,
+            &|d| {
+                let _sync = hold_client(d);
+                live(d).store_write(LIST, b"two")
+            },
+            &shows,
+        );
+    }
+
     #[test]
     fn a_backup_list_is_kept_and_a_world_waits_while_a_sync_holds_the_storage() {
         crate::register();

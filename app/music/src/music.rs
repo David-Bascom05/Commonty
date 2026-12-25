@@ -994,6 +994,37 @@ mod tests {
     // a playlist, a setting or a delete never waits for a sync that has the
     // storage: kept and read back at once, and in storage after
     #[cfg(unix)]
+    // A file changed, made and deleted, and a record changed, by an app that
+    // ends at every step; the change also while a sync has the storage
+    #[test]
+    fn a_change_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        crate::register();
+        let id = |n: u8| commonty_music_core::names::Personal::playlist(&format!("{n:032x}")).unwrap().as_str().to_string();
+        let (one, gone, new) = (id(1), id(2), id(3));
+        let shows = |d: &Device| {
+            let s = Store(d);
+            let all: Vec<String> = s.list("music/").unwrap().into_iter().map(|(n, _)| format!("{n} {}", String::from_utf8(s.get(&n).unwrap()).unwrap())).collect();
+            format!("{all:?}")
+        };
+        let before = |d: &Device| {
+            Store(d).put(&one, b"one").unwrap();
+            Store(d).put(&gone, b"old").unwrap();
+        };
+        let newest: commonty_storage::merged::Join = |_, b, _| Some(b.to_vec());
+        type Step<'a> = &'a (dyn Fn(&Device) -> Result<(), String> + Sync);
+        let changes: [Step; 5] = [
+            &|d| Store(d).put(&one, b"two"),
+            &|d| { let _sync = hold_client(d); Store(d).put(&one, b"two") },
+            &|d| Store(d).put(&new, b"new"),
+            &|d| Store(d).delete(&gone),
+            &|d| Store(d).update(&one, newest, &mut |_| Ok(Some(b"joined".to_vec()))).map(drop),
+        ];
+        for change in changes {
+            ended_at_every_step(&before, change, &shows);
+        }
+    }
+
     #[test]
     fn what_a_person_changes_is_kept_while_a_sync_holds_the_storage() {
         crate::register();
