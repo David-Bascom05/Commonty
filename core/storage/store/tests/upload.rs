@@ -798,3 +798,248 @@ fn an_upload_whose_pieces_were_cleaned_up_is_not_stored() {
     c.sync().unwrap();
     assert_eq!(f.read("notes").as_ref(), Ok(&bytes));
 }
+
+// three boxes in memory, as a device has them
+fn attach_all(c: &mut Client, boxes: &[Arc<MemStore>]) {
+    c.clock = Some(1_000_000);
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+}
+
+// A closed bundle gets another name than it was filled under, on the disk
+// before anything is sent. The device stopping at any step from there to the
+// first piece, and after: opened again it has every file, sends it, and
+// another device reads it. Nothing is ever on a box under the name the bundle
+// was filled under
+#[test]
+fn a_stop_while_a_bundle_gets_its_name_loses_nothing() {
+    use commonty_storage::boxes::Faults;
+    let mut stopped_at = 0;
+    for steps in 0..500 {
+        let dir = TempDir::new().unwrap();
+        let dev = dir.path().join("dev");
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let (mut c, recovery) = Client::init(&dev, "laptop").unwrap();
+        attach_all(&mut c, &boxes);
+        let (one, two) = (data(300_000, 1), data(200_000, 2));
+        c.put("one", &one).unwrap();
+        c.put("two", &two).unwrap();
+        c.save().unwrap();
+        let filled: Vec<String> = c.cat.bundles.keys().map(|b| commonty_storage::stripe::hex(b)).collect();
+        assert_eq!(filled.len(), 1);
+        let faults = Arc::new(Faults::default());
+        c.faults = Some(faults.clone());
+        faults.crash_after(steps);
+        let _ = c.seal_open().and_then(|()| c.flush().map(|_| ()));
+        let stopped = faults.crashed();
+        drop(c);
+
+        let mut c = Client::open(&dev).unwrap();
+        attach_all(&mut c, &boxes);
+        for (name, bytes) in [("one", &one), ("two", &two)] {
+            assert_eq!(c.get(name).unwrap(), *bytes, "stopped after {steps} steps: {name} on the device");
+        }
+        c.sync().unwrap();
+        c.sync().unwrap();
+        assert_eq!(c.waiting_uploads(), 0, "stopped after {steps} steps");
+        let mut r = Client::create(&dir.path().join("reader"), "reader", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        attach_all(&mut r, &boxes);
+        r.sync().unwrap();
+        for (name, bytes) in [("one", &one), ("two", &two)] {
+            assert_eq!(r.get(name).unwrap(), *bytes, "stopped after {steps} steps: {name} on another device");
+        }
+        for b in &boxes {
+            assert!(!b.list("pieces/").unwrap().iter().any(|n| n.contains(&filled[0])), "sent under the name it was filled under");
+        }
+        if !stopped {
+            stopped_at = steps;
+            break;
+        }
+    }
+    assert!(stopped_at > 10, "stopped at {stopped_at} steps only");
+}
+
+// a phone's folder with four closed bundles of one file each
+fn four_waiting(dev: &std::path::Path) -> Client {
+    let (mut c, _) = Client::init(dev, "phone").unwrap();
+    for i in 0..4 {
+        c.put(&format!("f{i}"), &data(200_000, i)).unwrap();
+        c.seal_open().unwrap();
+    }
+    assert_eq!(c.waiting_uploads(), 4);
+    c
+}
+
+fn reads_all(c: &Client) {
+    for i in 0..4 {
+        assert_eq!(c.get(&format!("f{i}")).unwrap(), data(200_000, i));
+    }
+}
+
+fn in_cache(dev: &std::path::Path) -> usize {
+    std::fs::read_dir(dev.join("cache")).unwrap().count()
+}
+
+// Where a second name is a copy (Android), waiting bundles get their names one
+// by one: wherever the send stops there is one copy at most, and it is gone
+// when the folder is opened again
+#[test]
+fn waiting_bundles_are_copied_one_at_a_time() {
+    use commonty_storage::boxes::Faults;
+    let mut most = 0;
+    for steps in 0..2_000 {
+        let dir = TempDir::new().unwrap();
+        let dev = dir.path().join("dev");
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let mut c = four_waiting(&dev);
+        attach_all(&mut c, &boxes);
+        let faults = Arc::new(Faults::default());
+        faults.no_links.store(true, std::sync::atomic::Ordering::SeqCst);
+        c.faults = Some(faults.clone());
+        faults.crash_after(steps);
+        let _ = c.flush();
+        let stopped = faults.crashed();
+        drop(c);
+        // each step may leave the file it was writing under tmp too
+        most = most.max(in_cache(&dev));
+        assert!(in_cache(&dev) <= 5, "stopped after {steps} steps: {} files", in_cache(&dev));
+        let c = Client::open(&dev).unwrap();
+        assert!(in_cache(&dev) <= 4, "stopped after {steps} steps: a copy is left");
+        reads_all(&c);
+        if !stopped {
+            assert_eq!(c.waiting_uploads(), 0);
+            assert_eq!(most, 5, "no copy was ever made");
+            return;
+        }
+    }
+    panic!("never sent whole");
+}
+
+// No box to send to: the waiting bundles keep their names however often the
+// app starts
+#[test]
+fn starts_without_a_box_name_nothing() {
+    let dir = TempDir::new().unwrap();
+    let dev = dir.path().join("dev");
+    let c = four_waiting(&dev);
+    let names = |c: &Client| c.cat.bundles.keys().copied().collect::<Vec<_>>();
+    let was = names(&c);
+    drop(c);
+    for _ in 0..2 {
+        let mut c = Client::open(&dev).unwrap();
+        let _ = c.flush();
+        let _ = c.take_upload();
+        assert_eq!(names(&c), was);
+    }
+}
+
+// Neither a second name nor room for a copy: what waits is sent all the same
+#[test]
+fn a_full_disk_still_sends_what_waits() {
+    use commonty_storage::boxes::Faults;
+    for uploader in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let dev = dir.path().join("dev");
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        let mut c = four_waiting(&dev);
+        attach_all(&mut c, &boxes);
+        let faults = Arc::new(Faults::default());
+        faults.no_links.store(true, std::sync::atomic::Ordering::SeqCst);
+        faults.no_room.store(true, std::sync::atomic::Ordering::SeqCst);
+        c.faults = Some(faults);
+        if uploader {
+            c.refresh_account().unwrap();
+            while let Some(job) = c.take_upload() {
+                let p = job.prepare().unwrap();
+                assert!(c.start_upload(&p).unwrap());
+                p.send().unwrap();
+                c.finish_upload(p).unwrap();
+            }
+        } else {
+            c.flush().unwrap();
+        }
+        assert_eq!(c.waiting_uploads(), 0, "uploader {uploader}");
+        assert_eq!(in_cache(&dev), 4);
+        reads_all(&c);
+    }
+}
+
+// Opening clears a file no bundle names only when a bundle it knows has the
+// same bytes
+#[test]
+fn a_file_of_no_bundle_stays_unless_it_is_a_second_copy() {
+    let dir = TempDir::new().unwrap();
+    let dev = dir.path().join("dev");
+    let c = four_waiting(&dev);
+    let held = dev.join("cache").join(commonty_storage::stripe::hex(c.cat.bundles.keys().next().unwrap()));
+    drop(c);
+    let named = |n: u8| dev.join("cache").join(commonty_storage::stripe::hex(&[n; 32]));
+    let mut other = std::fs::read(&held).unwrap();
+    std::fs::write(named(1), &other).unwrap();
+    *other.last_mut().unwrap() ^= 1;
+    std::fs::write(named(2), &other).unwrap();
+    let c = Client::open(&dev).unwrap();
+    assert!(!named(1).exists() && named(2).exists() && held.exists());
+    reads_all(&c);
+}
+
+// A read copy and a read plan made before a bundle got its name, and used
+// afterwards: the files are read from here, with no box
+#[test]
+fn a_read_begun_before_a_bundle_got_its_name_goes_on() {
+    for no_links in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let mut c = four_waiting(&dir.path().join("dev"));
+        let faults = Arc::new(commonty_storage::boxes::Faults::default());
+        faults.no_links.store(no_links, std::sync::atomic::Ordering::SeqCst);
+        c.faults = Some(faults);
+        let copy = c.read_copy();
+        let plans: Vec<_> = c.list().iter().map(|l| (l.name.clone(), c.plan(&l.name).unwrap())).collect();
+        let before: Vec<_> = c.cat.bundles.keys().copied().collect();
+        attach_all(&mut c, &(0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect::<Vec<_>>());
+        // a box refuses one under its new name: it gets another
+        let p = c.take_upload().unwrap().prepare().unwrap();
+        let refused = p.bundle();
+        assert!(!before.contains(&refused));
+        c.upload_failed(&p, &std::io::Error::other(commonty_storage::stripe::OTHER_PIECE).into()).unwrap();
+        drop(p);
+        assert!(!c.cat.bundles.contains_key(&refused));
+        reads_all(&copy);
+        c.sync().unwrap();
+        assert!(before.iter().all(|b| !c.cat.bundles.contains_key(b)), "each has a new name");
+        reads_all(&copy);
+        for (name, plan) in plans {
+            assert_eq!(plan.range(0, u64::MAX).unwrap(), c.get(&name).unwrap());
+        }
+    }
+}
+
+// Another device told of a file while its bundle is still being filled reads
+// it once the bundle is on the boxes
+#[test]
+fn a_file_told_of_before_its_bundle_is_closed_is_read_afterwards() {
+    let dir = TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    let (mut c, recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    attach_all(&mut c, &boxes);
+    c.put("first", b"first").unwrap();
+    c.sync().unwrap();
+    let mut r = Client::create(&dir.path().join("reader"), "reader", Keys::from_recovery(&recovery).unwrap()).unwrap();
+    attach_all(&mut r, &boxes);
+    r.sync().unwrap();
+
+    let later = data(300_000, 3);
+    c.put("later", &later).unwrap();
+    c.save().unwrap();
+    assert!(c.cat.bundles.values().any(|b| b.state == commonty_storage::catalog::BundleState::Open && b.len > 0), "the bundle is still open");
+    c.send_catalog(c.writes().now().count).unwrap();
+    r.sync().unwrap();
+    let early = r.get("later").map(|_| ());
+    assert!(matches!(early, Err(commonty_storage::Error::OnItsWay(_))), "told of it, with nothing on a box yet: {early:?}");
+
+    c.sync().unwrap();
+    r.sync().unwrap();
+    assert_eq!(r.get("later").unwrap(), later);
+    assert_eq!(c.get("later").unwrap(), later);
+}

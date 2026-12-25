@@ -730,6 +730,41 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 })}
 
+/// Music (docs/design/music.md): the library, Import and the player; covers
+/// come by the `photo:` scheme
+#[tauri::command(async)]
+pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.in_one_sitting(|| match action["do"].as_str() {
+        // the person picks files or folders in the system's dialog, here
+        #[cfg(not(target_os = "android"))]
+        Some("importPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.music_unlocked()?;
+            let began = device.sitting();
+            let d = app.dialog().file().set_title(if action["folders"].as_bool().unwrap_or(false) { "A music folder" } else { "Songs" });
+            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(false) { d.blocking_pick_folders().unwrap_or_default() } else { d.blocking_pick_files().unwrap_or_default() }
+                .into_iter().filter_map(|p| p.into_path().ok()).collect();
+            if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
+            // a lock while the dialog was open: nothing picked in it is imported, even after an unlock
+            if device.sitting() != began { return Err("locked".into()); }
+            device.music_import_picked(&app, picked)
+        }
+        // a playlist file the person picks: its text goes to the window to be read (at most what a playlist may be)
+        #[cfg(not(target_os = "android"))]
+        Some("playlistPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.music_unlocked()?;
+            let Some(file) = app.dialog().file().set_title("A playlist").blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(serde_json::json!({ "text": null })) };
+            let len = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+            if len > commonty_music_core::import::MOST_TEXT as u64 { return Err("that file is too big for a playlist".into()); }
+            let text = String::from_utf8_lossy(&std::fs::read(&file).map_err(|e| e.to_string())?).into_owned();
+            Ok(serde_json::json!({ "text": text, "name": file.file_stem().map(|s| s.to_string_lossy().into_owned()) }))
+        }
+        _ => device.music(&app, &action, &pin),
+    })
+}
+
 /// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
 /// A change is kept on this device before this returns and leaves it, with a
 /// sync, within seconds (not only at the next timer, and not only while Pages is open)
@@ -891,6 +926,19 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         _ => Err("no such network action".into()),
     }
 })}
+
+/// Projects (docs/design/projects.md): lists, boards, issues, triage,
+/// cycles, projects and the roadmap, from the device's copy, kept by core's
+/// saves (app/projects)
+#[tauri::command(async)]
+pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    match action["do"].as_str() {
+        Some("save") => crate::projects::save(&app, &device, &action["action"]),
+        Some("importApi") => commonty_app_projects::import_api(&device, &action),
+        _ => commonty_app_projects::handle(&device, &action),
+    }
+}
 
 #[cfg(test)]
 mod registered {
