@@ -194,6 +194,7 @@ WRITES = {
     "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
     "app/pages/src/pages_boxes.rs": (3, 0, "yes: the edits no box has yet (its journal and its documents), and what of them does not read, set aside"),
     "app/pages/src/lib.rs": (0, 3, "no: opening, and what a sync or a notice brings in; what it does not send stays in the journal"),
+    "app/pages/src/attach.rs": (2, 1, "yes: a file put into a page, whole and sealed, until storage has it; core's saves take none that large"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 0, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
@@ -235,7 +236,7 @@ WRITES = {
     "core/git/remote/src/ci.rs": (1, 0, "no: a log with its secrets taken out, on its way"),
     "core/git/remote/src/helper.rs": (1, 0, "no: which packs git took in"),
     "core/git/view/src/search.rs": (2, 0, "no: an index made from the repositories"),
-    "app/tauri/src/commands.rs": (1, 0, "no: an original saved where the person picked"),
+    "app/tauri/src/commands.rs": (2, 0, "no: an original, or a page's file, saved where the person picked"),
     "app/tauri/src/webdata.rs": (1, 0, "no: a lock file"),
     "app/tauri/src/headless.rs": (2, 0, "no: the walk's own folders"),
 }

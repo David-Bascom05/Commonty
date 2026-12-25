@@ -64,7 +64,7 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("pull_request", on)
         self.assertNotIn("push", on)
         required = jobs(text)["vm-required"]
-        self.assertIn("if: always()", required)
+        self.assertIn("if: ${{ !cancelled() }}", required)
         self.assertIn("needs: [changes, build, vm]", required)
         gate = required.split("run: |\n", 1)[1].split("\n\n", 1)[0]
         for changes, build, vm, passes in (

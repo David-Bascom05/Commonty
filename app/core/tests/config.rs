@@ -131,6 +131,18 @@ fn secret_fields_are_only_taken() {
     assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
+// Passwords: what is typed and not saved ends in one place (endEdit), and what an edit is compared with is a
+// fingerprint, never a copy of the entry (a copy would hold its password in the clear until the lock)
+#[test]
+fn an_unsaved_edit_ends_in_one_place_and_leaves_no_copy() {
+    let all = scripts();
+    let text = &all.iter().find(|(n, _)| n == "screens/passwords/passwords.js").expect("passwords.js").1;
+    assert_eq!(text.matches("editing = null").count(), 2, "an entry's edit ends in endEdit() alone (and is declared once)");
+    assert_eq!(text.matches("sendEditing = null").count(), 2, "a Send's edit ends in endEdit() alone (and is declared once)");
+    assert!(text.contains("const snap = (x) => fingerprint("), "the base of an edit is a fingerprint");
+    assert!(!text.contains("editBase = JSON") && !text.contains("sendBase = JSON"), "no copy of an edit is kept");
+}
+
 // the vendored mp4box.js is the pinned copy its VENDOR file names, with only
 // the changes it lists: any edit shows here
 #[test]
