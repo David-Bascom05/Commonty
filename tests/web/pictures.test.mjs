@@ -72,6 +72,20 @@ test("the browser is given a drawing made anew, with nothing in it that was not 
   assert.ok(!/script|metadata|animate|title|onclick|data-a|javascript|a\.org|b\.svg|x:rect/.test(s), s);
   assert.match(s, /<text>a &#38; &#60;b&#62;<\/text>/);
   assert.match(s, /<rect fill="red">/);
+  // what a sheet of rules, a handler or markup of another kind would run or fetch: refused, or not in what is drawn
+  const out = "https://a.org/x", ways = {
+    "a script": "<script>fetch('X')</script>", "a script elsewhere": '<script href="X"/>', "handlers": `<rect onload="fetch('X')" onerror="1" onclick="1" onbegin="1"/>`,
+    "foreign markup": '<foreignObject width="9" height="9"><iframe xmlns="http://www.w3.org/1999/xhtml" src="X"/></foreignObject>', "a link": '<a href="X"><rect/></a>', "an old link": '<a xmlns:l="http://www.w3.org/1999/xlink" l:href="X"><rect/></a>',
+    "a picture": '<image href="X" width="9" height="9"/>', "another file": '<use href="X#a"/>', "an effect's picture": '<filter id="f"><feImage href="X"/></filter><rect filter="url(#f)"/>',
+    "a sheet": "<style>@import 'X';</style>", "a sheet by address": "<style>@import url(X);</style>", "a font": "<style>@font-face { font-family: a; src: url(X); } text { font-family: a }</style><text>a</text>",
+    "a background": "<style>rect { background: url(X) }</style><rect/>", "a paint": "<style>rect { fill: url(X#g) }</style><rect/>", "a paint, escaped": "<style>rect { fill: \\75rl(X#g) }</style><rect/>", "a cursor": '<rect style="cursor: url(X), auto"/>',
+    "a mask": '<rect style="mask: url(X#m)"/>', "a marker": '<path d="M0 0h1" marker-end="url(X#m)"/>', "a set": '<rect style="fill: image-set(\'X\' 1x)"/>', "a sheet beside it": '<?xml-stylesheet href="X"?><rect/>', "a link to a sheet": '<link xmlns="http://www.w3.org/1999/xhtml" rel="stylesheet" href="X"/>',
+  };
+  for (const [what, code] of Object.entries(ways)) {
+    let drawn = "";
+    try { drawn = svg(svgOf(`${code.replaceAll("X", out)}<circle r="5"/>`)).slices.join(""); } catch (e) { assert.ok(e instanceof Bad, `${what}: ${e.stack}`); assert.ok(!e.message.includes("a.org"), what); continue; }
+    assert.ok(!/a\.org|script|\son\w+=|foreign|iframe|@import|font-face|image-set|stylesheet|<style|url\((?!#n\d+\))/i.test(drawn), `${what}: ${drawn}`);
+  }
   // every name in it is our own, and there
   for (const one of svg(rich).slices) { const ids = [...one.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]); assert.ok(ids.every((id) => /^n\d+$/.test(id))); assert.equal(new Set(ids).size, ids.length); for (const [, to] of one.matchAll(/(?:url\(|href=")#(\w+)/g)) assert.ok(ids.includes(to), to); }
   // a long one comes in slices, each whole in itself
