@@ -114,6 +114,18 @@ function sent(u) {
 export function look() { return ask({ do: "uploads" }).then(sent, () => {}); }
 export function upload(action) { return ask(action).then(sent, fail); }
 
+const data = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+// one after another: each is whole in the page's memory on its way
+export async function paste(files, to) {
+  for (const f of files) {
+    try {
+      if (f.size > 100 * 2 ** 20) throw new Error(`${f.name}: too large to paste`);
+      sent(await ask({ do: "paste", to, name: f.name || "Pasted", data: await data(f) }));
+    } catch (e) { fail(e); }
+  }
+  // in before it was answered: the counts may look as after the last
+  if (!sending?.active) read();
+}
 export const download = (list) => upload({ do: "download", names: list.map((t) => (t.folder ? `${t.name}/` : t.name)) });
 
 const wired = (t) => (t.folder ? `${t.name}/` : t.name);

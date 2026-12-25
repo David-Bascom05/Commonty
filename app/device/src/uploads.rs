@@ -74,6 +74,9 @@ impl OfSitting for Queue {
     const APP: &'static str = "files";
 }
 
+/// The most one pasted file may be: it comes through the page
+const PASTED: usize = 100 << 20;
+
 /// The rows told of at once: those under way and those that ask come first
 const TOLD: usize = 300;
 
@@ -221,6 +224,7 @@ fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, tak
     let d = s.device();
     let there = taken.has(d, name)?;
     let to = match how {
+        // `there` has just read the names
         Some(How::Both) => free(name, &taken.names),
         Some(How::Version) => name.to_string(),
         _ if there => return Ok(false),
@@ -342,6 +346,29 @@ impl Device {
             for (name, bytes) in files {
                 let size = bytes.len() as u64;
                 q.put(Source::Bytes(std::sync::Arc::new(bytes)), join(to, &name.replace('/', "-")), size);
+            }
+        })?;
+        self.uploads_go()
+    }
+
+    /// One file pasted: beside one of its name, as nobody chose the name
+    pub fn upload_pasted(&self, name: &str, data: &str, to: &str) -> Result<Value, String> {
+        use base64::Engine;
+        own(self, to)?;
+        if data.len() > PASTED * 4 / 3 + 4 {
+            return Err("Too large to paste".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "not a file")?;
+        let name = name.replace('/', "-");
+        if name.trim_matches(['.', ' ']).is_empty() {
+            return Err("not a file".into());
+        }
+        queue(self, |q| {
+            q.fresh();
+            let size = bytes.len() as u64;
+            q.put(Source::Bytes(std::sync::Arc::new(bytes)), join(to, &name), size);
+            if let Some(i) = q.items.back_mut() {
+                i.how = Some(How::Both);
             }
         })?;
         self.uploads_go()
@@ -592,6 +619,20 @@ mod tests {
         d.unlock(PIN).unwrap();
         assert_eq!(d.uploads().unwrap()["items"], json!([]));
         assert!(text(&d, "b.txt").is_none());
+    }
+
+    #[test]
+    fn what_is_pasted_goes_beside_what_is_there() {
+        use base64::Engine;
+        let tmp = tempfile::tempdir().unwrap();
+        let d = opened(tmp.path());
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        for b in ["one", "two"] { d.upload_pasted("a/b.txt", &b64(b.as_bytes()), "In").unwrap(); }
+        assert_eq!(quiet(&d)["items"], json!([]));
+        assert_eq!((text(&d, "In/a-b.txt").as_deref(), text(&d, "In/a-b (2).txt").as_deref()), (Some("one"), Some("two")));
+        for (name, data) in [("x", "not base64!".to_string()), ("..", b64(b"x")), ("", b64(b"x")), ("x", "A".repeat(PASTED * 4 / 3 + 8))] {
+            assert!(d.upload_pasted(name, &data, "").is_err(), "{name}");
+        }
     }
 
     #[test]

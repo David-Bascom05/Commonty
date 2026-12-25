@@ -168,3 +168,10 @@ waits while it is in Trash.
 |---|---|---|
 | two devices star at once and one star is lost | each star is its own file | by its form |
 | a rename or a move loses it | the change that moves the file moves its star after | `a_star_stays_with_what_it_is_on` |
+
+## Pasting
+
+Files on the clipboard go into the open folder, 100 MB each at most: they come
+through the page, which gets no path. A taken name becomes "name (2)". With no
+file on the clipboard, Ctrl+V copies what was copied in Files. Test:
+`what_is_pasted_goes_beside_what_is_there` (`uploads.rs`).
