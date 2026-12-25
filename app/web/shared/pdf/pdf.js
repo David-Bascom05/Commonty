@@ -326,10 +326,12 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
           const down = l.text.length > 1 && y1 - y0 > x1 - x0;
           const [long, tall] = down ? [y1 - y0, x1 - x0] : [x1 - x0, y1 - y0];
           // its letters as tall as the line and stretched to its length, so that they lie on those of the picture
-          const fit = long / (wide(l.text, st.text) * tall || 1);
+          // (running down, a letter's box is wider than its size: small enough to stay in the line)
+          const high = down ? tall * 0.84 : tall;
+          const fit = long / (wide(l.text, st.text) * high || 1);
           // a line's end, so that what is copied has its lines
           return [el("span", { text: l.text, dataset: { line: String(k) },
-            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${tall.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? ";writing-mode:vertical-rl" : ""}` }), el("br")];
+            style: `left:${(x0 / w * 100).toFixed(3)}%;top:${(y0 / h * 100).toFixed(3)}%;font-size:calc(var(--pt) * ${high.toFixed(2)});transform:${down ? "scaleY" : "scaleX"}(${fit.toFixed(4)})${down ? `;writing-mode:vertical-rl;line-height:calc(var(--pt) * ${tall.toFixed(2)})` : ""}` }), el("br")];
         }).flat());
         mark();
       }).catch(() => { st.texted = false; });
