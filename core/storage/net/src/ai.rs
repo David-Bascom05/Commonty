@@ -92,15 +92,15 @@ impl Ai {
     }
 
     /// Whether this owner turned it on. The mark of one before them is taken away
-    fn is_on(&self, space: &Key) -> bool {
-        let Ok(mark) = std::fs::read_to_string(&self.paths.on) else { return false };
-        let mine = mark.trim() == hex::encode(space);
+    fn is_on(&self, space: &Key) -> std::io::Result<bool> {
+        let Some(mark) = commonty_storage::kept::read(&self.paths.on)? else { return Ok(false) };
+        let mine = mark.trim_ascii() == hex::encode(space).as_bytes();
         if !mine {
             if let Err(e) = std::fs::remove_file(&self.paths.on) {
                 eprintln!("AI: an earlier owner's mark stays: {e}");
             }
         }
-        mine
+        Ok(mine)
     }
 
     fn turn(&self, space: &Key, on: bool) -> std::io::Result<()> {
@@ -165,10 +165,10 @@ impl Ai {
         let on = tokio::task::spawn_blocking(move || match what {
             What::On => me.turn(&space, true).map(|()| (What::State, true)),
             What::Off => me.turn(&space, false).map(|()| (What::State, false)),
-            other => Ok((other, me.is_on(&space))),
+            other => me.is_on(&space).map(|on| (other, on)),
         })
         .await;
-        let (what, on) = on.ok().and_then(Result::ok).ok_or("The box could not keep that")?;
+        let (what, on) = on.ok().and_then(Result::ok).ok_or("The box cannot read or keep that now")?;
         match (what, on) {
             (What::State, false) => {
                 let _ = s.send.write_all(b"{\"type\":\"state\",\"on\":false}\n").await;
@@ -305,6 +305,11 @@ mod tests {
         std::fs::write(p("on"), hex::encode([8; 32])).unwrap();
         assert_eq!(ask(&mine, key(1), r#"{"do":"state"}"#).await, off);
         assert!(!p("on").exists());
+        // what cannot be read is not off: it is said, and nothing is taken away
+        std::fs::create_dir(p("on")).unwrap();
+        assert!(ask(&mine, key(1), r#"{"do":"state"}"#).await.contains("cannot read"));
+        assert!(p("on").exists());
+        std::fs::remove_dir(p("on")).unwrap();
         // the box is someone else's now
         std::fs::write(p("owner"), hex::encode([8; 32])).unwrap();
         assert!(ask(&mine, key(1), chat).await.contains("not this account's"));
