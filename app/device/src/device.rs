@@ -2520,6 +2520,8 @@ pub(crate) mod tests {
     // of the first
     // the test device is unix's (testing.rs)
     #[cfg(unix)]
+    // the test device is unix's (testing.rs)
+    #[cfg(unix)]
     #[test]
     fn an_app_is_told_of_its_own_files_a_sync_changed_or_deleted() {
         use std::collections::BTreeSet;
