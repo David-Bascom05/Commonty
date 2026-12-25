@@ -2,9 +2,11 @@
 // is, then what is live, what can be gone back to and who holds it.
 "use strict";
 
-import { el, icon, link } from "../../kit/dom.js";
+import { el, link } from "../../kit/dom.js";
 import { confirmPopup } from "../../kit/popup.js";
 import "../../kit/badge.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
 import "../../kit/notice.js";
 import "../../kit/toggle.js";
 
@@ -19,7 +21,8 @@ export function siteData(call, k, at, me) {
 
 const size = (b) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`);
 const note = (text) => el("p", { className: "note", text });
-const button = (text, onclick, cls = "") => el("button", { type: "button", className: `gbtn ${cls}`, text, onclick });
+const button = (label, onclick, variant = "secondary") => el("c-button", { label, onclick, variant, size: "tiny" });
+const nothing = (title) => el("c-empty", { title, quiet: true });
 const card = (title, ...rest) => el("section", { className: "card set" }, el("h2", { text: title }), ...rest);
 
 export function sitePage(p, host, main, show) {
@@ -34,29 +37,30 @@ export function sitePage(p, host, main, show) {
     if (plan.needsServer) {
       return card("This repository needs a server", note(`${plan.framework} makes pages when they are asked for. A site here is only files for now. To make it files, ${plan.needsServer} and push.`));
     }
-    const input = (label, value, props = {}) => {
-      const i = el("input", { ariaLabel: label, value: value ?? "", autocomplete: "off", spellcheck: false, className: "mono", ...props });
-      return [el("label", {}, el("span", { className: "label", text: label }), i), i];
+    const input = (label, value, placeholder) => {
+      const f = el("c-field", { label, placeholder });
+      f.value = value ?? "";
+      return f;
     };
     const address = el("span", { className: "note mono" });
-    const [nameRow, name] = input("Name", v.name);
+    const name = input("Name", v.name);
     const drawAddress = () => { address.textContent = `${name.value.trim() || "name"}--${p.owner}.${v.domain}`; };
     name.addEventListener("input", drawAddress);
     drawAddress();
-    const [installRow, install] = input("Install", plan.install, { placeholder: "nothing to install" });
-    const [buildRow, build] = input("Build", plan.build, { placeholder: "nothing to build" });
-    const [outputRow, output] = input("Folder with the built files", plan.output);
-    const said = el("span", { className: "said", role: "alert" });
-    const go = el("button", { type: "submit", className: "gbtn primary", text: "Make the site" });
+    const install = input("Install", plan.install, "nothing to install");
+    const build = input("Build", plan.build, "nothing to build");
+    const output = input("Folder with the built files", plan.output);
+    const said = el("div", { hidden: true });
+    const go = el("c-button", { type: "submit", size: "tiny", label: "Make the site" });
     const form = el("form", { className: "site-form", onsubmit: async (e) => {
       e.preventDefault();
-      said.textContent = "";
+      said.hidden = true;
       go.disabled = true;
       try {
         draw(await host.data.changeSite(p.repo, { to: "setUp", name: name.value.trim(), install: install.value.trim(), build: build.value.trim(), output: output.value.trim() }));
         host.toast("The site is being built");
-      } catch (err) { said.textContent = String(err); go.disabled = false; }
-    } }, nameRow, address, installRow, buildRow, outputRow, el("div", { className: "buttons" }, go), said);
+      } catch (err) { said.replaceChildren(el("c-notice", { failure: err })); said.hidden = false; go.disabled = false; }
+    } }, name, address, install, build, output, el("div", { className: "buttons" }, go), said);
     return card("Make a site from this repository",
       note(plan.framework ? `${plan.framework} found. These settings fit most ${plan.framework} sites.` : "No known framework was found. Say what to run, if anything."),
       form, note(`Pushes to ${v.branch} go live. site.yml is added to the repository and builds each push; you can change it.`),
@@ -77,8 +81,8 @@ export function sitePage(p, host, main, show) {
     };
     const row = (d, ...end) => el("div", { className: "rrow site-row" }, el("div", { className: "what" },
       el("span", { className: "head" }, el("b", { text: d.summary || "A commit" }), d.live ? el("c-badge", { text: "Live", tone: "green" }) : null), about(d)), el("span", { className: "end" }, ...end));
-    const drop = (d) => el("button", { type: "button", className: "del", ariaLabel: `Delete the deployment ${d.summary}`, title: "Delete", onclick: () => confirmPopup({
-      title: "Delete this deployment?", text: "Its files leave your boxes. You cannot go back to it.", yes: "Delete", onyes: () => change({ to: "forget", id: d.id }, "Deleted") }) }, icon("trash", 16));
+    const drop = (d) => el("c-iconbutton", { icon: "trash", label: `Delete the deployment ${d.summary}`, onclick: () => confirmPopup({
+      title: "Delete this deployment?", text: "Its files leave your boxes. You cannot go back to it.", yes: "Delete", onyes: () => change({ to: "forget", id: d.id }, "Deleted") }) });
     const toggle = (title, text, on, what) => {
       const t = el("c-toggle", { label: title });
       t.checked = on;
@@ -93,7 +97,7 @@ export function sitePage(p, host, main, show) {
         live ? null : link(show.actions, { text: "See the build" })),
       el("div", { className: "tools" }, el("h1", { text: "Deployments" }), el("span", { className: "grow" }), el("span", { className: "note", text: "The last 10 are kept" })),
       el("div", { className: "card rrows" }, ...(pushes.length ? pushes.map((d) => row(d, ...(d.live ? [] : [button(d === newest ? "Put live" : "Go back to this", () => putLive(d)), drop(d)])))
-        : [el("div", { className: "empty", text: "No deployments yet" })])),
+        : [nothing("No deployments yet")])),
       previews.length ? el("div", { className: "tools" }, el("h1", { text: "Previews" })) : null,
       previews.length ? el("div", { className: "card rrows" }, ...previews.map((d) => row(d, link(show.pull(d.pull), { className: "gbtn", text: `Pull request ${d.pull}` })))) : null,
       toggle("Anyone can open previews", "Each pull request of yours gets an address of its own until it is closed. Off, previews are only kept.", site.openPreviews, (open) => ({ to: "previews", open })),
@@ -104,5 +108,5 @@ export function sitePage(p, host, main, show) {
     ].filter(Boolean);
   }
 
-  host.data.site(p.repo).then(draw).catch((e) => main.replaceChildren(el("div", { className: "empty", text: String(e?.message ?? e) })));
+  host.data.site(p.repo).then(draw).catch((e) => main.replaceChildren(el("c-empty", { failure: e })));
 }
