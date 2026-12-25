@@ -110,7 +110,7 @@ impl PieceStore for Near {
 }
 
 struct Three {
-    dir: TempDir,
+    _dir: TempDir,
     c: Client,
     boxes: Vec<Arc<Near>>,
     asked: Asked,
@@ -121,7 +121,7 @@ impl Three {
     fn new() -> Three {
         let dir = TempDir::new().unwrap();
         let (c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
-        let mut t = Three { dir, c, boxes: Vec::new(), asked: Arc::default() };
+        let mut t = Three { _dir: dir, c, boxes: Vec::new(), asked: Arc::default() };
         for _ in 0..3 {
             t.add();
         }
@@ -132,6 +132,7 @@ impl Three {
         }
         t.c.sync().unwrap();
         assert_eq!(t.sync(), 0, "nothing changed, nothing asked");
+        assert_eq!(t.c.waiting_uploads(), 0, "nothing still waits to go up");
         assert!(t.stripes() >= 8, "{} stripes", t.stripes());
         t.names(&[1, 2, 3]);
         t
@@ -151,22 +152,21 @@ impl Three {
         self.asked.lock().unwrap().len()
     }
 
-    fn signed(&self) -> String {
-        std::fs::read_to_string(self.dir.path().join("laptop/keeps-signed")).unwrap()
-    }
-
-    // every stripe there is, as the last signing listed them
     fn stripes(&self) -> usize {
-        self.signed().lines().count() - 2
+        self.c.cat.bundles.values().filter(|b| b.stripe.is_some()).count()
     }
 
-    // the places the last signing rested on
+    // the places every stripe's last signing had an answer from
     #[track_caller]
     fn names(&self, places: &[u64]) {
-        let text = self.signed();
-        let context = text.lines().nth(1).unwrap();
-        let named: Vec<u64> = context.split('@').next().unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect();
-        assert_eq!(named, places, "{context}");
+        let text = std::fs::read_to_string(self.c.dir().join("keeps-signed")).unwrap();
+        assert_eq!(text.lines().count(), self.stripes(), "a mark a stripe: {text}");
+        for line in text.lines() {
+            let mark: Vec<&str> = line.split(' ').collect();
+            let [_name, _record, _at, _places, answered, _refused, _head] = mark[..] else { panic!("{line}") };
+            let answered: Vec<u64> = answered.split(',').map(|p| p.parse().unwrap()).collect();
+            assert_eq!(answered, places, "{line}");
+        }
     }
 }
 
