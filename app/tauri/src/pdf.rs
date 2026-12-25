@@ -26,11 +26,13 @@ impl Drop for Work {
     }
 }
 
-/// The person's own file an open PDF was read from. The window never names
-/// what is written: a save goes there and nowhere else
+/// What an open PDF was read from. The window never names what is written: a
+/// save goes to the person's own file it came from and nowhere else
 #[derive(Clone)]
 struct Kept {
     name: String,
+    // a file of the person's own: a mail's is only read
+    own: bool,
     // the version that was read: a save goes on top of it, or beside what replaced it
     base: Option<VersionId>,
 }
@@ -98,6 +100,35 @@ pub fn open(device: &Device, bytes: Vec<u8>) -> Result<u64, String> {
     sessions(device, |s| s.open(bytes, &commonty_pdf::Cancel::new()).map_err(|e: Failure| e.to_string()))?
 }
 
+/// A mail's attachment, which is only read; `name` is what a copy of it is called
+pub fn open_attached(device: &Device, name: String, bytes: Vec<u8>) -> Result<u64, String> {
+    let id = open(device, bytes)?;
+    keep(device, id, Kept { name, own: false, base: None })?;
+    Ok(id)
+}
+
+/// An open PDF as it was last saved, to give to the system's dialog: a name for it and its bytes
+pub fn copy(device: &Device, action: &Value) -> Result<(String, Vec<u8>), String> {
+    let id = action["session"].as_u64().ok_or("no session")?;
+    let s = device.this_sitting().ok_or("locked")?;
+    let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
+    let viewer = viewer.ok_or("this PDF is not open")?;
+    Ok((copy_name(kept.as_ref().map_or("", |k| &k.name)), viewer.document().data().to_vec()))
+}
+
+// a file's own name without its folders, and always a PDF's: a mail names its attachments as its sender likes
+fn copy_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let last: String = last.chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).collect();
+    let bare = last.trim_matches(['.', ' ']);
+    let stem = match bare.char_indices().rev().nth(3) {
+        Some((i, _)) if bare[i..].eq_ignore_ascii_case(".pdf") => &bare[..i],
+        _ => bare,
+    };
+    let stem: String = stem.trim_matches(['.', ' ']).chars().take(120).collect();
+    format!("{}.pdf", if stem.is_empty() { "document" } else { &stem })
+}
+
 /// A file of the person's own, which may be changed and saved
 pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
     // the version that is read, and first: one newer than it, come between or
@@ -105,7 +136,7 @@ pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
     // another name; its save is a file of its own
     let base = device.read_copy()?.resolve(&name).ok().filter(|v| v.path == name.as_bytes()).map(|v| v.id);
     let id = open(device, device.get_file(&name)?)?;
-    keep(device, id, Kept { name, base })?;
+    keep(device, id, Kept { name, own: true, base })?;
     Ok(id)
 }
 
@@ -129,7 +160,7 @@ fn put(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Vie
     let s = device.this_sitting().ok_or("locked")?;
     let (viewer, kept) = s.memory(|o: &mut Open| (o.0.get(id), o.1.get(&id).cloned())).ok_or("locked")?;
     let viewer = viewer.ok_or("this PDF is not open")?;
-    let Kept { name, base } = kept.ok_or("This PDF cannot be saved here.")?;
+    let Kept { name, base, .. } = kept.filter(|k| k.own).ok_or("This PDF cannot be saved here.")?;
     let new = make(&viewer)?;
     let (version, beside) = device.by("pdf").with_client_mut(|c| {
         let beside = c.heads_of(&name).first().map(|v| v.id) != base;
@@ -138,7 +169,7 @@ fn put(device: &Device, action: &Value, make: impl FnOnce(&Viewer) -> Result<Vie
     })?;
     let pages = new.info().sizes();
     let session = s.memory(|o: &mut Open| o.0.replace(id, new)).flatten().ok_or("locked")?;
-    keep(device, session, Kept { name, base: Some(version) })?;
+    keep(device, session, Kept { name, own: true, base: Some(version) })?;
     Ok(json!({ "session": session, "pages": pages, "beside": beside }))
 }
 
@@ -221,6 +252,28 @@ mod tests {
         d.save_file(N, &file).unwrap();
         (d, file)
     }
+    #[test]
+    fn a_copy_is_what_was_last_saved_under_a_name_that_can_do_no_harm() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, file) = device(tmp.path());
+        let id = open_file(&d, N.into()).unwrap();
+        let of = |session: &Value| copy(&d, &json!({ "session": session }));
+        assert_eq!(of(&json!(id)), Ok(("lease.pdf".into(), file.clone())));
+        let saved = handle(&d, &without_the_first(&json!(id))).unwrap();
+        let (name, now) = of(&saved["session"]).unwrap();
+        assert_eq!((name.as_str(), &now, now == file), ("lease.pdf", &d.get_file(N).unwrap(), false));
+        assert!(of(&json!(id)).is_err());
+        // a mail's can be copied, and still not saved
+        let mail = json!(open_attached(&d, "../../.bashrc".into(), file.clone()).unwrap());
+        assert_eq!(of(&mail), Ok(("bashrc.pdf".into(), file)));
+        assert!(handle(&d, &without_the_first(&mail)).is_err());
+        d.lock(Why::Asked);
+        assert!(of(&mail).is_err());
+        for (from, to) in [("", "document.pdf"), ("a/", "document.pdf"), ("x.PDF", "x.pdf"), ("run.exe", "run.exe.pdf"), ("C:\\x\\y.pdf", "y.pdf"), (".pdf", "pdf.pdf"), ("Zoë\n?.pdf", "Zoë.pdf"), ("é.pdf", "é.pdf")] {
+            assert_eq!(copy_name(from), to, "{from}");
+        }
+    }
+
     fn without_the_first(session: &Value) -> Value {
         json!({ "do": "save", "session": session, "pages": [{ "page": 1, "turn": 0 }, { "page": 2, "turn": 1 }] })
     }

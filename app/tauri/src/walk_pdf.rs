@@ -60,6 +60,10 @@ pub fn handle(action: &Value) -> Result<Value, String> {
         let to = action["session"].as_u64().and_then(|id| sessions().get(id)?.address(n("page"), n("index")));
         return to.map(|to| json!({ "opened": to })).ok_or_else(|| "no such link".into());
     }
+    if action["do"] == "copy" {
+        let open = action["session"].as_u64().is_some_and(|id| sessions().get(id).is_some());
+        return if open { Ok(json!({ "saved": true })) } else { Err("this PDF is not open".into()) };
+    }
     if !matches!(action["do"].as_str(), Some("save" | "sign")) {
         return sessions().handle(action);
     }

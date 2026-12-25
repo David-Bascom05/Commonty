@@ -73,8 +73,8 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
 - `session`: the id from `Sessions::open`.
 - `call(action)`: the app's way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`; the viewer adds `session`.
 - `title`: the file's name (the file's own title when none), shown in the bar where the viewer has a Close of its own.
-- `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (save a
-  copy, put it in a page, download): the app's, not the viewer's.
+- `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (put it in a
+  page): the app's, not the viewer's. Save a copy and Print are in every viewer.
 - `arrange`: true where the app opened a file the shell can save; the bar then has Pages.
 - `holds()`: whether pages were changed and not saved, so that the app asks before it leaves.
 - `onClose`: called when the person closes the viewer; given only where the app's screen has no name and no way back
@@ -107,6 +107,19 @@ Ctrl with the wheel, `+`, `-` and `0`, and by two fingers, with the place under 
 Enter and Shift+Enter or its two buttons, Escape), which starts at the page being read and marks the words themselves.
 The pages take the focus at opening, so the arrows, Page Down, Home and End scroll them. A window made wider or
 narrower keeps what was at the top.
+
+### Save a copy, and Print
+
+Both are under More, also Ctrl+S and Ctrl+P. The copy is the PDF as it was last saved. The shell answers `copy`: it
+knows the bytes and the name (without folders, always ending in `.pdf`), and the person picks the place in the system's
+dialog. The window names neither.
+
+Print puts the pages as pictures, drawn as they show with their marks and answers, into the window and calls its own
+print dialog, so nothing is written to a file on the way. 50 pages at a time at most, at 200 dots to the inch for up
+to about 25 A4 pages and never under 140 for A4. WebKit's `print()` comes back before the person has answered the dialog, so the
+pictures stay until the next print, ten seconds after the PDF is left, or a lock. A page that cannot be drawn stops it
+and is named. A page is made as large as the sheet has room for, by heights in percent: WebKit's `100vh` is the window's height
+on paper too. Android's web view has no printing, so Print is not offered there.
 
 ### Links and the contents list
 
