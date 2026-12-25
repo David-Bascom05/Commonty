@@ -164,9 +164,17 @@ type Stored = (Vec<(PathBuf, String)>, Result<(), String>);
 fn store(client: &mut Client, dir: &Path) -> Result<Stored, String> {
     let mut given = vec![];
     let mut failed = Ok(());
+    let files = folder(dir).map_err(say)?;
+    #[cfg(test)]
+    tests::meanwhile("listed");
     // not those still being written
-    for file in folder(dir).map_err(say)?.into_iter().filter(|p| p.extension().is_none()) {
-        let one = Kept::open(&file, client.device_key()).map_err(say).and_then(|k| {
+    for file in files.into_iter().filter(|p| p.extension().is_none()) {
+        let kept = match Kept::open(&file, client.device_key()) {
+            // stored by the pass before this one, which took it out since the folder was read
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            kept => kept.map_err(say),
+        };
+        let one = kept.and_then(|k| {
             let path = k.path.clone();
             // in storage already, where the app ended before it left the folder
             let there = match client.resolve(&path) {
@@ -186,15 +194,23 @@ fn store(client: &mut Client, dir: &Path) -> Result<Stored, String> {
 // Out of the folder goes only what a read that begins now finds in storage
 fn leave(d: &Device, (given, failed): Stored) -> Result<(), String> {
     let c = d.read_copy()?;
-    for (file, _) in given.into_iter().filter(|(_, path)| c.resolve(path).is_ok()) { std::fs::remove_file(file).map_err(say)?; }
+    for (file, _) in given.into_iter().filter(|(_, path)| c.resolve(path).is_ok()) { gone(file)?; }
     failed
+}
+
+// two passes can both have stored one: the second finds it gone already
+fn gone(file: PathBuf) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(say(e)),
+        _ => Ok(()),
+    }
 }
 
 /// The same for a client that is no device's: nothing reads meanwhile
 #[cfg(test)]
 pub(crate) fn give(client: &mut Client, dir: &Path) -> Result<(), String> {
     let (given, failed) = store(client, dir)?;
-    for (file, _) in given { std::fs::remove_file(file).map_err(say)?; }
+    for (file, _) in given { gone(file)?; }
     failed
 }
 
@@ -433,7 +449,25 @@ mod tests {
             reads(&d, &page, &path);
         }
 
-        // it is stored and leaves the folder in the middle of a read
+        // two passes meet: the one before is back, and takes the file out after this one has
+    // listed it, or after this one has stored it too
+    #[test]
+    fn a_file_another_pass_took_out_is_no_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, page, path) = waiting(tmp.path());
+        let pass = |d: &Device| d.with_client_away(|c| store(c, &dir_of(d)).unwrap()).unwrap();
+        let (first, second) = (pass(&d), pass(&d));
+        let other = d.clone();
+        MEANWHILE.with(|m| *m.borrow_mut() = Some(("listed", Box::new(move || leave(&other, first).unwrap()))));
+        let third = pass(&d);
+        assert!(MEANWHILE.with(|m| m.borrow().is_none()), "it was listed");
+        assert!(third.0.is_empty());
+        leave(&d, third).unwrap();
+        leave(&d, second).unwrap();
+        reads(&d, &page, &path);
+    }
+
+    // it is stored and leaves the folder in the middle of a read
         #[test]
         fn a_file_that_is_stored_in_the_middle_of_a_read_is_read() {
             for when in ["before", "after"] {
