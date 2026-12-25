@@ -83,7 +83,7 @@ class Web(unittest.TestCase):
         late |= {(kit / m).resolve() for m in IMPORT.findall((kit / "late.js").read_text())}
         read = at_start()
         self.assertIn(kit / "button.js", read)
-        self.assertGreater(len(late), 10)
+        self.assertIn(kit / "select.js", late)
         self.assertEqual(sorted(p.name for p in late & read), [], "read before login: leave it to kit/late.js, or import() it when it is needed")
 
     def test_a_screen_adds_nothing_the_kit_has(self):
