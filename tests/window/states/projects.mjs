@@ -95,7 +95,8 @@ async function board(p, mode) {
   const off = await p.run(`(() => { const x = (q) => [...document.querySelectorAll(q)].map((e) => Math.round(e.getBoundingClientRect().left)); const a = x(".pj-colhead"), b = x(".pj-cell-col"); const cards = [...document.querySelectorAll(".pj-card")].filter((c) => c.textContent.includes("HM-")).length; return a.length === 5 && a.join() === b.join() && cards === 3 ? "" : a + " over " + b + " with cards: " + cards; })()`);
   // List and Board again: nothing they show is made, taken out or put in, and
   // the one put away is out of reach of screen readers and of Tab
-  const kept = await p.run(`(() => { const go = (t) => { [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click(); };
+  // the same on a tab over the team's issues
+  const keeps = `(() => { const go = (t) => { [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click(); };
     go("List"); go("Board"); const o = new MutationObserver(() => {}); o.observe(document.querySelector(".pj-page"), { childList: true, subtree: true });
     const is = (q) => document.querySelector(q), said = [];
     go("List");
@@ -106,7 +107,13 @@ async function board(p, mode) {
     if (is(".pj-board").inert || is(".pj-board").ariaHidden || !is(".pj-list.away")) said.push("the board does not come back");
     const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
     if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
-    return said; })()`);
+    return said; })()`;
+  const kept = await p.run(keeps);
+  await p.run(`(async () => { ${pick("Active")} await new Promise((r) => setTimeout(r, 200)); ${pick("Board")} await new Promise((r) => setTimeout(r, 200)); })()`);
+  if (await p.run("document.querySelector('.pj-title').textContent") !== "House · Active") kept.push("the Active tab does not open");
+  // what looks for rows in the page finds this tab's alone
+  if (await p.run("document.querySelectorAll('.pj-list').length + ',' + document.querySelectorAll('.pj-board').length") !== "1,1") kept.push("another tab's list or board is left in the page");
+  kept.push(...(await p.run(keeps)).map((x) => "Active: " + x));
   return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept];
 }
 // a team with nothing in it yet: each part of it says so
