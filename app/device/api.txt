@@ -771,6 +771,8 @@ crate::testing: impl World :: pub fn device_asking(&self, name: &str, transport:
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: impl commonty_storage::boxes::PieceStore for Slow
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
+crate::testing: impl<'scope> Actions<'scope, '_>
+crate::testing: impl<'scope> Actions<'scope, '_> :: pub fn act(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope)
 crate::testing: pub const KNOWN: [Known; 5]
 crate::testing: pub const PIN: &str
 crate::testing: pub const PLACE: u64
@@ -779,6 +781,7 @@ crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
+crate::testing: pub fn during_a_held_sync<'env>(device: &'env Device, commands: &[&str], region: impl for<'s> FnOnce(&mut Actions<'s, 'env>))
 crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
@@ -791,6 +794,7 @@ crate::testing: pub fn until_a_sync_waits(d: &Device, slow: &Slow)
 crate::testing: pub fn until_whole(d: &Device)
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
 crate::testing: pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>)
+crate::testing: pub struct Actions<'scope, 'env>
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World
 crate::testing: pub struct World :: pub admins: Vec<String>

@@ -78,6 +78,8 @@ let
     # the guides the window shows (tauri/build.rs copies them in)
     ../docs/guide
     ./isolation
+    # every action of every app, compiled into the tests (device/src/testing.rs)
+    ./actions.tsv
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
