@@ -52,14 +52,18 @@ export async function browser(chromium) {
     // a mouse, where the machine running this has none
     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
     "--disable-background-networking", "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-    `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+    `--user-data-dir=${profile}`, "--remote-debugging-pipe", "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  // Chromium's own last words, said with any error it causes
+  let said = [];
+  child.stderr.setEncoding("utf8").on("data", (d) => { said = [...said, ...d.split("\n").filter(Boolean)].slice(-12); });
+  const words = () => (said.length ? `; it said:\n  ${said.join("\n  ")}` : "");
   const waiting = new Map();
   let id = 0, rest = "", ended = null;
   // a browser that crashed or stopped answering is an error at once, never a wait
   const end = (why) => { ended ??= why; for (const w of waiting.values()) w.fail(new Error(`${w.method}: ${why}`)); waiting.clear(); };
-  child.once("exit", (code, signal) => end(`Chromium ended (${signal ?? `exit ${code}`})`));
+  child.once("exit", (code, signal) => setTimeout(() => end(`Chromium ended (${signal ?? `exit ${code}`})${words()}`), 50));
   child.once("error", (e) => end(`Chromium did not start: ${e.message}`));
-  child.stdio[3].on("error", (e) => end(`Chromium's pipe: ${e.message}`));
+  child.stdio[3].on("error", (e) => setTimeout(() => end(`Chromium's pipe: ${e.message}${words()}`), 300));
   child.stdio[4].setEncoding("utf8").on("data", (d) => {
     const parts = (rest + d).split("\0");
     rest = parts.pop();
@@ -73,7 +77,7 @@ export async function browser(chromium) {
   });
   const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
     if (ended) return fail(new Error(`${method}: ${ended}`));
-    const n = ++id, timer = setTimeout(() => { waiting.delete(n); fail(new Error(`${method}: no answer from Chromium in ${ANSWER / 1000} s`)); }, ANSWER);
+    const n = ++id, timer = setTimeout(() => { waiting.delete(n); fail(new Error(`${method}: no answer from Chromium in ${ANSWER / 1000} s${words()}`)); }, ANSWER);
     waiting.set(n, { method, done: (r) => { clearTimeout(timer); done(r); }, fail: (e) => { clearTimeout(timer); fail(e); } });
     child.stdio[3].write(`${JSON.stringify({ id: n, method, params, sessionId })}\0`);
   });
