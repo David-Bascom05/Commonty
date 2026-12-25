@@ -42,6 +42,7 @@ export const to = {
   notifications: () => "/notifications",
   // `settings` is nobody's username
   keys: () => "/settings/keys",
+  account: (section) => `/settings/${section}`,
   profile: (o) => `/${enc(o)}`,
   repo: (o, r) => `/${enc(o)}/${enc(r)}`,
   tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
@@ -83,7 +84,7 @@ export function parse(href) {
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
-  if (segs[0] === "settings") return segs.length === 2 && segs[1] === "keys" ? { view: "keys" } : { view: "missing" };
+  if (segs[0] === "settings") return segs.length <= 2 && ACCOUNT.some(([key]) => key === (segs[1] ?? "keys")) ? { view: "keys", section: segs[1] ?? "keys" } : { view: "missing" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -155,7 +156,7 @@ export function title(href) {
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
     case "notifications": return "Notifications";
-    case "keys": return "Keys";
+    case "keys": return p.section === "keys" ? "Keys" : "Git settings";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -629,10 +630,11 @@ function cloneBox(p, host, repo) {
 }
 
 // how closely the person follows a repository (git.md, Notifications)
+const HEARD = [{ value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }];
+
 function watchBox(p, host) {
   if (host.web) return null;
-  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: [
-    { value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }] });
+  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: HEARD });
   host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
   pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
   return el("span", { className: "watch-box" }, icon("bell", 16), pick);
@@ -1580,13 +1582,43 @@ function images(p, host, root) {
   });
 }
 
+// the account's Git settings: its keys first
+const ACCOUNT = [["keys", "Keys"], ["notifications", "Notifications"]];
+
 function keys(p, host, root) {
-  keysPage(host, root);
+  const main = el("main", { className: "git-page settings-main" });
+  root.append(main);
+  main.append(sideNav(ACCOUNT, p.section, to.account));
+  if (p.section === "keys") keysPage(host, main);
+  else main.append(el("div", { className: "settings-page" }, el("h1", { text: "Notifications" }), heard(host)));
+}
+
+const sideNav = (sections, on, at) => el("nav", { className: "settings-side", ariaLabel: "Settings" }, sections.map(([key, label]) =>
+  link(at(key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: on === key ? "page" : null })));
+
+// what is heard from a repository, saved as it is chosen
+function hearing(title, host, owner, name) {
+  const pick = el("c-select", { label: `Hear of ${name}`, bare: true, size: "small", disabled: true, options: HEARD });
+  let kept = "";
+  const { row, save } = setting(title, pick, () => { pick.value = kept; });
+  pick.addEventListener("change", () => { const level = pick.value; save(async () => { await host.data.watch(owner, name, level); kept = level; }); });
+  host.data.watch(owner, name).then((w) => { kept = w.level; pick.update({ value: w.level, disabled: false }); }).catch((e) => says(row.querySelector(".said"), e));
+  return row;
+}
+
+// the account's repositories, each with what is heard of it
+function heard(host) {
+  const card = el("div", { className: "card" }, loading());
+  host.data.mine().then((all) => {
+    const names = all.map((r) => r.name).sort((a, b) => a.localeCompare(b));
+    card.replaceChildren(...(names.length ? names.map((n) => hearing(link(to.repo(host.me(), n), { text: n }), host, host.me(), n)) : [nothing("No repositories yet")]));
+  }).catch((e) => card.replaceChildren(wrong(e)));
+  return card;
 }
 
 // a repository's settings: a section each, listed beside it. A change is
 // saved where it is made, and says so there
-const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
+const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branch and tag rules"], ["actions", "Actions"], ["keys", "Deploy keys"], ["notifications", "Notifications"], ["danger", "Danger zone"]];
 
 // one setting: what it is, what saves it, and "Saved" beside it for a while
 // A setting on its own row, saved where it is changed. Saves go one after
@@ -1596,7 +1628,7 @@ const SECTIONS = [["general", "General"], ["access", "Access"], ["rules", "Branc
 function setting(title, control, refused) {
   const saved = el("span", { className: "saved", role: "status" });
   const said = el("span", { className: "said", role: "alert" });
-  const row = el("div", { className: "setting" }, el("h3", { text: title }), saved, control, said);
+  const row = el("div", { className: "setting" }, el("h3", {}, title), saved, control, said);
   let timer = 0, newest = 0, last = Promise.resolve();
   const mark = (text) => { clearTimeout(timer); saved.textContent = text; saved.classList.toggle("unsaved", text === "Not saved"); };
   const save = (change) => {
@@ -1723,11 +1755,11 @@ function settings(p, host, root) {
       rules: () => [rulesPage(host, p.repo)],
       actions: () => ciSettings(p, host),
       keys: () => [deployKeys(host, p.repo, to.keys())],
+      notifications: () => [el("div", { className: "card" }, hearing("What you hear of", host, p.owner, p.repo))],
       danger: () => danger(p, host, repo),
     };
     main.append(
-      el("nav", { className: "settings-side", ariaLabel: "Settings" }, SECTIONS.map(([key, label]) =>
-        link(to.settings(p.owner, p.repo, key), { text: label, className: key === "danger" ? "danger" : "", ariaCurrent: p.section === key ? "page" : null }))),
+      sideNav(SECTIONS, p.section, (key) => to.settings(p.owner, p.repo, key)),
       el("div", { className: "settings-page" }, el("h1", { text: SECTIONS.find(([key]) => key === p.section)[1] }), bodies[p.section]()));
   });
 }
