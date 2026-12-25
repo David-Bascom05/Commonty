@@ -352,6 +352,7 @@ crate::devkey: pub const PIN_LENGTH: usize
 crate::devkey: pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> Result<(), String>
 crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
 crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String>
+crate::devkey: pub fn derived(store: &dyn KeyStore, pin: Option<&str>, public: &Key, why: &str, label: &str) -> Result<Zeroizing<[u8; 32]>, String>
 crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
 crate::devkey: pub struct HeldKey(FileDeviceKey)
 crate::feed: #[cfg(target_os = "android")] pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>>

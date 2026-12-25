@@ -17,6 +17,7 @@ crate: pub use arrange::
 crate: pub use forms::
 crate: pub use marks::
 crate: pub use rewrite::may_delete
+crate: pub use sign::
 crate::append: impl<'a> Clean<'a>
 crate::append: impl<'a> Clean<'a> :: pub fn is(&mut self, num: u32) -> bool
 crate::append: impl<'a> Clean<'a> :: pub fn new(doc: &'a Document, cancel: &'a Cancel) -> Clean<'a>
@@ -42,6 +43,25 @@ crate::arrange: pub fn may_save(doc: &Document, cancel: &Cancel) -> Result<(), R
 crate::arrange: pub fn save(doc: &Document, to: &Arrangement, cancel: &Cancel) -> Result<Document, Refused>
 crate::arrange: pub fn turned(page: &Page, quarters: u8) -> i32
 crate::arrange: pub fn whole_tree(doc: &Document, cancel: &Cancel) -> Result<(ObjId, Vec<Page>), Refused>
+crate::der: #[derive(Clone, Copy)] pub struct Reader<'a>(pub &'a[u8])
+crate::der: #[derive(Clone, Copy)] pub struct Value<'a>
+crate::der: #[derive(Clone, Copy)] pub struct Value<'a> :: pub content: &'a[u8]
+crate::der: #[derive(Clone, Copy)] pub struct Value<'a> :: pub tag: u8
+crate::der: #[derive(Clone, Copy)] pub struct Value<'a> :: pub whole: &'a[u8]
+crate::der: impl<'a> Reader<'a>
+crate::der: impl<'a> Reader<'a> :: pub fn any(&mut self) -> Option<Value<'a>>
+crate::der: impl<'a> Reader<'a> :: pub fn maybe(&mut self, tag: u8) -> Option<Value<'a>>
+crate::der: impl<'a> Reader<'a> :: pub fn want(&mut self, tag: u8) -> Option<Value<'a>>
+crate::der: impl<'a> Value<'a>
+crate::der: impl<'a> Value<'a> :: pub fn inside(&self) -> Reader<'a>
+crate::der: pub const BITS: u8
+crate::der: pub const INT: u8
+crate::der: pub const OCTETS: u8
+crate::der: pub const OID: u8
+crate::der: pub const SEQ: u8
+crate::der: pub const SET: u8
+crate::der: pub fn all(tag: u8, parts: &[Vec<u8>]) -> Vec<u8>
+crate::der: pub fn tlv(tag: u8, content: &[u8]) -> Vec<u8>
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Choice { options: Vec<(String, String)>, typed: bool, list: bool }
 crate::forms: #[derive(Clone, Debug, PartialEq)] pub enum Kind :: Text { lines: bool, most: Option<usize>, comb: bool }
@@ -105,5 +125,17 @@ crate::rewrite: impl Numbers
 crate::rewrite: impl Rewrite<'_>
 crate::rewrite: pub fn may_delete(doc: &Document, cancel: &Cancel) -> Result<bool, Refused>
 crate::rewrite: pub fn rewrite(doc: &Document, root: ObjId, pages: &[Page], to: &[Placed], dead: HashSet<u32>, cancel: &Cancel) -> Result<Document, Refused>
+crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State
+crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State :: Added
+crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State :: Broken
+crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State :: Unknown
+crate::sign: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum State :: Whole
+crate::sign: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Signed
+crate::sign: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Signed :: pub day: Option<String>
+crate::sign: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Signed :: pub name: String
+crate::sign: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Signed :: pub state: State
+crate::sign: impl<'a> Message<'a>
+crate::sign: pub fn sign(doc: &Document, who: &str, when: u64, secret: &[u8; 32], cancel: &Cancel) -> Result<Document, Refused>
+crate::sign: pub fn signatures(doc: &Document, cancel: &Cancel) -> Result<Vec<Signed>, Refused>
 crate::write: pub fn dict(out: &mut Vec<u8>, d: &Dict)
 crate::write: pub fn object(out: &mut Vec<u8>, o: &Object)

@@ -296,7 +296,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             "add_block", "split", "merge", "delete_block", "move_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
             "links_to", "link", "files", "file_put", "file_show", "file_add", "file_dropped", "file_save",
         ]),
-        ("pdf", &["info", "text", "search", "marks", "words", "lay", "arrange", "delete", "save", "close"]),
+        ("pdf", &["info", "text", "search", "marks", "words", "lay", "fields", "signatures", "arrange", "delete", "save", "sign", "close"]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
             "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
