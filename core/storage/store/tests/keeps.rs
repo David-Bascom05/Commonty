@@ -482,9 +482,14 @@ fn a_silent_box_ends_no_pass() {
     run(&k, 1);
     assert_eq!((k.due(), k.done()), (30, 27));
     assert!(kept_there(&w) >= before, "a copy on the silent box was let go");
+    // the silent box is left out for a while: only what failed is due
+    assert_eq!(w.c.keeps_due().due(), 3);
+    // it answers again, and its pause is over
+    *w.boxes[0].hook.lock().unwrap() = None;
+    let mut w = w;
+    w.c.clock = Some(w.c.now() + 61);
     let next = w.c.keeps_due();
     assert_eq!(next.due(), 30);
-    *w.boxes[0].hook.lock().unwrap() = None;
     for _ in 0..3 {
         assert!(next.step());
     }

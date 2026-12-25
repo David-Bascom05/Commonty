@@ -27,6 +27,7 @@ commonty-app-authn = { path = "../authn" }
 # the device, and each service of the app on it (src/services.rs)
 commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
+commonty-app-files = { path = "../files" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-music = { path = "../music" }
@@ -150,7 +151,6 @@ objc2-foundation = { version = "0.3", features = [
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
 
 [dev-dependencies]
-commonty-app-device = { path = "../device", features = ["testing"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
 # test release keys, made in each test: the real key stays offline
@@ -159,6 +159,8 @@ base64 = "0.22"
 tempfile = "3"
 # the certificate trusted from inside the app (nsstest.rs)
 commonty-loopback = { path = "../../core/loopback" }
+# a device unlocked with no account (agent.rs tests)
+commonty-app-device = { path = "../device", features = ["testing"] }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
 rcgen = "0.14"
 rsa = "0.10"
