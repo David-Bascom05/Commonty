@@ -23,6 +23,8 @@ pub enum Error {
     NoPortal,
     /// the person (or the desktop) said no
     Declined,
+    /// the shortcut was asked for and the desktop did not give it (the person took it out of the list)
+    NotBound,
     Failed(String),
 }
 
@@ -31,6 +33,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::NoPortal => write!(f, "this desktop has no portal for that"),
             Error::Declined => write!(f, "it was declined"),
+            Error::NotBound => write!(f, "the desktop did not give the shortcut"),
             Error::Failed(e) => write!(f, "{e}"),
         }
     }
@@ -59,6 +62,8 @@ impl Drop for Closer {
 }
 
 pub struct Shortcut {
+    /// what the desktop says the shortcut is now ("Ctrl+Alt+Space"), as the person chose it in its dialog
+    pub trigger: Option<String>,
     conn: Connection,
     session: String,
     id: String,
@@ -105,6 +110,19 @@ fn session_of(results: &HashMap<String, OwnedValue>) -> Result<String, Error> {
     ObjectPath::try_from(&**v).map(|p| p.to_string()).map_err(|_| Error::Failed("no session".into()))
 }
 
+/// Tells the portal which app this is, for a program that was not started from its desktop file (or runs
+/// outside a sandbox): without it a desktop may show the shortcut dialog with no name, or refuse. Older
+/// portals have no such call and a registered app cannot register again: both answers are fine.
+pub fn register(address: Option<&str>, app_id: &str) {
+    let conn = match address {
+        Some(a) => zbus::blocking::connection::Builder::address(a).and_then(|b| b.build()).ok(),
+        None => Connection::session().ok(),
+    };
+    if let Some(conn) = conn {
+        let _ = conn.call_method(Some(DESTINATION), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &(app_id, HashMap::<&str, Value>::new()));
+    }
+}
+
 /// Binds one shortcut (`id`, shown to the person as `description`, with the trigger
 /// the app would like, such as "CTRL+ALT+space") and listens for it.
 pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error> {
@@ -125,16 +143,26 @@ pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -
     )?;
     let session = session_of(&results)?;
     let shortcut: (&str, HashMap<&str, Value>) = (id, HashMap::from([("description", Value::from(description)), ("preferred_trigger", Value::from(trigger))]));
-    ask(
+    let bound = ask(
         &conn,
         SHORTCUTS,
         "BindShortcuts",
         &handle,
         &(ObjectPath::try_from(session.as_str()).map_err(failed)?, vec![shortcut], "", HashMap::from([("handle_token", Value::from(handle.as_str()))])),
     )?;
+    // the desktop answers with the shortcuts it bound and what each is now: the person may have changed the
+    // trigger or taken the shortcut out in its dialog. A desktop that sends no list is taken to have bound it.
+    let trigger = match bound.get("shortcuts") {
+        None => None,
+        Some(list) => {
+            let list: Vec<(String, HashMap<String, OwnedValue>)> = list.try_clone().ok().and_then(|v| v.try_into().ok()).unwrap_or_default();
+            let mine = list.into_iter().find(|(name, _)| name == id).ok_or(Error::NotBound)?;
+            mine.1.get("trigger_description").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string).filter(|t| !t.is_empty())
+        }
+    };
     let rule = MatchRule::builder().msg_type(Type::Signal).interface(SHORTCUTS).map_err(failed)?.build();
     let signals = MessageIterator::for_match_rule(rule, &conn, Some(16)).map_err(failed)?;
-    Ok((Shortcut { conn, session, id: id.to_string(), signals }, closer))
+    Ok((Shortcut { trigger, conn, session, id: id.to_string(), signals }, closer))
 }
 
 impl Shortcut {
@@ -170,8 +198,9 @@ pub struct Keyboard {
     session: String,
 }
 
-/// Opens the keyboard session. The desktop asks the person once (and may keep the answer).
-pub fn keyboard(address: Option<&str>) -> Result<(Keyboard, Closer), Error> {
+/// Opens the keyboard session. The desktop asks the person; with the token it gave last time (`restore`) it
+/// may not ask again, and it gives a token for the next time (the third part of the answer).
+pub fn keyboard(address: Option<&str>, restore: Option<&str>) -> Result<(Keyboard, Closer, Option<String>), Error> {
     let conn = match address {
         Some(a) => zbus::blocking::connection::Builder::address(a).map_err(failed)?.build().map_err(failed)?,
         None => Connection::session().map_err(|_| Error::NoPortal)?,
@@ -183,10 +212,21 @@ pub fn keyboard(address: Option<&str>) -> Result<(Keyboard, Closer), Error> {
     let session = session_of(&results)?;
     let sel = token("rdsel");
     // 1: keyboard
-    ask(&conn, REMOTE, "SelectDevices", &sel, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, HashMap::from([("handle_token", Value::from(sel.as_str())), ("types", Value::from(1u32))])))?;
+    let mut options = HashMap::from([("handle_token", Value::from(sel.as_str())), ("types", Value::from(1u32)), ("persist_mode", Value::from(2u32))]);
+    if let Some(t) = restore.filter(|t| !t.is_empty()) {
+        options.insert("restore_token", Value::from(t));
+    }
+    ask(&conn, REMOTE, "SelectDevices", &sel, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, options))?;
     let start = token("rdstart");
-    ask(&conn, REMOTE, "Start", &start, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, "", HashMap::from([("handle_token", Value::from(start.as_str()))])))?;
-    Ok((Keyboard { conn, session }, closer))
+    let started = ask(&conn, REMOTE, "Start", &start, &(ObjectPath::try_from(session.as_str()).map_err(failed)?, "", HashMap::from([("handle_token", Value::from(start.as_str()))])))?;
+    // the person may have allowed the session but not the keyboard
+    if let Some(devices) = started.get("devices").and_then(|v| u32::try_from(&**v).ok()) {
+        if devices & 1 == 0 {
+            return Err(Error::Declined);
+        }
+    }
+    let next = started.get("restore_token").and_then(|v| <&str>::try_from(&**v).ok()).map(str::to_string);
+    Ok((Keyboard { conn, session }, closer, next))
 }
 
 impl Keyboard {

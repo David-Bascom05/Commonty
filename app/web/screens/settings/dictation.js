@@ -45,10 +45,13 @@ export function dictationTab() {
     const keyNote = el("p", { className: "dic-hint dic-problem", role: "status", hidden: true });
     const tellKey = async () => {
       try {
-        const { hotkey } = await ask({ do: "status" });
-        const text = hotkey && hotkey !== "on" ? hotkey : "";
+        const { hotkey, trigger } = await ask({ do: "status" });
+        // a shortcut the desktop gave (Wayland: the person may have changed it in the desktop's own dialog) is shown as it is
+        const text = hotkey && hotkey !== "on" ? hotkey : trigger ? `Your desktop set the shortcut as ${trigger}.` : "";
         keyNote.textContent = text;
         keyNote.hidden = !text;
+        // a shortcut the desktop gave is news, not a problem
+        keyNote.classList.toggle("dic-problem", !!(hotkey && hotkey !== "on"));
       } catch { /* not shown now */ }
     };
     tellKey();

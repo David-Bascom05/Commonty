@@ -35,9 +35,12 @@ crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
 crate::mic: impl Source for Microphone
 crate::mic: pub struct Microphone
 crate::prelude: pub use crate::DictationExt
-crate::wayland: impl Platform for Portal<'_>
+crate::wayland: impl Platform for Portal
+crate::wayland: pub const APP_ID: &str
+crate::wayland: pub fn shortcut_refused(e: &PortalError, chord: &str) -> String
 crate::wayland: pub fn start_hotkey(device: &Device)
 crate::wayland: pub fn trigger(chord: &str) -> String
+crate::wayland: pub fn typing_refused(e: &PortalError) -> String
 crate::windows: impl Platform for Win
 crate::windows: pub fn start_hotkey(device: &Device)
 crate::x11: impl Platform for X

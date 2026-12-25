@@ -11327,6 +11327,11 @@ rec {
         edition = "2021";
         crateBin = [
           {
+            name = "commonty-voice-stand-in";
+            path = "src/bin/commonty-voice-stand-in.rs";
+            requiredFeatures = [ ];
+          }
+          {
             name = "commonty-voice-worker";
             path = "src/bin/commonty-voice-worker.rs";
             requiredFeatures = [ ];

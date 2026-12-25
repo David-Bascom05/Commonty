@@ -859,6 +859,40 @@ looped in the same test, the guard refused its answers, and the text was typed a
 Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: built, not
 run), the Android input method.
 
+## First use on Wayland, GNOME
+
+What the person does and sees, in order. The messages are Dictation's, word for word; the dialogs are the desktop's, and
+only their purpose is written here (they were not seen: a stand-in portal is all this was tried against, and a GNOME
+session is on the laptop's list).
+
+1. **Start.** Commonty tells the desktop who it is (`org.commonty.app`, the desktop file's name, through the portal's
+   registry), so the dialogs name the app. Settings, Dictation, beside Shortcut: *"Your desktop is asking whether Dictation
+   may use Ctrl+Alt+Space. Answer its question to go on."*
+2. **The shortcut's question** (GNOME 48 or newer; KDE has it too). The desktop's own dialog names Commonty and lists
+   "Dictate: hold to talk" with the keys Dictation proposed. The person accepts, changes the keys or cancels. What they
+   chose is what Dictation then shows: *"Your desktop set the shortcut as Ctrl+Super+D."* The keys are changed afterwards
+   in the desktop's own keyboard settings, not in Dictation.
+3. **The keyboard's question**, straight after, and before anything is said: *"Your desktop is asking whether Dictation may
+   type for you. Answer its question to go on."* The desktop's dialog asks to allow Commonty to control the keyboard. Dictation
+   asks for the answer to be kept, and keeps the token the desktop gives back (in the member's saves, for this device), so
+   the next start does not ask again. Nothing is asked while the person is speaking.
+4. **Using it.** Hold the shortcut (or tap it to start and tap again to stop), speak, let go: the text is typed where the
+   cursor is. A Wayland desktop does not say which app has the keyboard, so it is typed as heard (no clean-up model, no
+   line break) and "never dictate into this app" cannot be applied: it is on the Record page's list of what Wayland cannot do.
+
+If the desktop refuses (each message is shown beside the shortcut in Settings and on the Record page; the Record button
+works in every case):
+
+| What happened | What the person reads |
+|---|---|
+| No GlobalShortcuts portal (GNOME before 48, or the portal is not running) | *Your desktop does not let apps set a shortcut (GNOME needs version 48 or newer, and its portal must be running), so Ctrl+Alt+Space is not available. Dictate with the Record button in Dictation.* |
+| The person cancels the shortcut's dialog | *You said no to Dictation's shortcut. Change the shortcut in Settings, Dictation to be asked again; until then use the Record button.* Changing the shortcut asks again. |
+| The person takes the shortcut out of the desktop's list | *Your desktop did not keep Dictation's shortcut: it was taken out of the list. Change the shortcut in Settings, Dictation to be asked again.* |
+| Any other answer from the desktop | *Your desktop would not set Dictation's shortcut: (its words). Use the Record button.* |
+| The person says no to typing, or allows the session but not the keyboard | *You said no to Dictation typing for you, so what you say is kept in your history and shown on the Record page, not typed. Restart Commonty to be asked again.* The shortcut still records. |
+| No RemoteDesktop portal | *Your desktop has no portal that lets Dictation type, so what you say is kept in your history and shown on the Record page, not typed.* |
+| The desktop ends the keyboard session later | *What you said is in your history, but could not be typed: (its words).* and then *The desktop ended Dictation's keyboard session … Restart Commonty to be asked again.* |
+
 ## Translate mode (Live Translator)
 
 Live Translator is its own feature with its own engine crate (a separate

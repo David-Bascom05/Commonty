@@ -60,6 +60,8 @@ struct Live {
     closers: Vec<Box<dyn std::any::Any + Send>>,
     /// what the shortcut is doing, for Settings and the Record page: "on", or why it is not
     hotkey_state: String,
+    /// what the desktop says the shortcut is, when it says (Wayland: the person may change it in its dialog)
+    trigger: Option<String>,
     /// the last thing that went wrong with a recording started by the shortcut, with when
     notice: Option<(u64, String)>,
 }
@@ -456,10 +458,10 @@ impl DictationExt for Device {
             Some("retry") => finish_recording(self, &api, &id, None, false, true),
             Some("status") => {
                 let kept = recorder(self).is_ok_and(|r| r.has_kept());
-                let (state, notice) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone())).unwrap_or_default();
+                let (state, notice, trigger) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone(), l.trigger.clone())).unwrap_or_default();
                 // a notice is shown for a minute, then it is old news
                 let notice = notice.filter(|(at, _)| now().saturating_sub(*at) < 60).map(|(_, m)| m);
-                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept }))
+                Ok(json!({ "hotkey": state, "notice": notice, "kept": kept, "trigger": trigger }))
             }
             Some("level") => {
                 let r = recorder(self)?;
