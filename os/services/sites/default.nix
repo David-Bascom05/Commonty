@@ -23,7 +23,6 @@ let
       users_owner = fleet.usersOwner or null;
       names_key = fleet.usersNamesKey or null;
       admins = fleet.adminKeys or [ ];
-      takedown_keys = cfg.takedownKeys;
     }
   );
 in
@@ -37,10 +36,6 @@ in
     domain = lib.mkOption {
       type = lib.types.strMatching "[a-z0-9-]+(\\.[a-z0-9-]+)+";
       description = "The domain sites are under, never the one Commonty's own pages are on.";
-    };
-    takedownKeys = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
-      default = [ ];
     };
     port = lib.mkOption {
       type = lib.types.port;

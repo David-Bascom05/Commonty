@@ -530,6 +530,7 @@ crate::public: impl PublicGate
 crate::public: impl PublicGate :: pub fn answer(&self, req: &Request, role: Role, store: &DirStore) -> Answer
 crate::public: impl PublicGate :: pub fn new(admins: Vec<String>) -> PublicGate
 crate::public: impl PublicGate :: pub fn sweep(&self, store: &DirStore, at: u64) -> usize
+crate::public: pub fn take_suspended(admins: &[String], boxes: &public::Boxes) -> Result<(), String>
 crate::public: pub fn upstream_builds() -> Result<Vec<u8>, String>
 crate::public: pub struct Gated
 crate::public: pub struct Gated :: pub gate: std::sync::Arc<PublicGate>

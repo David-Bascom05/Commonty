@@ -380,7 +380,7 @@ fn sites_in_storage() {
     // the other device tells the box, which lacks everything
     let key = |c: &Client| c.device_key().public();
     let keys = vec![key(&c), key(&Client::open(&w.p("desktop")).unwrap())];
-    let host = Serves { sites: commonty_sites::serve::Sites::new("sites.example", vec![]), chunks: Default::default(), given: Default::default() };
+    let host = Serves { sites: commonty_sites::serve::Sites::new("sites.example"), chunks: Default::default(), given: Default::default() };
     host.sites.add("blog--ann", owner, keys);
     let mut d = Client::open(&w.p("desktop")).unwrap();
     d.sync().unwrap();
@@ -478,7 +478,7 @@ fn sites_in_storage() {
     assert_eq!(host.get(HOST, "/").1, "a later page");
     assert_eq!(host.get("pr-7--blog--ann.sites.example", "/").0, 404);
     // a box that was never told anything gets all it needs
-    let new = Serves { sites: commonty_sites::serve::Sites::new("sites.example", vec![]), chunks: Default::default(), given: Default::default() };
+    let new = Serves { sites: commonty_sites::serve::Sites::new("sites.example"), chunks: Default::default(), given: Default::default() };
     new.sites.add("blog--ann", owner, vec![key(&c)]);
     sites::tell(&mut c, "journal", &new).unwrap();
     assert_eq!(new.get(HOST, "/").1, "a later page");
