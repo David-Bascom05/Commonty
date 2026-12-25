@@ -197,6 +197,8 @@ pub struct Server {
     remembering: Mutex<()>,
     // which program a caller's pid is: peer::program, but in the tests
     identify: fn(u32) -> Option<Program>,
+    // the browser that started a caller itself: peer::browser, but in the tests
+    browser: fn(u32) -> Option<Program>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -270,6 +272,7 @@ impl Server {
             open: std::sync::atomic::AtomicUsize::new(0),
             remembering: Mutex::new(()),
             identify,
+            browser: peer::browser,
         });
         let s = server.clone();
         std::thread::spawn(move || s.accept_loop(listener));
@@ -525,6 +528,16 @@ impl Server {
             return;
         }
         let service = hello.service;
+        // secrets go to a browser alone, that itself started our command
+        let program = if service == Service::Passwords {
+            let Some(b) = (self.browser)(peer.pid) else {
+                say(&mut s, Answer::Error(proto::IN_THE_APP.into()));
+                return;
+            };
+            b
+        } else {
+            program
+        };
         // a service switched off, or its app: said at once, with the setting
         // to change, without waking the app or asking anything
         if let Err(e) = self.backend.service_on(service) {
@@ -731,9 +744,9 @@ impl Server {
             // at the next step, as a withdrawal does
             let watch = s.watcher();
             let r = {
-                // at All, a risky step goes on unasked
+                // at All, a risky step goes on unasked, but those of `always`
                 let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
-                    if !run.level.asks_step(true) { return Ok(true); }
+                    if !risk.always() && !run.level.asks_step(true) { return Ok(true); }
                     self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
                 });
                 // Photos only within what the person chose; none means nothing
@@ -824,6 +837,7 @@ mod tests {
             next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
             remembering: Mutex::new(()),
             identify: peer::program,
+            browser: peer::browser,
         });
         (server, backend, program, Permit { epoch: 1, revision: 0 })
     }
@@ -1280,6 +1294,40 @@ mod tests {
             server.stopped.store(true, Ordering::SeqCst);
             Ok(true)
         }).is_err());
+    }
+
+    // extension.md: at "Allow everything" a risky step goes on unasked, but
+    // a browser in a rush and a login's PIN are asked about there too
+    #[cfg(unix)]
+    #[test]
+    fn a_browsers_questions_are_asked_at_every_level() {
+        #[derive(Default)]
+        struct Asking(Mutex<Vec<String>>);
+        impl Backend for Asking {
+            fn session(&self) -> Option<u64> { Some(1) }
+            fn show_unlock(&self) {}
+            fn ask(&self, q: &Question) -> bool {
+                guard(&self.0).push(q.words().split(" wants to ").last().unwrap_or_default().to_string());
+                true
+            }
+            fn level(&self, _: &Program, _: Service) -> proto::Level { proto::Level::All }
+            fn serve(&self, _: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                for r in [Risk::DeleteFile { name: "a".into() }, Risk::ManySites { most: 30 }, Risk::ManyLogins { most: 30 },
+                    Risk::PinLogin { login: "Bank".into(), site: "bank.example".into() }] {
+                    assert!(confirm(r)?);
+                }
+                Ok(Reply::Json(json!([])))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let backend = Arc::new(Asking::default());
+        let server = Server::start_as(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"), by_file);
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+        c.call(&Request::ComputersList).unwrap();
+        assert_eq!(*guard(&backend.0), ["use Computers", "see your logins for more than 30 sites in a minute",
+            "fill more than 30 different logins in an hour", "fill \u{201c}Bank\u{201d} on bank.example"].map(String::from));
+        server.stop();
     }
 
     #[test]

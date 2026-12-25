@@ -387,23 +387,31 @@ function renderAsk(q) {
   // its level from here on (docs/design/cli.md, Levels)
   const level = q.level ? el("c-select", { bare: true, size: "small", label: "From now on", value: "default", options: [{ value: "default", label: "Allow, ask before risky steps" },
     { value: "read", label: "Allow reads only" }, { value: "all", label: "Allow everything" }, { value: "ask", label: "Ask every time" }] }) : null;
+  // a login that asks for the PIN each time (extension.md): the Allow is the PIN
+  const pin = q.pin && status?.needsPin ? el("c-pin", { label: "Device PIN" }) : null;
   const answer = async (allow) => {
+    if (allow && pin && !pin.complete) return pin.focus();
+    const typed = allow && pin ? pin.value : null;
+    if (pin) pin.value = "";
     const chosen = allow && scope ? scope.value() : null;
     if (allow && scope && !chosen) return;
     const lv = allow && level ? { level: level.value } : {};
-    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv } }); }
-    catch (e) { fail(e); }
+    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv }, pin: typed }); }
+    catch (e) { fail(e); pin?.focus(); }
   };
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
     el("div", { className: "agent-card" },
       el("p", { className: "words", text: q.words }),
       el("p", { className: "path", text: q.path }),
       scope?.node,
+      pin,
       level ? el("label", { className: "ask-level-row" }, el("span", { text: "From now on" }), level) : null,
       el("div", { className: "buttons" },
         el("c-button", { label: "Deny", variant: "secondary", onclick: () => answer(false) }),
         el("c-button", { label: "Allow", className: "allow", disabled: true, onclick: () => answer(true) }))));
   document.body.append(box);
+  pin?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !box.querySelector("c-button.allow").disabled) answer(true); });
+  pin?.focus();
   // a click meant for something else is never an Allow
   setTimeout(() => { const a = box.querySelector("c-button.allow"); if (a) a.disabled = false; }, 1000);
 }
@@ -546,6 +554,8 @@ header.addEventListener("space", async (e) => {
   go("home");
 });
 header.addEventListener("lock", lock);
+// the app asks for a screen: Passwords, from the browser's extension
+window.addEventListener("commonty-open", (e) => { if (e.detail === "passwords" && status?.unlocked && corner && screenOn("Passwords")) go("passwords"); });
 
 // what the person does keeps the app unlocked, at most once a minute
 let lastActivity = 0;

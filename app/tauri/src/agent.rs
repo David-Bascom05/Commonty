@@ -311,6 +311,7 @@ impl Backend for AppBackend {
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
             Service::Computers => device.computers_agent(req),
+            Service::Passwords => passwords(&self.app, &device, req, confirm),
         }
     }
 
@@ -371,11 +372,12 @@ fn service_key(s: Service) -> &'static str {
         Service::Mail => "mail",
         Service::Photos => "photos",
         Service::Computers => "computers",
+        Service::Passwords => "passwords",
     }
 }
 
 fn service_of(name: &str) -> Option<Service> {
-    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers].into_iter().find(|s| service_key(*s) == name)
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers, Service::Passwords].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
@@ -518,6 +520,47 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
     }
 }
 
+// the browser extension (docs/design/extension.md): which logins fit the
+// browser's site, and one's values after a press, only while Passwords is open
+fn passwords(app: &AppHandle, device: &Device, req: Request, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+    use commonty_app_passwords::passwords::PasswordsExt;
+    let action = match req {
+        Request::PasswordsOpen => {
+            show(app);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-open', { detail: 'passwords' }));");
+            }
+            return Ok(Reply::Json(Value::Null));
+        }
+        Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+        Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+        Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
+        Request::PasswordsMake { length, symbols } => json!({ "do": "make", "length": length, "symbols": symbols }),
+        Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
+        Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+        _ => return Err("not a passwords request".into()),
+    };
+    if device.passwords(&json!({ "do": "status" }))?["open"] != true {
+        return Err(commonty_agent::proto::PASSWORDS_CLOSED.into());
+    }
+    commonty_agent::browser::asking(&action, &mut |a| device.passwords(a), confirm).map(Reply::Json)
+}
+
+// this user's browsers told of the app's command, or told no more, as the
+// Passwords switch is
+fn tell_browsers(on: bool) {
+    let done = install::home().and_then(|home| match on {
+        true => commonty_agent::browser::tell(&home, &install::bin_dir()?.join("commonty")).map(|_| ()),
+        false => {
+            commonty_agent::browser::untell(&home);
+            Ok(())
+        }
+    });
+    if let Err(e) = done {
+        eprintln!("developer settings: the browsers not told: {e}");
+    }
+}
+
 fn mail(device: &Device, req: Request) -> Result<Reply, String> {
     match req {
         Request::MailList { unread, sent, spam, label, text, limit } => {
@@ -622,7 +665,8 @@ impl Agent {
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos,
+                    "pin": matches!(q, Question::Risk { risk, .. } if risk.proof()), "albums": albums,
                     // a level is chosen with the Allow, for a program kept by its file;
                     // not for a run asked at Ask, which keeps nothing
                     "level": matches!(q, Question::Use { program, service } if program.process.is_none()
@@ -667,7 +711,17 @@ impl Agent {
         guard(&self.history).clone()
     }
 
-    pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
+    /// Whether an Allow of question `id` is the person's PIN
+    pub fn proof(&self, id: u64) -> bool {
+        guard(&self.asking).queue.iter().any(|(i, q)| *i == id && matches!(q, Question::Risk { risk, .. } if risk.proof()))
+    }
+
+    /// `proved`: the PIN was right just now. Without it, a question that
+    /// takes the PIN is not allowed, and goes on waiting
+    pub fn answer(&self, id: u64, allow: bool, proved: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
+        if allow && !proved && self.proof(id) {
+            return;
+        }
         let mut a = guard(&self.asking);
         if a.queue.iter().any(|(i, _)| *i == id) {
             a.answers.insert(id, allow);
@@ -724,6 +778,9 @@ impl Agent {
         }
         self.switched.set(device.session(), list.clone(), |l| self.kept.set_switches(&AppKeep(app), l))?;
         device.set_services(Some(list))?;
+        if service == Service::Passwords {
+            tell_browsers(on);
+        }
         if !on {
             if let Some(server) = guard(&self.server).clone() {
                 server.service_off(service);
@@ -774,6 +831,9 @@ pub fn start(app: &AppHandle) {
     if let Err(e) = agent.put_commands() {
         eprintln!("developer settings: the commands not put back: {e}");
     }
+    if device.settings().service_on("passwords") {
+        tell_browsers(true);
+    }
     if let Err(e) = agent.open(app) {
         eprintln!("developer settings: no agent: {e}");
     }
@@ -787,7 +847,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     }
     let device = app.state::<Device>();
     let me = device.with_client(|c| Ok(c.device_key().public()))?;
-    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me)?;
+    commonty_app_device::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me, "let programs on this computer use it")?;
     let agent = app.state::<Agent>();
     agent.put_commands()?;
     commonty_git::lfs::install();
@@ -812,6 +872,7 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     agent.switched.clear();
     agent.close();
     device.set_developer(false)?;
+    tell_browsers(false);
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;

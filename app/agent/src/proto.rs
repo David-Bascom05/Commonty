@@ -13,6 +13,9 @@ pub const VERSION: u32 = 1;
 /// What any request outside the list is answered
 pub const IN_THE_APP: &str = "Do this in the Commonty app";
 
+/// Passwords' own PIN step is due (passwords.md): only the app's window takes it
+pub const PASSWORDS_CLOSED: &str = "Passwords is closed: open it in the Commonty app";
+
 /// The services a program may use. Adding one: its requests below, its name
 /// here, its answers in the app (app/tauri/src/agent.rs)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -23,6 +26,8 @@ pub enum Service {
     Mail,
     Photos,
     Computers,
+    /// the browser extension's alone: asked by a browser itself (`peer::browser`)
+    Passwords,
 }
 
 impl Service {
@@ -33,6 +38,7 @@ impl Service {
             Service::Mail => "Mail",
             Service::Photos => "Photos",
             Service::Computers => "Computers",
+            Service::Passwords => "Passwords",
         }
     }
 }
@@ -386,6 +392,49 @@ pub enum Request {
     /// request), hex; the app signs only a public-key login for its key
     #[serde(rename = "computers.sign")]
     ComputersSign { data: String },
+    /// the logins that fit a site, by title and user name, no secret; the
+    /// site is the browser's own record of the frame's origin
+    #[serde(rename = "passwords.fits")]
+    PasswordsFits { origin: String },
+    /// one login's user name and password for that site, after a press.
+    /// `near`: the person was shown that it is saved for another host of the
+    /// site, or that the site is not encrypted, and pressed again
+    #[serde(rename = "passwords.fill")]
+    PasswordsFill {
+        origin: String,
+        id: String,
+        #[serde(default)]
+        near: bool,
+    },
+    /// that login's one-time code now, by the same rules; never its secret
+    #[serde(rename = "passwords.code")]
+    PasswordsCode {
+        origin: String,
+        id: String,
+        #[serde(default)]
+        near: bool,
+    },
+    /// a new strong password; nothing is kept of it
+    #[serde(rename = "passwords.make")]
+    PasswordsMake { length: u32, symbols: bool },
+    /// whether a login just sent on that site is new, changed or kept already
+    #[serde(rename = "passwords.known")]
+    PasswordsKnown { origin: String, user: String, password: String },
+    /// that login kept, after a press: a new one, or the new password of
+    /// `id`, whose old one stays in its history
+    #[serde(rename = "passwords.keep")]
+    PasswordsKeep {
+        origin: String,
+        user: String,
+        password: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        id: Option<String>,
+    },
+    /// the app's window brought up at Passwords
+    #[serde(rename = "passwords.open")]
+    PasswordsOpen,
     #[serde(rename = "mail.send")]
     MailSend {
         to: String,
@@ -453,9 +502,24 @@ pub enum Risk {
     ExportAllPhotos,
     /// originals of this many photos in one sitting, past the first thousand
     ExportPhotos { count: u64 },
+    /// a browser asks about more different sites in a minute than a person opens
+    ManySites { most: u64 },
+    /// a browser fills more different logins in an hour than a person does
+    ManyLogins { most: u64 },
+    /// a login that asks for the PIN each time, for one site: an Allow is the PIN
+    PinLogin { login: String, site: String },
 }
 
 impl Risk {
+    /// Asked at every level, "Allow everything" too: passwords go to a
+    /// browser, and what runs in it nobody can tell (extension.md, Safety)
+    pub fn always(&self) -> bool {
+        matches!(self, Self::ManySites { .. } | Self::ManyLogins { .. } | Self::PinLogin { .. })
+    }
+    /// Whether the person proves who they are with the Allow
+    pub fn proof(&self) -> bool {
+        matches!(self, Self::PinLogin { .. })
+    }
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
@@ -512,6 +576,9 @@ impl Risk {
             Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
             Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
             Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
+            Risk::ManySites { most } => format!("see your logins for more than {most} sites in a minute"),
+            Risk::ManyLogins { most } => format!("fill more than {most} different logins in an hour"),
+            Risk::PinLogin { login, site } => format!("fill \u{201c}{login}\u{201d} on {site}"),
         }
     }
 }
@@ -700,6 +767,7 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsKeep { .. } | PasswordsOpen => Service::Passwords,
         }
     }
 
@@ -715,14 +783,14 @@ impl Request {
             | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
-            | ComputersKey => false,
+            | ComputersKey | PasswordsFits { .. } | PasswordsFill { .. } | PasswordsCode { .. } | PasswordsMake { .. } | PasswordsKnown { .. } | PasswordsOpen => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
-            | ComputersConnect { .. } | ComputersSign { .. } => true,
+            | ComputersConnect { .. } | ComputersSign { .. } | PasswordsKeep { .. } => true,
         }
     }
 
@@ -786,6 +854,13 @@ impl Request {
             ComputersConnect { .. } => "computers.connect",
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
+            PasswordsFits { .. } => "passwords.fits",
+            PasswordsFill { .. } => "passwords.fill",
+            PasswordsCode { .. } => "passwords.code",
+            PasswordsMake { .. } => "passwords.make",
+            PasswordsKnown { .. } => "passwords.known",
+            PasswordsKeep { .. } => "passwords.keep",
+            PasswordsOpen => "passwords.open",
         }
     }
 
@@ -1113,7 +1188,25 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } => photo_ids(ids),
-            ComputersList | ComputersKey => Ok(()),
+            ComputersList | ComputersKey | PasswordsOpen => Ok(()),
+            PasswordsFits { origin } => site(origin),
+            PasswordsMake { length, .. } => (8..=64).contains(length).then_some(()).ok_or_else(|| "a password of 8 to 64 characters".into()),
+            PasswordsFill { origin, id, .. } | PasswordsCode { origin, id, .. } => {
+                site(origin)?;
+                login_id(id)
+            }
+            PasswordsKnown { origin, user, password } => {
+                site(origin)?;
+                typed(user, password)
+            }
+            PasswordsKeep { origin, user, password, name, id } => {
+                site(origin)?;
+                typed(user, password)?;
+                if name.len() > 1000 || name.chars().any(|c| hidden(c) || c.is_control()) {
+                    return Err("not a login's title".into());
+                }
+                id.as_deref().map_or(Ok(()), login_id)
+            }
             ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
@@ -1154,6 +1247,26 @@ impl Request {
             }
         }
     }
+}
+
+fn login_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    ok.then_some(()).ok_or_else(|| "not a login's id".into())
+}
+
+// what a person typed in a login form
+fn typed(user: &str, password: &str) -> Result<(), String> {
+    let ok = user.len() <= 1000 && !user.chars().any(|c| hidden(c) || c.is_control()) && !password.is_empty() && password.len() <= 1000;
+    ok.then_some(()).ok_or_else(|| "not a login".into())
+}
+
+// a browser's origin: which site it is, the app reads (commonty_passwords::fit)
+fn site(origin: &str) -> Result<(), String> {
+    let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://")).unwrap_or_default();
+    if host.is_empty() || origin.len() > 300 || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b)) {
+        return Err("not a site".into());
+    }
+    Ok(())
 }
 
 /// the most bytes a computer's SSH login asks signed

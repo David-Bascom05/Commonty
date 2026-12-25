@@ -612,6 +612,94 @@ fn screen_reads_and_writes() {
     assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
 }
 
+// the browser extension's two reads (extension.md): titles without a secret
+// for the browser's site, one login's values after a press, and a browser
+// that asks for one after another is stopped (a_rush_is_stopped)
+#[test]
+fn a_browser_gets_one_sites_login_and_a_rush_is_stopped() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let fits = |o: &str| api.screen(&json!({ "do": "fits", "origin": o }));
+    assert!(fits("https://a.example").is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    let ids: Vec<String> = (0..12).map(|i| {
+        let item = json!({ "type": 1, "name": format!("Shop {i}"), "login": { "username": "ana", "password": format!("p{i}"), "uris": [{ "uri": "https://shop.example" }] } });
+        api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string()
+    }).collect();
+    let v = fits("https://shop.example").unwrap();
+    assert_eq!(v["logins"].as_array().unwrap().len(), 12);
+    assert!(!v.to_string().contains("\"p3\"") && !v.to_string().contains("password"));
+    assert_eq!(fits("https://other.example").unwrap()["logins"], json!([]));
+    let fill = |o: &str, id: &str| api.screen(&json!({ "do": "fill", "origin": o, "id": id }));
+    assert!(fill("https://other.example", &ids[0]).is_err());
+    for (i, id) in ids.iter().take(10).enumerate() {
+        assert_eq!(fill("https://shop.example", id).unwrap()["password"], format!("p{i}"));
+    }
+    assert!(fill("https://shop.example", &ids[10]).unwrap_err().contains("wait"));
+    assert!(fill("https://shop.example", &ids[2]).is_ok(), "one filled already goes on");
+    // different sites: thirty a minute, then the person is asked, and a no holds
+    for i in 0..28 {
+        assert!(fits(&format!("https://{i}.example")).unwrap()["logins"].is_array(), "{i}");
+    }
+    assert_eq!(fits("https://more.example").unwrap(), json!({ "ask": { "what": "sites", "most": 30 } }));
+    assert!(fits("https://shop.example").unwrap()["logins"].is_array(), "one asked about already goes on");
+    let answered = |v: Value| api.screen(&v).unwrap();
+    answered(json!({ "do": "answered", "what": "sites", "yes": true }));
+    assert!(fits("https://more.example").unwrap()["logins"].is_array());
+}
+
+// a login that asks for the PIN each time (extension.md): listed and marked,
+// given once after the PIN, to the site it was given for
+#[test]
+fn a_pin_login_is_given_once_after_the_pin() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    sign_in(&d, approve);
+    let item = json!({ "type": 1, "name": "Bank", "reprompt": 1, "login": { "username": "ana", "password": "p", "uris": [{ "uri": "https://bank.example" }] } });
+    let id = api.screen(&json!({ "do": "save", "item": item })).unwrap()["id"].as_str().unwrap().to_string();
+    let fill = |o: &str| api.screen(&json!({ "do": "fill", "origin": o, "id": id }));
+    let pin = |o: &str, yes: bool| api.screen(&json!({ "do": "answered", "what": "pin", "yes": yes, "origin": o, "id": id })).unwrap();
+    let asked = json!({ "ask": { "what": "pin", "name": "Bank", "site": "bank.example" } });
+    assert!(fill("https://evil.example").is_err(), "another site is not even asked about");
+    assert_eq!(fill("https://bank.example").unwrap(), asked);
+    pin("https://bank.example", false);
+    assert_eq!(fill("https://bank.example").unwrap(), asked, "a no gives nothing");
+    pin("https://bank.example", true);
+    assert_eq!(fill("https://bank.example").unwrap()["password"], "p");
+    assert_eq!(fill("https://bank.example").unwrap(), asked, "asked again the next time");
+}
+
+// a login sent in a browser (extension.md): kept once, its old password kept
+// with it, none for another site, and a rush of them stopped
+#[test]
+fn a_browser_keeps_a_login_and_never_loses_a_password() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let ask = |what: &str, more: Value| {
+        let mut v = json!({ "do": what, "origin": "https://shop.example", "user": "ana", "password": "one" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        api.screen(&v)
+    };
+    assert!(ask("keep", json!({})).is_err(), "closed: nothing");
+    sign_in(&d, approve);
+    assert_eq!(ask("known", json!({})).unwrap()["state"], "new");
+    let made = ask("keep", json!({ "name": "Shop" })).unwrap();
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(made, json!({ "id": id }), "nothing else is answered");
+    assert_eq!(ask("known", json!({})).unwrap()["state"], "same");
+    assert!(ask("keep", json!({})).is_err(), "no doubles");
+    assert_eq!(ask("known", json!({ "password": "two" })).unwrap()["logins"][0]["id"], id);
+    assert!(ask("keep", json!({ "password": "two", "id": id, "origin": "https://other.example" })).is_err());
+    ask("keep", json!({ "password": "two", "id": id })).unwrap();
+    let items = api.screen(&json!({ "do": "items" })).unwrap();
+    let r = items["items"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!((&r["login"]["password"], &r["passwordHistory"][0]["password"], &r["name"]), (&json!("two"), &json!("one"), &json!("Shop")));
+    for i in 0..8 {
+        ask("keep", json!({ "user": format!("u{i}") })).unwrap();
+    }
+    assert!(ask("keep", json!({ "user": "last" })).unwrap_err().contains("wait"));
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for

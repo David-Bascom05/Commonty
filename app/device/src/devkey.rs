@@ -78,10 +78,10 @@ impl HeldKey {
 }
 
 /// The person again, before something that needs more than an unlocked
-/// app (turning Developer settings on): the key store's own check, the PIN
+/// app (turning Developer settings on, a login that asks for the PIN): the key store's own check, the PIN
 /// where it wants one, and the key it opens must be the one this device holds
-pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String> {
-    store.presence("Commonty: let programs on this computer use it").map_err(|e| format!("not confirmed: {e}"))?;
+pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key, what: &str) -> Result<(), String> {
+    store.presence(&format!("Commonty: {what}")).map_err(|e| format!("not confirmed: {e}"))?;
     let secret = match store.get(DEVICE_KEY, pin) {
         Ok(Some(k)) => k,
         Ok(None) => return Err("this device has no key yet".into()),

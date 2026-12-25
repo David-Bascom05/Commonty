@@ -494,6 +494,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
                 std::thread::sleep(Duration::from_millis(50));
             }
+            // the question with a PIN goes on waiting until it is right
+            if AGENT_PIN.load(Ordering::SeqCst) && args["action"]["do"] == "answer" {
+                if args["action"]["allow"] == true && args["pin"] != "123456" {
+                    return Err("wrong PIN".into());
+                }
+                AGENT_PIN.store(false, Ordering::SeqCst);
+            }
             Ok(agent(&args["action"]))
         }
         "apps" => apps(&args["action"]),
@@ -513,6 +520,9 @@ static AGENT_HANGS: AtomicBool = AtomicBool::new(false);
 static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
 // darktable asking for Photos, and what the person allowed it there
 static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex::new((false, None));
+
+// a browser fills a login that asks for the PIN (extension.md)
+static AGENT_PIN: AtomicBool = AtomicBool::new(false);
 
 fn agent(action: &Value) -> Value {
     let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
@@ -534,6 +544,8 @@ fn agent(action: &Value) -> Value {
     let question = if ph.0 {
         Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
             "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
+    } else if AGENT_PIN.load(Ordering::SeqCst) {
+        Some(json!({ "id": 3, "words": "Chromium wants to fill \u{201c}Bank\u{201d} on bank.example", "path": "/usr/bin/chromium", "risk": true, "pin": true }))
     } else {
         a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }))
     };
@@ -1034,8 +1046,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 }
             }
         }
-        if value["agentAsk"].as_bool() == Some(true) {
-            AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        if value["agentAsk"].as_bool() == Some(true) || value["agentAskPin"].as_bool() == Some(true) {
+            match value["agentAskPin"].as_bool() {
+                Some(true) => AGENT_PIN.store(true, Ordering::SeqCst),
+                _ => AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true,
+            }
             if let Some(app) = APP.get() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
@@ -1845,6 +1860,10 @@ fn desktop() -> Vec<Step> {
         // Photos is allowed with a scope chosen in the question: read only, one album
         s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
+        // a login that asks for the PIN, filled in a browser: Allow is the PIN, and a wrong one leaves the question
+        s("DeveloperPinAsk", "__w.world({ agentAskPin: true })", "=document.querySelector('#agent-ask .words')?.textContent.includes('Bank') && !!document.querySelector('#agent-ask c-pin') && document.activeElement?.closest('#agent-ask c-pin')"),
+        s("DeveloperPinWrong", "setTimeout(() => { __w.type('#agent-ask c-pin input', '111111'); __w.click('#agent-ask button', 'Allow'); }, 1200)", "=document.querySelector('.c-toast')?.textContent.includes('wrong PIN') && document.querySelector('#agent-ask c-pin').value === ''"),
+        s("DeveloperPinRight", "__w.type('#agent-ask c-pin input', '123456'); __w.click('#agent-ask button', 'Allow'); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 300)", "=!document.querySelector('#agent-ask')"),
         // nothing viewed need be kept on this device (photos.md, Browsing)
         s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),

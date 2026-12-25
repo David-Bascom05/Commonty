@@ -1,0 +1,164 @@
+# The browser extension
+
+Status: the first piece is built: choose a login field, press a login in the
+menu, and it is filled; the same from the popup. And a login sent is offered
+for saving, a changed password for updating; one-time codes are filled in
+fields that ask for one; a field for a new password is offered a strong one. For Chrome, Chromium, Edge
+and Brave on Linux and Mac, tried on Linux in Chromium. The rest below is the
+plan. Passwords only. What 1Password's does and the rounds to match it: [extension-parity.md](extension-parity.md).
+
+**Version 1** fills user names, passwords, one-time codes, passkeys, cards
+and addresses; offers to save and to update; makes passwords; shows a list
+when several fit; searches in its popup; has a shortcut and a right-click
+menu. It is there in the moment a field is chosen and otherwise unseen.
+
+## Where the keys are
+
+**The running app answers; the extension holds nothing.** The browser starts
+the app's own command (`commonty-cli`, which comes with the app), which
+carries messages to the app's one door for programs ([agent.md](agent.md)).
+The app has one more service there, Passwords, with its own switch in
+Developer settings, off to start with. Turning it on tells the browsers on
+this computer where the command is; turning it off takes that away. No second
+door, no second list of what is allowed. **An exception to a rule** in
+[cli.md](cli.md), that no program gets passwords: this one answers a known
+browser alone, one site and one login at a time.
+
+- The extension asks "what fits this site?" and gets titles and user names.
+  After a press it gets the values for that one form. Passkeys are signed,
+  codes made and copies put on the clipboard in the app.
+- **App closed**: the popup says so. **Passwords closed**: a press opens it in
+  the app. **Locked**: after a press on Unlock, the app's
+  own window asks for the PIN; the browser never does. Locking the app ends
+  the connection.
+- **Windows** is not built: hosts are found through its registry there, and it
+  may start them through a shell. On **Mac** it is built, not tried. The agent knows a browser there by its
+  process, so it would ask at each start of the browser; on Linux after each
+  update. For this service a browser is kept by its maker's signature
+  (Windows, Mac) or by a file only an administrator can change (Linux).
+- **Snap and Flatpak browsers** cannot start the command themselves. Not in
+  version 1; the popup says it plainly and names the other packages.
+- **Updates**: browser and app update apart, so the app answers the
+  extension's version before too, and says "update" to older ones.
+
+Not chosen: signing in as a device of its own works without the app, but puts
+the keys in the browser, with a PIN typed there and a second copy to lock and
+revoke. It is needed for an iPhone or a borrowed computer, so it is round 5,
+with a design of its own.
+
+## Safety
+
+Each has a test of that name before the part ships: in
+`tests/extension/fill.mjs`, `core/passwords` (`fit.rs`, `tests/server.rs`) or
+`app/agent`.
+
+| Threat | What holds | Test |
+| --- | --- | --- |
+| Another site gets a login | The site comes from the browser's own record of the frame, never from the page, and **the app** compares it: scheme, host and port as saved. Another host of the same site is offered below, marked, with one more press | `other_site_gets_nothing` |
+| Someone on the way reads what is filled | On a site without encryption (http) a login is marked and takes one more press. Not in the house: this computer, private addresses, names like `printer.local` | `an_unencrypted_site_is_pressed_twice_but_not_one_in_the_house` |
+| A login that asks for its PIN is given without it | It is listed and marked. A press brings Commonty's own window with the PIN question, which names the login and the site; the PIN gives that login to that site, once. The browser never sees a PIN, and is never told whether a password it sends is that login's | `a_pin_login_asks_in_the_app`, `a_pin_login_is_given_once_after_the_pin`, `a_pin_logins_password_is_never_compared` |
+| Look-alike names | Compared letter for letter; a name in mixed alphabets is shown in its plain `xn--` form. Nothing fits, so nothing is offered | `look_alike_is_not_offered` |
+| Filling unasked | Never without a press: a script in a page, an advert's too, can read a field once filled, so filling at load would hand over logins nobody meant to use | `nothing_before_a_press` |
+| Hidden fields and frames | Only fields that are drawn; the menu names what it fills. In a frame of another site: nothing yet; later, that frame's own site only, after a question in the browser's own window naming both sites | `hidden_and_foreign_frames` |
+| Clickjacking: the page covers, moves or fades the menu | The menu is the extension's own page, in the top layer, takes only real presses, waits until it has been seen for a moment, takes none while covered or faded, and closes if moved. Cards and addresses always ask in the browser's window, as every site could try for them. A fooled press still gives a site only its own login | `covered_menu_takes_no_press` |
+| The page watches the extension | No file of ours can be fetched under a lasting address. A page can still notice the menu's box, and that passkey requests are answered by us; not what is in it, nor whether a login exists | `page_learns_no_item` |
+| Secrets lying about | None in a page's script before the press, none in the extension's storage or log, ever. A login just sent is held in the worker's memory, three minutes at most, until it is answered for; the question itself never gets the password | `no_secret_before_press` |
+| Another program poses as the browser | The app reads from the system who asks. The command must be started by the browser, with no other program between, for our extension's name. Not told apart: a script the browser starts that turns into our command (`exec`), see below | `started_by_the_browser` |
+| A change made from a browser loses a password | The old one goes on top of the login's older ones first; only for the very site it is saved for; one that asks for the PIN is changed in the app alone | `a_browser_keeps_a_login_and_never_loses_a_password` |
+| A page gets a login saved | Only one that was sent with a person's press behind it, for its own site, and after a press on the question, which takes none while covered, faded or moved; ten a minute | `covered_question_takes_no_press`, `not every press is a login sent` |
+| The browser asks for everything | More than 30 different sites in a minute, or 30 different logins in an hour: the app's own window asks, also at "Allow everything"; after a no, nothing new for a minute. More than ten different logins in a minute are refused without a question. Tabs that come back ask nothing: only a press does | `a_rush_is_stopped`, `many_logins_in_an_hour_are_asked_about`, `a_browsers_questions_are_asked_at_every_level`, `fifty tabs at once` |
+| A bad update | Below | `package_is_the_source` |
+
+What it cannot hold off: a site that is itself broken into, which reads what
+is typed, or a program that already runs as you and uses your browser. The
+app knows the browser, not what runs in it: such a program can start the
+allowed browser with an extension of its own under our id (the id comes from
+a public key) and gets what ours gets, without a new question; so does one
+that puts a script in the browser's folder of hosts, for the browser to start
+and to turn into our command. At most: the titles and user names for 30 sites
+a minute that it names, and one login at a time for them, with its one-time
+code now (never the secret behind it), ten different ones a minute and 30 an
+hour, before the app's window asks; and it can add logins, or
+change the password of one for a site it names, ten a minute, the old one
+kept. Only while the switch is on, the app unlocked and Passwords open; never
+a list of everything, nor a login that asks for the PIN, nor whether a
+password tried on such a one is right. A program that only calls itself a browser is asked about, by its path.
+
+**Updates** come from each browser's store, signed by the store. Chrome's
+takes a second signature of ours, so a stolen store account is not enough: we
+turn that on. No code is fetched. The files shipped are the source, unbuilt,
+so anyone can compare them.
+
+**Permissions**: reading and changing pages on all sites (to find fields;
+the browser words it frighteningly, so the first start explains it before);
+`nativeMessaging` (the app); `scripting` (the finder only where there is a
+field); `storage` (options, no item); `contextMenus`. Asked only when wanted:
+`privacy`, to turn off the browser's own saving. Not history, tabs or traffic.
+
+## Browsers
+
+One source of plain JavaScript, no library, no build step.
+
+| | What differs | What only David can do |
+| --- | --- | --- |
+| Chrome, Brave | Brave installs from Chrome's store | A developer account, $5 once; accept its terms |
+| Edge | The same package | An account, no fee |
+| Firefox | A page in place of the worker; each version signed by Mozilla; says what data it collects (none) | An account |
+| Safari | Inside a Mac app; other messaging (not tried) | Apple's programme, $99 a year, or its waiver for a nonprofit |
+
+Stores ask for one purpose, the fewest permissions with a reason for each, a
+privacy page and pictures. Order: Chrome with Brave, Edge, Firefox; Safari in
+round 4.
+
+## Parts
+
+In `app/extension/`:
+
+- **Watcher** (content script, every page): sees whether there is a field,
+  and does nothing else.
+- **Finder** (`read.js`, `find.js`; only where there is one): says which field
+  is what. It never reads what is typed.
+- **Sent** (`sent.js`; the same frames): reads the user name and password as
+  a person sends them, never while they are typed, and gives them to the
+  worker.
+- **Worker** (background): the one part that speaks to the app; adds the site
+  as the browser knows it. Ends when idle.
+- **Menu, save question, popup, options, first start**: the extension's own
+  pages, drawn with the app's kit.
+- **Passkey page script**: passes a site's passkey request on.
+
+**Shared with the app**, one Rust part under `core/passwords/`: which items
+fit a site, the generator, codes, passkey signing, later the report on weak
+ones. The Passwords screen is to use the same. Built: which items fit
+(`fit.rs`), one-time codes (`codes.rs`) and new passwords (`made.rs`). Without the public list of domain endings (Mozilla's, a new file
+to agree on) "another host of the same site" means one name inside the other.
+
+**Budgets**: a page without fields ≤ 1 ms and 4 KB of script; with fields
+≤ 10 ms the first time and ≤ 1 MB; press to menu ≤ 100 ms; popup ≤ 150 ms;
+the package ≤ 500 KB.
+
+## Tests
+
+`tests/extension/forms.mjs` is our own set of login shapes: two-step, shadow
+roots, frames, changing pages, codes in six boxes, cards in parts, traps,
+other languages. Every threat above is a page there too. They run in real
+browsers without a window or sound; a form that fails in life is added.
+
+## Proved
+
+On Linux in Chromium 159 (`tests/extension/browser.mjs`, `fill.mjs`):
+
+- The finder is right on all 48 forms. They are ours, so this shows it does
+  what we meant, not how it does on the web at large. On 3,000 elements: 0.5
+  to 1 ms with no field and 1 to 2 ms with 60; the first time up to 9 ms.
+- The extension as it is, through the real command and the real door, to a
+  stand-in app with made-up logins: the menu, the keyboard, a form put in
+  later, a frame of the same site, locked, closed, the popup, and the threats
+  above. From the press to the menu drawn took 77 ms (middle of nine; most
+  81), and 94 ms (most 95) when the browser had put the extension to sleep.
+  With a stand-in app: the real one adds its own time.
+- The agent's ordinary rule looks past a shell script to the browser that ran
+  it. Hence "with no shell between" above.
+
+Not tried: the running app itself with a real login (its part is compiled,
+and its reads are tested in `core/passwords`); Firefox, Edge, Brave, Safari, Windows, Mac, Snap, Flatpak.

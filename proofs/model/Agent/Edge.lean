@@ -30,7 +30,7 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 namespace Agent.Edge
 
 inductive Service where
-  | git | files | mail | photos | computers
+  | git | files | mail | photos | computers | passwords
   deriving DecidableEq, Repr
 
 /-- The normalized service operations (`proto::Request`). `git.at` validates
@@ -43,6 +43,7 @@ inductive Req where
   | photosList | photosGet | photosImport | photosExport | photosAlbums
   | photosAlbumAdd | photosAlbumRemove | photosTrash
   | computersList | computersReach | computersConnect | computersKey | computersSign
+  | passwordsFits | passwordsFill | passwordsCode | passwordsMake | passwordsKnown | passwordsKeep | passwordsOpen
   deriving DecidableEq, Repr
 
 def Req.service : Req → Service
@@ -53,6 +54,7 @@ def Req.service : Req → Service
   | .photosList | .photosGet | .photosImport | .photosExport | .photosAlbums
   | .photosAlbumAdd | .photosAlbumRemove | .photosTrash => .photos
   | .computersList | .computersReach | .computersConnect | .computersKey | .computersSign => .computers
+  | .passwordsFits | .passwordsFill | .passwordsCode | .passwordsMake | .passwordsKnown | .passwordsKeep | .passwordsOpen => .passwords
 
 /-- Asked every time (`Request::risk`); a force-push or a deleted ref inside a push is asked as
 the app finds it, by the same rule (`confirmed`), as are exporting the whole library (an export
@@ -76,13 +78,18 @@ def Req.name : Req → String
   | .computersList => "computers.list" | .computersReach => "computers.reach"
   | .computersConnect => "computers.connect"
   | .computersKey => "computers.key" | .computersSign => "computers.sign"
+  | .passwordsFits => "passwords.fits" | .passwordsFill => "passwords.fill"
+  | .passwordsCode => "passwords.code" | .passwordsMake => "passwords.make" | .passwordsKnown => "passwords.known" | .passwordsKeep => "passwords.keep"
+  | .passwordsOpen => "passwords.open"
 
 def listed : List Req :=
   [.gitRepos, .gitList, .gitFetch, .gitPush, .gitLfsUpload, .gitLfsDownload, .gitPublic,
    .gitPrivate, .gitDescribe, .gitDelete, .filesList, .filesGet, .filesPut, .filesDelete,
    .mailList, .mailRead, .mailSend, .photosList, .photosGet, .photosImport, .photosExport,
    .photosAlbums, .photosAlbumAdd, .photosAlbumRemove, .photosTrash,
-   .computersList, .computersReach, .computersConnect, .computersKey, .computersSign]
+   .computersList, .computersReach, .computersConnect, .computersKey, .computersSign,
+   .passwordsFits, .passwordsFill, .passwordsCode, .passwordsMake, .passwordsKnown, .passwordsKeep,
+   .passwordsOpen]
 
 /-- The allow-list: a name is a request only if it is one of the listed requests' names. -/
 def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)

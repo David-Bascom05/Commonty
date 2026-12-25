@@ -1,0 +1,197 @@
+//! A stand-in app for the browser extension's tests (tests/extension/fill.mjs):
+//! made-up logins behind the app's real door and its real rule for which
+//! login fits a site. `passwords_stand_in <socket> <commonty-cli>`; "lock",
+//! "unlock", "allow", "deny", "wait", "close" and "open" on its input, what a person
+//! would see on its output. No account, no key, no real login
+use commonty_agent::ipc::Listener;
+use commonty_agent::peer::{self, Known};
+use commonty_agent::proto::{Request, Risk, PASSWORDS_CLOSED};
+use commonty_agent::server::{Backend, Question, Reply, Server};
+use commonty_passwords::fit::{self, Site};
+use commonty_passwords::rush::{self, Many, Rush};
+use serde_json::{json, Value};
+use std::io::{self, BufRead};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+
+struct StandIn {
+    unlocked: AtomicBool,
+    epoch: AtomicU64,
+    allow: AtomicBool,
+    wait: AtomicBool,
+    open: AtomicBool,
+    items: Mutex<Vec<Value>>,
+    rush: Mutex<Rush>,
+}
+
+impl Backend for StandIn {
+    fn session(&self) -> Option<u64> {
+        self.unlocked.load(SeqCst).then(|| self.epoch.load(SeqCst))
+    }
+    fn show_unlock(&self) {
+        println!("unlock window");
+    }
+    fn ask(&self, q: &Question) -> bool {
+        println!("asked {}", json!({ "path": q.program().path, "words": q.words() }));
+        if self.wait.load(SeqCst) {
+            println!("waiting");
+            while self.wait.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        self.allow.load(SeqCst)
+    }
+    fn serve(&self, req: Request, _: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        if req == Request::PasswordsOpen {
+            println!("passwords window");
+            return Ok(Reply::Json(Value::Null));
+        }
+        if !self.open.load(SeqCst) {
+            return Err(PASSWORDS_CLOSED.into());
+        }
+        // the app's own way: its counts, its questions, its rule for a site
+        let action = match req {
+            Request::PasswordsFits { origin } => json!({ "do": "fits", "origin": origin }),
+            Request::PasswordsFill { origin, id, near } => json!({ "do": "fill", "origin": origin, "id": id, "near": near }),
+            Request::PasswordsCode { origin, id, near } => json!({ "do": "code", "origin": origin, "id": id, "near": near }),
+            Request::PasswordsKnown { origin, user, password } => json!({ "do": "known", "origin": origin, "user": user, "password": password }),
+            Request::PasswordsKeep { origin, user, password, name, id } => json!({ "do": "keep", "origin": origin, "user": user, "password": password, "name": name, "id": id }),
+            // nothing of the vault, and nothing to ask
+            Request::PasswordsMake { length, symbols } => {
+                println!("make {length} {symbols}");
+                return Ok(Reply::Json(json!({ "password": commonty_passwords::made::password(length as usize, symbols) })));
+            }
+            _ => return Err("not in this stand-in".into()),
+        };
+        let said = |k: &str| action[k].as_str().map(str::to_string);
+        match action["do"].as_str() {
+            Some("known") => println!("known {} {}", said("origin").unwrap_or_default(), said("user").unwrap_or_default()),
+            Some("keep") => println!("keep {} {} {} {:?} {:?}", said("origin").unwrap_or_default(), said("user").unwrap_or_default(), said("password").unwrap_or_default(), said("name").unwrap_or_default(), said("id")),
+            _ => println!("{}", ["do", "origin", "id"].iter().filter_map(|k| said(k)).collect::<Vec<_>>().join(" ")),
+        }
+        commonty_agent::browser::asking(&action, &mut |a| self.screen(a), confirm).map(Reply::Json)
+    }
+}
+
+impl StandIn {
+    fn screen(&self, a: &Value) -> Result<Value, String> {
+        let page = Site::origin(a["origin"].as_str().unwrap_or_default()).ok_or("not a site")?;
+        let (id, now) = (a["id"].as_str().unwrap_or_default(), Instant::now());
+        let mut items = self.items.lock().map_err(|_| "broken")?;
+        let mut asked = self.rush.lock().map_err(|_| "broken")?;
+        match a["do"].as_str() {
+            Some("fits") => match asked.site(now, &page.host) {
+                Err(h) => rush::say(h),
+                Ok(()) => Ok(json!({ "logins": fit::list(items.iter(), &page) })),
+            },
+            Some(what @ ("fill" | "code")) => {
+                let r = items.iter().find(|r| r["id"] == id).ok_or("no such login")?;
+                let sure = a["near"] == true;
+                match what {
+                    "code" => fit::has_code(r, &page, sure)?,
+                    _ => fit::may(r, &page, sure)?,
+                }
+                if let Err(h) = asked.login(now, id) {
+                    return rush::say(h);
+                }
+                let proved = asked.take(now, id, &page.host, what);
+                if fit::asks(r) && !proved {
+                    return Ok(json!({ "ask": { "what": "pin", "name": r["name"], "site": page.host } }));
+                }
+                match what {
+                    "code" => fit::code(r, &page, sure, proved, 59),
+                    _ => fit::values(r, &page, sure, proved),
+                }
+            }
+            Some("known") => match asked.site(now, &page.host) {
+                Err(h) => rush::say(h),
+                Ok(()) => Ok(fit::known(items.iter(), &page, a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default())),
+            },
+            Some("keep") => {
+                let (user, password) = (a["user"].as_str().unwrap_or_default(), a["password"].as_str().unwrap_or_default());
+                match a["id"].as_str() {
+                    Some(id) => {
+                        let r = items.iter_mut().find(|r| r["id"] == id).ok_or("no such login")?;
+                        *r = fit::changed(r, &page, user, password, "now")?;
+                    }
+                    None => {
+                        let mut r = fit::fresh(&page, a["name"].as_str().unwrap_or_default(), user, password);
+                        r["id"] = format!("new{}", items.len()).into();
+                        items.push(r);
+                    }
+                }
+                Ok(Value::Null)
+            }
+            _ => {
+                let yes = a["yes"] == true;
+                match a["what"].as_str() {
+                    Some("sites") => asked.answered(now, Many::Sites, yes),
+                    Some("logins") => asked.answered(now, Many::Logins, yes),
+                    _ if yes => asked.given(now, id, &page.host),
+                    _ => {}
+                }
+                Ok(Value::Null)
+            }
+        }
+    }
+}
+
+fn login(id: &str, name: &str, user: &str, uri: &str) -> Value {
+    json!({ "id": id, "type": 1, "name": name, "deletedDate": null, "login": { "username": user, "password": format!("made-up-{id}"), "uris": [{ "uri": uri }] } })
+}
+
+fn main() -> io::Result<()> {
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let [socket, command] = &args[..] else { return Err(io::Error::other("passwords_stand_in <socket> <commonty-cli>")) };
+    peer::init_known(Known::system().with([command.clone()]));
+    // the standard's own example secret (RFC 6238), whose code at 59 s is 287082
+    let mut ana = login("ana", "Library, Ana", "ana.moreno", "https://library.test");
+    ana["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    let mut safe = login("safe", "Safe", "sam", "https://safe.test");
+    safe["reprompt"] = 1.into();
+    safe["login"]["totp"] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into();
+    let b = Arc::new(StandIn {
+        unlocked: AtomicBool::new(false),
+        epoch: AtomicU64::new(1),
+        allow: AtomicBool::new(true),
+        wait: AtomicBool::new(false),
+        open: AtomicBool::new(true),
+        rush: Mutex::default(),
+        items: Mutex::new(vec![
+            ana,
+            login("family", "Library, family", "family@moreno.test", "https://www.library.test/login"),
+            login("bank", "Bank", "4471", "https://bank.test"),
+            login("plain", "Plain", "pia", "http://plain.test"),
+            safe,
+        ]),
+    });
+    let server = Server::start(b.clone(), Listener::bind(socket)?, &socket.with_extension("tmp"));
+    println!("ready");
+    for line in io::stdin().lock().lines() {
+        match line?.as_str() {
+            "lock" => {
+                b.unlocked.store(false, SeqCst);
+                server.locked();
+            }
+            "unlock" => {
+                b.epoch.fetch_add(1, SeqCst);
+                b.unlocked.store(true, SeqCst);
+            }
+            "allow" => {
+                b.allow.store(true, SeqCst);
+                b.wait.store(false, SeqCst);
+            }
+            // a person who takes their time: until "allow"
+            "wait" => b.wait.store(true, SeqCst),
+            "deny" => b.allow.store(false, SeqCst),
+            "open" => b.open.store(true, SeqCst),
+            "close" => b.open.store(false, SeqCst),
+            _ => break,
+        }
+        println!("done");
+    }
+    server.stop();
+    Ok(())
+}

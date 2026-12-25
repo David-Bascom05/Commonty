@@ -2,8 +2,9 @@
 crate: pub fn run()
 crate::agent: #[derive(Default)] pub struct Agent
 crate::agent: impl Agent
-crate::agent: impl Agent :: pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>)
+crate::agent: impl Agent :: pub fn answer(&self, id: u64, allow: bool, proved: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>)
 crate::agent: impl Agent :: pub fn asked(&self) -> Vec<String>
+crate::agent: impl Agent :: pub fn proof(&self, id: u64) -> bool
 crate::agent: impl Agent :: pub fn set_level(&self, app: &AppHandle, key: &str, name: &str, level: &str) -> Result<(), String>
 crate::agent: impl Agent :: pub fn set_service(&self, app: &AppHandle, name: &str, on: bool) -> Result<(), String>
 crate::agent: impl Agent :: pub fn state(&self, app: &AppHandle) -> Value
