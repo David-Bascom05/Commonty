@@ -1769,8 +1769,11 @@ impl Engine {
                 let lost=engine.state.assignments.values().filter(|a|a.box_id==req.sender&&a.desired).filter_map(|a|a.job.as_ref()).filter_map(|j|engine.quota.holds.get(&crate::quota::hold_id(&j.job,j.attempt)).and_then(|h|h.started_at)).map(|t|now.saturating_sub(t)).max().unwrap_or(0);
                 engine.state.pressure(req.sender,report.emergency,!background_pending,now,lost)?;
             }
+            // read before the alarm's work: that forgets a box taken out
+            // once its last stop is told, the very box reporting here
+            let release = engine.state.nodes.get(&req.sender).map(|n| n.release.clone()).unwrap_or_default();
             engine.reconcile(now)?;
-            let descriptor = engine.releases.history.values().find(|r|r.release == engine.state.nodes[&req.sender].release)
+            let descriptor = engine.releases.history.values().find(|r|r.release == release)
                 .map(|r|digest(r.signed.message.as_bytes())).unwrap_or_default();
             let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
                 assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),
