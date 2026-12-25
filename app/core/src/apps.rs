@@ -26,6 +26,17 @@ pub struct Choice {
 
 pub type Choices = BTreeMap<String, Choice>;
 
+/// Whether a stored name is one an app gave a file of its own (names.rs has
+/// the shapes). Everything else is the person's, in a folder of any name
+pub fn own_file(name: &str) -> bool {
+    crate::names::keeper(name).is_some()
+}
+
+/// Whether Files, search and programs leave it out
+pub fn hidden_from_files(name: &str) -> bool {
+    own_file(name)
+}
+
 pub fn known(app: &str) -> bool {
     APPS.contains(&app)
 }
