@@ -79,7 +79,7 @@ jobs:
           [ "$MACS" != true ] || printf 'linux=\nandroid=false\n' >> "$GITHUB_OUTPUT"
 
   app-required:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, linux, walk, platforms, platforms-lint, android]
     runs-on: ubuntu-24.04
     steps:
@@ -93,7 +93,7 @@ jobs:
 
   # main's caches after a build of them: the newest of each kept (GitHub keeps 10 GB)
   caches:
-    if: always() && needs.changes.outputs.mode == 'cache'
+    if: ${{ !cancelled() && needs.changes.outputs.mode == 'cache' }}
     needs: [changes, linux, platforms, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
