@@ -969,28 +969,22 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
   **in history only**: what is typed is never overwritten, because the person may have written on.
 - **Words while speaking: the streaming recogniser** (X-ASR zh-en, chunks of 480 ms, the one of the live translator, `libcommonty_listen`
   over ONNX Runtime; one library for both apps, opened at run time, never copied here). The recorder feeds it the sound as it comes, a few
-  tenths of a second at a time; the words are shown as they are written, and when the person stops the sentence is final in a third of a
+  tenths of a second at a time; the words are shown as they are written, and when the person stops the sentence is final in a sixth of a
   second: the recogniser only has to give what it held back. Qwen3-ASR then hears the whole sentence again **behind**, in memory only (the
   sound is zeroed after), and the clean-up model after it; what they make **replaces the history entry**, never what was typed: the person
   may have written on, and an app that cannot be asked cannot be corrected. A second look that is not about as long as the first (it ran on,
   or heard something else) is not believed.
-  - **Measured through the recorder** (a recording played in real time, four cores, no graphics card, 20 sentences: the 10 shortest, 1.6 to 2.7 s, and
-    the 10 longest, 10.8 to 29.4 s):
+  - **Measured through the recorder** (2026-12-25; recordings played in real time, 4 virtual CPUs of an Intel Xeon with AVX-512, no graphics
+    card, our own ONNX Runtime, 20 sentences: the 10 shortest, 1.6 to 2.7 s, and the 10 longest; word errors and work on all 73, 481 s):
 
-    | | median | worst |
-    |---|---|---|
-    | first words after the speech began, short | 0.87 s | 1.15 s |
-    | first words after the speech began, long | 0.93 s | 1.31 s |
-    | final text after the end, short | 0.31 s | 0.35 s |
-    | final text after the end, long | 0.33 s | 0.40 s |
+    | set | first words after the speech began (median / worst) | final text after the end (median / worst) | word errors | work | download |
+    |---|---|---|---|---|---|
+    | **8-bit, used** | 0.83 / 1.33 s | 0.16 / 0.21 s | 6.09 % (70 of 1,150) | 50 s | 169 MB |
+    | 32-bit, before | 0.87 / 1.29 s | 0.27 / 0.29 s | 5.74 % (66 of 1,150) | 93 s | 615 MB |
 
-    A sentence of 1.6 s showed no words before its end (its words were written by the last call, 0.30 s after). Word errors on 73 LibriSpeech
-    utterances: 5.8 % (Qwen3-ASR: 4.35 %). The recogniser opens in 2.5 to 14 s, once, behind, at unlock. The first-words time is not under
-    a second for every sentence on this processor (worst 1.31 s): the recogniser writes in chunks of 480 ms and the first needs the sound
-    after it.
-  - **The 8-bit set and the 160 ms chunks, measured** (our own ONNX Runtime build, 73 LibriSpeech utterances, four cores; the 8-bit files here are
-    my own MatMul-only dynamic quantisation of the fp32 files, which comes out within a quarter of a percent of the sizes of core/translate's pack
-    (encoder 154.9 MB against 155.3), not the pack's hashed files, which are not hosted yet):
+    A sentence of 1.6 s shows no words before its end. Four words in 1,150 are inside the noise. Qwen3-ASR, which hears it again behind: 4.17 %.
+    The first words are not under a second for every sentence: the recogniser writes in chunks of 480 ms and the first needs the sound after it.
+  - **Chunks of 160 ms, measured earlier** (four cores of a 2.1 GHz Xeon; the 8-bit files were our own quantisation, not the published ones):
 
     | set | word errors | first words (median / worst) | final text after the end (median / worst) | download |
     |---|---|---|---|---|
@@ -999,9 +993,7 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     | fp32, 160 ms | 6.96 % | 0.80 / 1.29 s | 0.66 / 0.91 s | 617 MB |
     | 8-bit, 160 ms | 7.04 % | 0.76 / 1.07 s | 0.30 / 0.41 s | 168 MB |
 
-    The 8-bit set is not less accurate than fp32 (0.5 points fewer errors, inside the noise of 73 sentences) and finishes the sentence in 0.11 s:
-    it is the one to use, for both apps, one download, as soon as its files are hosted (the role in `core/voice/src/models.rs` then takes the
-    pack's names, sizes and hashes). The 160 ms chunks cost 1.4 points of word errors on the 8-bit set for 0.03 s of the median first words (the
+    The 160 ms chunks cost 1.4 points of word errors on the 8-bit set for 0.03 s of the median first words (the
     worst falls from 1.77 to 1.07 s, one sentence in a hundred): not worth it. A first chunk shorter than the others alone, 240 ms, is not a model
     anyone has published; the network is trained for its one chunk size.
   - **Time from a spoken word to its text, and from the end of the sentence to the finished text** (the 8-bit set, four cores of a 2.1 GHz
@@ -1012,10 +1004,13 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     slower still keeps up. **A graphics chip does not help this recogniser:** our ONNX Runtime has the processor's kernels only, and a chunk of
     480 ms is too small for a chip's start-up to pay. (Qwen3-ASR's second look is the part that may use it, above.)
   - **Only English and Chinese.** For any other language the person pins in Settings, or a computer without the library or the four files
-    (0.62 GB, an optional download, "words while you speak"), Qwen3-ASR hears the sentence after the end, as before. A person who speaks
+    (0.17 GB, an optional download, "words while you speak"), Qwen3-ASR hears the sentence after the end, as before. A person who speaks
     another language with no language pinned and has the download gets English-sounding words: pin the language.
-  - **Where the library comes from.** `libcommonty_listen` is built by the live translator's stack (core/translate, native/listen.cpp);
-    this feature finds it by name and needs nothing else of it. It was measured here from that file built against nixpkgs' ONNX Runtime.
+  - **Where the files come from.** The four are the sherpa-onnx project's published 8-bit conversion, by a fixed revision and our own SHA-256
+    (`core/voice/src/models.rs`), the same files as the live translator's pack (docs/design/listen.md): nothing of it is hosted by us.
+  - **Where the library comes from.** `libcommonty_listen` (core/listen). It is looked for beside the app first (`lib/commonty` on Linux,
+    `Frameworks` on a Mac, the program's own folder on Windows), then on Linux by its name, where the Nix package says where it is. **The Nix
+    package has it; the deb, the rpm, the AppImage, Windows and the Macs do not carry it yet**, and dictate without it.
   - **When it does not answer.** Each call is a tenth of a second of work; the end waits for it three seconds, then gives it up for the
     sentence (Qwen3-ASR does it) and loads it again for the next. One that fails is dropped and loaded again.
   - Where a graphics card is there and the recogniser is not, the recorder asks Qwen3-ASR once a second instead (a pass under 1.1 s).

@@ -1,18 +1,21 @@
 //! Words while the person speaks: the streaming recogniser of the live translator (X-ASR, a transducer over ONNX Runtime),
-//! opened as the library `libcommonty_listen.so` (core/translate/native/listen.cpp): one library for both apps, never a copy
-//! of it here. An app built or run without it still starts and dictates, only the words come once the person has stopped.
+//! opened as the library `libcommonty_listen` (core/listen): one library for both apps, never a copy of it here. An app built
+//! or run without it still starts and dictates, only the words come once the person has stopped.
 //! The sound goes in 16 kHz, in any chunks; the new words come out, never changed after they were written.
+use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const RTLD_NOW: c_int = 2;
+/// What the library's file is called here
+const NAME: &str = if cfg!(windows) {
+    "commonty_listen.dll"
+} else if cfg!(target_os = "macos") {
+    "libcommonty_listen.dylib"
+} else {
+    "libcommonty_listen.so"
+};
 /// What one call may write at once, in bytes
 const ROOM: usize = 16 * 1024;
-
-extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
-}
 
 type Open = unsafe extern "C" fn(*const c_char, *const c_char, *const c_char, *const c_char, *mut c_char, usize) -> *mut c_void;
 pub type Hear = unsafe extern "C" fn(*mut c_void, *const i16, usize, c_int, *mut c_char, usize) -> c_int;
@@ -31,20 +34,48 @@ fn cstr(p: &Path) -> Result<CString, String> {
     p.to_str().and_then(|p| CString::new(p).ok()).ok_or_else(|| "a model's name cannot be passed on".to_string())
 }
 
-fn find(library: &CStr, name: &CStr) -> Result<*mut c_void, String> {
-    // SAFETY: both are C strings; the library is never closed, so what it gives stays true
-    let found = unsafe {
-        let lib = dlopen(library.as_ptr(), RTLD_NOW);
-        if lib.is_null() {
-            return Err("the library for words while you speak is not here".into());
+/// Where the library is looked for, first to last. A package puts it in a folder of the app's own beside the program: `lib/commonty`
+/// (Linux: deb, rpm, AppImage), `Frameworks` (a Mac), the program's own folder (Windows). By its name alone only on Linux, where the
+/// Nix package's wrapper says where it is, and on a phone, where it is in the app's package: Windows would look in the folder the app was started from too, where anyone may have put one.
+fn places(program: Option<&Path>) -> Vec<PathBuf> {
+    let beside = program.and_then(Path::parent).map(|dir| {
+        if cfg!(windows) {
+            dir.join(NAME)
+        } else if cfg!(target_os = "macos") {
+            dir.join("../Frameworks").join(NAME)
+        } else {
+            dir.join("../lib/commonty").join(NAME)
         }
-        dlsym(lib, name.as_ptr())
-    };
-    if found.is_null() {
-        Err("the library for words while you speak is of another kind".into())
-    } else {
-        Ok(found)
+    });
+    let mut all: Vec<PathBuf> = beside.into_iter().collect();
+    if cfg!(any(target_os = "linux", target_os = "android")) {
+        all.push(NAME.into());
     }
+    all
+}
+
+/// The library, from `given` or the first place that has it. It is never closed: what is found in it stays true.
+fn library(given: Option<&Path>) -> Result<&'static Library, String> {
+    let program = std::env::current_exe().ok();
+    let places = given.map_or_else(|| places(program.as_deref()), |p| vec![p.to_path_buf()]);
+    let mut why = String::new();
+    for p in places {
+        // SAFETY: our own library, which runs nothing of its own when it is opened
+        match unsafe { Library::new(&p) } {
+            Ok(l) => return Ok(Box::leak(Box::new(l))),
+            Err(e) => why = format!("{why}; {}: {e}", p.display()),
+        }
+    }
+    Err(format!("the library for words while you speak is not here{why}"))
+}
+
+/// One of its functions
+///
+/// # Safety
+/// `F` must be the function's own type (listen.cpp).
+unsafe fn find<F: Copy + 'static>(library: &'static Library, name: &CStr) -> Result<F, String> {
+    // SAFETY: the caller's promise
+    unsafe { library.get::<F>(name.to_bytes_with_nul()) }.map(|f| *f).map_err(|e| format!("the library for words while you speak is of another kind: {e}"))
 }
 
 fn said(b: &[u8]) -> String {
@@ -61,21 +92,12 @@ impl Listener {
         Listener { model, hear, close }
     }
 
-    /// From the four files (encoder, decoder, joiner, words), checked by the caller. `library`: the file to open (the
-    /// system's search finds `libcommonty_listen.so` when none is given).
-    pub fn open(files: &[std::path::PathBuf; 4], library: Option<&Path>) -> Result<Listener, String> {
-        let lib = match library {
-            Some(p) => cstr(p)?,
-            None => CString::new("libcommonty_listen.so").expect("no NUL"),
-        };
-        // SAFETY: the types are those of listen.cpp, built from the same source
-        let (open, hear, close) = unsafe {
-            (
-                std::mem::transmute::<*mut c_void, Open>(find(&lib, c"commonty_listen_open")?),
-                std::mem::transmute::<*mut c_void, Hear>(find(&lib, c"commonty_listen_hear")?),
-                std::mem::transmute::<*mut c_void, Close>(find(&lib, c"commonty_listen_close")?),
-            )
-        };
+    /// From the four files (encoder, decoder, joiner, words), checked by the caller. `given`: the library's file, for a test (`places`
+    /// says where it is found otherwise).
+    pub fn open(files: &[PathBuf; 4], given: Option<&Path>) -> Result<Listener, String> {
+        let lib = library(given)?;
+        // SAFETY: the types are those of listen.cpp
+        let (open, hear, close) = unsafe { (find::<Open>(lib, c"commonty_listen_open")?, find::<Hear>(lib, c"commonty_listen_hear")?, find::<Close>(lib, c"commonty_listen_close")?) };
         let names = [cstr(&files[0])?, cstr(&files[1])?, cstr(&files[2])?, cstr(&files[3])?];
         let mut why = vec![0u8; 1024];
         // SAFETY: the strings and the buffer live through the call, and the buffer has the room it is told
@@ -115,5 +137,24 @@ impl Drop for Listener {
     fn drop(&mut self) {
         // SAFETY: the model is ours, and not used again
         unsafe { (self.close)(self.model) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_apps_own_folder_is_looked_in_first_and_a_bare_name_only_on_linux() {
+        let p = places(Some(Path::new("/opt/x/bin/commonty-app")));
+        assert!(p[0].starts_with("/opt/x/bin") && p[0].ends_with(NAME), "{p:?}");
+        assert_eq!(p.iter().any(|p| p.parent() == Some(Path::new(""))), cfg!(any(target_os = "linux", target_os = "android")), "{p:?}");
+    }
+
+    #[test]
+    fn a_library_that_is_not_there_or_is_none_says_which_file_and_why() {
+        let files = ["e", "d", "j", "t"].map(PathBuf::from);
+        let e = Listener::open(&files, Some(Path::new("/nowhere/listen"))).err().unwrap();
+        assert!(e.contains("not here") && e.contains("/nowhere/listen"), "{e}");
     }
 }

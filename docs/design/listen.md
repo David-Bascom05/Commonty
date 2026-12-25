@@ -5,7 +5,7 @@ Words as they are spoken, for Live Translator and Dictation: X-ASR, a streaming 
 own copy (`core/translate/native/listen.cpp`) and build this one for the phone, and nothing else in the repository may have another.
 Three functions:
 `commonty_listen_open(encoder, decoder, joiner, tokens, why, room)`, `commonty_listen_hear(model, pcm16, n, end, out, room)` and
-`commonty_listen_close(model)`. The apps open the library by name when they need it, so an app built or run without it still starts.
+`commonty_listen_close(model)`. The apps open the library when they need it, so an app built or run without it still starts.
 
 ## ONNX Runtime, ours
 
@@ -19,6 +19,8 @@ compiler (a newer one than the phone's, whose warnings in ONNX Runtime's code ar
 - The library exports the three functions and nothing else (a version script), needs only the system's C library, and is not given an
   executable stack.
 - It imports nothing that opens a connection or runs another program, and holds no address of a sender of reports (`native/offline.sh`).
+- It loads outside Nix: no search path of its own (with Nix's, a program of another C library could not open it) and nothing newer than
+  the C library of Ubuntu 24.04, 2.39, where the packages are built (`native/offline.sh`).
 - It refuses a file that is not a model and a file that is not there, with a reason (`native/abi_test.py`).
 
 ## Size

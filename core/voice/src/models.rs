@@ -97,16 +97,16 @@ pub fn built_in() -> Vec<Wanted> {
                 1_280_835_840,
             ),
         },
-        // the streaming recogniser: X-ASR zh-en, chunks of 480 ms, at the commit its authors' repository is pinned to here
-        Wanted { role: Role::Hearing, name: "X-ASR, words while you speak", licence: "Apache-2.0", file: file("F32", &hear("encoder-480ms.onnx"), "0c3454033d249081df124ddcd7adaf3deca07d0b999b26f2ee5d2475d37abc74", 592_968_361) },
-        Wanted { role: Role::HearingDecoder, name: "X-ASR, its decoder", licence: "Apache-2.0", file: file("F32", &hear("decoder-480ms.onnx"), "3658368d274a5d5fd39a7ac20c46bed0ad9cfea1f0feddef30d5d89797c1f499", 11_309_084) },
-        Wanted { role: Role::HearingJoiner, name: "X-ASR, its joiner", licence: "Apache-2.0", file: file("F32", &hear("joiner-480ms.onnx"), "03781c98165a2385024c9cecdd2b6b13310d81db23a62c7da420782c2915cf81", 10_260_467) },
+        // the streaming recogniser: X-ASR zh-en, chunks of 480 ms, in 8 bits as the sherpa-onnx project published it (docs/design/listen.md)
+        Wanted { role: Role::Hearing, name: "X-ASR, words while you speak", licence: "Apache-2.0", file: file("INT8", &hear("encoder.int8.onnx"), "908596dcc137a73b95be908ca55e88caa1b3dbbe8027c171615f4b0609c5eb1e", 155_278_641) },
+        Wanted { role: Role::HearingDecoder, name: "X-ASR, its decoder", licence: "Apache-2.0", file: file("F32", &hear("decoder.onnx"), "a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257", 11_309_084) },
+        Wanted { role: Role::HearingJoiner, name: "X-ASR, its joiner", licence: "Apache-2.0", file: file("INT8", &hear("joiner.int8.onnx"), "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3", 2_581_422) },
         Wanted { role: Role::HearingTokens, name: "X-ASR, its words", licence: "Apache-2.0", file: file("-", &hear("tokens.txt"), "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c", 58_806) },
     ]
 }
 
 fn hear(name: &str) -> String {
-    format!("https://huggingface.co/GilgameshWind/X-ASR-zh-en/resolve/689ff18c584d29910da37b6fe904db0c1489c9d1/deployment/models/chunk-480ms-model/{name}")
+    format!("https://huggingface.co/lorneluo/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05/resolve/4b86b17a5b96dcf6026a73e2239271faa9d6f5df/{name}")
 }
 
 pub fn wanted(role: Role) -> Wanted {

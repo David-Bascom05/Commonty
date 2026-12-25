@@ -3117,6 +3117,7 @@ dependencies = [
  "commonty-ai-engine",
  "commonty-ai-runtime",
  "commonty-voice",
+ "libloading 0.8.9",
  "serde",
  "serde_json",
  "sha2 0.10.9",

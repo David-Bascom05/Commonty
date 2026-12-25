@@ -67,7 +67,7 @@ crate::listen: impl Drop for Listener
 crate::listen: impl Listener
 crate::listen: impl Listener :: pub fn finish(&mut self) -> Result<String, String>
 crate::listen: impl Listener :: pub fn hear(&mut self, pcm: &[f32]) -> Result<String, String>
-crate::listen: impl Listener :: pub fn open(files: &[std::path::PathBuf; 4], library: Option<&Path>) -> Result<Listener, String>
+crate::listen: impl Listener :: pub fn open(files: &[PathBuf; 4], given: Option<&Path>) -> Result<Listener, String>
 crate::listen: impl Listener :: pub unsafe fn from_functions(model: *mut c_void, hear: Hear, close: Close) -> Listener
 crate::listen: pub struct Listener
 crate::listen: pub type Close = unsafe extern "C" fn(*mut c_void)
