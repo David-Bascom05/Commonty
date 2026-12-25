@@ -388,9 +388,11 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   file that cannot be read is neither used nor written over; a damaged one
   is put aside and a new one begins.
 - When another device saved edits to the photo while it was open here, Save
-  asks first: Use mine or Keep theirs. The ones not chosen are not lost: the
-  other device's are kept in the marks' record until the next save, on every
-  device, and one's own as the draft; Undo or Redo in the editor brings them.
+  asks first: Use mine or Keep theirs. It compares with what is stored at that
+  moment, edits put aside by an earlier join included. The ones not chosen are
+  not lost: the other device's are kept in the marks' record, on every device,
+  until a save by someone who was shown them, and one's own as the draft; Undo
+  or Redo in the editor brings them.
   Two devices that save without having seen each other show the later, with
   the other kept the same way.
 - The editor opens on what was saved. Rotate turns by quarters, flips, and
