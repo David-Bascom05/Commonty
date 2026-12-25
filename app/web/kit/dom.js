@@ -25,6 +25,12 @@ export function icon(name, size) {
 
 // a custom element that builds its insides once, when first put on the page
 export class Kit extends HTMLElement {
+  // made before its part was loaded (a screen asks for its own as it opens):
+  // what was set on it meanwhile is set again
+  constructor() {
+    super();
+    for (const [k, v] of Object.entries(this)) { delete this[k]; this[k] = v; }
+  }
   connectedCallback() {
     if (this.built) return;
     this.built = true;

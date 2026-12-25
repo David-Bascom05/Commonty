@@ -74,3 +74,16 @@ test("a first toast goes in the place the page began with", async () => {
   assert.equal(document.body.querySelectorAll(".c-toasts").length, 1);
   close();
 });
+
+test("the input's own limits are set, 0 too, and none that was not given", async () => {
+  const f = el("c-field", { label: "Minutes", type: "number", min: 0, max: 0, step: 0.5, maxlength: 4 });
+  document.body.append(f);
+  for (const _ of [0, 1]) {
+    assert.deepEqual([f.input.min, f.input.max, f.input.step, f.input.maxLength], [0, 0, 0.5, 4]);
+    f.label = "Hours";
+    await settled();
+  }
+  const bare = el("c-field", { label: "Name", max: null });
+  document.body.append(bare);
+  for (const k of ["min", "max", "step", "maxLength"]) assert.ok(!(k in bare.input), k);
+});
