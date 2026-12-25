@@ -202,7 +202,8 @@ jobs:
             esac
           done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
             exit
           fi
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
@@ -383,7 +384,8 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
-            cargo build --profile test "${p[@]}" --lib --bins
+            # with the examples, the tests' features are on
+            cargo build --profile test "${p[@]}" --lib --bins --examples
           else
             cargo test --no-run "${p[@]}"
           fi

@@ -1148,8 +1148,9 @@ index's.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
   scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
-  restore gives each unchanged file its time at the commit the cache was built
-  at. Only the crates a change touches, and those above them, are built.
+  restore gives each file the time its content first came to the cache
+  (`cache.py`, kept beside it). A crate built before that is built again,
+  whichever run built it; only what a change touches, and what stands on it.
 - GitHub keeps 10 GB and drops the least used. Each entry has a budget
   (`cache.py`, `BUDGET`), under 9 GB together, and the `caches` job, the only
   one that may delete any, drops what was replaced.
