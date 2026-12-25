@@ -103,7 +103,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let marks = kept["edits"]["markup"].clone();
     assert!(marks[0].get("opacity").is_none() && marks[1]["opacity"] == 0.25, "{marks}");
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": null, "over": kept["edits"] })).unwrap();
-    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "made": null, "apart": null, "draft": null }));
+    assert_eq!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap(), serde_json::json!({ "edits": null, "made": null, "apart": [], "draft": null }));
     // edits not saved are kept on this device through a lock, and end when saved
     let half = serde_json::json!({ "markup": [mark(0.3, Some(0.5))] });
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": half, "over": null })).unwrap();
@@ -114,10 +114,10 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "edits", "id": id })).unwrap()["draft"].is_null());
     // over edits that are not there any more: not saved, and said
     let asked = ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": null })).unwrap();
-    assert!(asked["changed"] == true && asked["there"]["markup"][0]["opacity"] == 0.5, "{asked}");
-    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "instead": half })).unwrap(), serde_json::json!({ "ok": true }));
+    assert!(asked["changed"] == true && asked["there"]["markup"][0]["opacity"] == 0.5 && asked["unseen"][0] == asked["there"], "{asked}");
+    assert_eq!(ask(serde_json::json!({ "do": "edit", "id": id, "recipe": { "turns": 1 }, "over": half, "seen": [half], "instead": [half] })).unwrap(), serde_json::json!({ "ok": true }));
     let kept = ask(serde_json::json!({ "do": "edits", "id": id })).unwrap();
-    assert!(kept["edits"]["turns"] == 1 && kept["apart"]["markup"][0]["opacity"] == 0.5, "{kept}");
+    assert!(kept["edits"]["turns"] == 1 && kept["apart"][0]["markup"][0]["opacity"] == 0.5, "{kept}");
     ask(serde_json::json!({ "do": "edit", "id": id, "recipe": half, "over": { "turns": 1 } })).unwrap();
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": { "turns": 1 }, "over": half })).unwrap();
     ask(serde_json::json!({ "do": "draft", "id": id, "recipe": null })).unwrap();

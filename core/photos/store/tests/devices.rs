@@ -218,7 +218,7 @@ fn marks_are_as_solid_on_every_device() {
     let mut w = world();
     let id = w.id;
     let recipe = |x: f32, o: f32| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": [{ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o }] })).unwrap() };
-    let edit = |w: &mut World, d: usize, now, r: Option<Recipe>| { let (b, p) = &mut w.devices[d]; p.edit(b, &id, now, r, None) };
+    let edit = |w: &mut World, d: usize, now, r: Option<Recipe>| { let (b, p) = &mut w.devices[d]; p.edit(b, &id, now, r) };
     let on = |w: &World, d: usize| marks::read(&w.devices[d].0, w.devices[d].1.library().get(&id).unwrap()).unwrap();
     edit(&mut w, 0, T + 1, Some(recipe(0.1, 0.3))).unwrap();
     w.sync();
@@ -228,7 +228,7 @@ fn marks_are_as_solid_on_every_device() {
     edit(&mut w, 1, T + 5, Some(recipe(0.3, 0.6))).unwrap();
     w.sync();
     for d in 0..2 { assert_eq!((on(&w, d).edits, on(&w, d).made), (Some(recipe(0.2, 0.4)), None), "device {d}"); }
-    for d in 0..2 { assert_eq!(on(&w, d).apart, Some(recipe(0.3, 0.6)), "device {d}: the other is kept"); }
+    for d in 0..2 { assert_eq!(on(&w, d).apart, [recipe(0.3, 0.6)], "device {d}: the other is kept"); }
     // refused: nothing of it is kept
     assert!(edit(&mut w, 0, T + 10, Some(recipe(0.2, 1.5))).is_err());
     assert_eq!(on(&w, 0).edits, Some(recipe(0.2, 0.4)));
@@ -255,18 +255,18 @@ fn an_edit_over_another_devices_is_asked_about() {
     let id = w.id;
     let turned = |turns| Some(Recipe { turns, ..Default::default() });
     // its clock runs a day ahead
-    { let (b, p) = &mut w.devices[1]; assert_eq!(p.edit_over(b, &id, T + 86_400, turned(1), None, None).unwrap(), None); }
+    { let (b, p) = &mut w.devices[1]; assert_eq!(p.edit_over(b, &id, T + 86_400, turned(1), None, &[], &[]).unwrap(), None); }
     for d in [1, 0] { w.devices[d].0.client().sync().unwrap(); }
     let (b, p) = &mut w.devices[0];
-    assert_eq!(p.edit_over(b, &id, T + 5, turned(2), None, None).unwrap().unwrap().edits, turned(1));
+    assert_eq!(p.edit_over(b, &id, T + 5, turned(2), None, &[], &[]).unwrap().unwrap().there, turned(1));
     assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, turned(1), "nothing saved");
     // the same edit made twice is no question
-    assert_eq!(p.edit_over(b, &id, T + 5, turned(1), None, None).unwrap(), None);
-    assert_eq!(p.edit_over(b, &id, T + 6, turned(2), turned(1), turned(1)).unwrap(), None);
+    assert_eq!(p.edit_over(b, &id, T + 5, turned(1), None, &[], &[]).unwrap(), None);
+    assert_eq!(p.edit_over(b, &id, T + 6, turned(2), turned(1), &[], turned(1).as_slice()).unwrap(), None);
     w.sync();
     for (b, p) in &w.devices {
         let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
-        assert_eq!((e.edits, e.made, e.apart), (turned(2), None, turned(1)));
+        assert_eq!((e.edits, e.made, e.apart), (turned(2), None, turned(1).into_iter().collect()));
     }
 }
 
@@ -294,9 +294,9 @@ fn not_written(away: bool) {
     let recipe = |marks: &[(f32, f32)]| -> Recipe { serde_json::from_value(serde_json::json!({ "markup": marks.iter().map(|(x, o)| serde_json::json!({ "kind": "arrow", "from": { "x": x, "y": 0.1 }, "to": { "x": 0.9, "y": 0.9 }, "color": "#ff0000", "width": 0.01, "opacity": o })).collect::<Vec<_>>() })).unwrap() };
     let was = recipe(&[(0.1, 0.3), (0.2, 0.4)]);
     let (b, p) = &mut w.devices[0];
-    p.edit(b, &id, T + 1, Some(was.clone()), None).unwrap();
+    p.edit(b, &id, T + 1, Some(was.clone())).unwrap();
     for (n, r) in [recipe(&[(0.1, 0.9)]), recipe(&[(0.5, 0.5)]), recipe(&[(0.1, 0.8), (0.2, 0.7)])].into_iter().enumerate() {
-        assert!(p.edit(&NoEntries(b, away), &id, T + 2 + n as i64, Some(r), None).is_err());
+        assert!(p.edit(&NoEntries(b, away), &id, T + 2 + n as i64, Some(r)).is_err());
         p.refresh(b).unwrap();
         let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
         assert_eq!((e.edits, e.made), (Some(was.clone()), None), "after {} failed", n + 1);
@@ -306,6 +306,70 @@ fn not_written(away: bool) {
     assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, Some(was)); }
     // and one that is written is what is there
     let now = recipe(&[(0.1, 0.6)]);
-    p.edit(b, &id, T + 30, Some(now.clone()), None).unwrap();
+    p.edit(b, &id, T + 30, Some(now.clone())).unwrap();
     assert_eq!(marks::read(b, p.library().get(&id).unwrap()).unwrap().edits, Some(now));
+}
+
+// the editor is open here on the photo without edits; other devices save, one
+// after the other, before Save here. Each of theirs is asked about once and
+// kept, whichever of them the join shows
+#[test]
+fn edits_that_come_while_the_editor_is_open_are_each_asked_about() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns: u8| Recipe { turns, flip: true, ..Default::default() };
+    // `mine_first`: saved here once already, over nothing, while theirs was on its way
+    for (mine_first, clock) in [(false, 0), (true, 50), (true, 0)] {
+        let mut w = world();
+        let id = w.id;
+        let mine = Recipe { brightness: 0.2, ..Default::default() };
+        let (mut over, mut seen) = (None, vec![]);
+        if mine_first {
+            let (b, p) = &mut w.devices[0];
+            assert_eq!(p.edit_over(b, &id, T + 20, Some(mine.clone()), None, &[], &[]).unwrap(), None);
+            over = Some(mine.clone());
+        }
+        let last = Recipe { brightness: 0.4, ..Default::default() };
+        for n in [1, 2] {
+            // the other device, which has not heard of any here
+            let (b, p) = &mut w.devices[1];
+            p.edit(b, &id, T + clock + n, Some(turned(n as u8))).unwrap();
+            for d in [1, 0, 1] { w.devices[d].0.client().sync().unwrap(); }
+            // no look at Photos in between: Save meets what is stored
+            let (b, p) = &mut w.devices[0];
+            let asked = p.edit_over(b, &id, T + 100, Some(last.clone()), over.clone(), &seen, &[]).unwrap();
+            let asked = asked.unwrap_or_else(|| panic!("not asked: {mine_first} {clock} {n}: {:?}", marks::read(b, p.library().get(&id).unwrap())));
+            assert_eq!(asked.unseen, [turned(n as u8)], "{mine_first} {clock} {n}");
+            // Keep theirs, or closed: seen by now
+            seen.extend(asked.unseen);
+            over = asked.there;
+        }
+        let (b, p) = &mut w.devices[0];
+        assert_eq!(p.edit_over(b, &id, T + 100, Some(last.clone()), over, &seen, &[turned(2)]).unwrap(), None);
+        w.sync();
+        for (b, p) in &w.devices {
+            let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+            assert_eq!((e.edits, e.made, e.apart), (Some(last.clone()), None, vec![turned(2)]), "{mine_first} {clock}");
+        }
+    }
+}
+
+// both came before Save: one question, and none of the two is lost
+#[test]
+fn two_edits_that_came_are_one_question() {
+    use commonty_photos_core::recipe::Recipe;
+    let turned = |turns: u8| Recipe { turns, flip: true, ..Default::default() };
+    let (mine, mut w) = (Recipe { brightness: 0.2, ..Default::default() }, world());
+    let id = w.id;
+    // the two others save without having seen each other
+    for d in [0, 1] { let (b, p) = &mut w.devices[d]; p.edit(b, &id, T + 1 + d as i64, Some(turned(1 + d as u8))).unwrap(); }
+    w.sync();
+    let (b, p) = &mut w.devices[0];
+    let asked = p.edit_over(b, &id, T + 5, Some(mine.clone()), None, &[], &[]).unwrap().expect("asked");
+    assert_eq!((&asked.there, &asked.unseen), (&Some(turned(2)), &vec![turned(2), turned(1)]));
+    // the one that is stored was shown, the one beside it was not
+    let again = p.edit_over(b, &id, T + 5, Some(mine.clone()), asked.there.clone(), &[], &[]).unwrap().expect("asked");
+    assert_eq!(again.unseen, [turned(1)]);
+    assert_eq!(p.edit_over(b, &id, T + 5, Some(mine.clone()), asked.there, &asked.unseen, &asked.unseen).unwrap(), None);
+    let e = marks::read(b, p.library().get(&id).unwrap()).unwrap();
+    assert_eq!((e.edits, e.apart.len()), (Some(mine), 2));
 }
