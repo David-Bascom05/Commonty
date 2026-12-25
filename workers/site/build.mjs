@@ -18,7 +18,7 @@ const EDIT = `https://github.com/${REPO}/edit/main/`;
 
 export const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-// ---- Markdown: headings, paragraphs, lists, fenced code, a "> " note,
+// ---- Markdown: headings, paragraphs, lists and lists in them, fenced code, a "> " note,
 // **bold**, *em*, `code` and [links](url), the site's own written in full
 // (https://commonty.org/...) so the repository's link check passes them;
 // nothing else is meant to be in it
@@ -39,6 +39,32 @@ export const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a-
 const NOTE_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B4510" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
 
 export { frontMatter };
+
+const ITEM = /^(- |\d+\. )/;
+
+// The list that begins at line `i`: its html, its words and the line after it.
+// What is indented under an item is a list of its own or more of its words; a
+// numbered list that goes on after something else keeps its numbers
+function list(lines, i) {
+  const ordered = lines[i][0] !== "-";
+  const first = ordered ? parseInt(lines[i], 10) : 1;
+  const items = [], words = [];
+  while (i < lines.length && ITEM.test(lines[i])) {
+    const said = [lines[i++].replace(ITEM, "")];
+    const under = [];
+    for (; i < lines.length && /^ {2,}\S/.test(lines[i]); i++) {
+      const l = lines[i].trim();
+      if (ITEM.test(l)) under.push(l);
+      else if (under.length) under[under.length - 1] += ` ${l}`;
+      else said.push(l);
+    }
+    const [inner, innerWords] = under.length ? list(under, 0) : ["", ""];
+    items.push(`<li>${inline(said.join(" "))}${inner}</li>`);
+    words.push(...said, ...(innerWords ? [innerWords] : []));
+  }
+  const tag = ordered ? "ol" : "ul";
+  return [`<${tag}${first === 1 ? "" : ` start="${first}"`}>${items.join("")}</${tag}>`, words.join(" "), i];
+}
 
 // html, the h2s for "On this page", the first paragraph's text, and plain text
 export function markdown(src) {
@@ -85,19 +111,12 @@ export function markdown(src) {
       text.push(note.join(" "));
       continue;
     }
-    const li = /^(- |\d+\. )/.exec(line);
-    if (li) {
+    if (ITEM.test(line)) {
       flush();
-      const ordered = li[1] !== "- ";
-      const items = [];
-      for (; i < lines.length && /^(- |\d+\. )/.test(lines[i]); i++) {
-        let item = lines[i].replace(/^(- |\d+\. )/, "");
-        for (; i + 1 < lines.length && /^ {2,}\S/.test(lines[i + 1]); i++) item += " " + lines[i + 1].trim();
-        items.push(item);
-      }
-      const tag = ordered ? "ol" : "ul";
-      out.push(`<${tag}>${items.map((x) => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
-      text.push(items.join(" "));
+      const [html, words, next] = list(lines, i);
+      out.push(html);
+      text.push(words);
+      i = next;
       continue;
     }
     if (/^# /.test(line)) throw new Error(`use front matter for the title: ${line}`);
