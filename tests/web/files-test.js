@@ -247,6 +247,40 @@ const tests = {
     await until("all in", () => !store.holds() && document.querySelector(".fs-sending").hidden);
     check("nothing is held then", device.left.at(-1).holds === false);
   },
+  async "a finger held on a row picks it, also while files come in, and another finger changes nothing"() {
+    const many = Array.from({ length: 300 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`);
+    await fresh(["In/x.txt", ...many]);
+    const store = await import("/screens/files/store.js");
+    let n = 0;
+    const view = () => { n++; device.things.push({ name: `g${n}.txt`, size: 5, time: now }); return { active: true, paused: false, count: 500, done: n, total: 2500, sent: n * 5, left: null, asks: 0, items: [{ id: n, name: `g${n + 1}.txt`, size: 5, sent: 0, state: "sending" }] }; };
+    Object.assign(device.more, { uploads: view, pick: view });
+    store.upload({ do: "pick", to: "", folders: false });
+    const one = { pointerId: 11, pointerType: "touch", isPrimary: true, buttons: 1 }, two = { ...one, pointerId: 12, isPrimary: false };
+    const at = row("f002.txt"), [x, y] = mid(at);
+    pointer(at, "down", x, y, one);
+    const begun = n;
+    // the other comes and goes, and slides, on another row
+    const other = row("f006.txt"), [a, b] = mid(other);
+    pointer(other, "down", a, b, two); pointer(other, "move", a, b + 60, two); pointer(other, "up", a, b + 60, two);
+    await until("held", () => picked().length);
+    check("the held one alone", picked().join() === "f002.txt", picked());
+    await until("files came in meanwhile", () => n > begun + 2);
+    check("its row is still there", at.isConnected);
+    // carried by the first; the other's moves and lifting do not count
+    const [c, d] = mid(row("In"));
+    pointer(at, "move", x, y - 30, one); pointer(at, "move", c, d, one);
+    pointer(other, "down", a, b, two); pointer(other, "move", a, b, two);
+    check("it is over the folder", row("In").classList.contains("into") && all(".fs-ghost").length === 1);
+    pointer(other, "up", a, b, two);
+    check("still carried", all(".fs-ghost").length === 1 && !device.asked.some((q) => q.do === "move"), device.asked);
+    pointer(at, "up", c, d, one);
+    await until("moved", () => device.asked.some((q) => q.do === "move"));
+    check("that one, into the folder", JSON.stringify(device.asked.at(-1)) === '{"do":"move","names":["f002.txt"],"to":"In"}', device.asked.at(-1));
+    device.more.uploads = () => ({ active: false, paused: false, count: n, done: n, total: 5, sent: 5, left: null, asks: 0, items: [] });
+    await until("all in", () => !store.holds());
+    await until("what came in", () => row(`g${n}.txt`));
+    check("nothing is held back once no finger is down", picked().length === 0, picked());
+  },
   async "small pictures are asked for where the list stands, not where it was scrolled past"() {
     performance.setResourceTimingBufferSize(20_000);
     performance.clearResourceTimings();

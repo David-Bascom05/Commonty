@@ -189,3 +189,9 @@ Files on the clipboard go into the open folder, 100 MB each at most: they come
 through the page, which gets no path. A taken name becomes "name (2)". With no
 file on the clipboard, Ctrl+V copies what was copied in Files. Test:
 `what_is_pasted_goes_beside_what_is_there` (`uploads.rs`).
+
+## Touch
+
+A tap opens, or picks while something is picked. A row held 450 ms is picked,
+and carried when the finger moves after that; moved before, the finger scrolls.
+The row's button has the menu.
