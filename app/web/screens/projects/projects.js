@@ -20,6 +20,7 @@ import * as initiatives from "./initiatives.js";
 import { description, longText, written } from "./written.js";
 import { landing, moved, nudge, stays } from "./order.js";
 import { HEALTH_WORD, OTHER_DAY, PRIORITY, PROJECT_ICONS, PROJECT_SYMBOLS, STATE_WORD, SYMBOLS, dayFrom, dot, dress, face, healthMark, initials, itemsOf, markOfStatus, priorityMark, projectIcon, shortDate, symbol } from "./symbols.js";
+import { finder } from "./finder.js";
 import { act, addLine, backLink, drawIdle, field, growing, inPlace, note, seg } from "./parts.js";
 
 const ask = (action) => invoke("projects", { action });
@@ -53,7 +54,7 @@ const shapes = new Map();
 // how the person lays it out, and stays)
 export function forgetSession() {
   home = null; broken = null; metas.clear(); lists.clear(); issues.clear(); roadmapAns = null; projectAns.clear(); cycleAns.clear();
-  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = [];
+  place = { kind: "mine" }; root = null; selected = new Set(); cursor = 0; anchor = null; shownRows = []; pendingG = 0; trail = []; recent = [];
   views.clear(); held = null; seenAt.clear(); drafts.clear(); halfUpdates.clear(); unmade.clear(); saidMany = null; drawnAt = ""; dragged = [];
   inbox.forget(); links.forget(); ex.forget(); forgetCalendar(); settings.forget();
 }
@@ -193,6 +194,7 @@ export const screens = {
 function moveTo(p, saved = null) {
   const was = place;
   place = p;
+  visited(p);
   selected = new Set();
   cursor = 0;
   draw();
@@ -1122,7 +1124,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Down / up, or the next / previous issue"], ["Alt Shift ↑ / ↓", "Move the issue up / down"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
-  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Find anything"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -1992,40 +1994,51 @@ function drawCycles() {
 
 // ---- search and the command menu ----
 
+// issues and projects opened since the app was unlocked, the latest first
+let recent = [];
+function visited(p) {
+  if (!["issue", "project"].includes(p.kind)) return;
+  recent = [{ kind: p.kind, id: p.id, team: p.team, project: p.project }, ...recent.filter((x) => x.id !== p.id || x.project !== p.project)].slice(0, 9);
+}
+
+const foundIssue = (r) => ({ label: `${r.key} ${r.title}`, mark: () => markOfStatus(meta(r.team), statusOf(meta(r.team), r.status)), run: () => openIssue(r.id) });
+const foundProject = (p, t) => ({ label: p.name, sub: t.name, mark: () => icon(projectIcon(p), 16), run: () => moveTo({ kind: "project", team: t.id, project: p.id, from: place.kind === "issue" ? place.from : place }) });
+
 function openSearch(text) {
-  if (!text?.trim()) return;
-  picker(`Issues matching "${text}"`, ask({ do: "search", text }).then((r) => r.rows.map((x) => ({ value: x.id, label: `${x.key} ${x.title}` }))),
-    { none: `No issue matches "${text}"`, onpick: (id) => openIssue(id) });
+  if (!document.querySelector(".c-veil")) find(text ?? "", true);
 }
 
 function commandMenu() {
-  if (document.querySelector(".c-veil")) return;
-  const ids = targets();
-  const cmds = [
-    ["New issue", () => createIssue()], ...(root.querySelector(".pj-filter") ? [["Filter", () => filterMenu(shape())]] : []), ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
-    ["Go to Inbox", () => moveTo({ kind: "inbox" })], ["Notification settings", () => moveTo({ kind: "notify" })], ["Settings", () => openSettings()],
-    ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })], ["Go to Initiatives", () => moveTo({ kind: "initiatives" })],
-    ...(home?.teams ?? []).flatMap((t) => [
-      [`Go to ${t.name} triage`, () => moveTo({ kind: "list", team: t.id, scope: "triage" })],
-      [`Go to ${t.name} issues`, () => moveTo({ kind: "list", team: t.id, scope: "" })],
-      [`Go to ${t.name} deleted issues`, () => moveTo({ kind: "list", team: t.id, scope: "deleted" })],
-      [`Go to ${t.name} projects`, () => moveTo({ kind: "projects", team: t.id })],
-      [`Go to ${t.name} cycles`, () => moveTo({ kind: "cycles", team: t.id })],
-      [`Go to ${t.name} Gantt`, () => moveTo({ kind: "gantt", team: t.id })],
-      [`Go to ${t.name} time and money`, () => moveTo({ kind: "time", team: t.id })],
-      [`Go to ${t.name} reports`, () => moveTo({ kind: "reports", team: t.id })],
-      [`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id })],
-    ]),
-  ];
-  const open = place.kind === "project" ? projectAns.get(place.project) : null;
-  if (open) cmds.unshift(["Delete project", () => deleteProject(open.project, open.team.id)]);
-  if (ids.length) {
-    cmds.unshift(...issueActions(ids).map(([label, run]) => [`Set ${label.toLowerCase()}`, run]), ["Assign to me", () => setField(ids, "assignee", home?.me)],
-      ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
-      ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
-      ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
-  }
-  picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
+  if (!document.querySelector(".c-veil")) find("", false);
+}
+
+// all that can be done and gone to from here, with the key of what has one
+function find(text, first) {
+  const ids = targets(), teams = home?.teams ?? [], open = place.kind === "project" ? projectAns.get(place.project) : null;
+  const c = (label, run, hint) => ({ label, run, hint });
+  const to = (label, p, hint) => c(`Go to ${label}`, () => moveTo(p), hint);
+  const these = ids.length ? [...issueActions(ids).map(([label, run, hint]) => c(`Set ${label.toLowerCase()}`, run, hint)), c("Assign to me", () => setField(ids, "assignee", home?.me), "I"),
+    c("Copy branch name", () => copyBranch(), "Ctrl B"), c("Link pull request", () => links.linkPull(ids[0])),
+    c("Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }),
+    c("Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))), c("Delete", () => deleteIssues(ids))] : [];
+  finder({ text, first,
+    issues: async (typed) => (await ask({ do: "search", text: typed })).rows.map((r) => ({ ...foundIssue(r), exact: r.key?.toLowerCase() === typed.toLowerCase() })),
+    groups: [
+      { name: ids.length > 1 ? `${ids.length} issues` : shownRow(ids[0])?.key ?? "Issue", items: these },
+      { name: "Recent", items: recent.filter((x) => (x.id ?? x.project) !== (place.id ?? place.project)).map((x) => {
+        const r = x.kind === "issue" && rowOf(x.id), p = x.project && meta(x.team)?.projects.find((y) => y.id === x.project);
+        return r && !r.deleted ? foundIssue(r) : p ? foundProject(p, meta(x.team)) : null;
+      }).filter(Boolean) },
+      { name: "Projects", typed: true, items: teams.flatMap((t) => (meta(t.id)?.projects ?? []).map((p) => foundProject(p, meta(t.id)))) },
+      { name: "Views", typed: true, items: teams.flatMap((t) => t.views.map((v) => ({ label: v.name, sub: t.name, mark: () => icon("filter", 16), run: () => moveTo({ kind: "list", team: t.id, scope: "", view: v.id }) }))) },
+      { name: "Do", items: [...(open ? [c("Delete project", () => deleteProject(open.project, open.team.id))] : []), c("New issue", () => createIssue(), "C"),
+        ...(root.querySelector(".pj-filter") ? [c("Filter", () => filterMenu(shape()), "F")] : []), c("Undo", () => undoLast(), "Ctrl Z"), c("Do again", () => undoLast(true), "Ctrl Shift Z"),
+        c("New team", () => newTeam()), ...(place.team ? [c("New project", () => newProject())] : []), ...teams.map((t) => c(`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id }))), c("Keys", keyList, "?")] },
+      { name: "Go to", items: [to("Inbox", { kind: "inbox" }, "G then I"), to("My issues", { kind: "mine" }, "G then M"), to("Roadmap", { kind: "roadmap" }, "G then R"), to("Initiatives", { kind: "initiatives" }),
+        ...teams.flatMap((t) => [["triage", "list", "triage"], ["issues", "list", ""], ["projects", "projects"], ["cycles", "cycles"], ["Gantt", "gantt"], ["time and money", "time"], ["reports", "reports"], ["deleted issues", "list", "deleted"]]
+          .map(([name, kind, scope]) => to(`${t.name} ${name}`, { kind, team: t.id, ...(scope === undefined ? {} : { scope }) }))),
+        c("Settings", () => openSettings()), c("Notification settings", () => moveTo({ kind: "notify" }))] },
+    ] });
 }
 
 ex.lend({

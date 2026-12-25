@@ -98,6 +98,7 @@ FILES = {
     "tests/web/music.test.mjs": (".github/tests/test_web.py", "tests/web/music.test.mjs"),
     "tests/web/movies.test.mjs": (".github/tests/test_web.py", "tests/web/movies.test.mjs"),
     "tests/web/projects_filters.test.mjs": (".github/tests/test_web.py", "tests/web/projects_filters.test.mjs"),
+    "tests/web/projects_finder.test.mjs": (".github/tests/test_web.py", "tests/web/projects_finder.test.mjs"),
     "tests/web/projects_written.test.mjs": (".github/tests/test_web.py", "tests/web/projects_written.test.mjs"),
     "tests/web/projects_order.test.mjs": (".github/tests/test_web.py", "tests/web/projects_order.test.mjs"),
     "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),

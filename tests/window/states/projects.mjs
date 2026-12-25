@@ -36,6 +36,7 @@ const APP = `(() => {
     apps: () => ({ apps: {}, running: {} }), org: () => [],
     projects: (a) => ({ home, team,
       list: () => list(a), ...Object.fromEntries(Object.entries(extras).map(([k, f]) => [k, () => f(a)])),
+      search: () => ({ rows: issues }),
       issue: () => ({ issue: issues[1], description: "Two coats", creator: "ann", creatorName: "Ann", subs: [issues[0]], relations: [{ id: "r", kind: "blocks", outgoing: true, other: "i3", key: "HM-3", title: "Buy the paint", status: "s2" }], comments: [{ id: "c", text: "Bought the paint", by: "ann", name: "Ann", at: now - 60, mine: true }], activity: [], branch: "ann/hm-2-an-issue-with-a-title-that-is-a-good-deal-longer", parentIssue: null, declineReason: null, team: team(), extras: null }),
       issueLinks: () => ({ links: [], rung: "owner", subscribed: true, muted: false }), projectLinks: () => ({ links: some([{ id: "w1", kind: "web", url: "https://example.com/plan", title: "The floor plan, as the builder drew it in the end", open: true }, { id: "w2", kind: "web", url: "https://www.example.com/a/b", title: "", open: true }, { id: "w3", kind: "page", ref: "p", title: "House rules", open: true }]), pulls: [], rung: "owner", subscribed: true }),
       project: () => ({ project: projects[1], milestones: [{ id: "m", name: "Keys", date: day(9), issues: 4, done: 1 }], updates: [{ id: "u", health: "onTrack", text: "On the way", by: "ann", name: "Ann", at: now - 9e4 }], team: team(), today: day(0), extras: {} }),
@@ -250,6 +251,43 @@ async function reading(p) {
     return found; })()`);
 }
 
+// Ctrl+K and the header's search: one list. What is typed is matched in any
+// order, issues come from the app and never move the row the keyboard is at,
+// a late answer to what was typed before is left out
+async function finding(p) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q);
+    const no = (what, ok) => { if (!ok) found.push("finding: " + what); }, core = window.__TAURI__.core, was = core.invoke, waits = [];
+    const rows = (await was("projects", { action: { do: "list", team: "T" } })).rows, two = Object.values(rows).slice(0, 2);
+    core.invoke = (c, a) => (a?.action?.do === "search" ? new Promise((ok) => waits.push({ text: a.action.text, ok })) : was(c, a));
+    const labels = () => [...document.querySelectorAll(".pj-find .pj-opt .words")].map((x) => x.textContent), at = () => $(".pj-find .pj-opt.at .words")?.textContent;
+    const type = (t) => { $(".pj-pick-find").value = t; $(".pj-pick-find").dispatchEvent(new Event("input", { bubbles: true })); };
+    const press = (k, more = {}) => ($(".pj-pick-find") ?? document).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
+    m.go("projects", { place: { kind: "project", team: "T", project: "P" } }); await wait(200);
+    m.go("projects", { place: { kind: "inbox" } }); await wait(200);
+    press("k", { ctrlKey: true }); await wait(80);
+    no("no key beside what has one", [...document.querySelectorAll(".pj-find .pj-opt")].some((o) => o.textContent.startsWith("New issue") && o.querySelector("kbd")?.textContent === "C"));
+    no("the project just open is not among the recent", $(".pj-find .pj-find-head").textContent === "Recent");
+    type("road go"); await wait(20);
+    no("words in another order find nothing: " + labels(), at() === "Go to Roadmap");
+    type("go to"); press("ArrowDown"); press("ArrowDown"); const kept = at();
+    waits.find((x) => x.text === "road go").ok({ rows: two }); await wait(30);
+    no("an answer to what was typed before is shown", !labels().some((l) => l.startsWith(two[0].key)));
+    waits.at(-1).ok({ rows: two }); await wait(30);
+    no("the answer moves the keyboard from " + kept + " to " + at(), at() === kept && labels().some((l) => l.startsWith(two[0].key)));
+    type("qq"); press("Enter"); await wait(20);
+    no("Enter did something before anything was found", $(".pj-find"));
+    waits.at(-1).ok({ rows: two }); await wait(200);
+    no("what was entered does not open once it is found", !$(".pj-find") && $(".pj-issue"));
+    m.go("projects", { place: { kind: "inbox" } }); await wait(150);
+    $("c-header input").value = "o"; $("c-header input").dispatchEvent(new Event("input", { bubbles: true })); $("c-header").dispatchEvent(new CustomEvent("search", { detail: "o" })); await wait(50);
+    no("the header's search does not open the list, with what was typed", $(".pj-pick-find")?.value === "o" && !labels().length);
+    waits.at(-1)?.ok({ rows: two }); await wait(30);
+    no("a search does not start with the issues", labels()[0]?.startsWith(two[0].key) && labels().length > 2);
+    press("Escape"); await wait(30); core.invoke = was;
+    return found; })()`);
+}
+
 // A project's page is a document: its name, summary and properties are changed
 // where they stand, a web page is opened by its title, an update written there
 async function document_(p) {
@@ -285,7 +323,7 @@ await look({
   app: APP,
   views,
   also: async (p, mode, width) => {
-    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p)];
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width), ...await picked(p, width), ...await document_(p), ...await reading(p), ...await finding(p)];
     if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];

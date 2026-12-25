@@ -358,8 +358,12 @@ links         Git links, page links, attachments (Integrations)
   who leaves the status at Triage). Accept (to a status, with assignee),
   Decline (cancelled, with a reason), Duplicate of, Snooze. Anyone with
   Write triages.
-- The command menu (Ctrl+K, Cmd+K on a Mac) runs every action on the
-  selection by name.
+- One list to find anything (Ctrl+K, Cmd+K on a Mac, and the header's
+  search): every action on the selection by name with its key, what was opened
+  last, projects, views, where to go, and issues. Words match in any order.
+  The rest is there at once; issues come in after it from this device's own
+  index and never move the row the keyboard is at. An issue's number typed
+  whole comes first. What was opened last is forgotten at a lock.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
   copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,

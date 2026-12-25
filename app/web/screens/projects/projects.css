@@ -162,6 +162,14 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-opt { display: flex; align-items: center; gap: var(--s2); padding: 7px var(--s2); border: 0; background: none; text-align: left; border-radius: var(--r-sm); cursor: pointer; }
 .pj-opt.at, .pj-opt:hover { background: var(--picked); }
 .pj-opt > span:not(.icon) + .icon { margin-left: auto; color: var(--green); }
+.pj-find-head { padding: var(--s3) var(--s2) var(--s1); font: 600 var(--t-xs)/1.3 var(--sans); color: var(--ink-3); }
+.pj-find { contain: inline-size; } /* a long title is cut, not the popup made wider than a phone */
+.pj-find .words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-find .sub { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--t-sm); }
+.pj-find .icon, .pj-find .pj-opt > :first-child:not(.words) { flex: none; }
+.pj-find kbd { flex: none; margin-left: auto; color: var(--ink-3); }
+.pj-find-none { min-height: 20px; margin: 0; padding: var(--s3) var(--s2); color: var(--ink-3); }
+@media (pointer: coarse) { .pj-find kbd { display: none; } .pj-find .pj-opt { min-height: 46px; } }
 .pj-create .c-popup-body { display: block; }
 .pj-create .c-popup-foot { flex-wrap: wrap; } .pj-create .c-popup-foot .pj-discard { margin-right: auto; }
 .pj-create-body { display: flex; flex-direction: column; gap: var(--s3); }
@@ -178,8 +186,8 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s4); margin: 0; }
 .pj-keys dt { text-align: right; }
 .pj-keys dd { margin: 0; }
-.pj-keys kbd { font: 600 12px var(--mono); }
-.pj-keys kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bar); }
+.pj-keys kbd, .pj-find kbd { font: 600 12px var(--mono); }
+.pj-keys kbd, .pj-find kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bar); }
 
 /* one issue: the text the whole width but for its properties' column */
 .pj-issue { padding: var(--s3) var(--s4) var(--s14); display: flex; flex-direction: column; gap: var(--s3); }
