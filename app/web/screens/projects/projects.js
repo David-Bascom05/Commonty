@@ -156,7 +156,7 @@ export const screens = {
   projects: {
     frame: "app", service: "Projects", placeholder: "Search issues",
     render: (params) => {
-      if (params.place) place = params.place;
+      if (params.place) { place = params.place; selected = new Set(); cursor = 0; } // what was picked is the last page's
       root = el("div", { className: "pj-page" });
       // read with the first screen of Projects, not at the start (kit/late.js)
       const page = root;

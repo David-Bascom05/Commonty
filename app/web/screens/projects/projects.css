@@ -290,7 +290,7 @@ button.pj-sym:hover, button.pj-sym[aria-expanded="true"] { background: var(--pic
 .pj-tl-place { height: 24px; border: 1px dashed var(--edge); background: var(--paper); border-radius: 7px; font-size: 12px; color: var(--ink-4); cursor: pointer; padding: 0 var(--s2); }
 
 @media (max-width: 1100px) {
-  .pj-row .labels, .pj-row .cycle, .pj-row .estimate { display: none; }
+  .pj-row .labels, .pj-row .cycle, .pj-row .estimate, .pj-subs .pj-syms { display: none; }
   .pj-project-row { grid-template-columns: minmax(0, 1fr) 100px 90px 160px; }
   .pj-project-row > :nth-child(n+5) { display: none; }
   .pj-project-cols { grid-template-columns: minmax(0, 1fr); }

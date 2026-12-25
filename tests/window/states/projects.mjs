@@ -216,6 +216,8 @@ async function picked(p, width) {
     [...(said[0]?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Undo")?.click(); await wait(100);
     no("Undo is not one undo", window.__sent.filter((a) => a.do === "undo").length === 1);
     key("Escape"); await wait(30);
+    row("i1").querySelector(".pj-pick-box").click(); m.go("projects", { place: { kind: "issue", id: "i2" } }); await wait(100);
+    no("what was picked goes along to another page", !panel()); m.go("projects", { place: { kind: "list", team: "T", scope: "" } }); await wait(100);
     no("Esc keeps the panel", !panel() && !document.querySelector(".pj-row.picked") && !document.querySelector(".pj-page.picking"));
     return found; })()`);
 }
