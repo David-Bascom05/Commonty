@@ -66,6 +66,9 @@ with who made it, its comment and the answers to it.
   The window draws the lines in the app's font, each made as wide as it is in Helvetica.
 - Another program's text box that has a frame, a background or styles of its own stays in the picture as it
   looks, and cannot be changed yet. A plain one can be, and is then in our font.
+- A signature is a drawing too, of several lines, drawn large in a popup and put on as wide as was chosen, its foot
+  where the person clicked. The last one is kept for the next place while the PDF is open, and nowhere after. The
+  Signature tool drags any drawing. It is ink and proves nothing.
 - A note or a text is dragged elsewhere with its own tool. From the keyboard it goes where the arrow keys are.
 - Undo, Save, Done and Cancel are as in the Pages view. Places are sent as on the page as shown, and turned
   back into the page's own space here.
