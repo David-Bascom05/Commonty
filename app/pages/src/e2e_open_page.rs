@@ -1,8 +1,8 @@
 //! A page open on one device while the same paragraph is continued on another,
 //! over two real storage clients. The window here knows only what it has read
 //! and typed since, as the screen does
-use crate::tests::{open_with, sync_open, two_devices};
-use crate::{Disk, Open};
+use crate::tests::{kept, open_with, sync_open, two_devices};
+use crate::Open;
 use commonty_storage::client::Client;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ impl Side {
         let (page, on) = (self.page.clone(), self.drawn);
         self.ask(json!({ "do": "edit", "page": page, "on": on, "edits": [e] }));
         let o = self.open.as_mut().unwrap();
-        o.pages.after_edit(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, 1_000).unwrap();
+        kept(o, &self.client).unwrap();
     }
     // the block's text is now `text` in this window
     fn becomes(&mut self, i: usize, text: String) {

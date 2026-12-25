@@ -194,8 +194,7 @@ class Threads(unittest.TestCase):
 WRITES = {
     # can be the only copy: to be moved, these first
     "app/tauri/src/monty.rs": (0, 1, "yes: what it is told to remember, until storage has it"),
-    "app/pages/src/pages_boxes.rs": (3, 0, "yes: the edits no box has yet (its journal and its documents), and what of them does not read, set aside"),
-    "app/pages/src/lib.rs": (0, 3, "no: opening, and what a sync or a notice brings in; what it does not send stays in the journal"),
+    "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of its journal and documents, to open from with no box; core's saves have the edits"),
     "app/pages/src/attach.rs": (2, 1, "yes: a file put into a page, whole and sealed, until storage has it; core's saves take none that large"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
