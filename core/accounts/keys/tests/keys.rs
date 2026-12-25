@@ -446,6 +446,59 @@ fn limits(f: impl FnOnce(&mut commonty_accounts_worker::mls::Limits)) -> commont
     l
 }
 
+// what a post counts for in the logs: its way, in hex, and its bundle
+fn sized(w: &World, account: Key, way: &SigningKey, size: usize) -> (usize, impl Fn() -> Result<(), String>) {
+    let gid = commonty_accounts_worker::mls::group_id(&w.record, &GIT);
+    let (t, fleet, record, way) = (w.local.clone(), w.fleet, w.record, way.clone());
+    let make = move |count| {
+        let j = if size == 0 { junk(&gid, 0, count) } else { big_junk(&gid, 0, count, size) };
+        commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j }.encode()
+    };
+    let bytes = make(0).len().div_ceil(3) * 4 + 64;
+    (bytes, move || {
+        let net = commonty_accounts_keys::Mls { t: &t, owner: fleet, account, way: &way };
+        let count = net.read(&gid, 0)?.count;
+        net.post(&record, &GIT, count, &make(count)).map(|_| ())
+    })
+}
+
+#[test]
+fn a_post_fills_each_budget_to_the_byte() {
+    use commonty_accounts_worker::mls::Limits;
+    let w = world();
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let total = || w.local.service.lock().unwrap().mls.bytes();
+    let exactly = |post: &dyn Fn() -> Result<(), String>, set: &dyn Fn(&mut Limits, usize), room: usize, why: &str| {
+        w.local.service.lock().unwrap().mls.set_limits(limits(|l| set(l, room - 1)));
+        let e = post().unwrap_err();
+        assert!(e.contains(why), "{e}");
+        w.local.service.lock().unwrap().mls.set_limits(limits(|l| set(l, room)));
+        post().unwrap();
+    };
+    // nothing posted by ravi's way or account yet: one post is all there is
+    // room for. A small one, then what it holds is one post's worth
+    let (small, post) = sized(&w, ravi, &key(12), 0);
+    exactly(&post, &|l, n| l.small_way = n, small, "Full");
+    exactly(&post, &|l, n| l.small_account = n, small * 2, "Full");
+    let (big, post) = sized(&w, ravi, &key(12), 100_000);
+    exactly(&post, &|l, n| l.way_bytes = n, big, "Full");
+    exactly(&post, &|l, n| l.account_bytes = n, big * 2, "Full");
+    // every group's bytes together, the reserve kept from large bundles
+    exactly(&post, &|l, n| (l.all, l.reserve) = (n + 1000, 1000), total() + big, "Full");
+    // posts an hour: one more than were made, for the way and the account
+    let made = |post: &dyn Fn() -> Result<(), String>, set: &dyn Fn(&mut Limits, u32), n: u32| {
+        w.local.service.lock().unwrap().mls.set_limits(limits(|l| set(l, n)));
+        let e = post().unwrap_err();
+        assert!(e.contains("TooMany"), "{e}");
+        w.local.service.lock().unwrap().mls.set_limits(limits(|l| set(l, n + 1)));
+        post().unwrap();
+    };
+    let (_, post) = sized(&w, ravi, &key(12), 0);
+    made(&post, &|l, n| l.posts_way = n, 5);
+    made(&post, &|l, n| l.posts_account = n, 6);
+}
+
 #[test]
 fn small_bundles_have_budgets_of_their_own_and_a_removal_still_lands() {
     let w = world();
@@ -973,6 +1026,12 @@ fn an_album_reads_exactly_what_it_references_until_it_stops() {
     w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"guest"}));
     settle(&mut [&mut owner, &mut member], &w.record);
     assert_eq!(ask_in(&ravi_storage, reader, &piece(&mine)), Status::Refused, "no Write, no grant");
+    // and the question dropped the references: Write again brings none back
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"member"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    assert_eq!(ask_in(&ravi_storage, reader, &piece(&mine)), Status::Refused, "dropped");
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"guest"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
     // without Write it may still take references back, never add one
     assert!(member.users.content_refs(&album, &ravi, &rw, &[mine, [0x42; 32]]).is_err());
     member.users.content_refs(&album, &ravi, &rw, &[]).unwrap();
@@ -981,6 +1040,14 @@ fn an_album_reads_exactly_what_it_references_until_it_stops() {
     settle(&mut [&mut owner, &mut member], &w.record);
     assert_eq!(ask_in(&ravi_storage, reader, &piece(&mine)), Status::Refused);
     // taken out of the album: refused at once
+    // so many references and no more
+    let many = |n: usize| (0..n).map(|i| {
+        let mut o = [0x55; 32];
+        o[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        o
+    }).collect::<Vec<Key>>();
+    owner.users.content_refs(&album, &w.david, &dw, &many(commonty_accounts_worker::content::MOST_REFS)).unwrap();
+    assert!(owner.users.content_refs(&album, &w.david, &dw, &many(commonty_accounts_worker::content::MOST_REFS + 1)).is_err());
     owner.users.content_refs(&album, &w.david, &dw, &[other]).unwrap();
     assert_eq!(ask(reader, Op::Get, &piece(&photo)).0, Status::Refused);
     assert_eq!(ask(reader, Op::Get, &piece(&other)).0, Status::Ok);
