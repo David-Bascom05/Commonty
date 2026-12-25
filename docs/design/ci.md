@@ -1145,7 +1145,7 @@ index's.
   target folder without incremental state and the tests' executables: a run
   tests what changed, and links that again.
 - After a merge Linux's, Android's and Windows' are built; the Macs', the
-  scarce machines, once a day.
+  scarce machines, once a day, or by hand (`gh workflow run app.yml -f macs=true`).
 - Cargo decides by file times and a checkout makes every file new, so the
   restore gives each unchanged file its time at the commit the cache was built
   at. Only the crates a change touches, and those above them, are built.
