@@ -7,10 +7,10 @@ set -eu
 here=$1 files=$2 chromium=$3
 export HOME=$PWD/home
 mkdir -p "$HOME"
-# the page's files, and the Markdown test beside them
+# the page's files, and the Markdown and dropdown tests beside them
 cp -r "$files" served
 chmod -R u+w served
-cp "$here/markdown.html" "$here/markdown-test.js" served/
+cp "$here/markdown.html" "$here/markdown-test.js" "$here/dropdowns.html" "$here/dropdowns-test.js" served/
 python3 "$here/site.py" served 8771 &
 server=$!
 trap 'kill $server' EXIT
@@ -23,7 +23,8 @@ show() {
   "$chromium" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --mute-audio --no-first-run \
     --user-data-dir="$HOME/profile$n" --enable-logging=stderr --v=0 --virtual-time-budget=15000 \
     --dump-dom "http://127.0.0.1:8771$1" > "$2" 2> "$2.log" || { cat "$2.log"; exit 1; }
-  if grep -E 'CONSOLE|Refused to|Content Security Policy|Uncaught' "$2.log"; then
+  # (the browser's own address bar is a page too, and not ours)
+  if grep -E 'CONSOLE|Refused to|Content Security Policy|Uncaught' "$2.log" | grep -v ', source: chrome://'; then
     echo "$1: the page complained" >&2
     exit 1
   fi
@@ -74,6 +75,9 @@ has profile.html 'recipes'
 
 show /_/markdown.html markdown.html
 has markdown.html 'MARKDOWN OK'
+
+show /_/dropdowns.html dropdowns.html
+has dropdowns.html 'DROPDOWNS OK'
 
 show /david/nothing-here missing.html
 has missing.html 'Not found'

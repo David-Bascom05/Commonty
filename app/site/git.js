@@ -5,21 +5,17 @@
 
 import "../kit/header.js";
 import "../kit/notice.js";
-import { el } from "../kit/dom.js";
+import { tells } from "../kit/failure.js";
+import { toast as say } from "../kit/toast.js";
 import { render, to, title, parse, webData } from "../screens/git/git.js";
 
 const header = document.getElementById("header");
 const view = document.getElementById("view");
 
-let toastTimer = 0;
-function toast(text, tone = "") {
-  const t = document.getElementById("toast");
-  t.className = tone;
-  t.replaceChildren(el("span", { className: `icon i-${tone === "error" ? "warn" : "check"}`, ariaHidden: "true" }), el("span", { text }));
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, tone === "error" ? 8000 : 4000);
-}
+// an error's words here are the site's own or a repository's: the copied ones
+// leave them out all the same
+tells(() => ({ version: "git.commonty.org", system: navigator.platform, screen: parse(here()).view }));
+const toast = (text, tone = "") => say(text, { tone });
 
 const here = () => location.pathname + location.search;
 
@@ -31,7 +27,7 @@ const host = {
   // the same page at its canonical address, with no new history entry
   redirect: (href) => { history.replaceState(null, "", href); draw(); },
   toast,
-  fail: (e) => toast(String(e?.message ?? e), "error"),
+  fail: (e) => toast(e, "error"),
   rawHref: (o, r, ref, path) => `/api/v1/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}/raw?${new URLSearchParams({ ref, path })}`,
 };
 

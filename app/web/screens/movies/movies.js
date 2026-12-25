@@ -7,6 +7,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { failure, says } from "../../kit/failure.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
 import { currentSpace } from "../../space.js";
@@ -141,7 +142,7 @@ function draw(page, l) {
     l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", dataset: { monty: "movies.import" }, onclick: openImport }));
   const parts = [head];
   // what the page is waiting on, or what went wrong, in a word: never a blank page
-  if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, el("span", { text: page.__note }),
+  if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, typeof page.__note === "string" ? el("span", { text: page.__note }) : says(el("span"), page.__note),
     page.__retry ? el("button", { type: "button", className: "mv-btn link", text: "Try again", onclick: page.__retry }) : null));
   // a family library nobody has started: its keys are made once, by someone who may add to it
   if (l.space?.shared && !l.space.ready) {
@@ -272,7 +273,7 @@ function load(page, here) {
   }, (e) => {
     opened = true;
     clearTimeout(slow);
-    say(page, `The library did not open: ${e}`, again);
+    say(page, failure(`The library did not open: ${e}`), again);
   });
 }
 

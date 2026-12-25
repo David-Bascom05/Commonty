@@ -6,6 +6,8 @@
 
 import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
+import { says } from "../../kit/failure.js";
+import "../../kit/select.js";
 
 export function ciData(call, wrote) {
   return {
@@ -79,20 +81,18 @@ function secretsCard(p, host) {
       all = [...all.filter((x) => x.name !== made.name), made].sort((a, b) => a.name.localeCompare(b.name));
       host.toast(`Saved ${made.name}`);
       draw();
-    } catch (err) { said.textContent = String(err); }
+    } catch (err) { says(said, err); }
     finally { save.disabled = false; }
   } }, field("Name", name), field("Value", value), field("Only on these branches", branches), field("Only for these workflows", workflows),
     el("div", { className: "buttons" }, save), said);
-  host.data.secrets(p.repo).then((s) => { all = s; draw(); }).catch((e) => rows.replaceChildren(el("span", { className: "note", text: String(e) })));
+  host.data.secrets(p.repo).then((s) => { all = s; draw(); }).catch((e) => rows.replaceChildren(says(el("span", { className: "note" }), e)));
   return el("section", { className: "card set ci-secrets" }, el("h2", { text: "CI secrets" }),
     el("p", { className: "note", text: "Given to jobs on your own boxes, never to a pull request from someone else. A value cannot be read back." }), rows, form);
 }
 
 function onFailureCard(p, host) {
-  const select = el("select", { ariaLabel: "When a job fails", disabled: true },
-    el("option", { value: "default", text: "Finish the others; stop them in the merge queue" }),
-    el("option", { value: "finish", text: "Finish the others" }),
-    el("option", { value: "stop", text: "Stop the others" }));
+  const select = el("c-select", { label: "When a job fails", bare: true, disabled: true, options: [
+    { value: "default", label: "Finish the others; stop them in the merge queue" }, { value: "finish", label: "Finish the others" }, { value: "stop", label: "Stop the others" }] });
   let kept = "default";
   select.addEventListener("change", async () => {
     select.disabled = true;

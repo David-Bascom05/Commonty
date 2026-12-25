@@ -268,7 +268,7 @@ impl T {
 
     // what the page says went wrong, if it says anything
     fn notice(&self) -> String {
-        self.page("[...document.querySelectorAll('c-notice:not([hidden]), #toast.error:not([hidden])')].map((n) => n.textContent.trim()).filter(Boolean).join(' | ')", 10)
+        self.page("[...document.querySelectorAll('c-notice:not([hidden]), .c-toast.error:last-child:not([hidden])')].map((n) => n.textContent.trim()).filter(Boolean).join(' | ')", 10)
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default()
@@ -748,7 +748,7 @@ fn check_computers(t: &T) {
             clicked
         });
         let said = std::fs::read_to_string(&log).unwrap_or_default();
-        let error = t.page("document.querySelector('#toast.error')?.hidden === false ? document.querySelector('#toast').textContent : ''", 10).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let error = t.page("document.querySelector('.c-toast.error:last-child')?.hidden === false ? document.querySelector('.c-toast:last-child').textContent : ''", 10).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         t.say("computer terminal", opened && said.contains("live-terminal-ok") && error.is_empty(), if error.is_empty() { "the terminal reached the computer".into() } else { error });
         // Restart: the pill says Restarting…, the buttons wait, then Running again
         t.page("(() => { const pill = () => document.querySelector('.cp-one .cp-pill')?.textContent; window.__cp = { said: [pill()] }; new MutationObserver(() => { const p = pill(); if (p && p !== window.__cp.said.at(-1)) window.__cp.said.push(p); }).observe(document.querySelector('.cp-page'), { childList: true, subtree: true, characterData: true });\
