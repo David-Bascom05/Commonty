@@ -3,6 +3,7 @@
 "use strict";
 const allowed = new Set([
   "status",
+  "drawn",
   "list_things",
   "open_thing",
   "unlock",

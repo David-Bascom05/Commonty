@@ -9,6 +9,8 @@ use zeroize::Zeroizing;
 /// these and the audit holds it to that
 pub const COMMANDS: &[&str] = &[
     "status",
+    // the first screen is drawn: the window shows (first_window.rs)
+    "drawn",
     "list_things",
     "open_thing",
     "unlock",
@@ -58,6 +60,8 @@ pub const WHILE_LOCKED: &[&str] = &[
     // what the lock screen shows, and locking again
     "status",
     "lock",
+    // shows the window once that screen is drawn; nothing is read
+    "drawn",
     // unlocking
     "unlock",
     // signing in and recovering, with a code scanned or opened by a link
@@ -696,7 +700,7 @@ mod tests {
     // longer is a decision (docs/design/testing/device-core.md)
     #[test]
     fn what_a_locked_window_may_call_is_listed() {
-        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "drawn", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
         assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
     }
 

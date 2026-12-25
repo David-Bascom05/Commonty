@@ -8,7 +8,10 @@ mod background;
 mod commands;
 mod doortest;
 mod explain;
+mod first_window;
 mod frametest;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod gst;
 mod headless;
 mod leaving;
 mod livecheck;
@@ -63,8 +66,27 @@ use tauri::{Manager, WindowEvent};
 type Handler = Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync>;
 
 /// The window's commands; with `--walk` or `--frame-test`, the same names
-/// answered from the walk's made-up account (walk.rs, frametest.rs)
+/// answered from the walk's made-up account (walk.rs, frametest.rs). What is
+/// asked before `drawn` is noted on the way (first_window.rs)
 fn handler() -> Handler {
+    let commands = commands_handler();
+    Box::new(move |invoke| {
+        if first_window::asked(invoke.message.command()) {
+            if walk::on() {
+                walk::first_picture(&first_window::before_the_first_picture());
+            }
+            // the made-up accounts' handlers have no window of their own
+            if walk::on() || frametest::on() {
+                first_window::show(invoke.message.webview_ref().app_handle());
+                invoke.resolver.resolve(());
+                return true;
+            }
+        }
+        commands(invoke)
+    })
+}
+
+fn commands_handler() -> Handler {
     if frametest::on() {
         return Box::new(frametest::handle);
     }
@@ -73,6 +95,7 @@ fn handler() -> Handler {
     }
     let real: Handler = Box::new(tauri::generate_handler![
         commands::status,
+        commands::drawn,
         commands::list_things,
         commands::open_thing,
         commands::unlock,
@@ -171,6 +194,12 @@ fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 // one arm on most systems, two on phones other than Android
 #[allow(clippy::single_match)]
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
+    #[cfg(desktop)]
+    match event {
+        WindowEvent::Resized(_) | WindowEvent::Moved(_) => first_window::moved(window),
+        WindowEvent::Focused(false) | WindowEvent::CloseRequested { .. } => first_window::keep(window.app_handle()),
+        _ => {}
+    }
     // a second start that only says the first does not answer has no device
     if window.try_state::<Device>().is_none() {
         return;
@@ -277,7 +306,12 @@ pub fn run() {
     let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
-    let context = context();
+    #[cfg_attr(not(desktop), allow(unused_mut))]
+    let mut context = context();
+    #[cfg(desktop)]
+    first_window::hide_until_drawn(&mut context);
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    gst::stable_plugins(&context.config().identifier);
     // WebKit's own caches kept small, before the window starts (webdata.rs);
     // never for the walk's or a test's isolated folders' sake alone
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -408,6 +442,7 @@ pub fn run() {
                     Start::Shown => std::process::exit(0),
                     // nothing is opened: the dialog, then this process ends
                     Start::Silent(running) => {
+                        first_window::stay_hidden();
                         background::unanswered(app.handle(), running);
                         return Ok(());
                     }
@@ -448,10 +483,11 @@ pub fn run() {
             {
                 background::tray(app)?;
                 let started_hidden = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                first_window::restore(app.handle(), &dir, walk::on() || frametest::on() || agenttest::on() || doortest::on() || livecheck::on());
                 if started_hidden && settings.background {
-                    if let Some(w) = app.get_webview_window("main") {
-                        w.hide()?;
-                    }
+                    first_window::stay_hidden();
+                } else {
+                    first_window::at_latest(app.handle());
                 }
             }
 
@@ -623,6 +659,12 @@ pub fn run() {
         })
         .on_window_event(window_event)
         .invoke_handler(handler())
-        .run(context)
-        .expect("the app could not start");
+        .build(context)
+        .expect("the app could not start")
+        .run(|_app, _event| {
+            #[cfg(desktop)]
+            if let tauri::RunEvent::Exit = _event {
+                first_window::keep(_app);
+            }
+        });
 }
