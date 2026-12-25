@@ -14,8 +14,6 @@
 .mu-nav em { margin-left: auto; font: 600 11px var(--sans); font-style: normal; padding: 2px 8px; border-radius: 999px; background: var(--mu-lift); }
 .mu-libhead { display: flex; align-items: center; padding: 0 8px; color: var(--mu-muted); font-weight: 700; position: relative; }
 .mu-libhead span { flex: 1; }
-.mu-plus { width: 30px; height: 30px; border: 0; border-radius: 15px; background: transparent; color: var(--mu-muted); font-size: var(--t-lg); cursor: pointer; }
-.mu-plus:hover { background: var(--mu-lift); color: var(--mu-ink); }
 .mu-chips { display: flex; gap: 8px; padding: 0 8px; flex-wrap: wrap; }
 .mu-chip { height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: var(--mu-lift); color: var(--mu-ink); font: 600 13px var(--sans); cursor: pointer; }
 .mu-chip.on { background: #fff; color: var(--mu-ground); }
@@ -44,10 +42,7 @@
 .mu-empty { padding: 24px 28px; color: var(--mu-muted); }
 .mu-empty.small { padding: 8px; font-size: 13px; }
 .mu-h1 { padding: 24px 28px 0; font-size: 28px; }
-.mu-homehead { position: relative; display: flex; align-items: center; gap: 12px; padding: 16px 20px 4px; }
-@media (min-width: 721px) { .mu-homehead { display: none; } }
 .mu-page .grow { flex: 1; }
-.mu-homehead { gap: 8px; }
 .mu-btn { height: 36px; padding: 0 16px; border: 1px solid var(--mu-line); border-radius: 18px; background: transparent; color: var(--mu-ink); font: 600 var(--t-sm) var(--sans); cursor: pointer; }
 .mu-btn:hover { border-color: var(--mu-muted); }
 .mu-start { margin: 16px 28px; padding: 28px; border-radius: 10px; background: rgba(255, 255, 255, .05); display: grid; gap: 8px; justify-items: start; }
@@ -158,8 +153,16 @@
 .mu-q { display: grid; padding: 8px; border: 0; border-radius: 6px; background: none; color: var(--mu-ink); text-align: left; cursor: pointer; font: inherit; }
 .mu-q:hover { background: var(--mu-lift); }
 .mu-q.now b { color: var(--mu-amber); }
+.mu-tabs, .mu-up, .mu-down { display: none; }
+@media (min-width: 721px) and (max-width: 1100px) { .mu-order { display: none; } }
+.mu-main > .mu-lib { display: flex; flex-direction: column; min-height: 100%; padding: 16px 8px 8px; }
 @media (max-width: 720px) {
   .mu-side { display: none; }
+  .mu-tabs { display: flex; flex-shrink: 0; background: var(--mu-ground); padding-bottom: env(safe-area-inset-bottom); }
+  .mu-tabs button { flex: 1; display: grid; justify-items: center; gap: 2px; min-height: 52px; padding: 8px 0 6px; border: 0; background: none; color: var(--mu-muted); font: 600 var(--t-xs) var(--sans); cursor: pointer; }
+  .mu-tabs button.on { color: var(--mu-ink); }
+  .mu-now { position: relative; }
+  .mu-up { display: block; position: absolute; inset: 0; z-index: 1; border: 0; border-radius: 6px; background: none; cursor: pointer; }
   /* the bar in two rows: what plays and its controls, then the position */
   .mu-bar { height: auto; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; }
   .mu-now { flex: 1 1 0; }
@@ -169,6 +172,22 @@
   .mu-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mu-right { display: none; }
   .mu-ways { display: none; }
+  /* the player over the page: the same bar, grown */
+  .mu-bar.open { position: absolute; inset: 0; z-index: 10; height: auto; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: center; gap: 20px; padding: 16px 28px 24px; overflow-y: auto; }
+  .mu-bar.open .mu-down { display: inline-flex; margin: 0 auto auto -12px; }
+  .mu-bar.open .mu-up { display: none; }
+  .mu-bar.open .mu-now { flex: 0 0 auto; flex-direction: column; align-items: stretch; gap: 20px; }
+  .mu-bar.open .mu-now .mu-art { width: min(100%, 44vh); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 10px; }
+  .mu-bar.open .mu-now .mu-art b { font-size: var(--t-xl); padding: 20px; }
+  .mu-bar.open .mu-now > span:last-of-type b { font-size: var(--t-lg); font-weight: 800; }
+  .mu-bar.open .mu-now > span:last-of-type small { font-size: var(--t); }
+  .mu-bar.open .mu-prog { flex: 0 0 auto; order: 0; }
+  .mu-bar.open .mu-ctls { order: 1; justify-content: center; gap: 36px; }
+  .mu-bar.open c-iconbutton button { width: 48px; height: 48px; }
+  .mu-bar.open .mu-ctls .big { width: 64px; height: 64px; border-radius: 32px; }
+  .mu-bar.open .mu-right { display: flex; flex: 0 0 auto; order: 2; flex-wrap: wrap; justify-content: center; margin-bottom: auto; }
+  .mu-bar.open .mu-right button { min-height: 44px; padding: 0 6px; }
+  .mu-bar.open ~ .mu-panel-over { z-index: 11; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70%; }
   .mu-card { flex-basis: 164px; }
   .mu-card .mu-art { width: 140px; height: 140px; }
   .mu-go { top: 100px; }

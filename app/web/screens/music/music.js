@@ -27,7 +27,7 @@ const ask = (action) => {
 let lib = null;
 let base = null;
 export function forgetSession() {
-  itemFiles = null; warmed.clear(); haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; starting = 0;
+  itemFiles = null; warmed.clear(); haveCovers.clear(); waitingCovers.clear(); fetching.clear(); fetchingCovers = 0; barShape = ""; barBits = null; open = false; starting = 0;
   lib = null; base = null; status = null; panel = null; view = { kind: "home" }; query = ""; podcasts = []; servers = []; lookups = null;
   shelves = null; queued = {}; settled = null; search.names = []; search.sources = null; sugs.close();
   stopPolling();
@@ -49,7 +49,7 @@ const minutes = (ms) => {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 };
 // a button that is a picture alone
-const round = (label, name, onclick, className = "") => el("c-iconbutton", { label, icon: name, size: "small", className, onclick });
+const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, size: "small", className, disabled, onclick });
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // An item without a picture of its own: a gradient of its own colour,
@@ -164,7 +164,8 @@ export const music = {
     view = params.view ?? view;
     page = el("div", { className: "mu-page" },
       el("div", { className: "mu-body" }, el("nav", { className: "mu-side", ariaLabel: "Music" }), el("main", { className: "mu-main" })),
-      el("footer", { className: "mu-bar" }));
+      el("footer", { className: "mu-bar" }),
+      el("nav", { className: "mu-tabs", ariaLabel: "Music" }));
     page.__t0 = t0;
     draw(lib ? whole(lib) : { ...nothing(), pending: true });
     load();
@@ -172,7 +173,7 @@ export const music = {
     startPolling();
     return page;
   },
-  leave() { stopPolling(); sugs.close(); },
+  leave() { stopPolling(); sugs.close(); open = false; },
   onSearch(text) { if (text.trim()) searchFor(text.trim()); },
   // another device changed the library (the change feed)
   changed(services) {
@@ -355,26 +356,37 @@ function drawSide(l) {
   const side = page.querySelector(".mu-side");
   const nav = (name, on, text, onclick) => el("button", { type: "button", className: `mu-nav${on ? " on" : ""}`, onclick },
     icon(name), el("span", { text }));
-  const chips = ["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
-    text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }));
   const draw = (i) => el("button", { type: "button", className: `mu-item${view.kind === i.to.kind && view.id === i.to.id ? " on" : ""}`, onclick: () => show(i.to) },
     cover(i.name, i.art, i.round ? "round" : ""), el("span", {}, el("b", { text: i.name }), el("small", { text: i.sub })));
-  const items = chip === "playlists" ? inFolders(l, draw) : savedItems(l).map(draw);
+  const library = () => {
+    const items = chip === "playlists" ? inFolders(l, draw) : savedItems(l).map(draw);
+    return el("div", { className: "mu-panel mu-lib" },
+        el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
+          round("New playlist or folder", "plus", (e) => lists.plus(e.currentTarget), "mu-plus")),
+        el("div", { className: "mu-chips" }, ...["playlists", "albums", "artists", "podcasts", "servers"].map((c) => el("button", { type: "button", className: `mu-chip${chip === c ? " on" : ""}`, ariaPressed: String(chip === c),
+          text: c[0].toUpperCase() + c.slice(1), onclick: () => { chip = c; drawSide(lib ? whole(lib) : l); } }))),
+        el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
+        el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
+        el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings"));
+  };
   side.replaceChildren(
     el("div", { className: "mu-panel" },
       nav("all", view.kind === "home", "Home", () => show({ kind: "home" }))),
-    el("div", { className: "mu-panel mu-lib" },
-      el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
-        el("button", { type: "button", className: "mu-plus", ariaLabel: "New playlist or folder", text: "+", onclick: (e) => lists.plus(e.currentTarget) })),
-      el("div", { className: "mu-chips" }, ...chips),
-      el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
-      el("button", { type: "button", className: "mu-add", onclick: (e) => openMenu(e.currentTarget) }, icon("upload"), "Add music"),
-      el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("gear"), "Music settings")));
+    library());
+  // on a phone the sidebar is a page of its own, and tabs at the foot go between them
+  const own = page.querySelector(".mu-main > .mu-lib");
+  if (own) own.replaceWith(library());
+  const tab = (name, on, text, onclick) => el("button", { type: "button", className: on ? "on" : "", ariaCurrent: on ? "page" : null, onclick }, icon(name, 20), el("span", { text }));
+  page.querySelector(".mu-tabs").replaceChildren(
+    tab("all", view.kind === "home", "Home", () => show({ kind: "home" })),
+    tab("search", view.kind === "search", "Search", () => document.querySelector("c-header .search-open")?.click()),
+    tab("music", !["home", "search"].includes(view.kind), "Library", () => show({ kind: "library" })));
 }
 
 function show(v) {
   view = v;
   panel = null;
+  open = false;
   if (v.kind !== "search") {
     query = "";
     const f = document.querySelector("c-header")?.searchField;
@@ -435,7 +447,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, record: recordView, row: rowView, maker: makerView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView, library: libraryView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   markNow();
@@ -488,8 +500,7 @@ function startCard() {
 function homeView(l) {
   const home = el("div", { className: "mu-home" });
   fillHome(home, l);
-  // the sidebar holds this on a wide window
-  return [el("div", { className: "mu-homehead" }, el("span", { className: "grow" }), el("button", { type: "button", className: "mu-btn", text: "New playlist", onclick: (e) => lists.plus(e.currentTarget) }), el("button", { type: "button", className: "mu-btn", text: "Add music", onclick: (e) => openMenu(e.currentTarget) })), home];
+  return home;
 }
 function drawHome() {
   const home = page.querySelector(".mu-home");
@@ -801,6 +812,8 @@ function artistView(l) {
   if (!a) return el("p", { className: "mu-empty", text: "That artist is not here any more." });
   return listing({ kind: "Artist", title: a.name, ids: a.tracks, byline: [`${plural(a.albums, "album")} · ${plural(a.tracks.length, "song")}`] });
 }
+// the sidebar's library as a page (a phone): `drawSide` puts it in this place
+const libraryView = () => { queueMicrotask(() => { if (page?.isConnected && view.kind === "library") drawSide(whole(lib)); }); return el("div", { className: "mu-lib" }); };
 function songsView(l) {
   return listing({ kind: "Library", title: "Songs", ids: l.songs.map((s) => s.id), byline: [plural(l.songs.length, "song")] });
 }
@@ -968,6 +981,9 @@ function toggle() {
 // updated in place otherwise: the button under the pointer is never replaced by a new one
 let barShape = "";
 let barBits = null;
+// a phone's player, opened from the bar over the page
+let open = false;
+function openPlayer(on) { open = on; panel = null; barShape = ""; drawBar(); if (page) page.querySelector(on ? ".mu-down" : ".mu-up")?.focus(); }
 let seeking = false;
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
@@ -979,27 +995,40 @@ function drawBar() {
   // a song no longer in the library: the bar is empty, unless it still sounds
   const on = Boolean(cur || (s?.track && playing));
   if (!on || (panel === "lyrics" && !cur?.lyrics)) panel = null;
-  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, Boolean(s?.length), panel, castTo, String(s?.error || outputError || "")]);
+  if (!on) open = false;
+  bar.classList.toggle("open", open);
+  const shape = JSON.stringify([on, cur?.title, cur?.artist, cur?.art, Boolean(cur?.lyrics), s?.track, s?.at, s?.queue?.length ?? 0, Boolean(s?.length), panel, open, s?.shuffle, s?.repeat, castTo, String(s?.error || outputError || "")]);
   if (shape !== barShape || !bar.firstChild || !bar.contains(barBits?.big)) {
     barShape = shape;
-    const btn = (label, name, onclick) => el("button", { type: "button", className: "mu-ctl", ariaLabel: label, onclick, disabled: !on }, icon(name));
+    const btn = (label, name, onclick) => round(label, name, onclick, "", !on);
     const big = el("button", { type: "button", className: "mu-ctl big", ariaLabel: "Play", disabled: !on, onclick: () => toggle() });
     const t1 = el("span", { text: "" });
     const t2 = el("span", { text: "" });
     const seek = el("input", { type: "range", className: "mu-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position", disabled: !on || !s?.length,
       onpointerdown: () => { seeking = true; }, onchange: () => { seeking = false; control("seek", { ms: Math.round((seek.value / 1000) * (status?.length ?? 0)) }); } });
     barBits = { big, t1, t2, seek, playing: null };
+    // a button in hand by the keyboard is so in the new bar too
+    const named = (b) => b.ariaLabel || b.textContent;
+    const held = bar.contains(document.activeElement) && document.activeElement.matches("button") ? [document.activeElement.className.split(" on")[0], named(document.activeElement)] : null;
     bar.replaceChildren(
-      el("div", { className: "mu-now" }, cur ? cover(cur.title, cur.art) : null,
+      round("Close the player", "down", () => openPlayer(false), "mu-down"),
+      el("div", { className: "mu-now" }, on ? el("button", { type: "button", className: "mu-up", ariaLabel: "Open the player", onclick: () => openPlayer(true) }) : null, cur ? cover(cur.title, cur.art) : null,
         el("span", {}, el("b", { text: cur?.title ?? (on ? "A song no longer in your music" : "Nothing playing") }), el("small", { text: cur ? cur.artist || "Unknown artist" : "" }))),
       el("div", { className: "mu-mid" },
         el("div", { className: "mu-ctls" }, btn("Previous", "previous", () => control("previous")), big, btn("Next", "next", () => control("next"))),
         el("div", { className: "mu-prog" }, t1, seek, t2)),
       el("div", { className: "mu-right" },
+        el("button", { type: "button", className: `mu-tab mu-order${s?.shuffle ? " on" : ""}`, ariaPressed: String(Boolean(s?.shuffle)), text: "Shuffle", disabled: !on || !(s?.queue?.length > 1), onclick: () => control("shuffle", { on: !status?.shuffle }) }),
+        el("button", { type: "button", className: `mu-tab mu-order${on && s.repeat && s.repeat !== "off" ? " on" : ""}`, text: s?.repeat === "one" ? "Repeat one" : s?.repeat === "all" ? "Repeat all" : "Repeat", disabled: !on || !s?.queue?.length,
+          onclick: () => control("repeat", { mode: { off: "all", all: "one" }[status?.repeat ?? "off"] ?? "off" }) }),
         el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => togglePanel("lyrics") }),
         el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !on || !s?.queue?.length, onclick: () => togglePanel("queue") }),
         el("button", { type: "button", className: "mu-out", title: "Where it plays", ariaLabel: "Choose where it plays", text: castTo ? `On ${castTo}` : "This device", onclick: (e) => speakerMenu(e.currentTarget) })),
       ...(s?.error || outputError ? [says(el("p", { className: "mu-error", role: "alert" }), barError(s?.error || outputError))] : []));
+    if (held) {
+      const alike = [...bar.querySelectorAll("button")].filter((b) => b.className.split(" on")[0] === held[0]);
+      (alike.find((b) => named(b) === held[1]) ?? (alike.length === 1 ? alike[0] : null))?.focus();
+    }
     drawPanel();
   }
   // what changes every second, in place
@@ -1022,6 +1051,7 @@ document.addEventListener("pointerdown", (e) => {
   drawBar();
 }, true);
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !panel && open && page?.isConnected) return openPlayer(false);
   if (e.key !== "Escape" || !panel || !page?.isConnected) return;
   panel = null;
   barShape = "";

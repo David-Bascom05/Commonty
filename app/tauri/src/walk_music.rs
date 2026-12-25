@@ -94,6 +94,9 @@ fn change(action: &Value) -> Result<Value, String> {
     Ok(json!({ "id": id }))
 }
 
+// shuffle and repeat, as the walk leaves them
+static ORDER: LazyLock<Mutex<(bool, String)>> = LazyLock::new(|| Mutex::new((false, "off".into())));
+
 fn library() -> Value {
     if EMPTY.load(Ordering::SeqCst) {
         return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "playlists": [], "loose": [], "trash": 0,
@@ -126,7 +129,7 @@ fn status() -> Value {
             "podcast": ARCHIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(title, key, show, art)| json!({ "title": title, "show": show, "feed": "", "episode": "", "key": key, "art": art }))
                 .or_else(|| queue.get(*at).and_then(|id| look(id))),
             "track": queue.get(*at), "at": at, "ms": 41_000, "length": 232_000, "playing": playing, "locked": false,
-            "shuffle": false, "repeat": "off", "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
+            "shuffle": ORDER.lock().unwrap_or_else(|e| e.into_inner()).0, "repeat": ORDER.lock().unwrap_or_else(|e| e.into_inner()).1, "queue": queue, "order": (0..queue.len()).collect::<Vec<_>>(), "error": null,
         }),
     }
 }
@@ -178,6 +181,11 @@ pub fn music(action: &Value) -> Result<Value, String> {
                     Some("previous") => p.1 = p.1.saturating_sub(1),
                     _ => {}
                 }
+            }
+            match action["op"].as_str() {
+                Some("shuffle") => ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = action["on"] == true,
+                Some("repeat") => ORDER.lock().unwrap_or_else(|e| e.into_inner()).1 = action["mode"].as_str().unwrap_or("off").into(),
+                _ => {}
             }
             Ok(status())
         }

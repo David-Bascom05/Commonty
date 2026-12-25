@@ -774,7 +774,11 @@ its licence and where it is from. A press shows in the bar at once, and the
 newest press is the one that plays. Not yet:
 Music's own settings.
 
-`+` beside "Your library" (on a phone, "New playlist" on Home) makes a
+On a phone the sidebar is the Library tab, beside Home and Search at the
+foot; a press on what plays opens the player over the page, with the order,
+the lyrics, the queue and where it plays; Esc or its button closes it.
+
+`+` beside "Your library" makes a
 playlist or a folder of playlists and nothing else; songs, podcasts and
 servers are added under "Add music". A song's row and an album have "Add to a
 playlist". A change is on the page at once and then kept; one refused is
