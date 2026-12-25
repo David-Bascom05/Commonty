@@ -47,6 +47,9 @@ const made = {
   "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
   "photo.avif": Buffer.from("not looked at"),
   "stock.csv": list(many, (i) => line(i)),
+  // two part numbers whose quick numbers are equal (tests/web/pictures.test.mjs)
+  "alike.csv": Buffer.from("id,part\n1,x\n2,3BU97C06\n3,y"),
+  "alike2.csv": Buffer.from("id,part\n1,x\n2,HZ84R7N4\n3,y"),
   "stock2.csv": list(many.filter((i) => i !== 40 && i !== 41).flatMap((i) => (i === 900 ? [900, 9001] : [i])), (i) => line(i, i % 1000 === 7 ? 2 : 1)),
   "wide.csv": list(many.slice(0, 300), (i) => Array.from({ length: 400 }, (_, c) => (i ? String(i * c) : `Column ${c + 1}`))),
   "empty.csv": Buffer.from("\n"),
@@ -179,6 +182,9 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.rest();
   await filled("the last columns");
   hold((await rows())[1].endsWith("|798"), `its last column ${at}: ${(await rows())[1].slice(-40)}`);
+  await p.show("alike.csv", "alike2.csv");
+  await filled("the one change");
+  hold(await p.run("p.querySelector('.size').textContent") === "1 row changed" && (await rows()).some((r) => r.includes("3BU97C06") && r.includes("HZ84R7N4")), `a changed part number is seen ${at}: ${(await rows()).join("  ")}`);
   await p.show("stock.csv", "stock2.csv");
   await filled("the changes");
   await p.keep(`changes-${width}`);

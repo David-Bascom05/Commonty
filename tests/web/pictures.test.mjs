@@ -186,6 +186,59 @@ test("CSV: a change is found by cell", () => {
   assert.ok(q.rows.every((r) => !q.said(r)));
 });
 
+// cells of one length whose quick numbers are equal (FNV-1a), found by trying
+const ALIKE = [["3BU97C06", "HZ84R7N4"], ["P5Y8M3UW", "5ZYH8AGH"], ["U259QYL2", "T7JE7YNM"], ["HEHHWQBH", "H4P6T78B"]];
+test("CSV: two cells whose quick numbers are equal are still two cells", () => {
+  for (const [was, is] of ALIKE) {
+    const a = sheet(`id,part,price\n1,x,3\n2,${was},1\n3,y,1\n`), b = sheet(`id,part,price\n1,x,3\n2,${is},1\n3,y,1\n`);
+    assert.equal(a.hash(2, 1), b.hash(2, 1), "the test's own cells");
+    const { rows, said, differs } = compared(a, b);
+    assert.deepEqual(rows, [[0, 0], [1, 1], [2, 2], [3, 3]]);
+    assert.deepEqual(rows.map(said), ["", "", "changed", ""]);
+    assert.deepEqual([0, 1, 2].map((c) => differs(rows[2], c)), [false, true, false]);
+  }
+  // in every cell of the row, and in a column's name
+  const row = (k) => ALIKE.map((p) => p[k]).join(), all4 = compared(sheet(`a,b,c,d\n${row(0)}\n`), sheet(`a,b,c,d\n${row(1)}\n`));
+  assert.ok(all4.rows.slice(1).every((r) => all4.said(r)), JSON.stringify(all4.rows));
+  const named = compared(sheet(`id,${ALIKE[0][0]}\n1,2\n`), sheet(`id,${ALIKE[0][1]}\n1,2\n`));
+  assert.deepEqual(named.columns, [[0, 0], [1, -1], [-1, 1]]);
+});
+
+test("CSV: every kind of difference is one, and only a difference", () => {
+  const cells = (x, y) => { const { rows, said, differs } = compared(sheet(`id,v\n1,${x}\n2,z`), sheet(`id,v\n1,${y}\n2,z`)); assert.equal(said(rows[1]) === "changed", differs(rows[1], 1)); return said(rows[1]); };
+  for (const [x, y] of [["a", "b"], ["a", "a "], ["", "0"], ["ab", "a"], ['"a""b"', 'a""b'], ['"a"', '"a"""'], ["é", "e"], ["x".repeat(900), `${"x".repeat(899)}y`]]) { assert.equal(cells(x, y), "changed", `${x} ${y}`); assert.equal(cells(y, x), "changed", `${y} ${x}`); }
+  for (const [x, y] of [["a", '"a"'], ['a"b', '"a""b"'], ["", '""']]) { assert.equal(cells(x, y), "", `${x} ${y}`); assert.equal(cells(y, x), "", `${y} ${x}`); }
+  // a name changed after what is shown of it
+  const long = "n".repeat(500);
+  assert.deepEqual(compared(sheet(`id,${long}1\n1,2\n`), sheet(`id,${long}2\n1,2\n`)).columns, [[0, 0], [1, -1], [-1, 1]]);
+});
+
+test("CSV: what is called the same is, whatever the tables", () => {
+  const roll = dice(21), some = [...ALIKE.flat(), "", "a", '"a"', '"a""b"', 'a"b', 'a""b'];
+  const value = (c) => (c.length > 1 && c.startsWith('"') && c.endsWith('"') ? c.slice(1, -1).replaceAll('""', '"') : c);
+  for (let i = 0; i < 400; i++) {
+    const make = () => [["p", "q", "r"], ...Array.from({ length: 1 + roll() * 12 }, () => Array.from({ length: 3 }, () => some[Math.floor(roll() * some.length)]))];
+    const x = make(), y = roll() < 0.5 ? make() : x.map((r, n) => r.map((c) => (n && roll() < 0.2 ? some[Math.floor(roll() * some.length)] : c)));
+    const { rows, said, differs } = compared(sheet(x.map((r) => r.join()).join("\n")), sheet(y.map((r) => r.join()).join("\n")));
+    assert.deepEqual([rows.filter((r) => r[0] >= 0).length, rows.filter((r) => r[1] >= 0).length], [x.length, y.length]);
+    for (const r of rows) {
+      if (r[0] < 0 || r[1] < 0) continue;
+      const off = [0, 1, 2].map((c) => value(x[r[0]][c]) !== value(y[r[1]][c]));
+      assert.deepEqual([0, 1, 2].map((c) => differs(r, c)), off);
+      assert.equal(said(r), off.includes(true) ? "changed" : "");
+    }
+  }
+});
+
+test("CSV: a table made so that every quick number is the same is still quick", () => {
+  // 2^17 rows of 17 cells, each one of two that are alike by their number
+  const [p, q] = ALIKE[0], make = (flip) => sheet(`${Array.from({ length: 17 }, (_, c) => `c${c}`).join()}\n${Array.from({ length: 1 << 17 }, (_, r) => Array.from({ length: 17 }, (_, c) => (((r ^ flip) >> c) & 1 ? p : q)).join()).join("\n")}`);
+  const a = make(0), b = make(5), at = performance.now(), { rows, said, differs } = compared(a, b);
+  for (const r of rows) if (r[0] >= 0 && r[1] >= 0) assert.equal(said(r) === "changed", r[0] !== 0 && ((r[0] - 1) ^ 5) !== r[1] - 1);
+  assert.ok(performance.now() - at < 10_000, `${performance.now() - at} ms`);
+  assert.equal(typeof differs(rows[1], 0), "boolean");
+});
+
 test("two lists side by side: pairs hold the same, in order, and a large one is quick", () => {
   const roll = dice(8);
   for (let i = 0; i < 300; i++) {

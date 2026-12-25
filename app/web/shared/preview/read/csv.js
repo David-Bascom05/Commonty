@@ -79,16 +79,40 @@ export class Sheet {
     if (to <= from + 1 + LONGEST * 8) s = s.replace(/"([^"]*)$/, "$1"); // the closing one
     return short(s.replaceAll('""', '"'));
   }
-  // the same number for the same bytes
-  hash(r, c) {
+  // finds where a cell's own text is, `lo` to `hi`, and whether quotes in it
+  // are doubled: written with quotes or without, it is the same cell
+  #lo = 0; #hi = 0; #doubled = false;
+  #find(r, c) {
     const i = this.at(r, c);
+    this.#doubled = false;
+    if (i < 0) { this.#lo = this.#hi = 0; return; }
+    this.#lo = this.from[i]; this.#hi = this.to[i];
+    if (this.b[this.#lo] === QUOTE && this.b[this.#hi - 1] === QUOTE && this.#hi - this.#lo > 1) { this.#lo++; this.#hi--; this.#doubled = true; }
+  }
+  // a number for a cell, to find those that may be the same: two that differ
+  // can have one number, so what is the same is said by `equals` alone
+  hash(r, c) {
+    this.#find(r, c);
+    const b = this.b, from = this.#lo, to = this.#hi, doubled = this.#doubled;
     let h = 0x811c9dc5;
-    if (i < 0) return h;
-    let from = this.from[i], to = this.to[i];
-    // written with quotes or without, it is the same cell
-    if (this.b[from] === QUOTE && this.b[to - 1] === QUOTE && to - from > 1) { from++; to--; }
-    for (let k = from; k < to; k++) h = Math.imul(h ^ this.b[k], 0x01000193);
+    for (let k = from; k < to; k++) { h = Math.imul(h ^ b[k], 0x01000193); if (doubled && b[k] === QUOTE && b[k + 1] === QUOTE && k + 1 < to) k++; }
     return h >>> 0;
+  }
+  // whether it is the same cell as one of another table, by every byte of both
+  equals(r, c, other, r2, c2) {
+    this.#find(r, c);
+    const b = this.b, from = this.#lo, to = this.#hi, doubled = this.#doubled;
+    other.#find(r2, c2);
+    const o = other.b, from2 = other.#lo, to2 = other.#hi, doubled2 = other.#doubled;
+    if (!doubled && !doubled2 && to - from !== to2 - from2) return false;
+    let k = from, l = from2;
+    while (k < to && l < to2) {
+      const v = b[k];
+      if (v !== o[l]) return false;
+      if (v === QUOTE) { if (doubled && b[k + 1] === QUOTE && k + 1 < to) k++; if (doubled2 && o[l + 1] === QUOTE && l + 1 < to2) l++; }
+      k++; l++;
+    }
+    return k >= to && l >= to2;
   }
 }
 const short = (s) => (s.length > LONGEST ? `${s.slice(0, LONGEST)}…` : s);
@@ -163,20 +187,21 @@ export function same(a, b) {
 // column known by its name; its rows [before, after], -1 where there is none
 export function compared(old, now) {
   const names = (s) => Array.from({ length: s.columns }, (_, c) => s.cell(0, c) || `\0${c}`), a = names(old), b = names(now);
-  const columns = merged(same(a, b), a.length, b.length);
+  // a name is shown and paired by its beginning; the same is the whole of it
+  const columns = merged(same(a, b).filter(([x, y]) => old.equals(0, x, now, 0, y)), a.length, b.length);
   const both = columns.filter(([x, y]) => x >= 0 && y >= 0);
-  const row = (s, side) => Array.from({ length: s.rows }, (_, r) => { let h = 7, g = 1; for (const c of both) { const v = s.hash(r, c[side]); h = Math.imul(h, 31) + v | 0; g = Math.imul(g ^ v, 0x5bd1e995) ^ (g >>> 15); } return (h >>> 0) * 0x200000 + ((g >>> 0) & 0x1fffff); });
-  const ha = row(old, 0), hb = row(now, 1);
+  const differs = ([i, j], c) => { const [x, y] = columns[c]; return i >= 0 && j >= 0 && x >= 0 && y >= 0 && !old.equals(i, x, now, j, y); };
+  const [ha, hb] = numbered(old, now, both);
   // the first row names the columns, in both
-  const pairs = [[0, 0], ...same(ha.slice(1), hb.slice(1)).map(([i, j]) => [i + 1, j + 1])];
+  const pairs = [[0, 0], ...same(ha.subarray(1), hb.subarray(1)).map(([i, j]) => [i + 1, j + 1])];
   const rows = [];
   // between two that stayed: a row that keeps its first cell, or half of them, is the same row changed
   const between = (la, ta, lb, tb) => {
     const alike = (i, j) => {
-      if (both.length && old.hash(i, both[0][0]) === now.hash(j, both[0][1]) && old.cell(i, both[0][0])) return true;
+      if (both.length && old.cell(i, both[0][0]) && old.equals(i, both[0][0], now, j, both[0][1])) return true;
       let n = 0;
       const some = both.slice(0, 64);
-      for (const [x, y] of some) if (old.hash(i, x) === now.hash(j, y)) n++;
+      for (const [x, y] of some) if (old.equals(i, x, now, j, y)) n++;
       return n * 2 >= some.length && n > 0;
     };
     let j = lb;
@@ -192,7 +217,36 @@ export function compared(old, now) {
   let pa = 0, pb = 0;
   for (const [i, j] of pairs) { between(pa, i, pb, j); rows.push([i, j]); pa = i + 1; pb = j + 1; }
   between(pa, old.rows, pb, now.rows);
-  return { columns, rows, said: ([i, j]) => (i < 0 ? "new" : j < 0 ? "gone" : ha[i] === hb[j] ? "" : "changed") };
+  const said = ([i, j]) => (i < 0 ? "new" : j < 0 ? "gone" : ha[i] === hb[j] || both.every(([x, y]) => old.equals(i, x, now, j, y)) ? "" : "changed");
+  return { columns, rows, said, differs };
+}
+
+// A number for each row of both tables, one number only for rows that are the
+// same in every byte of the columns both have. In a table made so that many
+// different rows look alike, some that are the same get two numbers past so many
+// tries: at worst a row that stayed is called removed and added, never the
+// other way about
+const TRIES = 2_000_000;
+function numbered(old, now, both) {
+  const first = new Map(), next = new Int32Array(old.rows + now.rows).fill(-1), out = next.slice();
+  const of = (k) => (k < old.rows ? [old, k, 0] : [now, k - old.rows, 1]);
+  let tries = 0;
+  for (let k = 0; k < out.length; k++) {
+    const [s, r, side] = of(k);
+    let h = 7, g = 1;
+    for (const c of both) { const v = s.hash(r, c[side]); h = Math.imul(h, 31) + v | 0; g = Math.imul(g ^ v, 0x5bd1e995) ^ (g >>> 15); }
+    const key = (h >>> 0) * 0x200000 + ((g >>> 0) & 0x1fffff), head = first.get(key) ?? -1;
+    let l = head, is = false;
+    for (; l >= 0 && tries < TRIES; l = next[l], tries++) {
+      const [t, q, other] = of(l);
+      if (both.every((c) => s.equals(r, c[side], t, q, c[other]))) { is = true; break; }
+    }
+    if (is) { out[k] = out[l]; continue; }
+    out[k] = k;
+    next[k] = head;
+    first.set(key, k);
+  }
+  return [out.subarray(0, old.rows), out.subarray(old.rows)];
 }
 function merged(pairs, n, m) {
   const out = [];
