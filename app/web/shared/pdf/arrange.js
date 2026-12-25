@@ -65,7 +65,7 @@ export function arrangePages(host, { ask, sizes, picture, onSaved, onDone }) {
   }, { root: scroll, rootMargin: "100% 0px" });
 
   function tile(page) {
-    const t = el("button", { type: "button", className: "pdfv-small", dataset: { key: String(page), name: `Page ${page + 1}` },
+    const t = el("button", { type: "button", className: "pdfv-small", dataset: { key: String(page), name: `Page ${page + 1}` }, // a page to pick and drag: the kit has no such part
       onclick: () => { if (!picked.delete(page)) picked.add(page); show(); } },
     el("span", { className: "pdfv-paper" }), el("span", { className: "pdfv-number" }));
     near.observe(t);

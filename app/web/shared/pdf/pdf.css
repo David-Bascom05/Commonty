@@ -21,11 +21,11 @@
 .pdfv [hidden] { display: none; }
 .pdfv .pdfv-arrange { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pdfv .pdfv-arrange .pdfv-bar { min-height: 52px; }
-.pdfv .pdfv-said { color: var(--ink-3); font-size: 14px; }
+.pdfv .pdfv-said { color: var(--ink-3); font-size: var(--t-sm); }
 .pdfv .pdfv-wrong:not(:empty) { padding: 8px 16px; background: var(--paper); }
 .pdfv .pdfv-sheet { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 .pdfv .pdfv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
-.pdfv .pdfv-small { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px 8px; border: 2px solid transparent; border-radius: var(--r); background: none; color: var(--ink-2); font: 600 14px var(--sans); cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pdfv .pdfv-small { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px 8px; border: 2px solid transparent; border-radius: var(--r); background: none; color: var(--ink-2); font: 600 var(--t-sm) var(--sans); cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .pdfv .pdfv-small:hover { background: var(--panel); }
 .pdfv .pdfv-small[aria-pressed="true"] { border-color: var(--navy); background: var(--picked); }
 .pdfv .pdfv-small.dragging { position: relative; z-index: 2; cursor: grabbing; }
