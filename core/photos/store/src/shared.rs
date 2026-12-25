@@ -9,6 +9,7 @@ use crate::{Blobs, Photos};
 use commonty_storage::merged;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 pub struct Shared {
@@ -41,32 +42,44 @@ impl Shared {
 
     /// `Photos::refresh` on a copy, no change kept waiting while the boxes
     /// answer. One made meanwhile stays: the copy is made again from it, and
-    /// what was read of the boxes is not read twice.
+    /// what was read of the boxes is not read twice. Overtaken `TRIES` times
+    /// (an import changes the library every second), it is made of what was
+    /// read by then, the change waiting for no box; the rest stays as last
+    /// seen, for the next refresh.
     pub fn refresh(&self, b: &dyn Blobs) -> Result<(), String> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
-        let read = Read { b, had: Mutex::default() };
-        loop {
+        let read = Read { b, had: Mutex::default(), closed: AtomicBool::new(false) };
+        for tried in 0.. {
+            let held = (tried == TRIES).then(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
+            read.closed.store(held.is_some(), Relaxed);
             let before = self.read();
             let mut next = before.as_ref().clone();
             next.turn += 1;
             next.take_in(&read)?;
-            let _change = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+            let _change = held.unwrap_or_else(|| self.changing.lock().unwrap_or_else(|e| e.into_inner()));
             if !Arc::ptr_eq(&before, &self.read()) { continue; }
             let next = Arc::new(next);
             *self.now.write().unwrap_or_else(|e| e.into_inner()) = next.clone();
             return next.save();
         }
+        unreachable!("the last try is overtaken by nothing")
     }
 }
 
-// Storage, a listed file's bytes read once for as long as its stamp stays
-struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>> }
+// how often a refresh reads what changes meanwhile left to read
+const TRIES: usize = 2;
+
+// Storage, a listed file's bytes read once for as long as its stamp stays;
+// `closed`, the boxes are asked for nothing more
+struct Read<'a> { b: &'a dyn Blobs, had: Mutex<BTreeMap<String, Had>>, closed: AtomicBool }
 struct Had { stamp: String, parts: BTreeMap<(u64, u64), Result<Vec<u8>, String>> }
 
 impl Read<'_> {
+    fn open(&self) -> Result<(), String> { if self.closed.load(Relaxed) { Err("left for the next refresh".into()) } else { Ok(()) } }
     fn once(&self, name: &str, part: (u64, u64), get: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
         let had = || self.had.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(got) = had().get(name).and_then(|h| h.parts.get(&part)) { return got.clone(); }
+        self.open()?;
         let got = get();
         if let Some(h) = had().get_mut(name) { h.parts.insert(part, got.clone()); }
         got
@@ -86,7 +99,7 @@ impl Blobs for Read<'_> {
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.b.put(name, bytes) }
     fn delete(&self, name: &str) -> Result<(), String> { self.b.delete(name) }
-    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.b.update(name, join, change) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { self.open()?; self.b.update(name, join, change) }
     fn age(&self) -> Option<i64> { self.b.age() }
 }
 
