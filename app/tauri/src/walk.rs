@@ -481,6 +481,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
+        // Status: a kept answer at once, and a fetch with no connection
+        "service_status" => match args["action"]["do"].as_str() {
+            Some("kept") => Ok(json!({ "at": now() - 600, "born": { "website": now() - 100 * 86400, "git": now() - 100 * 86400 },
+                "periods": [{ "service": "git", "state": "down", "ops": ["fetch", "push"], "from": now() - 90_000, "to": now() - 88_200 }] })),
+            Some("fetch") => Err("offline".into()),
+            _ => Ok(Value::Null),
+        },
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
@@ -1278,8 +1285,11 @@ fn desktop() -> Vec<Step> {
         s("PinSix", "__w.type('#create-pin input', '12a34567')", "=document.querySelector('#create-pin input').value === '123456' && document.querySelectorAll('#create-pin .cell').length === 6 && document.querySelectorAll('#create-pin .cell.on').length === 6"),
         s("PinShort", "__w.type('#group-2 input', 'fghjk'); __w.type('#group-5 input', 'yz012'); __w.type('#create-pin input', '12345'); __w.click('.gate c-button button', 'Create account')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('.home-page') && document.querySelectorAll('#create-pin .cell').length === 6"),
         s("Home", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'YZ012'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", ".home-page .apps"),
-        // every app's tile a colour of its own: no two within a clear distance
+        // Status, from the menu: what the device kept, and that it is not new
+        s("Status", "__w.menu('Status')", "=document.querySelector('.status-screen .st-rows') && document.querySelector('.status-screen .st-none')?.textContent.startsWith('No connection') && document.querySelector('.status-screen .st-head h2')?.textContent === 'Everything is working'"),
+        s("StatusLeft", "__w.click('c-header .home')", ".home-page .apps"),
         s("HomeEvenRows", "", "=(() => { const rows = {}; for (const t of document.querySelectorAll('.home-page .app')) rows[t.offsetTop] = (rows[t.offsetTop] ?? 0) + 1; const n = Object.values(rows); window.__note = `rows of ${n.join(', ')}`; return n.length === 1 || (n[n.length - 1] > 1 && n[0] - n[n.length - 1] < n.length); })()"),
+        // every app's tile a colour of its own: no two within a clear distance
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),

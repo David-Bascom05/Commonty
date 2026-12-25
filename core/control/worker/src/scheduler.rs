@@ -229,6 +229,12 @@ pub struct State {
     pub withdrawals: BTreeSet<u64>,
     pub queued: BTreeMap<u64, String>,
     pub interruptions: BTreeMap<u64, u64>,
+    /// what each status instance last reported, by box (status.rs)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seen: BTreeMap<u64, Vec<commonty_status::Seen>>,
+    /// which of each box's own checks fail
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unwell: BTreeMap<u64, Vec<String>>,
     /// members' entitlements, by reference (entitlement.rs)
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entitlements: BTreeMap<String, crate::entitlement::Entitlement>,
@@ -252,6 +258,8 @@ impl State {
             services: BTreeMap::new(),
             resources: BTreeMap::new(),
             assignments: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            unwell: BTreeMap::new(),
             jobs: BTreeMap::new(),
             outbox: vec![],
             withdrawals: BTreeSet::new(),

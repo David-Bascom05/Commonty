@@ -43,6 +43,8 @@ LAYERS = {
     "core/control": CORE,
     "core/compute": CORE,
     "core/updates": CORE,
+    # how a service is, and how control decides it (docs/design/uptime.md)
+    "core/status": CORE,
     "core/held": CORE,
     "core/loopback": CORE,
     "core/cli": CORE,

@@ -494,6 +494,12 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
     device.computers(&action)
 })}
 
+/// How the services are (docs/design/uptime.md)
+#[tauri::command(async)]
+pub fn service_status(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+    crate::service_status::answer(&device, &action)
+})}
+
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
 /// asks the PIN again, which arrives in memory that is wiped

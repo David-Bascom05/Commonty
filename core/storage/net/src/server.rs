@@ -201,6 +201,8 @@ pub struct PieceServer {
     arbiter: Option<Key>,
     // the box's name and its TPM key's signature over this key (tpm.rs)
     binding: Option<(String, u64, String)>,
+    // what this box's status units wrote (os/services/control/status.sh)
+    status_file: Option<std::path::PathBuf>,
     // which of the box's data disks this serves (disks.rs)
     disk: u64,
     // every disk of the box, for the Disks question (disks.rs); None: this one
@@ -285,13 +287,17 @@ pub fn name_ok(name: &str) -> bool {
     name.len() <= crate::wire::MOST_NAME && name.split('/').all(segment_ok)
 }
 
+// how long what a box saw of the services is told (status.sh writes every two
+// minutes)
+const SEEN_FRESH: u64 = 15 * 60;
+
 pub fn prefix_ok(prefix: &str) -> bool {
     prefix.is_empty() || prefix.strip_suffix('/').is_some_and(name_ok)
 }
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
+        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::Seen | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
         Op::List | Op::ListPage => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -372,6 +378,7 @@ impl PieceServer {
             staged: Mutex::new(HashMap::new()),
             arbiter: None,
             binding: None,
+            status_file: None,
             disk: 0,
             all_disks: None,
             feed: std::sync::OnceLock::new(),
@@ -462,6 +469,21 @@ impl PieceServer {
     pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer {
         self.binding = Some((name.to_string(), at, tpm_sig.to_string()));
         self
+    }
+
+    pub fn with_status_file(mut self, file: &std::path::Path) -> PieceServer {
+        self.status_file = Some(file.to_path_buf());
+        self
+    }
+
+    // nothing but what is fresh: what a box saw long ago says nothing now
+    fn seen_now(&self) -> Option<Vec<u8>> {
+        let file = self.status_file.as_ref()?;
+        let age = std::fs::metadata(file).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+        if age.as_secs() > SEEN_FRESH {
+            return None;
+        }
+        commonty_storage::kept::read(file).ok()?
     }
 
     pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer {
@@ -857,7 +879,7 @@ impl PieceServer {
                         | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::ProtectionReceipt => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
-                    Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
+                    Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::Seen => Purpose::CredentialMaintenance,
                     Op::Put | Op::Place | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
@@ -871,7 +893,7 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::RetentionAuthority | Op::RetentionCapability) && !join;
+        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::Seen | Op::RetentionAuthority | Op::RetentionCapability) && !join;
         if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
@@ -945,6 +967,12 @@ impl PieceServer {
             let tokens: Vec<String> = v["tokens"].as_array().into_iter().flatten().take(64).filter_map(|t| t.as_str().map(String::from)).collect();
             let answer = copies.take(p, tokens, &self.signers_now(&o));
             return Answer::ok(serde_json::to_vec(&answer.to_json()).unwrap_or_default());
+        }
+        if req.op == Op::Seen {
+            return match self.seen_now() {
+                Some(seen) => Answer::ok(seen),
+                None => Answer::status(Status::NotFound, "nothing seen lately"),
+            };
         }
         if req.op == Op::Binding {
             return match &self.binding {
@@ -1109,7 +1137,7 @@ impl PieceServer {
             }
             Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place | Op::Seen => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1690,7 +1718,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
         (_, Op::Reach | Op::Home | Op::Place) => false,
-        (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
+        (_, Op::Free | Op::Binding | Op::Disks | Op::Seen | Op::RetentionAuthority | Op::RetentionCapability) => true,
         (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own
         (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || inner == ACCOUNT,
@@ -1960,6 +1988,34 @@ mod replay_resource_tests {
         assert_eq!((c.held[&A], c.held[&B]), (512, 200), "the one with room pays");
         flood(&mut c, B, 100);
         assert!(c.admit(&[A, B], &[5; 32], &[250; 16], 100, 100).is_err());
+    }
+
+    // Those a box serves may ask how it sees the services; nobody else, and
+    // never an old sight
+    #[test]
+    fn what_a_box_sees_is_told_to_its_own_while_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let owner = [3; 32];
+        let file = dir.path().join("seen.json");
+        std::fs::write(&file, "[]").unwrap();
+        let s = PieceServer::new(store, SigningKey::from_bytes(&[8; 32]), &[owner], &[], &[], 1 << 20).with_status_file(&file);
+        s.started.store(0, std::sync::atomic::Ordering::Relaxed);
+        let asked = std::cell::Cell::new(0);
+        let ask = |from| {
+            asked.set(asked.get() + 1);
+            let mut req = Request::new(Op::Seen, "", 0, 0, s.key(), vec![]);
+            req.from = from;
+            req.time = now();
+            req.nonce = [asked.get(); 16];
+            s.answer(&req)
+        };
+        let told = ask(owner);
+        assert_eq!((told.status, told.body), (Status::Ok, b"[]".to_vec()));
+        assert_eq!(ask([4; 32]).status, Status::Refused);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(SEEN_FRESH + 60);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+        assert_eq!(ask(owner).status, Status::NotFound);
     }
 
     // A request waits for the seen nonces while the clock goes on: past the

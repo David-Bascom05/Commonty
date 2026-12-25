@@ -19,6 +19,7 @@ impl Driver for Installed {
             Adapter::PublicGit => "commonty-git.service",
             Adapter::Storage => "commonty-storage.service",
             Adapter::SealedMail => "commonty-mail.service",
+            Adapter::Status => "commonty-status.service",
             Adapter::Ci => return Err("CI must use exact attempt adapter".into()),
         };
         // Storage runs on every box: it starts at boot and scheduling never
@@ -225,6 +226,8 @@ fn connect(
             Ok(Message::Text(text)) if text == "compute-v1" => compute_hinted = true,
             Ok(Message::Text(text)) => {
                 slow_until = receive(config, journal, path, &text)?;
+                // the controller has what was seen while it was away
+                let _ = fs::remove_file(v2::LATE);
                 let want = report_every(super::now()?, slow_until);
                 if want != every {
                     every = want;
@@ -500,7 +503,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         applied(v2::apply(&config, &mut journal, &mut Installed));
         v2::save(path, &journal)?;
         if let Err(e) = connect(&config, &mut journal, path, &key) {
-            eprintln!("control reconnect: {e}")
+            eprintln!("control reconnect: {e}");
+            if let Err(e) = super::now().and_then(|t| v2::keep_late(Path::new(v2::LATE), t, v2::seen(Path::new(v2::SEEN)))) {
+                eprintln!("what was seen is not kept: {e}");
+            }
         }
         // Stable per-box jitter prevents a fleet-wide reconnect surge. Existing
         // processes run independently of this loop and this network connection.

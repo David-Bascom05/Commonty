@@ -184,6 +184,8 @@ app: relay, away from the boxes                  5,040     the relay budget, bel
                                                                                                      budget test
 CI: public jobs                                  1,200     a job's calls                             control tests
 sites: public visits (routes kept a minute)      2,880     routes kept a minute an isolate           budget test
+status: the page and the app read it              100     kept a minute an isolate                  budget test
+status: each service asked its question           864     the scheduled event, every five minutes   budget test
 ```
 
 The relay, every frame a Worker request and a Durable Object request (the
@@ -298,6 +300,8 @@ app: relay, away from the boxes            25% of app time    48 / 50 / 0       
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0
 CI: public jobs                            1 a member         12 / 12 / 66              1,200 / 1,200 / 0 / 6,600
 sites: public visits                       50 a member        50 / 50 / 0               5,000 / 2,880 / 0 / 0
+status: the page and the app read it       1 a member         1 / 1 / 0                   100 / 100 / 0 / 0
+status: each service asked its question    every 5 min, 3     0 / 864 / 0                 0 / 864 / 0 / 0
 ```
 
 The assumptions for 100 members (`USE` in budget.mjs): 2 devices each, the

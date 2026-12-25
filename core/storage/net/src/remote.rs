@@ -576,6 +576,13 @@ impl RemoteStore {
         Ok(part)
     }
 
+    /// How the box sees the services (docs/design/uptime.md): none from one
+    /// that saw nothing lately, or does not know the question
+    pub fn seen(&self) -> io::Result<Option<Vec<u8>>> {
+        let ans = self.call(Op::Seen, "", 0, 0, vec![])?;
+        Ok((ans.status == Status::Ok).then_some(ans.body))
+    }
+
     // the box's name, when its TPM vouched, and its TPM key's signature
     pub fn binding(&self) -> io::Result<(String, u64, String)> {
         let body = self.ok(Op::Binding, "", 0, 0, vec![])?;

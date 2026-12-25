@@ -79,6 +79,9 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     {
         return Response::error("not found", 404);
     }
+    if req.path() == "/v2/status" && req.method() == Method::Get {
+        return status_answer(req, &env).await;
+    }
     env.durable_object("CONTROLLER")?
         .get_by_name("fleet")?
         .fetch_with_request(req)
@@ -100,6 +103,28 @@ struct Routes {
 }
 thread_local! {
     static ROUTES: std::cell::RefCell<std::collections::BTreeMap<u64, Routes>> = Default::default();
+}
+/// The status answer a minute at a time, so a reader costs no object request
+async fn status_answer(req: Request, env: &Env) -> Result<Response> {
+    thread_local! {
+        static STATUS: std::cell::RefCell<(u64, String)> = Default::default();
+    }
+    let now = Date::now().as_millis() / 1000;
+    let mut text = STATUS.with(|s| (s.borrow().0 > now).then(|| s.borrow().1.clone()));
+    if text.is_none() {
+        let mut answer = env.durable_object("CONTROLLER")?.get_by_name("fleet")?.fetch_with_request(req).await?;
+        if answer.status_code() != 200 {
+            return Ok(answer);
+        }
+        let fresh = answer.text().await?;
+        STATUS.with(|s| *s.borrow_mut() = (now + 60, fresh.clone()));
+        text = Some(fresh);
+    }
+    let headers = Headers::new();
+    headers.set("content-type", "application/json")?;
+    headers.set("cache-control", "public, max-age=60")?;
+    headers.set("access-control-allow-origin", "*")?;
+    Ok(Response::ok(text.unwrap_or_default())?.with_headers(headers))
 }
 /// How long the Worker routes from what it has before asking again
 const ROUTES_SECONDS: u64 = 60;
@@ -288,6 +313,15 @@ impl SqlStore<'_> {
             None,
         )?;
         sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        // uptime's history, and when each service was first checked (status.rs)
+        sql.exec("CREATE TABLE IF NOT EXISTS status_periods(id INTEGER PRIMARY KEY, service TEXT NOT NULL, ended INTEGER, value TEXT NOT NULL)", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS status_born(service TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID", None)?;
+        // when this object last ran, the times it was away, and what the boxes
+        // told of them until it is folded in
+        sql.exec("CREATE TABLE IF NOT EXISTS status_own(id INTEGER PRIMARY KEY, value TEXT NOT NULL)", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS status_alive(id INTEGER PRIMARY KEY, at INTEGER NOT NULL)", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS status_away(since INTEGER PRIMARY KEY, until INTEGER NOT NULL)", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS status_late(box INTEGER NOT NULL, at INTEGER NOT NULL, got INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(box, at, value)) WITHOUT ROWID", None)?;
         // the routes snapshot last written to KV (fallback.rs)
         sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         // slow mode until then (the brake): written when it changes
@@ -613,7 +647,181 @@ impl Controller {
             .report(&config.control, &req, now, &signer)
             .map_err(fault)?;
         self.save(&engine)?;
+        self.keep_late(&engine, &req, now)?;
+        if before.state.seen != engine.state.seen {
+            self.settle(&engine, now)?;
+        }
         Ok(reply)
+    }
+    fn keep_late(&self, engine: &Engine, req: &Envelope, now: u64) -> Result<()> {
+        let Ok(report) = serde_json::from_str::<crate::engine::Report>(&req.payload) else { return Ok(()) };
+        for (at, seen) in engine.state.told_late(req.sender, &report.late, now) {
+            let value = serde_json::to_string(&seen).map_err(fault)?;
+            self.state.storage().sql().exec("INSERT OR IGNORE INTO status_late(box, at, got, value) VALUES(?, ?, ?, ?)",
+                Some(vec![(req.sender as i64).into(), (at as i64).into(), (now as i64).into(), value.into()]))?;
+        }
+        Ok(())
+    }
+    /// Every run of this object says it is there (written each ten minutes).
+    /// A longer silence than it has ever between runs was an outage: nobody
+    /// decided then, so that time is not checked until the boxes tell of it.
+    /// What they told is folded in once all have had ten minutes to
+    fn alive(&self, now: u64) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct At {
+            at: Option<u64>,
+        }
+        let sql = self.state.storage().sql();
+        let last = sql.exec("SELECT at FROM status_alive", None)?.to_array::<At>()?.first().and_then(|r| r.at);
+        if let Some(since) = last.filter(|t| now.saturating_sub(*t) > 1200) {
+            sql.exec("INSERT OR IGNORE INTO status_away(since, until) VALUES(?, ?)", Some(vec![(since as i64).into(), (now as i64).into()]))?;
+            let open = self.periods("SELECT value FROM status_periods WHERE ended IS NULL", None)?;
+            for mut p in open {
+                p.to = Some(since.max(p.from));
+                self.write_period(&p, "UPDATE status_periods SET ended = ?2, value = ?3 WHERE service = ?1 AND ended IS NULL")?;
+            }
+            for service in self.born()?.into_keys() {
+                let gap = commonty_status::Period { service, state: None, ops: Default::default(), from: since, to: Some(now), late: false };
+                self.write_period(&gap, "INSERT INTO status_periods(service, ended, value) VALUES(?1, ?2, ?3)")?;
+            }
+        }
+        if last.is_none_or(|t| now.saturating_sub(t) >= 600) {
+            sql.exec("INSERT INTO status_alive(id, at) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at", Some(vec![(now as i64).into()]))?;
+        }
+        let waited = sql.exec("SELECT MIN(got) AS at FROM status_late", None)?.to_array::<At>()?.first().and_then(|r| r.at);
+        if waited.is_some_and(|t| now.saturating_sub(t) >= 600) {
+            self.fold_late()?;
+        }
+        Ok(())
+    }
+    fn write_period(&self, p: &commonty_status::Period, statement: &str) -> Result<()> {
+        let name = serde_json::to_string(&p.service).map_err(fault)?;
+        let ended = p.to.map_or(SqlStorageValue::Null, |t| (t as i64).into());
+        let text = serde_json::to_string(p).map_err(fault)?;
+        self.state.storage().sql().exec(statement, Some(vec![name.into(), ended, text.into()]))?;
+        Ok(())
+    }
+    fn fold_late(&self) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Told {
+            r#box: u64,
+            at: u64,
+            value: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Row {
+            id: i64,
+            value: String,
+        }
+        let sql = self.state.storage().sql();
+        let mut told = Vec::new();
+        for r in sql.exec("SELECT box, at, value FROM status_late ORDER BY at", None)?.to_array::<Told>()? {
+            let seen: Vec<commonty_status::Seen> = serde_json::from_str(&r.value).map_err(fault)?;
+            told.extend(seen.into_iter().map(|s| (r.r#box, r.at, s)));
+        }
+        let Some(first) = told.first().map(|t| t.1) else { return Ok(()) };
+        let rows = sql.exec("SELECT id, value FROM status_periods WHERE ended IS NOT NULL AND ended > ?", Some(vec![(first as i64).into()]))?.to_array::<Row>()?;
+        for row in rows {
+            let gap: commonty_status::Period = serde_json::from_str(&row.value).map_err(fault)?;
+            if gap.state.is_some() {
+                continue;
+            }
+            let filled = commonty_status::fill(&gap, &told);
+            if filled == [gap] {
+                continue;
+            }
+            sql.exec("DELETE FROM status_periods WHERE id = ?", Some(vec![row.id.into()]))?;
+            for p in filled {
+                self.write_period(&p, "INSERT INTO status_periods(service, ended, value) VALUES(?1, ?2, ?3)")?;
+            }
+        }
+        sql.exec("DELETE FROM status_late", None)?;
+        Ok(())
+    }
+    /// What the status instances' word changes, written (status.rs)
+    /// Each service asked its own question, every five minutes (the scheduled
+    /// event), ten seconds each at most. Written and decided only on a change
+    async fn ask_services(&self, now: u64) -> Result<()> {
+        let asked = futures_util::future::join_all(crate::status::ASKED.iter().map(|&(service, binding, object)| async move {
+            // no binding: a deploy that does not have it asks nothing
+            let stub = self.env.durable_object(binding).ok()?.get_by_name(object).ok()?;
+            let work = Box::pin(async {
+                let mut answer = stub.fetch_with_str("https://internal/internal/health").await?;
+                Ok::<_, Error>((answer.status_code(), answer.text().await?))
+            });
+            let timeout = Box::pin(Delay::from(std::time::Duration::from_secs(10)));
+            let said = match futures_util::future::select(work, timeout).await {
+                futures_util::future::Either::Left((Ok((status, body)), _)) => crate::status::answered(service, Some(status), &body),
+                _ => crate::status::answered(service, None, ""),
+            };
+            said
+        }))
+        .await;
+        let own: Vec<_> = asked.into_iter().flatten().collect();
+        if own == self.own_words()? {
+            return Ok(());
+        }
+        let value = serde_json::to_string(&own).map_err(fault)?;
+        self.state.storage().sql().exec("INSERT INTO status_own(id, value) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value", Some(vec![value.into()]))?;
+        let config = self.config()?;
+        self.settle(&self.load(&config, now)?, now)
+    }
+    fn own_words(&self) -> Result<Vec<commonty_status::Seen>> {
+        let rows = self.state.storage().sql().exec("SELECT value FROM status_own", None)?.to_array::<TextRow>()?;
+        rows.first().map_or(Ok(Vec::new()), |r| serde_json::from_str(&r.value).map_err(fault))
+    }
+    fn settle(&self, engine: &Engine, now: u64) -> Result<()> {
+        self.alive(now)?;
+        let sql = self.state.storage().sql();
+        let open = self.periods("SELECT value FROM status_periods WHERE ended IS NULL", None)?;
+        let born: std::collections::BTreeSet<_> = self.born()?.into_keys().collect();
+        for c in crate::status::settle(&engine.state, &self.own_words()?, &open, &born, now) {
+            let name = serde_json::to_string(&c.service).map_err(fault)?;
+            if c.born {
+                sql.exec("INSERT OR IGNORE INTO status_born(service, at) VALUES(?, ?)", Some(vec![name.clone().into(), (now as i64).into()]))?;
+            }
+            if let Some(mut p) = open.iter().find(|p| c.close && p.service == c.service).cloned() {
+                p.to = Some(now);
+                let text = serde_json::to_string(&p).map_err(fault)?;
+                sql.exec("UPDATE status_periods SET ended = ?, value = ? WHERE service = ? AND ended IS NULL", Some(vec![(now as i64).into(), text.into(), name.clone().into()]))?;
+            }
+            if let Some(p) = c.begun {
+                let text = serde_json::to_string(&p).map_err(fault)?;
+                sql.exec("INSERT INTO status_periods(service, value) VALUES(?, ?)", Some(vec![name.into(), text.into()]))?;
+            }
+        }
+        Ok(())
+    }
+    fn periods(&self, query: &str, bind: Option<Vec<SqlStorageValue>>) -> Result<Vec<commonty_status::Period>> {
+        let rows = self.state.storage().sql().exec(query, bind)?.to_array::<TextRow>()?;
+        rows.iter().map(|r| serde_json::from_str(&r.value).map_err(fault)).collect()
+    }
+    /// when each service was first checked
+    fn born(&self) -> Result<std::collections::BTreeMap<commonty_status::Service, u64>> {
+        #[derive(serde::Deserialize)]
+        struct Born {
+            service: String,
+            at: u64,
+        }
+        let rows = self.state.storage().sql().exec("SELECT service, at FROM status_born", None)?.to_array::<Born>()?;
+        rows.iter().map(|r| Ok((serde_json::from_str(&r.service).map_err(fault)?, r.at))).collect()
+    }
+    /// The public answer: services, states and times, and nothing of any box.
+    /// Ninety days of what is kept for good
+    fn status(&self) -> Result<Response> {
+        let now = Date::now().as_millis() / 1000;
+        let periods = self.periods(
+            "SELECT value FROM status_periods WHERE ended IS NULL OR ended > ? ORDER BY json_extract(value, '$.from'), id",
+            Some(vec![(now.saturating_sub(90 * 86400) as i64).into()]),
+        )?;
+        #[derive(serde::Deserialize, serde::Serialize)]
+        struct Away {
+            since: u64,
+            until: u64,
+        }
+        let away = self.state.storage().sql().exec("SELECT since, until FROM status_away WHERE until > ? ORDER BY since",
+            Some(vec![(now.saturating_sub(90 * 86400) as i64).into()]))?.to_array::<Away>()?;
+        Response::from_json(&serde_json::json!({ "at": now, "born": self.born()?, "periods": periods, "away": away }))
     }
     /// The alarm soon (30 s): after a request that may have left work
     async fn arm(&self) -> Result<()> {
@@ -1433,6 +1641,9 @@ impl DurableObject for Controller {
             self.arm().await?;
             return Response::from_websocket(pair.client);
         }
+        if req.path() == "/v2/status" && req.method() == Method::Get {
+            return self.status();
+        }
         if req.path() == "/v2/version" {
             // the upload this Durable Object runs, as the deploy named it
             // (deploy.sh waits until it answers the new one)
@@ -1445,6 +1656,8 @@ impl DurableObject for Controller {
             // and carries the brake's flag
             let slow = req.url()?.query_pairs().find(|(k, _)| k == "slow").and_then(|(_, v)| v.parse::<u64>().ok()).unwrap_or(0);
             self.brake(slow)?;
+            self.alive(Date::now().as_millis() / 1000)?;
+            self.ask_services(Date::now().as_millis() / 1000).await?;
             // an alarm still set (not overdue) does the work itself: each run
             // here read the whole state and renewed the names log window
             // every five minutes, alarm or not
@@ -1680,6 +1893,8 @@ impl DurableObject for Controller {
         // boxes on a live socket keep seen/sequence there, and the clock is
         // written hourly (Engine::persisted_form): an idle alarm writes nothing
         self.save(&engine)?;
+        // a lost instance stops counting once it is retired
+        self.settle(&engine, now)?;
         // after the save: the KV write awaits
         // the last one written is kept in this object's own storage (strongly
         // consistent), never read back from KV (eventually consistent)

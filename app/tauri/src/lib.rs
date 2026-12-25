@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod service_status;
 mod doortest;
 mod explain;
 mod frametest;
@@ -107,6 +108,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::service_status,
         commands::crash,
         commands::buckets,
         commands::projects,

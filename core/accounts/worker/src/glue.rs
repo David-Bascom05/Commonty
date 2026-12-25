@@ -312,6 +312,12 @@ impl DurableObject for Users {
             // (deploy.sh waits until it answers the new one)
             return Response::ok(self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default());
         }
+        // the status service's question (docs/design/uptime.md): can the store be
+        // read. Only its binding to this object gets here (answers.rs)
+        if url.path() == crate::answers::HEALTH_PATH {
+            let read = self.state.storage().list_with_options(ListOptions::new().limit(1)).await;
+            return Response::ok(crate::answers::health(read.is_ok()));
+        }
         self.load().await?;
         let method = req.method().to_string();
         let body = if method == "POST" || method == "PUT" {

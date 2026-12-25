@@ -64,6 +64,8 @@ export const USE = {
   ciChanges: 5,
   // public site visits a day, all members' sites together, per member
   siteVisitsPerMember: 50,
+  // times the status page or the app's is read, per member a day
+  statusViews: 1,
   // share of unlocked device time spent away from the boxes' network, and
   // relay frames a device sync costs there
   away: 0.25,
@@ -245,6 +247,8 @@ export function sources(m, b, unit, r, use = USE) {
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],
     ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls, writes: m * use.ciJobs * (use.ciChanges * r.rowsJob + use.ciCalls + 4) }],
+    ['status: the page and the app read it', `${use.statusViews} a member`, { ...zero, workers: m * use.statusViews, objects: Math.min(m * use.statusViews, 1440), reads: m * use.statusViews * 30, writes: 144 }], // the row that says it still runs, each ten minutes
+    ['status: each service asked its question', 'every 5 min, 3', { ...zero, objects: 3 * 288, reads: 3 * 288 * 40 }],
     ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
@@ -275,6 +279,8 @@ export const CAPS = {
   "app: the fleet's boxes, from the storage Worker": 'LEARN_EVERY (net.rs); budget test',
   'app: relay, away from the boxes': 'the relay budget: a device DEVICE, a box BOX (relay_budget.rs), each box mailbox RELAY_BOX, each sender RELAY_FROM, urgent only at the quiet caps past 60%; relay_budget.rs tests, storage worker.test, net.rs mixed-version rollout, budget test',
   'CI: public jobs': 'the calls of a job, each a client request; control tests',
+  'status: the page and the app read it': 'the answer kept a minute an isolate (glue.rs STATUS): at most one object request a minute an isolate; budget test',
+  'status: each service asked its question': 'the controller\'s scheduled event, every five minutes (glue.rs ask_services); budget test',
   'sites: public visits (routes kept a minute)': 'routes kept a minute per isolate: at most 2 a minute; budget test',
 };
 

@@ -27,6 +27,19 @@ pub fn nothing_here(path: &str) -> bool {
     !path.starts_with("/v1/") && path != crate::held::PAGE_PATH
 }
 
+/// The status service's question (docs/design/uptime.md). Only its binding to
+/// the object gets here: [`nothing_here`] refuses it from outside
+pub const HEALTH_PATH: &str = "/internal/health";
+
+/// The answer to it, by whether the store could be read
+pub fn health(store_read: bool) -> &'static str {
+    if store_read {
+        r#"{"errors":[]}"#
+    } else {
+        r#"{"errors":[{"kind":"own","of":"database-unreachable"}]}"#
+    }
+}
+
 #[derive(Default)]
 pub struct Kept {
     answers: BTreeMap<String, (u64, String)>,

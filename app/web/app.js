@@ -23,6 +23,7 @@ import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as buckets from "./screens/files/buckets.js";
 import * as settings from "./screens/settings/settings.js";
+import * as statusScreens from "./screens/status/status.js";
 import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
@@ -107,6 +108,7 @@ const screens = {
   whatsNew: about.whatsNew, bugReport: about.bugReport,
   git: git.git,
   games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
+  ...statusScreens.screens,
   ...computerScreens.screens,
   ...imageScreens.screens,
   ...org.screens,
@@ -175,7 +177,7 @@ installMontyW9(go, hasScreen);
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || ["Settings", "Status"].includes(screen.service)) return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -518,6 +520,7 @@ header.addEventListener("search", (e) => {
   if (current?.screen.onSearch) current.screen.onSearch(e.detail);
   else go("search", { query: e.detail });
 });
+header.addEventListener("status", () => go("status"));
 header.addEventListener("settings", () => go("settings"));
 header.wrong = () => recent().length > 0;
 header.addEventListener("errors", () => popup({ title: "Recent errors", body: failures() }));

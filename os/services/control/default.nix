@@ -59,6 +59,7 @@ let
       PublicGit = "commonty-git";
       Storage = "commonty-storage";
       SealedMail = "commonty-mail";
+      Status = "commonty-status";
     }
     .${adapter};
   continuous = builtins.filter (c: c.adapter != "Ci") cfg.contracts;
@@ -151,8 +152,50 @@ let
         };
         safe_overlap = true;
       }
+    )
+    ++ lib.optional cfg.status.enable (
+      # three boxes look and say how the services are, the controller
+      # decides (docs/design/uptime.md)
+      contract 5 "Status" {
+        mode = "Fixed";
+        resources = resources 50 (64 * mib);
+        data = "PublicVerified";
+        verifier = "ContentDigest";
+        scaling = {
+          minimum = 3;
+          maximum = 3;
+          demand_per_instance = 0;
+          trusted_ingress = false;
+        };
+        readiness = {
+          path = "/";
+          digest = null;
+          needs_data = false;
+        };
+        safe_overlap = true;
+      }
     );
+  status = pkgs.writeShellApplication {
+    name = "commonty-status";
+    runtimeInputs = [ pkgs.curl pkgs.coreutils pkgs.findutils pkgs.systemd ];
+    text = builtins.readFile ./status.sh;
+  };
   agent = lib.getExe cfg.package;
+  # the instance and the box's own look share the directory the agent and the
+  # piece server read, for anyone to read
+  statusService = {
+    User = "commonty-status";
+    Group = "commonty-status";
+    RuntimeDirectory = "commonty-status";
+    RuntimeDirectoryMode = "0755";
+    RuntimeDirectoryPreserve = "yes";
+    UMask = "0022";
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    PrivateTmp = true;
+    NoNewPrivileges = true;
+    Restart = "always";
+  };
   journal = "${cfg.stateDir}/journal.json";
   # public CI jobs the controller places (docs/design/ci.md, Carrying a
   # public job): a job may take at most what the box gives CI
@@ -235,6 +278,26 @@ in
       default = resources 1000 (2048 * mib);
       description = "Kept back from placement for the OS and its essential services.";
     };
+    status = {
+      enable = lib.mkEnableOption "looking at how the services are, when the controller asks" // {
+        default = true;
+      };
+      outside = lib.mkOption {
+        type = lib.types.str;
+        default = "https://dns.google/";
+        description = "An address that is not ours: a box that cannot reach it has no internet, and says nothing.";
+      };
+      checks = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = {
+          website = "https://commonty.org/";
+          sign-in = "https://users.commonty.org/";
+          mail = "https://mail.commonty.org/";
+          network = "https://storage.commonty.org/";
+        };
+        description = "The services an instance looks at from outside: each is reached up to TLS (no request is made of a Worker), the website by fetching its page.";
+      };
+    };
     stateDir = lib.mkOption {
       type = lib.types.str;
       default = "/data/control";
@@ -276,6 +339,8 @@ in
       pathConfig.PathChanged = "/run/commonty-control/pair.issue";
     };
     systemd.tmpfiles.rules = [ "d ${cfg.stateDir} 0700 root root -" ];
+    users.users = lib.mkIf cfg.status.enable { commonty-status = { isSystemUser = true; group = "commonty-status"; }; };
+    users.groups = lib.mkIf cfg.status.enable { commonty-status = { }; };
     systemd.services = lib.mkMerge [
       (builtins.listToAttrs (
         map (c: {
@@ -287,6 +352,28 @@ in
           };
         }) continuous
       ))
+      (lib.mkIf cfg.status.enable {
+        # no wantedBy: the agent starts it where the controller places it
+        commonty-status = {
+          description = "Look at how the services are";
+          environment = {
+            OUTSIDE = cfg.status.outside;
+            CHECKS = lib.concatStringsSep " " (lib.mapAttrsToList (s: u: "${s}=${u}") cfg.status.checks);
+          };
+          serviceConfig = statusService // {
+            ExecStart = lib.getExe status;
+          };
+        };
+        # on every box: what it serves itself, for its report and for devices
+        commonty-status-own = {
+          description = "Look at how this box's services are";
+          wantedBy = [ "multi-user.target" ];
+          environment.GIT_HEALTH = lib.optionalString (config.commonty.git.enable or false) "http://${config.commonty.git.address}:${toString config.commonty.git.port}/api/v1/health";
+          serviceConfig = statusService // {
+            ExecStart = "${lib.getExe status} own";
+          };
+        };
+      })
       {
         commonty-control-screen = {
           description = "Show the code to add this box";

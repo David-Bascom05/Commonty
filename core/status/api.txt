@@ -1,0 +1,51 @@
+# commonty-status: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub use error::Error
+crate: pub use js::js
+crate: pub use services::*
+crate: pub use watch::*
+crate::error: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Error<Own>
+crate::error: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Error<Own> :: Own(Own)
+crate::error: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Error<Own> :: Unknown
+crate::error: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Error<Own> :: Unreachable
+crate::error: impl<Own: Copy> Error<Own>
+crate::error: impl<Own: Copy> Error<Own> :: pub fn meaning<K: Kinds<Own = Own>>(&self) -> (Level, &'static[K::Op])
+crate::js: pub fn js() -> String
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Level
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Level :: Down
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Level :: Slow
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State :: Down
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State :: Slow
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum State :: Working
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Group
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Group :: Commonty
+crate::services: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)] pub enum Group :: Own
+crate::services: #[macro_export] macro_rules! with_service
+crate::services: impl From<Level> for State
+crate::services: pub trait Kinds: 'static
+crate::services: pub trait Kinds: 'static :: const OPS: &'static[Self::Op]
+crate::services: pub trait Kinds: 'static :: const OWN: &'static[Self::Own]
+crate::services: pub trait Kinds: 'static :: const SERVICE: Service
+crate::services: pub trait Kinds: 'static :: fn meaning(own: Self::Own) -> (Level, &'static[Self::Op])
+crate::services: pub trait Kinds: 'static :: fn noun(op: Self::Op) -> (&'static str, bool)
+crate::services: pub trait Kinds: 'static :: type Op: Copy + Eq + Ord + Serialize + for<'a> Deserialize<'a> + std::fmt::Debug + 'static
+crate::services: pub trait Kinds: 'static :: type Own: Copy + Eq + Ord + Serialize + for<'a> Deserialize<'a> + std::fmt::Debug + 'static
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period :: pub from: u64
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period :: pub late: bool
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period :: pub ops: BTreeSet<String>
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period :: pub service: Service
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period :: pub state: Option<State>
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Period :: pub to: Option<u64>
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen :: pub errors: Vec<Value>
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Seen :: pub service: Service
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Verdict
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Verdict :: pub ops: BTreeSet<String>
+crate::watch: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Verdict :: pub state: State
+crate::watch: impl Seen
+crate::watch: impl Seen :: pub fn verdict(&self) -> Result<Verdict, String>
+crate::watch: pub fn decide(votes: &[Verdict]) -> Option<Verdict>
+crate::watch: pub fn fill(gap: &Period, told: &[(u64, u64, Seen)]) -> Vec<Period>
+crate::watch: pub fn record(service: Service, open: Option<&Period>, verdict: Option<&Verdict>, now: u64) -> (bool, Option<Period>)
+crate::watch: pub fn worse(a: Option<Verdict>, b: Option<Verdict>) -> Option<Verdict>

@@ -44,6 +44,7 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
+    "service_status",
     "buckets",
     "projects",
     "passwords",

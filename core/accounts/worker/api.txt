@@ -84,7 +84,9 @@ crate::answers: impl Kept
 crate::answers: impl Kept :: pub fn get(&self, key: &str, now: u64) -> Option<&str>
 crate::answers: impl Kept :: pub fn put(&mut self, key: String, body: String, now: u64)
 crate::answers: pub const FRESH_SECS: u64
+crate::answers: pub const HEALTH_PATH: &str
 crate::answers: pub const MOST_KEPT: usize
+crate::answers: pub fn health(store_read: bool) -> &'static str
 crate::answers: pub fn keepable(method: &str, path: &str, query: Option<&str>) -> bool
 crate::answers: pub fn nothing_here(path: &str) -> bool
 crate::blobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Blob

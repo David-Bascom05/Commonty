@@ -162,10 +162,12 @@ crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub box_key: String
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub seed: String
 crate::control: #[derive(Serialize)] pub struct AdminBox
+crate::control: #[derive(Serialize)] pub struct AdminBox :: pub heard: u64
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub lifecycle: String
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub owner: Option<String>
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub problem: Option<String>
+crate::control: #[derive(Serialize)] pub struct AdminBox :: pub unwell: Vec<String>
 crate::control: #[derive(Serialize)] pub struct JoinedBox
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub added: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub battery_percent: Option<u8>
@@ -467,6 +469,7 @@ crate::net: impl Net
 crate::net: impl Net :: pub fn answering(&self, place: u64) -> bool
 crate::net: impl Net :: pub fn box_dial(&self, c: &Client, place: u64) -> Option<(commonty_transport::NodeAddr, Key, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn box_dial_key(&self, c: &Client, key: &Key) -> Option<(commonty_transport::NodeAddr, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
+crate::net: impl Net :: pub fn boxes_see(&self, c: &Client) -> Vec<Vec<u8>>
 crate::net: impl Net :: pub fn connect(&self, c: &mut Client) -> usize
 crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr>
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>

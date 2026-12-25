@@ -4,7 +4,7 @@
 //! shared formats (namespaces, MLS places, hold links) are strict.
 use commonty_accounts_core::access::{Service as Svc, Where};
 use commonty_accounts_core::log::{Action, Entry, Key};
-use commonty_accounts_worker::answers::{keepable, Kept, FRESH_SECS};
+use commonty_accounts_worker::answers::{health, keepable, nothing_here, Kept, FRESH_SECS, HEALTH_PATH};
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::held::{read_token, token, Ask};
 use commonty_accounts_worker::limits::{Limits, ACCOUNT_TRIES, ACCOUNT_WINDOW};
@@ -149,4 +149,11 @@ fn only_public_tables_are_kept_and_only_while_fresh() {
     k.put("/v1/log".into(), "body".into(), 100);
     assert_eq!(k.get("/v1/log", 100 + FRESH_SECS - 1), Some("body"));
     assert_eq!(k.get("/v1/log", 100 + FRESH_SECS), None);
+}
+
+#[test]
+fn the_status_question_is_answered_and_is_not_asked_from_outside() {
+    assert_eq!(health(true), r#"{"errors":[]}"#);
+    assert_eq!(health(false), r#"{"errors":[{"kind":"own","of":"database-unreachable"}]}"#);
+    assert!(nothing_here(HEALTH_PATH), "the public front answers 404");
 }
