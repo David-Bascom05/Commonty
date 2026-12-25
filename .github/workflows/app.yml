@@ -143,7 +143,7 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty for main's cache, two words in a test
-          cargo clippy "${p[@]}" --all-targets -- $DENY
+          cargo clippy --keep-going "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands and the test agent, the very build
       # the walk makes, so this job's cache holds it (the git test pushes with
       # stock git, which finds git-remote-commonty on PATH, answered by the
@@ -348,7 +348,7 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # -D warnings: this step runs in test mode only
-          cargo clippy "${p[@]}" --all-targets -- $DENY
+          cargo clippy --keep-going "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands, the test agent and (the Macs) the
       # admin's command for the sign-in test
       - name: The app and its commands
@@ -384,7 +384,7 @@ jobs:
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # one word for main's cache, else empty
-          cargo test $NORUN "${p[@]}"
+          cargo test --no-fail-fast $NORUN "${p[@]}"
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute
@@ -435,7 +435,7 @@ jobs:
           UNITS: ${{ needs.changes.outputs.lint }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo clippy "${p[@]}" --all-targets -- -D warnings
+          cargo clippy --keep-going "${p[@]}" --all-targets -- -D warnings
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
@@ -487,7 +487,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/project/app" "$RUNNER_TEMP/kotlin"
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
           # shellcheck disable=SC2086 # empty for main's cache, two words in a test
-          cargo clippy --no-deps --target aarch64-linux-android --lib \
+          cargo clippy --no-deps --target aarch64-linux-android --lib --keep-going \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
             -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-games -p commonty-app-updater -- $DENY
