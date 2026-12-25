@@ -43,6 +43,7 @@ crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub id
 crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub title: String
 crate::archive: pub const MOST_FILES: usize
 crate::archive: pub const MOST_ITEMS: usize
+crate::archive: pub fn cover_url(id: &str) -> Option<String>
 crate::archive: pub fn file_url(id: &str, name: &str) -> Option<String>
 crate::archive: pub fn metadata_url(id: &str) -> Option<String>
 crate::archive: pub fn ok_file(name: &str) -> bool
