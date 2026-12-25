@@ -217,6 +217,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitReleasePublish { repo: String, tag: String, name: String, notes: String, draft: bool, prerelease: bool, assets: Vec<ReleaseAsset>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitReleases { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRepos
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRerun { repo: String, commit: String, all: bool }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunDelete { repo: String, run: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunOutput { repo: String, run: String, name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRuns { repo: String }

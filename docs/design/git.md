@@ -524,7 +524,13 @@ It says that something changed, not what. A comment another member writes on a
 public repository sends this account no signal, so it is heard only with the
 next change or sync.
 
-Not yet: logs and re-runs of a job by these commands, and use without the app unlocked (Limited
+`commonty git rerun <repo> <commit>` runs the commit's workflows once more, on
+the owner's device: for the branches and tags at it, and for open pull requests
+with it as head (at the next pass over them). Jobs that passed on the commit
+are not run again, unless others need them or `--all` is given; the new run's
+checks replace the old one's. Refused while a run of the commit is going.
+
+Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked (Limited
 keys). Line conversations have no screen.
 
 
