@@ -72,7 +72,15 @@ async function list(name, { row, scroller, count, open, last, change }) {
   const at = box.scrollTop, focused = far.dataset.id;
   const place = (r) => r.getBoundingClientRect().top;
   const stood = place(far);
-  const moved = () => Math.round(place(document.querySelector(`[data-id="${CSS.escape(focused)}"]`)) - stood);
+  const moved = () => {
+    const now = document.querySelector(`[data-id="${CSS.escape(focused)}"]`);
+    if (!now) {
+      const blocks = [...box.querySelectorAll(".rows-block")];
+      throw new Error(`DEBUG ${name}: no row ${focused}; rows ${all(row).length}, scrollTop ${box.scrollTop}/${box.scrollHeight}, blocks ${blocks.length} filled ${blocks.map((b, i) => (b.childElementCount ? i : null)).filter((i) => i !== null).join(",")}; ` +
+        `rows() calls ${JSON.stringify((window.__rowsLog ?? []).slice(-6))}; near ${JSON.stringify((window.__rowsNear ?? []).slice(-6))}; now ${Math.round(performance.now())}`);
+    }
+    return Math.round(place(now) - stood);
+  };
   check(`${name}: not scrolled`, at > 1000);
   change();
   await until(`${name}: drawn again`, () => !far.isConnected);

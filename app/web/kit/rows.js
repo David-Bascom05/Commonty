@@ -27,6 +27,10 @@ function scrollerOf(e) {
  *  list, the rows in view stay where they are and the one with the focus keeps
  *  it, known by their data-id. */
 export function rows(host, items, make) {
+  // DEBUG (throwaway branch): who drew, when, and with what
+  (window.__rowsLog ??= []).push({ t: Math.round(performance.now()), host: host.className || host.getAttribute("role"), n: items.length, at: scrollerOf(host).scrollTop,
+    focus: host.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null, shown: host.getClientRects().length > 0,
+    from: new Error().stack.split("\n").slice(2, 6).map((l) => l.trim().replace(/https?:\/\/[^/]+\//, "")).join(" < ") });
   drawn.get(host)?.();
   // a list that is not shown (a phone shows the open message in its place) has
   // no heights and no view: drawn once it is
@@ -90,6 +94,7 @@ export function rows(host, items, make) {
     }));
     left = left.filter((b) => !seen.has(b));
     seen.forEach(fill);
+    (window.__rowsNear ??= []).push({ t: Math.round(performance.now()), filled: seen.size, top: Math.round(view.top), sc: scroller.scrollTop });
   };
   const stop = () => { left = []; scroller.removeEventListener("scroll", near); drawn.delete(host); };
   const turn = () => {
