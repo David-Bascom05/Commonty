@@ -330,14 +330,29 @@ impl Kept {
         self.kind == Kind::Removed && self.since != 0 && self.given.is_none_or(|g| g.0 < self.at)
     }
 
-    // the version it became, if it did, is let go too
-    fn let_go(&mut self, c: &Client, name: &str) {
-        if self.unsure() {
-            let on: Vec<_> = self.gone.iter().map(|v| Some(*v)).chain([self.base]).collect();
-            self.gone.extend(c.became(name, &on, Saved { at: self.at / 1000, after: self.given.map(|g| g.1) }));
-            self.gone.sort();
-            self.gone.dedup();
+    // What storage can have of it that its file does not say: this device's
+    // own versions made of the same one since the first save storage was not
+    // known to have. This text's own too, given to storage before a cut
+    fn unsaid(&self, c: &Client, name: &str) -> Vec<VersionId> {
+        if !self.unsure() && (self.kind, self.how) != (Kind::Text, How::Typed) {
+            return vec![];
         }
+        let on: Vec<_> = self.gone.iter().map(|v| Some(*v)).chain([self.base]).collect();
+        c.became(name, &on, Saved { at: self.since / 1000, after: self.given.map(|g| g.1) })
+    }
+
+    // They are let go too: with what was let go, or for the text typed over them
+    fn let_go(&mut self, c: &Client, name: &str) {
+        self.gone.extend(self.unsaid(c, name));
+        self.gone.sort();
+        self.gone.dedup();
+    }
+
+    // whether a change may go into storage past this file: nothing of the name
+    // waits, nor a removal that still looks for the version it let go and
+    // would take a new one for it
+    fn passes(&self) -> bool {
+        self.kind != Kind::Text && self.gone.is_empty() && !self.unsure()
     }
 
     // the name and the text; what the head says of them must be so
@@ -714,6 +729,14 @@ impl Folder {
         }
     }
 
+    // the name's file held for a change in storage itself, if nothing that
+    // waits of it can undo that later, and no one else has it
+    fn free(&self, name: &str) -> Option<Busy<'_>> {
+        let file = file_of(name);
+        let busy = self.busy_now(&file)?;
+        self.kept(&file).is_ok_and(|k| k.as_ref().is_none_or(Kept::passes)).then_some(busy)
+    }
+
     // the name's file, once no one else changes it
     fn busy(&self, file: &str) -> Busy<'_> {
         let mut s = guard(&self.state);
@@ -967,7 +990,7 @@ impl Folder {
         let size = bytes.len() as u64;
         self.room(app, file, size)?;
         let (gen, sealed) = self.seal(name, at, base, bytes)?;
-        let since = old.as_ref().filter(|k| k.kind == Kind::Text).map_or(at, |k| k.since);
+        let since = old.as_ref().filter(|k| k.kind == Kind::Text || k.unsure()).map_or(at, |k| k.since);
         let (given, gone) = old.map(|k| (k.given.filter(|g| g.0 < at), k.gone)).unwrap_or_default();
         self.write(file, &Kept { kind: Kind::Text, how, app: app.into(), at, since, size, base, given, gone, gen, sealed })
     }
@@ -1228,7 +1251,10 @@ impl Folder {
             return Ok((name, k));
         }
         let live: Vec<VersionId> = c.heads_of(&name).iter().map(|v| v.id).collect();
-        k.let_go(c, &name);
+        let mut unsaid = k.unsaid(c, &name);
+        if k.kind == Kind::Removed {
+            k.gone.append(&mut unsaid);
+        }
         // by version, never by a listed name: a copy's name passes to another
         // once one is gone. One replaced since is no longer what was let go
         let on = made_from(c, &name, &k);
@@ -1240,7 +1266,10 @@ impl Folder {
                 true => c.put_over(&name, &bytes, k.base, &std::mem::take(&mut k.gone)),
                 false => c.put_saved(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }),
             };
-            k.given = Some((k.at, v.map_err(text)?));
+            let id = v.map_err(text)?;
+            k.given = Some((k.at, id));
+            // what it was typed over goes once it is there itself
+            k.gone.extend(unsaid.into_iter().filter(|v| *v != id));
         }
         for v in std::mem::take(&mut k.gone) {
             c.delete_version(&name, v).map_err(text)?;
@@ -1312,7 +1341,7 @@ impl Folder {
         let text = |e: Error| e.to_string();
         let old = self.kept(&file).map_err(text)?;
         let mut old = old.filter(|k| !k.removed_since(c, name));
-        if let Some(k) = &mut old {
+        if let Some(k) = old.as_mut().filter(|k| k.unsure()) {
             k.let_go(c, name);
         }
         let waits = old.as_ref().filter(|k| k.kind == Kind::Text);
@@ -1368,9 +1397,8 @@ impl Folder {
         let stored = std::cell::Cell::new(None);
         // the client is free: into storage at once, which writes only what
         // changed of a long record. Refused if the record moved on since the
-        // copy was made: kept here then, and joined later. Kept here too while
-        // a removal looks for the version it let go: not to be taken for it
-        if old.as_ref().is_none_or(|k| k.kind != Kind::Text && k.gone.is_empty() && !k.unsure()) && home(&|c| c.put_over(name, &bytes, base, &over).map(|id| stored.set(Some(id))).is_ok()) {
+        // copy was made: kept here then, and joined later
+        if old.as_ref().is_none_or(Kept::passes) && home(&|c| c.put_over(name, &bytes, base, &over).map(|id| stored.set(Some(id))).is_ok()) {
             *read = stored.get().map(|id| (Stamp::stored(id), new.clone()));
             return Ok(Some(new));
         }
@@ -1636,6 +1664,18 @@ impl Saves {
         self.told(name, self.folder().remove(self.app, name, upto))
     }
 
+    // a change of a file in storage itself: false, and nothing done, when the
+    // client is not free, or something of the name waits all the same, that
+    // would undo it later
+    fn at_once(&self, name: &str, change: impl FnOnce(&mut Client) -> Result<(), Error>) -> Result<bool, String> {
+        let done = self.device.change_at_once(Some(self.app), |c| {
+            let f = self.folder();
+            let Some(_busy) = f.free(name) else { return Ok(false) };
+            change(c).map_err(|e| self.device.write_failed(e)).map(|()| true)
+        })?;
+        Ok(done == Some(true))
+    }
+
     /// A whole file, the newest wins: into storage if the client is free,
     /// else kept here (`update_joined`), never waiting for a sync. Not for a
     /// key, a counter, a grant or a record of who may do what: those wait
@@ -1644,7 +1684,7 @@ impl Saves {
         if crate::reads::deferrable(name) {
             return self.device.by(self.app).save_file(name, bytes);
         }
-        if self.device.change_at_once(Some(self.app), |c| c.put(name, bytes).map_err(|e| self.device.write_failed(e)))?.is_some() {
+        if self.at_once(name, |c| c.put(name, bytes).map(drop))? {
             return Ok(());
         }
         self.update_joined(name, newest, &mut |_| Ok(Some(bytes.to_vec()))).map(|_| ())
@@ -1653,7 +1693,7 @@ impl Saves {
     /// A file deleted: in storage at once, or, a sync holding the client,
     /// every text of it let go here (`remove`) and in storage after
     pub fn delete(&self, name: &str) -> Result<(), String> {
-        if self.device.change_at_once(Some(self.app), |c| c.delete(name).map_err(|e| self.device.write_failed(e)))?.is_some() {
+        if self.at_once(name, |c| c.delete(name).map(drop))? {
             return Ok(());
         }
         while let Some(stamp) = self.stamp(name)? {
@@ -2551,6 +2591,114 @@ mod tests {
                 let left = typed_on.then(|| "typed on".to_string());
                 assert_eq!(read(&a).map(|t| t.0), left, "{case}");
                 assert_eq!(read(&b).map(|t| t.0), left, "{case}");
+            }
+        }
+    }
+
+    // The same cut, and the text is typed over before storage is told: then let
+    // go, at once or once that is in storage too, or let go and written anew.
+    // The first one comes back in none of them, nor stands beside
+    #[test]
+    fn a_first_text_typed_over_after_a_cut_does_not_come_back() {
+        for later in [false, true] {
+            for (stored, again) in [(false, false), (true, false), (false, true)] {
+                let case = format!("later {later}, the second in storage {stored}, written anew {again}");
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut a, mut b) = two_devices(tmp.path());
+                let mut on = None;
+                if later {
+                    save(&a, "one", None).unwrap();
+                    sent(&mut a);
+                    on = Some(read(&a).unwrap().1.stamp);
+                }
+                let s = save(&a, "first", on).unwrap();
+                drop(at(&a).give_round(&mut a, |_| true));
+                a.sync().unwrap();
+                b.sync().unwrap();
+                // typed in a later second than storage took the first in
+                std::thread::sleep(Duration::from_millis(1100));
+                let s = save(&a, "first and more", Some(s)).unwrap();
+                let shown = read(&a).unwrap();
+                assert_eq!((shown.0.as_str(), shown.1.others.len()), ("first and more", 0), "{case}");
+                if stored {
+                    sent(&mut a);
+                    assert_eq!(a.heads_of(N).len(), 1, "one text, not two: {case}");
+                }
+                at(&a).remove("mail", N, s).unwrap();
+                assert_eq!(read(&a), None, "{case}");
+                if again {
+                    save(&a, "anew", None).unwrap();
+                }
+                sent(&mut a);
+                b.sync().unwrap();
+                for c in [&a, &b] {
+                    assert_eq!(read(c).map(|(x, t)| (x, t.others.len())), again.then(|| ("anew".to_string(), 0)), "{case}");
+                }
+            }
+        }
+    }
+
+    // What the other device typed on the first text is no part of it: it stays
+    // beside the text typed over here, and when that is let go
+    #[test]
+    fn what_another_typed_on_the_first_text_stays_after_a_cut() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let s = save(&a, "first", None).unwrap();
+        drop(at(&a).give_round(&mut a, |_| true));
+        a.sync().unwrap();
+        b.sync().unwrap();
+        let on = read(&b).unwrap().1.stamp;
+        save(&b, "first, by the phone", Some(on)).unwrap();
+        sent(&mut b);
+        let s = save(&a, "first and more", Some(s)).unwrap();
+        a.sync().unwrap();
+        assert_eq!(texts(&a).into_keys().collect::<Vec<_>>(), ["first and more", "first, by the phone"]);
+        sent(&mut a);
+        assert_eq!(texts(&a).into_keys().collect::<Vec<_>>(), ["first and more", "first, by the phone"]);
+        at(&a).remove("mail", N, s).unwrap();
+        sent(&mut a);
+        b.sync().unwrap();
+        for c in [&a, &b] {
+            assert_eq!(texts(c).into_keys().collect::<Vec<_>>(), ["first, by the phone"]);
+        }
+    }
+
+    // A whole file written, or deleted, while what waits of the name can not go
+    // first (here: someone has it in hand): what waited does not undo it
+    #[cfg(unix)]
+    #[test]
+    fn what_waits_of_a_name_never_undoes_a_later_write_or_delete() {
+        crate::example_app::register_mail();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let m = d.saves("mail");
+        let given = || d.with_client_mut(|c| { m.folder().give(c, true); Ok(()) }).unwrap();
+        for deleted in [false, true] {
+            let name = format!("mail/one-{deleted}");
+            let s = m.save(&name, b"first", None).unwrap();
+            if deleted {
+                given();
+                m.save(&name, b"second", Some(s)).unwrap();
+            } else {
+                m.remove(&name, s).unwrap();
+            }
+            let f = m.folder();
+            let busy = f.busy(&file_of(&name));
+            std::thread::scope(|t| {
+                let done = t.spawn(|| if deleted { m.delete(&name) } else { m.write(&name, b"written") });
+                let end = Instant::now() + Duration::from_millis(500);
+                while !done.is_finished() && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                drop(busy);
+                done.join().unwrap().unwrap();
+            });
+            for _ in 0..2 {
+                let now = m.read(&name).unwrap().map(|t| (String::from_utf8(t.bytes).unwrap(), t.others.len()));
+                assert_eq!(now, (!deleted).then(|| ("written".to_string(), 0)), "deleted {deleted}");
+                given();
             }
         }
     }
