@@ -3,6 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { says } from "../../kit/failure.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
@@ -10,7 +11,6 @@ import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
-import { projectsTab } from "./projects.js";
 import { musicTab } from "./music.js";
 import { pagesTab } from "./pages.js";
 import { networkTab } from "./network.js";
@@ -170,7 +170,7 @@ function admin() {
   const drawInvites = async () => {
     let list;
     try { list = await invoke("admin", { action: { do: "invites" } }); }
-    catch (e) { open.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { open.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     open.replaceChildren(...list.map((i) => {
       const row = el("c-row", {
         icon: "invite", title: i.email ?? "Invite",
@@ -196,7 +196,7 @@ function admin() {
       toast(`Invite sent to ${email.value.trim()}`);
       email.value = "";
       await drawInvites();
-    } catch (err) { problem.text = String(err); problem.hidden = false; }
+    } catch (err) { problem.failure = err; problem.hidden = false; }
     finally { send.disabled = false; }
   });
   const act = async (what, key, done) => {
@@ -209,7 +209,7 @@ function admin() {
   const draw = async () => {
     let list;
     try { list = await invoke("admin", { action: { do: "members" } }); }
-    catch (e) { members.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { members.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     list.sort((a, b) => Number(b.owner) - Number(a.owner) || Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name));
     members.replaceChildren(...list.map((m) => {
       const row = el("c-row", {
@@ -273,7 +273,7 @@ function fleetBoxes() {
     try { v = await invoke("control", { action: { do: "adminBoxes" } }); }
     catch (e) {
       if (shown) return;
-      list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null };
+      list.replaceChildren(says(el("div", { className: "empty" }), e)); v = { published: false, boxes: null };
     }
     render(v);
   };
@@ -326,7 +326,7 @@ function hardware() {
   const draw = async () => {
     let list;
     try { list = await invoke("my_boxes"); }
-    catch (e) { boxes.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { boxes.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     if (!list.length) { boxes.replaceChildren(el("div", { className: "empty", text: "No boxes yet" })); return; }
     boxes.replaceChildren(...list.map((b) => {
       if (b.leaving) return el("c-row", { icon: "box", title: b.name, meta: "Removed. Keep it on until its files have moved to a box with room." });
@@ -354,7 +354,7 @@ function hardware() {
   const drawJoined = async () => {
     let list;
     try { list = await invoke("control", { action: { do: "joined" } }); }
-    catch (e) { joined.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    catch (e) { joined.replaceChildren(says(el("div", { className: "empty" }), e)); return; }
     if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "No boxes added by code yet" })); return; }
     joined.replaceChildren(...list.map((b) => {
       const row = el("c-row", {
@@ -421,9 +421,8 @@ function storageTab() {
   const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
   if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
   const mb = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
-  const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
-    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
-  keep.value = String(s.cacheMb);
+  const keep = el("c-select", { bare: true, size: "small", label: "Keep recently viewed", value: String(s.cacheMb), onchange: () => setting("cacheMb", Number(keep.value)),
+    options: sizes.sort((a, b) => a - b).map((n) => ({ value: String(n), label: mb(n) })) });
   // uploads as they go: read again while the tab is open
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
   const drawUploads = ({ uploads: u, notOnBoxes, notOnBoxesUnknown }) => {
@@ -491,9 +490,8 @@ function device() {
   const minutes = [5, 15, 30, 60, 240, 1440];
   if (!minutes.includes(s.idleMinutes)) minutes.push(s.idleMinutes);
   const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
-  const idle = el("select", { className: "lock-after", ariaLabel: "Lock after", onchange: () => setting("idleMinutes", Number(idle.value)) },
-    ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
-  idle.value = String(s.idleMinutes);
+  const idle = el("c-select", { bare: true, size: "small", label: "Lock after", value: String(s.idleMinutes), onchange: () => setting("idleMinutes", Number(idle.value)),
+    options: minutes.sort((a, b) => a - b).map((m) => ({ value: String(m), label: words(m) })) });
   return el("div", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
@@ -564,7 +562,7 @@ function developer() {
     }, 3000);
     let st;
     try { st = await invoke("agent", { action: { do: "state" } }); }
-    catch (e) { list.replaceChildren(el("div", { className: "empty", text: `The programs could not be read: ${e}` })); return; }
+    catch (e) { list.replaceChildren(says(el("div", { className: "empty" }), `The programs could not be read: ${e}`)); return; }
     finally { clearTimeout(slow); }
     devState = st;
     show(st);
@@ -606,8 +604,8 @@ function developer() {
       };
       // its level in each service it used (cli.md, Levels)
       const levels = el("div", { className: "levels" }, ...p.services.map((name) => {
-        const pick = el("select", { ariaLabel: `${p.name} in ${name}` },
-          ...LEVELS.map(([value, words]) => el("option", { value, text: words, selected: (p.levels?.[name] ?? "default") === value })));
+        const pick = el("c-select", { bare: true, size: "small", label: `${p.name} in ${name}`, value: p.levels?.[name] ?? "default",
+          options: LEVELS.map(([value, words]) => ({ value, label: words })) });
         pick.addEventListener("change", async () => {
           try { devState = await invoke("agent", { action: { do: "level", key: p.key, service: name.toLowerCase(), level: pick.value } }); }
           catch (e) { fail(e); }
@@ -655,7 +653,6 @@ export const settings = {
     const tabs = [{ key: "account", label: "Account", icon: "person" }];
     if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
     if (status.account && status.apps?.includes("movies") && mineOn("movies")) tabs.push({ key: "movies", label: "Movies", icon: "film" });
-    if (status.account && mineOn("projects")) tabs.push({ key: "projects", label: "Projects", icon: "issue" });
     if (status.account && status.apps?.includes("music") && mineOn("music")) tabs.push({ key: "music", label: "Music", icon: "music" });
     if (status.account && status.apps?.includes("pages") && mineOn("pages")) tabs.push({ key: "pages", label: "Pages", icon: "file" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
@@ -668,7 +665,7 @@ export const settings = {
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "music", "pages", "projects", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "music", "pages", "network", "programs", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     // what Monty may know of this page: which one, and the apps that are off
@@ -680,7 +677,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : tab === "projects" ? projectsTab(p) : { account, apps: appsTab, movies: moviesTab, music: musicTab, pages: pagesTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, music: musicTab, pages: pagesTab, network: networkTab, programs: programsTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
@@ -715,7 +712,7 @@ function form(fn, ...children) {
     const buttons = [...f.querySelectorAll("c-button")];
     for (const b of buttons) b.disabled = true;
     try { await fn(); }
-    catch (err) { problem.tone = "warn"; problem.text = String(err); problem.hidden = false; }
+    catch (err) { problem.tone = "warn"; problem.failure = err; problem.hidden = false; }
     finally { for (const b of buttons) b.disabled = false; }
   });
   return f;
@@ -735,7 +732,7 @@ export const addDevice = {
     const shown = el("div", { className: "adding" }, el("div", { className: "empty", text: "Making a code…" }));
     const problem = el("c-notice", { tone: "warn", hidden: true });
     const manage = (action) => invoke("manage", { action });
-    const say = (e) => { problem.text = String(e); problem.hidden = false; };
+    const say = (e) => { problem.failure = e; problem.hidden = false; };
     let at = "";
     let busy = false;
     const newCode = () => act({ do: "offer" });

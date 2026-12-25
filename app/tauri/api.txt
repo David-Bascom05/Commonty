@@ -77,6 +77,7 @@ crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<Str
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -118,6 +119,7 @@ crate::doortest: pub fn run(app: tauri::AppHandle)
 crate::doortest: pub fn said(name: &str, value: &Value) -> bool
 crate::doortest: pub fn seen_status()
 crate::doortest: pub fn start()
+crate::explain: pub fn answer(text: &str) -> Value
 crate::frametest: pub fn handle(invoke: tauri::ipc::Invoke) -> bool
 crate::frametest: pub fn on() -> bool
 crate::frametest: pub fn run(app: tauri::AppHandle)

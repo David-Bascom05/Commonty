@@ -164,7 +164,7 @@ export function mountPdf(host, { session, call, tileUrl = null, title = "", acti
     closed = true;
     observer?.disconnect();
     state.clear();
-    ask({ do: "close" }).catch(() => {});
+    ask({ do: "close" }).catch(() => {}); // the viewer is leaving: a close that fails leaves the session to the lock, which drops every one
     root.remove();
   }
   return { close };
