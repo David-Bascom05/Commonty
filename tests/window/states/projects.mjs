@@ -93,7 +93,21 @@ async function board(p, mode) {
   await p.run(`import("./app.js").then((m) => m.go("projects", ${JSON.stringify({ place: { kind: "list", team: "T", scope: "" } })}))`);
   await p.run(`(async () => { await new Promise((r) => setTimeout(r, 200)); ${pick("Board")} await new Promise((r) => setTimeout(r, 200)); })()`);
   const off = await p.run(`(() => { const x = (q) => [...document.querySelectorAll(q)].map((e) => Math.round(e.getBoundingClientRect().left)); const a = x(".pj-colhead"), b = x(".pj-cell-col"); const cards = [...document.querySelectorAll(".pj-card")].filter((c) => c.textContent.includes("HM-")).length; return a.length === 5 && a.join() === b.join() && cards === 3 ? "" : a + " over " + b + " with cards: " + cards; })()`);
-  return off ? [`the board's heads and columns stand at ${off}`] : [];
+  // List and Board again: nothing they show is made, taken out or put in, and
+  // the one put away is out of reach of screen readers and of Tab
+  const kept = await p.run(`(() => { const go = (t) => { [...document.querySelectorAll(".pj-seg button")].find((b) => b.textContent === t).click(); };
+    go("List"); go("Board"); const o = new MutationObserver(() => {}); o.observe(document.querySelector(".pj-page"), { childList: true, subtree: true });
+    const is = (q) => document.querySelector(q), said = [];
+    go("List");
+    if (!is(".pj-board.away") || is(".pj-list.away") || is(".pj-board").ariaHidden !== "true" || is(".pj-list").ariaHidden) said.push("the list does not take the board's place");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    if (!is(".pj-board").inert || is(".pj-list").inert) said.push("Tab reaches the board under the list");
+    go("Board");
+    if (is(".pj-board").inert || is(".pj-board").ariaHidden || !is(".pj-list.away")) said.push("the board does not come back");
+    const moved = o.takeRecords().flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1 && (n.matches(".pj-row, .pj-card") || n.querySelector(".pj-row, .pj-card"))).length;
+    if (moved) said.push(moved + " parts with issues made or moved to go from the list to the board");
+    return said; })()`);
+  return [...(off ? [`the board's heads and columns stand at ${off}`] : []), ...kept];
 }
 // a team with nothing in it yet: each part of it says so
 async function bare(p) {

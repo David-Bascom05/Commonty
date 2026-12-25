@@ -1170,11 +1170,19 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 // the page's layout check (walk_layout.js)
 const LAYOUT: &str = include_str!("walk_layout.js");
 
+// `work`: how long the page itself needs for `f`, in ms of its thread on a CPU:
+// the clock also counts what a busy machine keeps it waiting (78 ms alone, 186
+// with builds beside it, 2026-12-26). Read while the page stands still (a
+// request it waits for) with what came before laid out, so nothing it does
+// before or after is in it; the clock where the thread cannot be read. -1 if `f` says no
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
+  cpu() { const r = new XMLHttpRequest(); r.open('GET', (/Android/.test(navigator.userAgent) ? 'http://photo.localhost' : 'photo://localhost') + '/walk/g/cpu', false); r.send(); return JSON.parse(r.responseText)?.main ?? 0; },\
+  work(f) { document.body.offsetHeight; const from = this.cpu(); const t = performance.now(); const ok = f(); const wall = performance.now() - t; const cpu = (this.cpu() - from) / 1e6;\
+    window.__work = `${wall.toFixed(1)} on the clock`; return ok ? (cpu > 0 ? Math.min(wall, cpu) : wall) : -1; },\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
   import(path) { return import(new URL(path, location.href).href); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
@@ -1854,13 +1862,16 @@ fn desktop() -> Vec<Step> {
         s("ProjectsTeam", "__w.click('.pj-nav-item', 'Issues')", "=document.querySelector('.pj-title')?.textContent === 'Eng · Issues' && document.querySelectorAll('.pj-row').length > 150 && [...document.querySelectorAll('.pj-group .name')].map((g) => g.textContent).join() === 'Backlog,Todo,In progress,In review,Done,Cancelled'"),
         s("ProjectsFilter", "__w.filter('label:bug priority:urgent -assignee:none')", "=(() => { const r = [...document.querySelectorAll('.pj-row')]; return r.length > 3 && r.length < 40 && r.every((x) => x.querySelector('.prio').textContent === '!!!' && x.querySelector('.pj-label')?.textContent === 'Bug' && x.querySelector('.pj-avatar')); })()"),
         s("ProjectsStatusKey", "(() => { __w.filter('is:open priority:high'); setTimeout(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true })); }, 300); })()", "=document.querySelector('.c-veil .c-popup h2')?.textContent === 'Status' && document.querySelectorAll('.pj-row.picked').length === 1"),
-        s("ProjectsStatusPainted", "(() => { window.__id = document.querySelector('.pj-row.picked').dataset.id; const t = performance.now(); __w.click('.pj-opt', 'Done'); const row = document.querySelector(`.pj-row[data-id=\"${window.__id}\"]`); window.__paint = row && row.querySelector('.pj-dot.k-completed') ? performance.now() - t : -1; })()", "=(window.__note = `status painted in ${window.__paint.toFixed(1)} ms`) && window.__paint >= 0 && window.__paint < 50 && !document.querySelector('.c-veil')"),
+        s("ProjectsStatusPainted", "(() => { window.__id = document.querySelector('.pj-row.picked').dataset.id; window.__paint = __w.work(() => { __w.click('.pj-opt', 'Done'); return !!document.querySelector(`.pj-row[data-id=\"${window.__id}\"]`)?.querySelector('.pj-dot.k-completed'); }); })()", "=(window.__note = `status painted in ${window.__paint.toFixed(1)} ms (${window.__work})`) && window.__paint >= 0 && window.__paint < 50 && !document.querySelector('.c-veil')"),
         s("ProjectsBoard", "(() => { __w.filter(''); setTimeout(() => __w.click('.pj-seg button', 'Board'), 300); })()", "=document.querySelectorAll('.pj-colhead').length === 7 && document.querySelectorAll('.pj-card').length > 150 && document.querySelector('.pj-colhead .name')?.textContent === 'Triage'"),
-        s("ProjectsBoardAgain", "(() => { __w.click('.pj-seg button', 'List'); const t = performance.now(); const rc = Element.prototype.replaceChildren; window.__built = -1; Element.prototype.replaceChildren = function (...a) { window.__built = performance.now() - t; Element.prototype.replaceChildren = rc; return rc.apply(this, a); }; __w.click('.pj-seg button', 'Board'); window.__board = document.querySelectorAll('.pj-card').length > 150 ? performance.now() - t : -1; })()", "=(window.__note = `board drawn again in ${window.__board.toFixed(1)} ms (built in ${window.__built.toFixed(1)})`) && window.__board >= 0 && window.__board < 100"),
+        s("ProjectsBoardAgain", "(() => { window.__board = __w.work(() => { __w.click('.pj-seg button', 'List'); __w.click('.pj-seg button', 'Board'); return document.querySelectorAll('.pj-card').length > 150; }); })()", "=(window.__note = `list and board again in ${window.__board.toFixed(1)} ms (${window.__work})`) && window.__board >= 0 && window.__board < 100"),
         // the same once the list's own answer has come, and with the board laid
         // out: how it goes for people; a card let go in another column is
         // there at once, before anything is saved
-        s("ProjectsBoardLater", "window.__later = -1; __w.click('.pj-seg button', 'List'); setTimeout(() => { const t = performance.now(); __w.click('.pj-seg button', 'Board'); const n = document.querySelectorAll('.pj-card').length; const h = document.querySelector('.pj-board')?.offsetHeight; if (n > 150 && h > 1000) window.__later = performance.now() - t; }, 1200)", "=(window.__note = `board after the list in ${window.__later.toFixed(1)} ms`) && window.__later >= 0 && window.__later < 100"),
+        s("ProjectsBoardLater", "window.__later = -1; __w.click('.pj-seg button', 'List'); setTimeout(() => { window.__later = __w.work(() => { __w.click('.pj-seg button', 'Board'); return document.querySelectorAll('.pj-card').length > 150 && document.querySelector('.pj-board')?.offsetHeight > 1000; }); }, 1200)", "=(window.__note = `board after the list in ${window.__later.toFixed(1)} ms (${window.__work})`) && window.__later >= 0 && window.__later < 100"),
+        // both come back as they were left: no row or card is made, taken out or
+        // put in again, on any machine, and each is scrolled where it was
+        s("ProjectsBoardKept", "(() => { const go = (t) => __w.click('.pj-seg button', t); const main = () => document.querySelector('.pj-main'); const seen = (q) => { const e = document.querySelector(q); return !!e && !e.closest('.away'); }; const moved = []; const o = new MutationObserver(() => {}); o.observe(document.querySelector('.pj-page'), { childList: true, subtree: true }); go('List'); main().scrollTop = 300; window.__kept = [seen('.pj-row') && !seen('.pj-card')]; go('Board'); window.__kept.push(main().scrollTop === 0, seen('.pj-card') && !seen('.pj-row')); go('List'); window.__kept.push(main().scrollTop === 300); main().scrollTop = 0; go('Board'); for (const m of o.takeRecords()) for (const n of [...m.addedNodes, ...m.removedNodes]) if (n.nodeType === 1 && (n.matches('.pj-row, .pj-card') || n.querySelector('.pj-row, .pj-card'))) moved.push(n.className); window.__moved = moved.join(); })()", "=(window.__note = `kept ${window.__kept.join()}, moved: ${window.__moved || 'none'}`) && window.__kept.length === 4 && window.__kept.every(Boolean) && window.__moved === '' && document.querySelectorAll('.pj-card').length > 150"),
         s("ProjectsBoardDrop", "(() => { const d = new DataTransfer(); const at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true, clientY: 0 })); const card = document.querySelector('.pj-cell-col[data-key=\"backlog\"] .pj-card'); const id = card.dataset.id; at(card, 'dragstart'); at(document.querySelector('.pj-cell-col[data-key=\"todo\"]'), 'drop'); window.__dropped = !!document.querySelector(`.pj-cell-col[data-key=\"todo\"] .pj-card[data-id=\"${id}\"]`) && document.querySelectorAll(`.pj-card[data-id=\"${id}\"]`).length === 1; })()", "=window.__dropped === true"),
         // a row dragged in the list: between two others, to another group, a
         // step by the keys, and each taken back
@@ -3003,6 +3014,8 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
     let size = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("");
+    // the page's own time on a CPU, asked and waited for (`work` in HELPERS)
+    if rest == "cpu" { return Ok((web_cpu().to_string().into_bytes(), "application/json", true)); }
     let id = rest.rsplit('/').next().unwrap_or("");
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
