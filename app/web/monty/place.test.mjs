@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lift, hides, gutter, SIZE, EDGE } from "./place.js";
+import { lift, hides, gutter, barEnd, SIZE, EDGE } from "./place.js";
 
 const box = (left, top, w, h) => ({ left, top, right: left + w, bottom: top + h });
 // the page's side of `lift`: which of these controls he would touch
@@ -36,4 +36,12 @@ test("a scroll bar keeps its place, drawn over the page or beside it", () => {
   assert.equal(gutter(15, true), 15);
   assert.equal(gutter(0, true), 14);
   assert.equal(gutter(0, false), 0);
+});
+
+test("a page's scroll bar ends above him, and only where it would pass him", () => {
+  // his top is 700 - 20 - 52; eight more keep the bar clear of him
+  assert.equal(barEnd(700, 700, 0), 80);
+  assert.equal(barEnd(700, 700, 60), 140);
+  assert.equal(barEnd(700, 660, 0), 40);
+  assert.equal(barEnd(700, 500, 0), 0);
 });

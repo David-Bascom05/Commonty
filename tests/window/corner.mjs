@@ -293,6 +293,28 @@ async function main(web, chromium, pictures) {
     await p.rest();
     const bar = await p.run("(() => { const l = document.querySelector('#list'); return innerWidth - (l.offsetWidth - l.clientWidth); })()");
     hold((await box(p, "#monty .m-arrow")).right <= bar && bar < 1000, "the strip is beside a scroll bar, not on it");
+    // its scroll bar at the page's end: above him while he is out, down to the
+    // end once he is tucked away, and the page as wide in both
+    const thumb = async (name) => {
+      await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
+      await p.rest(); await p.rest();
+      const { width, height, step, out } = pixels(await keep(name, await p.shot()));
+      let end = 0;
+      for (let y = 60; y < height; y++) if (out[(y * width + width - 6) * step] < 200) end = y + 1;
+      return end;
+    };
+    const wide = "document.querySelector('#list').clientWidth";
+    const [out, outWide, his] = [await thumb("bar-he-is-out"), await p.run(wide), await box(p, "#monty .m-btn")];
+    hold(out > 200 && out <= his.top, `the scroll bar ends above him (${out}, he begins at ${his.top})`);
+    hold(await p.run("(() => { const l = document.querySelector('#list'); return l.scrollTop + l.clientHeight >= l.scrollHeight - 1; })()"), "the last of the page is reached");
+    await p.run("__m.querySelector('.m-arrow').click(); window.__mid = new Promise((r) => setTimeout(() => r(parseFloat(getComputedStyle(document.querySelector('#list')).getPropertyValue('--c-bar-end'))), 100)); 0");
+    const mid = await p.run("window.__mid");
+    hold(mid > 0 && mid < 80, `it moves there, and does not jump (${mid}px on the way)`);
+    const away = await thumb("bar-he-is-tucked");
+    hold(away >= 690, `with him tucked it goes down to the end (${away} of 700)`);
+    hold(await p.run(wide) === outWide, "the page is as wide with him and without");
+    await p.run("__m.querySelector('.m-arrow').click()");
+    await p.rest();
     await p.run("(() => { const l = document.querySelector('#list'); l.scrollTop = l.scrollHeight; })()");
     await clear("a button at a list's end");
     // wide, he covers little of the whole bar and still all of the time

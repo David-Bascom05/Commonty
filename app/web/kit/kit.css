@@ -80,6 +80,23 @@
 html, body { margin: 0; height: 100%; }
 body { font: 15px/1.45 var(--sans); color: var(--ink); background: var(--ground); -webkit-font-smoothing: antialiased; }
 [hidden] { display: none !important; }
+
+/* a page's scroll bar, with a mouse: its track ends --c-bar-end above the
+   page's own end, clear of Monty (monty.js), and moves there. Only a bar drawn
+   here can end early, so all are, whether he is there or not: no page is ever
+   a bar's width wider or narrower for him. A finger's bars, and
+   those of the website, stay the system's. Inherited, or the bar would not see it; what scrolls inside the page does not */
+@property --c-bar-end { syntax: "<length>"; inherits: true; initial-value: 0px; }
+[style*="--c-bar-end"] { transition: --c-bar-end .25s ease; }
+[style*="--c-bar-end"] > * { --c-bar-end: 0px; }
+@media (hover: hover) and (pointer: fine) {
+  html:not(.web) ::-webkit-scrollbar { width: 12px; height: 12px; }
+  html:not(.web) ::-webkit-scrollbar-track:vertical { margin-bottom: var(--c-bar-end); }
+  html:not(.web) ::-webkit-scrollbar-thumb { background: var(--ink-off); background-clip: content-box; border: 3px solid transparent; border-radius: 6px; min-height: 32px; min-width: 32px; }
+  html:not(.web) ::-webkit-scrollbar-thumb:is(:hover, :active) { background-color: var(--ink-4); }
+  html:not(.web) ::-webkit-scrollbar-corner { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) { [style*="--c-bar-end"] { transition: none; } }
 ::selection { background: var(--picked); color: var(--navy); }
 a { color: var(--green); }
 a:hover { color: var(--green-dark); }
