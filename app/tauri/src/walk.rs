@@ -1702,6 +1702,8 @@ fn desktop() -> Vec<Step> {
         s("GameInvited", "__w.click('.games-page .server', 'craft')", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
+        // Home's one search finds a server by its game, and the games to start
+        s("GamesHomeSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'valheim'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=document.body.textContent.includes('midgard') && document.body.textContent.includes('Start a server')"),
         // Computers (docs/design/compute.md): the cards with what each is
         // doing now and Trash, never a game server; New computer in a popup
         // over the blurred page with the header still working, the room of

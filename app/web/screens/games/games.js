@@ -120,7 +120,8 @@ export async function find(q) {
   const s = q.trim().toLowerCase();
   const [list, library] = await Promise.all([ask({ do: "servers" }), loadLibrary()]);
   return {
-    servers: [...list.mine, ...list.invited].filter((x) => x.name.toLowerCase().includes(s))
+    // a server by its name or its game's
+    servers: [...list.mine, ...list.invited].filter((x) => `${x.name} ${byId.get(x.game)?.name ?? x.game}`.toLowerCase().includes(s))
       .map((x) => ({ title: x.name, sub: byId.get(x.game)?.name ?? x.game, to: ["gameServer", { id: x.id }] })),
     games: library.filter((g) => g.name.toLowerCase().includes(s)).slice(0, 10)
       .map((g) => ({ title: g.name, sub: "Start a server", to: ["games", { open: g.id }] })),
