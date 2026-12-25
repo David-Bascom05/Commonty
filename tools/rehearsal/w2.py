@@ -1,0 +1,37 @@
+# the other orders: a box first, a device first, days behind, back
+from update import *
+import update
+update.USERS = "old"
+import reh
+reh.setup()
+s = reh.load(); s.setdefault("app", {})
+def round_(t, writer, readers=DEVICES, tag=None, cross_to=None):
+    head(s, t)
+    make(s, writer, tag)
+    settle(s, DEVICES + ("ann",))
+    for w in readers: verify(s, w)
+    if cross_to: cross(s, writer, cross_to, tag + "a"); cross(s, cross_to, writer, tag + "b")
+    reh.save(s)
+make(s, "laptop", "s0"); make(s, "desktop", "s0d"); make(s, "laptop", "s0e")
+round_("A0 today's release", "laptop", tag="s1", cross_to="desktop", readers=("desktop",))
+reh.box(s, "box1", "new"); reh.mailbox(s, "new"); reh.save(s)
+round_("A1 ONE BOX FIRST (box1 new, everything else today's)", "laptop", tag="a1", cross_to="desktop")
+s["app"]["desktop"] = "new"; reh.save(s)
+round_("A2 then the desktop, before any Worker", "desktop", tag="a2", cross_to="laptop")
+bucket(s, "desktop", "made-early", "one.txt", make=True)
+verify(s, "laptop")
+reh.storage(s, "new", limits=False); reh.stop(s, "mail"); __import__("time").sleep(2); reh.mail(s, "new"); reh.box(s, "box2", "new"); reh.save(s)
+round_("A3 storage and mail Workers, box2", "laptop", tag="a3", cross_to="desktop")
+reh.box(s, "box3", "new"); reh.save(s)
+bucket(s, "desktop", "made-early", "two.txt")
+round_("A4 box3", "desktop", tag="a4", cross_to="laptop")
+jump(s, "+6d")
+round_("B1 six days on; the laptop still today's version writes first", "laptop", tag="b1", cross_to="desktop")
+s["app"]["laptop"] = "new"; s["app"]["away"] = "new"; s["app"]["ann"] = "new"; reh.save(s)
+round_("B2 everyone updated", "laptop", tag="b2", cross_to="desktop")
+bucket(s, "laptop", "made-early", "one.txt", put=False)
+s["app"]["desktop"] = "old"; reh.save(s)
+round_("C1 the desktop (which made the bucket) goes back", "desktop", tag="c1", cross_to="laptop")
+s["app"]["desktop"] = "new"; reh.save(s)
+round_("C2 and forward again", "desktop", tag="c2")
+bucket(s, "desktop", "made-early", "one.txt", put=False)

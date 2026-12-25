@@ -1,0 +1,90 @@
+diff --git a/app/device/src/buckets.rs b/app/device/src/buckets.rs
+index 79056c892..9b16a7282 100644
+--- a/app/device/src/buckets.rs
++++ b/app/device/src/buckets.rs
+@@ -341,17 +341,21 @@ impl Device {
+ 
+ /// One request to a site, over HTTPS only and without following anywhere.
+ fn https_put(host: &str) -> impl FnMut(&str, &[u8]) -> Result<u16, String> {
++    let local = std::env::var("REH_SITE").ok();
+     let agent = ureq::Agent::config_builder()
+-        .https_only(true)
++        .https_only(local.is_none())
+         .max_redirects(0)
+         .timeout_connect(Some(Duration::from_secs(10)))
+         .timeout_global(Some(Duration::from_secs(120)))
+         .http_status_as_error(false)
+         .build()
+         .new_agent();
+-    let site = format!("https://{host}");
++    let named = local.is_some().then(|| host.to_string());
++    let site = local.map_or(format!("https://{host}"), |a| format!("http://{a}"));
+     move |path, body| {
+-        agent.put(format!("{site}{path}")).send(body).map(|r| r.status().as_u16()).map_err(|e| format!("the site: {e}"))
++        let mut r = agent.put(format!("{site}{path}"));
++        if let Some(h) = &named { r = r.header("host", h); }
++        r.send(body).map(|r| r.status().as_u16()).map_err(|e| format!("the site: {e}"))
+     }
+ }
+ 
+diff --git a/app/tauri/Cargo.toml b/app/tauri/Cargo.toml
+index 047a1fea9..349abd683 100644
+--- a/app/tauri/Cargo.toml
++++ b/app/tauri/Cargo.toml
+@@ -142,6 +142,7 @@ objc2-foundation = { version = "0.3", features = [
+ objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
+ 
+ [dev-dependencies]
++commonty-app-device = { path = "../device", features = ["testing"] }
+ image = { version = "0.25", default-features = false, features = ["jpeg"] }
+ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
+ # test release keys, made in each test: the real key stays offline
+diff --git a/app/tauri/src/lib.rs b/app/tauri/src/lib.rs
+index 9a6f8de77..86bf0022a 100644
+--- a/app/tauri/src/lib.rs
++++ b/app/tauri/src/lib.rs
+@@ -612,3 +612,6 @@ pub fn run() {
+         .run(context)
+         .expect("the app could not start");
+ }
++
++#[cfg(all(test, unix))]
++mod reh;
+diff --git a/core/passwords/src/vault.rs b/core/passwords/src/vault.rs
+index 01c436124..d011fe885 100644
+--- a/core/passwords/src/vault.rs
++++ b/core/passwords/src/vault.rs
+@@ -120,7 +120,7 @@ pub const MOST_ATTACHMENT: u64 = 500 * 1024 * 1024;
+ 
+ /// The most a file may be where it is held whole in memory: what this window adds, saves and
+ /// exports, what an import reads, a file Send
+-pub const MOST_HELD: u64 = 50 * 1024 * 1024;
++pub const MOST_HELD: u64 = 500 * 1024 * 1024;
+ 
+ /// Milliseconds since 1970
+ pub fn now_ms() -> i64 {
+diff --git a/workers/mail/serve.mjs b/workers/mail/serve.mjs
+index 3a2866856..32c874731 100644
+--- a/workers/mail/serve.mjs
++++ b/workers/mail/serve.mjs
+@@ -1,3 +1,5 @@
++import { existsSync, readFileSync, writeFileSync } from 'node:fs';
++import { deserialize, serialize } from 'node:v8';
+ // The mail service on an ordinary machine, for tests: the same worker.js,
+ // over plain HTTP. With TEST_EMAIL=1, POST /test/email hands the body to
+ // email() as Email Routing would (to and from in x-to and x-from) and answers
+@@ -12,6 +14,14 @@ import { local } from './local.mjs';
+ import worker from './worker.js';
+ 
+ const { env } = local(process.env);
++// rehearsal: what the objects keep, carried to the next version at a stop
++if (process.env.ROWS && existsSync(process.env.ROWS)) {
++  for (const [space, name, kept] of deserialize(readFileSync(process.env.ROWS))) for (const [k, v] of kept) env[space].get(name).kept.set(k, v);
++}
++if (process.env.ROWS) process.on('SIGTERM', () => {
++  writeFileSync(process.env.ROWS, serialize(['DIRECTORY', 'HOLD'].flatMap((space) => [...env[space].objects].map(([name, o]) => [space, name, [...o.kept]]))));
++  process.exit(0);
++});
+ 
+ // FAKE_CF=1: Cloudflare's Email Routing addresses API kept in memory, for
+ // tests; POST /test/confirm?email= marks an address confirmed, as its owner
