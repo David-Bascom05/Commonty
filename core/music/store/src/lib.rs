@@ -316,6 +316,9 @@ struct Local {
     stamps: BTreeMap<String, String>,
     #[serde(default)]
     mine_stamps: BTreeMap<String, String>,
+    // READS of the version that wrote those stamps; one before it drops this
+    #[serde(default)]
+    reads: u32,
     // keyed fingerprints of originals, for storing the same bytes once
     #[serde(default)]
     prints: BTreeMap<String, String>,
@@ -332,6 +335,11 @@ struct Local {
     #[serde(default)]
     seen_marks: BTreeMap<String, i64>,
 }
+
+/// Counted up with each new kind of record of the person's (`Own`): a version
+/// without it stamps such an object as read and keeps nothing of it, so with
+/// another count they are all read once more.
+const READS: u32 = 1;
 
 /// What `fetch` read from storage with nothing held.
 pub struct Fetched {
@@ -480,7 +488,8 @@ impl Music {
         let disk = Disk::new(dir, key)?;
         let parts_dir = dir.join("parts");
         std::fs::create_dir_all(&parts_dir).map_err(|e| e.to_string())?;
-        let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if local.reads != READS { local.mine_stamps.clear(); local.reads = READS; }
         let standing = Standing { role: None, rung: None, rights: Default::default() };
         Ok(Music { disk, cache_key, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
             space: space.into(), lib, me: me.into(), position: 0, record_seen: i64::MIN, stale: false, standing, local, changes: AtomicU64::new(0),
