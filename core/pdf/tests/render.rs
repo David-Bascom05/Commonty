@@ -871,3 +871,39 @@ fn the_rest_of_the_blend_modes_mix_with_what_is_under() {
     let h = page_gray("Hue");
     assert!(h[0] == h[1] && h[1] == h[2], "{h:?}");
 }
+
+// what a hostile file may cost: the time of a page and the memory of its bitmap are limits of the crate
+#[test]
+fn a_page_that_would_take_for_ever_stops_at_its_time_limit() {
+    // two million fills of a 4000 x 4000 page: seconds of work at the least
+    let content = "0 0 4000 4000 re f ".repeat(2_000_000);
+    let cc = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let objs: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 4000 4000] /Contents 4 0 R >>".into()),
+        (4, cc),
+    ];
+    let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let limits = Limits { page_ms: 300, ..Limits::default() };
+    let d = Document::open(support::classic(&refs), limits, &Cancel::new()).unwrap();
+    let p = d.pages(&Cancel::new()).unwrap();
+    let t = std::time::Instant::now();
+    let r = d.render_page(&p[0], 1.0, &Cancel::new());
+    assert!(matches!(r, Err(commonty_pdf::Error::Limit(_))), "{:?}", r.err());
+    assert!(t.elapsed().as_millis() < 2000, "{} ms", t.elapsed().as_millis());
+}
+
+#[test]
+fn a_page_of_a_size_no_bitmap_could_hold_is_refused_before_it_is_drawn() {
+    let objs: Vec<(u32, String)> = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200000 200000] >>".into()),
+    ];
+    let refs: Vec<(u32, &str)> = objs.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let d = Document::open(support::classic(&refs), Limits::default(), &Cancel::new()).unwrap();
+    let p = d.pages(&Cancel::new()).unwrap();
+    let r = d.render_page(&p[0], 2.0, &Cancel::new());
+    assert!(matches!(r, Err(commonty_pdf::Error::Limit(_))));
+}

@@ -33,12 +33,13 @@ crate: pub use page::
 crate: pub use parse::
 crate: pub use text::
 crate: pub use xref::
-crate::cancel: #[derive(Clone, Debug, Default)] pub struct Cancel(Arc<AtomicBool>)
+crate::cancel: #[derive(Clone, Debug, Default)] pub struct Cancel(Arc<AtomicBool>, Option<Instant>)
 crate::cancel: impl Cancel
 crate::cancel: impl Cancel :: pub fn check(&self) -> crate::error::Result<()>
 crate::cancel: impl Cancel :: pub fn new() -> Cancel
 crate::cancel: impl Cancel :: pub fn stop(&self)
 crate::cancel: impl Cancel :: pub fn stopped(&self) -> bool
+crate::cancel: impl Cancel :: pub fn within(&self, ms: u64) -> Cancel
 crate::cff: pub fn glyph_count(cff: &[u8]) -> Option<usize>
 crate::cff: pub fn units_per_em(cff: &[u8]) -> u16
 crate::cff: pub fn wrap(cff: &[u8]) -> Option<Vec<u8>>
