@@ -988,6 +988,22 @@ tested, not yet proved on the code.
 - `Records.uncovered_saw_settled`, `number_past_seen`, `forgotten_stays_forgotten`: once a
   later checkpoint covers every agreement, forgetting deleted and replaced things is safe.
 
+## Projects: the scheduling pass (`Projects/`; projects.md)
+
+The loop rule and the pass (`Projects/Schedule.lean`), over working-day numbers: the team's
+calendar numbers its working days in order, so adding working days is addition. The loop rule
+sets aside, step by step, the relation with the highest id among those that close a loop
+(`pick_on_cycle`, `pick_highest`), with as many steps as there are relations; that is enough, as
+nothing kept afterwards closes a loop (`setAside_ends`). Every closed walk of relations has at
+least one relation set aside (`loop_loses_one`), and nothing is added (`kept_sub`). The pass gives
+each issue, in an order that lists what it follows first, the latest of its "not before" and each
+kept predecessor's start plus duration plus lag: a follower starts no earlier than that
+(`follower_after`), nor before its "not before" (`notBefore_kept`). The code is `set_aside` and
+`plan` in `core/projects/src/schedule.rs`. The code takes one round per strongly connected part at
+once, setting aside each part's highest id; a part's loops use only its own relations, so this
+sets aside the same relations as the model's one at a time. Not modelled: parents spanning their children, the
+calendar's numbering itself, negative lags and manual issues.
+
 ## Passwords: emergency access (`Passwords/Emergency.lean`)
 
 The rules each holder of an emergency-access share keeps (docs/design/passwords.md, "Emergency access";

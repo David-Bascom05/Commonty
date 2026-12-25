@@ -42,3 +42,17 @@ export function moved({ start, end }, was, now) {
   const at = (p, edge) => (p < from || (p === from && !(edge && from === to)) ? p : p >= to ? p + by : to + by);
   return { start: at(start, start !== end), end: at(end, false) };
 }
+
+// the marked runs of a text on both sides of `at`
+export function parted(spans, at) {
+  if (!spans) return [undefined, undefined];
+  const left = [], right = [];
+  let from = 0;
+  for (const s of spans) {
+    const cut = Math.max(0, Math.min(s.text.length, at - from));
+    if (cut) left.push({ ...s, text: s.text.slice(0, cut) });
+    if (cut < s.text.length) right.push({ ...s, text: s.text.slice(cut) });
+    from += s.text.length;
+  }
+  return [left, right];
+}

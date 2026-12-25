@@ -9,34 +9,9 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   member =
-    (rust.workspace {
-      commonty-network = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./src
-          ./tests
-        ];
-      };
-    }).workspaceMembers.commonty-network;
+    (rust.workspace { }).workspaceMembers.commonty-network;
   nodes =
-    (rust.workspace {
-      commonty-network-testing = lib.fileset.toSource {
-        root = ./testing;
-        fileset = lib.fileset.unions [
-          ./testing/Cargo.toml
-          ./testing/src
-          ./testing/tests
-        ];
-      };
-      commonty-network = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [
-          ./Cargo.toml
-          ./src
-        ];
-      };
-    }).workspaceMembers.commonty-network-testing;
+    (rust.workspace { }).workspaceMembers.commonty-network-testing;
   nat = nodes.build;
 in
 if testing then
