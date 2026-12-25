@@ -2058,7 +2058,7 @@ fn desktop() -> Vec<Step> {
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
-        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".no-files"),
+        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".files-page c-empty"),
     ]
 }
 
