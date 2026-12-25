@@ -64,7 +64,8 @@ export const photoEdit = {
       done() { history.push(recipe); buttons(); },
       // words being typed: a change, a step once they are written
       typing() { buttons(); },
-      waits(text) { waits.textContent = text; },
+      // a note over the photo; with `was`, only in that one's place
+      waits(text, was = waits.textContent) { if (waits.textContent === was) waits.textContent = text; },
       wrong: (e) => fail(e),
     };
     const marks = markup(ed);

@@ -391,7 +391,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   pointer as it is seen, the adjustments in it and marks not: the device
   answers with squares of the photo's pixels at its full size
   (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
-  pieces. A glass shows the pixels around it and the HEX.
+  pieces. A glass shows the pixels around it and the HEX. It is in Markup's
+  strip (I) and in the colour menu; a press takes that pixel's colour for the
+  marks and copies its HEX.
 - Markup's tools are icons in one slim strip over the photo, each with a key:
   select, pen, highlighter, arrow, rectangle, ellipse and text. A mark is
   picked, moved, resized and deleted after it is drawn, and its width (a

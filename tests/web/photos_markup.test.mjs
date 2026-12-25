@@ -147,3 +147,29 @@ test("a pinch or a touch taken away picks no colour; a tap does", () => {
   ed.stage.fire("pointerup", finger);
   assert.equal(picked, 1);
 });
+
+test("the eyedropper takes one pixel's colour and copies its HEX, once", async () => {
+  const told = [], copied = [];
+  let can = true, reads = async () => ({ r: 29, g: 92, b: 66 });
+  Object.assign(page, { fail: (e) => told.push(`! ${e}`), copyText: async (t) => { copied.push(await t); return can; }, pixelAt: (p) => (p.x < 1 ? p : null), turnedBy() {},
+    hex: (c) => `#${[c.r, c.g, c.b].map((n) => n.toString(16).padStart(2, "0")).join("")}`.toUpperCase(), seenPixels: () => ({ size: async () => ({ w: 10, h: 10 }), now: () => null, get: () => reads() }) });
+  const { dropper } = await load("dropper.js");
+  const took = [];
+  const start = async () => { const d = dropper({ ...ed, waits: (t) => { if (/copied/.test(t)) told.push(t); }, stage: Object.assign(el("div"), { classList: { add() {}, remove() {} } }) }, (c) => took.push(c)); await settled(); return d; };
+  let d = await start();
+  await d.pick({ clientX: 5000, clientY: 0 });
+  assert.deepEqual([took, copied], [[], []], "nothing outside the photo");
+  await d.pick({ clientX: 100, clientY: 100 });
+  await d.pick({ clientX: 100, clientY: 100 });
+  assert.deepEqual([took, copied, told], [[{ r: 29, g: 92, b: 66 }], ["#1D5C42"], ["#1D5C42 copied"]]);
+  // no clipboard: the colour is taken all the same, and it is said
+  can = false;
+  d = await start();
+  await d.pick({ clientX: 100, clientY: 100 });
+  assert.deepEqual([took.length, told[1]], [2, "! Could not copy the colour"]);
+  // a pixel that cannot be read copies nothing
+  reads = async () => { throw new Error("no"); };
+  d = await start();
+  await d.pick({ clientX: 100, clientY: 100 });
+  assert.deepEqual([took[2], copied.length, told.length], [null, 2, 2]);
+});

@@ -91,17 +91,16 @@ export function details(f) {
   return `${lines.join("\n")}\n`;
 }
 
-// a page may write to the clipboard only straight after a press, so the
-// promise of the text is handed over in it, not the text a moment later
-async function toClipboard(f) {
-  const ready = learn(f);
+// Text to the clipboard, or the promise of it: whether it got there. A page may
+// write there only straight after a press, so the promise is handed over in it,
+// not the text a moment later
+export async function copyText(text) {
   try {
-    if (ready) await navigator.clipboard.write([new ClipboardItem({ "text/plain": ready.then(() => new Blob([details(f)], { type: "text/plain" })) })]);
-    else await navigator.clipboard.writeText(details(f));
+    if (text instanceof Promise) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+    else await navigator.clipboard.writeText(text);
     return true;
   } catch { /* no clipboard for this page: the older way */ }
-  await ready;
-  const t = el("textarea", { value: details(f), className: "sr", ariaHidden: "true" }), on = document.activeElement;
+  const t = el("textarea", { value: await text, className: "sr", ariaHidden: "true" }), on = document.activeElement;
   document.body.append(t);
   t.select();
   const did = document.execCommand("copy");
@@ -109,6 +108,8 @@ async function toClipboard(f) {
   on?.focus({ preventScroll: true });
   return did;
 }
+
+const toClipboard = (f) => { const ready = learn(f); return copyText(ready ? ready.then(() => details(f)) : details(f)); };
 
 // how a copy went, for a screen reader: one place for the page, there before
 // the first words are, and outside every button, whose name would hide it
