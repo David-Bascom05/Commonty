@@ -123,6 +123,9 @@ crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: 
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Locked
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Mismatch
 crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotInQueue
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub jump: bool
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Heard :: pub ms: u64
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
 crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub buffered_ms: u64
@@ -145,6 +148,7 @@ crate::player: impl Inner
 crate::player: impl Player
 crate::player: impl Player :: pub fn alive(&self) -> Alive
 crate::player: impl Player :: pub fn clear(&self)
+crate::player: impl Player :: pub fn heard(&self) -> Vec<Heard>
 crate::player: impl Player :: pub fn lock(&self)
 crate::player: impl Player :: pub fn lock_out(&self)
 crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
@@ -160,6 +164,7 @@ crate::player: impl Player :: pub fn set_gain(&self, mode: Gain) -> Result<(), R
 crate::player: impl Player :: pub fn set_network(&self, network: Network)
 crate::player: impl Player :: pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_queue_since(&self, queue: LockedQueue, start: usize, since: Instant) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
 crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
 crate::player: impl Player :: pub fn snapshot(&self) -> State

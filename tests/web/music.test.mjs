@@ -14,10 +14,12 @@ function cut(from) {
   return text.slice(a, b);
 }
 
+const line = (from) => { const a = text.indexOf(from); assert.ok(a > 0, `${from} is where this test looks`); return text.slice(a, text.indexOf("\n", a)); };
+
 // a page of stand-ins: what is appended is connected until removed
 function node(tag, props = {}) {
   const n = { tag, ...props, children: [], parent: null, isConnected: false };
-  n.append = (...cs) => { for (const c of cs.filter(Boolean)) { c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
+  n.append = (...cs) => { for (const x of cs.filter(Boolean)) { const c = typeof x === "string" ? node("#text", { text: x }) : x; c.parent = n; c.isConnected = n.isConnected; n.children.push(c); } };
   n.remove = () => { if (n.parent) n.parent.children = n.parent.children.filter((c) => c !== n); n.parent = null; n.isConnected = false; };
   n.replaceChildren = (...cs) => { for (const c of [...n.children]) c.remove(); n.append(...cs); };
   n.querySelectorAll = (sel) => {
@@ -83,9 +85,12 @@ function bar(castTo = "") {
   page.append(el("div", { className: "mu-bar" }));
   const asked = [];
   const ask = (a) => new Promise((ok, no) => { asked.push({ ...a, ok, no }); });
-  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false;
+  const m = new Function("el", "page", "ask", "icon", "songs", "failed", "castTo", `let status = null, panel = null, outputError = "", presses = 0, barShape = "", barBits = null, open = false, seeking = false, jumpTo = null, jumping = 0;
     const document = { activeElement: null }, markNow = () => {}, play = () => {}, speakerMenu = () => {}, openPlayer = () => {}, togglePanel = () => {}, cover = () => null, clock = (ms) => String(ms), fail = (e) => failed.push(e);
     const round = (label, name, onclick, className = "", disabled = false) => el("c-iconbutton", { label, icon: name, className: "round " + className, disabled, onclick });
+    const show = () => {}, whole = (l) => ({ songs: [], albums: [], artists: [], ...l }), lib = null, lead = (x) => el("button", { text: x.name });
+    ${cut("function names(")}
+    ${line("function noJump()")}
     ${cut("function drawBar() {")}
     ${cut("function control(")}
     ${cut("function toggle(")}

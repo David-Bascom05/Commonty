@@ -762,6 +762,12 @@ are kept in memory. A jump reads near its place by the file's own table
 (within a hundredth of the song), not all before it. A song or a jump let go
 of ends its wait: the next does not wait for an answer nobody needs.
 
+**How long it took** is a line in `music.log` beside the device's files:
+`press 412 ms` or `jump 38 ms`, from what the person did to the first sound
+handed to the output. The milliseconds and nothing else: no title, artist,
+address or time of day. Past 64 KB it begins again. It never leaves the
+device.
+
 The commands: `catalogueHome`, `catalogueRow`, `catalogueSearch` (one source
 at a time, so a slow one holds up no other), `catalogueSuggest`,
 `catalogueRecent`, `catalogueAlbum`, `catalogueArtist`, `catalogueWarm`,
