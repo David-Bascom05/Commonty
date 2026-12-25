@@ -36,11 +36,19 @@ function filter(text) {
 // an address as people write it: the member's own names carry the domain
 const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
+const SHOWS = [["all", "All"], ["unread", "Unread"], ["members", "From members"]];
+
 const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", spam: "Spam" }[view.folder];
 
 const mailDo = (action) => invoke("mail", { action });
 // the window no longer has a draft open: Mail opens on its list
 const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {}); // kept still, Mail only opens on the draft once more
+
+// the menu's own files are read when Mail is first drawn, after its list's
+const withMenu = (button, items, more) => {
+  import("../../kit/iconbutton.js").then(() => import("../../kit/menu.js")).then((m) => m.menuButton(button, items, more)).catch(fail);
+  return button;
+};
 
 const btn = (label, onclick, more) => el("c-button", { label, onclick, size: "tiny", variant: "secondary", ...more });
 
@@ -71,26 +79,27 @@ export const mail = {
     const write = btn("New email", () => go("compose"), { className: "new", variant: "primary", icon: "plus", dataset: { monty: "mail.compose-button" } });
     screen.spam = cmd("Spam", "spam", () => mark({ spam: !screen.message.entry.spam }), { disabled: true });
     screen.read = cmd("Mark read", "read", () => mark({ read: !screen.message.entry.read }), { disabled: true });
-    screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label", hidden: true,
-      onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") screen.labelField.hidden = true; } });
-    screen.label = cmd("Label", "label", () => { screen.labelField.hidden = !screen.labelField.hidden; screen.labelField.focus(); }, { disabled: true });
+    screen.labelField = el("c-field", { className: "label-field", bare: true, placeholder: "Label", label: "Label",
+      onkeydown: (e) => { if (e.key === "Enter") addLabel(); if (e.key === "Escape") { e.stopPropagation(); askLabel(false); } } });
+    screen.label = cmd("Label", "label", () => askLabel(!screen.labelField.isConnected), { disabled: true });
     screen.reply = cmd("Reply", "reply", reply, { disabled: true });
     screen.replyTip = el("span", { className: "why", tabIndex: -1 }, screen.reply);
     const bar = el("div", { className: "cmdbar", role: "toolbar", ariaLabel: "Mail" },
-      toggle, write, el("span", { className: "rule" }), screen.spam, screen.read, screen.label, screen.labelField,
+      toggle, write, el("span", { className: "rule" }), screen.spam, screen.read, screen.label,
       el("span", { className: "grow" }), screen.replyTip);
 
     screen.folders = el("nav", { className: "folders", ariaLabel: "Mail folders" });
     screen.title = el("h1");
-    const show = el("c-select", { bare: true, size: "small", label: "Show", value: view.show, dataset: { monty: "mail.filters" }, onchange: () => { view.show = show.value; load(); },
-      options: [{ value: "all", label: "All" }, { value: "unread", label: "Unread" }, { value: "members", label: "From members" }] });
-    screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
+    const show = screen.show = el("c-select", { bare: true, size: "small", label: "Show", value: view.show, dataset: { monty: "mail.filters" }, onchange: () => { view.show = show.value; load(); },
+      options: SHOWS.map(([value, label]) => ({ value, label })) });
+    screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.to || view.label ? null : view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.items = el("div", { className: "items" });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
       el("div", { className: "list-head" }, screen.title, show),
-      el("div", { className: "phone-tabs" }, screen.tabs),
+      el("div", { className: "phone-tabs" }, screen.tabs,
+        withMenu(el("c-iconbutton", { icon: "filter", label: "Labels, addresses and filters" }), picks, { label: "Labels, addresses and filters", align: "end" })),
       screen.protection, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
@@ -123,10 +132,25 @@ async function resume(mine) {
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
+// on a phone there is no folder pane: what else it and the list's head offer
+function picks() {
+  const plain = !view.to && !view.label;
+  return [
+    ...(view.folder === "drafts" ? [] : [{ heading: "Show" },
+      ...SHOWS.map(([value, label]) => ({ label, checked: view.show === value, onpick: () => { view.show = value; screen.show.value = value; load(); } }))]),
+    ...(view.labels.size ? [{ heading: "Labels" }, ...[...view.labels].sort().map((l) => ({ label: l, checked: view.label === l, onpick: () => pick({ label: l }) }))] : []),
+    { heading: "Addresses" },
+    ...(screen.addresses ?? []).map((a) => ({ label: full(a), checked: view.to === a, onpick: () => pick({ to: a }) })),
+    ...(plain ? [] : [{ label: "Whole inbox", onpick: () => pick({}) }]),
+    "-", { label: "Manage addresses", icon: "at", onpick: () => go("addresses") },
+  ];
+}
+
 function pick(change) {
   Object.assign(view, { folder: "inbox", to: null, label: null }, change);
   screen.query = "";
-  screen.tabs.active = view.folder;
+  // an address or a label is none of the folders: the way back is pressed
+  screen.tabs.active = view.to || view.label ? null : view.folder;
   closeMessage();
   drawFolders();
   load();
@@ -159,6 +183,9 @@ async function load() {
 
 async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
+  screen.title.title = screen.title.textContent;
+  // (a phone names the list only where no tab does)
+  screen.root.classList.toggle("narrowed", Boolean(view.to || view.label || screen.query || view.show !== "all") && view.folder !== "drafts");
   const asked = filter(screen.query), of = place(), now = () => screen && place() === of;
   // beside the list, never before it: a draft from another device may still
   // be on its way
@@ -370,7 +397,7 @@ function drawReader() {
   for (const b of [screen.spam, screen.read, screen.label, screen.reply]) b.disabled = !m;
   // what the person sent is no spam
   if (m?.entry.sent) screen.spam.disabled = true;
-  screen.labelField.hidden = true;
+  screen.labelField.remove();
   delete screen.replyTip.dataset.tip;
   if (!m) {
     r.replaceChildren(el("div", { className: "none" }, icon("mail")));
@@ -402,7 +429,7 @@ function drawReader() {
   // a display name dressed as another address: the real one, first
   if (e.spoofed) parts.push(el("c-notice", { tone: "warn", text: `Really from ${e.fromAddress}` }));
   const tags = e.labels.filter((l) => l !== "filtered");
-  if (tags.length) parts.push(el("div", { className: "tags" }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
+  parts.push(el("div", { className: "tags", hidden: !tags.length }, ...tags.map((t) => el("span", { className: "chip" }, el("span", { className: "name", text: t, title: t }),
     el("button", { type: "button", ariaLabel: `Remove label ${t}`, onclick: () => setLabel(t, false) }, icon("x")))))); // a chip's own remove, as in c-chips
   if (m.attachments.length) {
     parts.push(el("div", { className: "files" }, ...m.attachments.map((a) => el("div", { className: "file-chip" },
@@ -432,7 +459,11 @@ function drawReader() {
   if (notes.length) parts.push(el("span", { className: "quiet", text: notes.join(". ") }));
   parts.push(el("div", { className: "phone-acts" },
     e.canReply ? el("c-button", { label: "Reply", onclick: reply }) : null,
-    e.sent ? null : el("c-button", { label: e.spam ? "Not spam" : "Spam", variant: "secondary", onclick: () => mark({ spam: !e.spam }) })));
+    withMenu(el("c-iconbutton", { variant: "edge", size: "large", label: "More" }), () => [
+      { label: e.read ? "Mark unread" : "Mark read", icon: "read", onpick: () => mark({ read: !e.read }) },
+      { label: "Label", icon: "label", onpick: () => askLabel(true) },
+      ...(e.sent ? [] : [{ label: e.spam ? "Not spam" : "Spam", icon: "spam", onpick: () => mark({ spam: !e.spam }) }]),
+    ], { label: "More", align: "end" })));
   r.replaceChildren(el("div", { className: "reader-in" }, ...parts));
   if (m.html !== null) {
     r.querySelector(".html-body").append(frame);
@@ -454,6 +485,15 @@ async function mark(change) {
     }
     await load();
   } catch (err) { fail(err); }
+}
+
+// the field for a new label stands after the labels there are
+function askLabel(on) {
+  const tags = screen.reader.querySelector(".tags");
+  if (!tags) return;
+  if (on) tags.append(screen.labelField); else screen.labelField.remove();
+  tags.hidden = !tags.childElementCount;
+  if (on) screen.labelField.focus();
 }
 
 async function addLabel() {

@@ -36,7 +36,7 @@ await look({
     ["addresses", "addresses", {}, "", { full: [["shopping.ab2c@example.com", true]], refused: [[why, true]] }],
     ["drafts", "mail", {}, PRESS("Drafts"), { full: [["Half a letter", true], ["a draft cannot be read now", true]], empty: [["No drafts", true]], refused: [["No drafts", false], [why, true], ["Try again", true]], waiting: [["No drafts", false]] }],
   ],
-  also: async (p, mode) => {
+  also: async (p, mode, width) => {
     // what must come is waited for, up to 10 s: a slow machine shows it later
     const items = () => p.run("document.querySelector('.items')?.innerText ?? ''"), found = [];
     const until = async (is) => { let said = await items(); for (let i = 0; i < 100 && !is(said); i++) { await p.run("new Promise((r) => setTimeout(r, 100))"); said = await items(); } return is(said) ? null : said; };
@@ -66,6 +66,25 @@ await look({
       await see(shows("A subject that", "2"), "the message does not open");
       await p.run(`document.querySelector('.tags button[aria-label="Remove label house"]')?.click()`);
       await see(`[...document.querySelectorAll(".tags > *")].map((t) => t.textContent.trim()).join() === "a-label-with-a-long-name"`, "a label does not come off");
+      // a phone has no folder pane and no command bar: all they offer is there
+      if (width < 720) {
+        await mail();
+        const items = () => p.run(`[...document.querySelectorAll(".c-menu button")].map((b) => b.textContent.trim()).join("|")`);
+        const choose = (name) => p.run(`[...document.querySelectorAll(".c-menu button")].find((b) => b.textContent.trim() === "${name}")?.click()`);
+        const opens = async (button) => { await p.run(`document.querySelector("${button} c-iconbutton button")?.click()`); await see(`document.querySelector(".c-menu")`, `${button} opens no menu`); return items(); };
+        const offers = await opens(".phone-tabs");
+        for (const w of ["Unread", "From members", "shopping.ab2c@example.com", "Manage addresses"]) if (!offers.includes(w)) found.push(`a phone does not offer ${w}`);
+        await choose("shopping.ab2c@example.com");
+        await see(`(() => { const h = document.querySelector(".list-head h1"); return h.checkVisibility() && h.textContent === "shopping.ab2c@example.com"; })()`, "the address picked on a phone is not named");
+        await press("Inbox");
+        await see(`!document.querySelector(".list-head h1").checkVisibility()`, "the inbox pressed does not come back from an address");
+        await row("2");
+        await see(shows("A subject that", "2"), "the message does not open");
+        const acts = await opens(".phone-acts");
+        for (const w of ["Mark unread", "Label", "Spam"]) if (!acts.includes(w)) found.push(`a phone does not offer ${w}`);
+        await choose("Label");
+        await see(`document.activeElement?.closest(".label-field")?.checkVisibility()`, "a phone has no field for a label");
+      }
       // a list that stands stays when it cannot be read again; another folder never shows it as its own
       await mail();
       if (!await expect(list, "the list is not there")) return found;
