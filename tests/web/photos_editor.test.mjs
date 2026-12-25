@@ -251,3 +251,36 @@ test("edits another device saved meanwhile are asked about, and neither is lost"
   photoEdit.leave();
   kept = null;
 });
+
+test("a change is in the draft before its save is asked for, and drafts that do not read are said", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let e = await opened();
+  await e.press("Turn right");
+  refuse = true;
+  await e.press("Save"); // within the half second
+  assert.deepEqual(said.filter((a) => ["draft", "edit"].includes(a.do)).map((a) => [a.do, a.recipe.turns]), [["draft", 1], ["edit", 1]]);
+  photoEdit.leave();
+  kept = { unread: "drafts cannot be read now" };
+  said.length = failed.length = 0;
+  refuse = false;
+  photoEdit.render({ id: "a", view: "timeline", month: "2026-12" });
+  await settled();
+  assert.deepEqual([failed, photoEdit.holds()], [["drafts cannot be read now"], false], "opens all the same");
+  photoEdit.leave();
+  kept = null;
+});
+
+test("a change saved within half a second is a draft before the question about the other device is asked", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  there = { edits: { ...page.plain(), flip: true } };
+  const e = await opened();
+  await e.press("Turn right");
+  await e.press("Save");
+  assert.equal(question?.title, "Another device edited this photo");
+  // locked or ended here, with no answer
+  assert.deepEqual(said.filter((a) => a.do === "draft").map((a) => [a.recipe.turns, a.over]), [[1, null]]);
+  photoEdit.leave();
+  await settled();
+  assert.deepEqual(said.filter((a) => a.do === "draft").length, 1, "and it is not taken away");
+  there = null;
+});
