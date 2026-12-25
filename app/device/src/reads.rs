@@ -29,6 +29,7 @@ pub const KEPT: &[&str] = &[
     MAIL_FILTER,
     "photos/state",
     "photos/settings",
+    "photos/colours",
     "movies/state",
     "movies/trash",
     "movies/prefs",

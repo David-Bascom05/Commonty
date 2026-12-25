@@ -89,6 +89,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let bright = ask(serde_json::json!({ "do": "pixels", "id": id, "x": 4, "y": 3, "look": { "brightness": 0.5 } })).unwrap();
     assert!(bright["w"] == 64 && bright["rgb"] != px["rgb"]);
     assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": 0, "y": 0, "look": { "brightness": 9 } })).is_err());
+    // the editor's colours, kept in the account
+    ask(serde_json::json!({ "do": "colourSave", "color": "#1d5c42ff", "name": "Sea" })).unwrap();
+    let kept = ask(serde_json::json!({ "do": "colourUsed", "color": "#FF0000FF" })).unwrap();
+    assert!(kept["saved"][0]["name"] == "Sea" && kept["recent"][0] == "#FF0000FF" && ask(serde_json::json!({ "do": "colours" })).unwrap() == kept, "{kept}");
+    assert!(ask(serde_json::json!({ "do": "colourSave", "color": "red", "name": "Red" })).is_err());
+    assert_eq!(ask(serde_json::json!({ "do": "colourForget", "color": "#1D5C42FF" })).unwrap()["saved"], serde_json::json!([]));
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
