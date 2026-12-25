@@ -287,7 +287,7 @@ pub struct Parts {
     /// the last unlock found the device's key gone
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
-    before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    pub(crate) before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
     #[cfg(test)]
     pub(crate) before_told: Mutex<Option<Arc<std::sync::Barrier>>>,
     // run by a send between its uploads and its last step, with no client held
@@ -345,7 +345,13 @@ impl By<'_> {
     }
 
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.device.take_file_by(Some(self.app), name, reader)
+        self.device.take_file_by(Some(self.app), name, false, reader)
+    }
+
+    /// A new file, never a new version of one: what has the name by the time
+    /// it is in, brought by a sync it waited for, stays beside it
+    pub fn take_new_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.device.take_file_by(Some(self.app), name, true, reader)
     }
 }
 
@@ -1574,23 +1580,25 @@ impl Device {
     /// one step at most. A lock ends it with no file; the same file given
     /// again is not stored or sent a second time
     pub fn take_file(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        self.take_file_by(None, name, reader)
+        self.take_file_by(None, name, false, reader)
     }
 
-    fn take_file_by(&self, by: Option<&'static str>, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        use commonty_storage::client::{take_reader, TakeStep};
+    fn take_file_by(&self, by: Option<&'static str>, name: &str, new: bool, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        use commonty_storage::client::{take_reader, take_reader_on, TakeStep};
         let sitting = self.sitting();
-        take_reader(name, reader, &mut |step: &mut TakeStep<'_>| {
+        let mut held = |step: &mut TakeStep<'_>| {
             // whoever waits for the client goes first
             let mut inner = self.inner();
             while !inner.away && inner.writers + inner.syncs > 0 {
                 inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
             }
             drop(inner);
-            if self.sitting() != sitting {
-                return Err(commonty_storage::Error::Refused("locked".into()));
-            }
             self.client_change(false, by, |c| {
+                // the client may have been waited for past a lock and an
+                // unlock: this one is then another sitting's
+                if sitting.is_none() || self.sitting() != sitting {
+                    return Err("locked".into());
+                }
                 #[cfg(test)]
                 if let Some(f) = self.in_step.lock().unwrap().as_mut() {
                     f(c);
@@ -1598,8 +1606,9 @@ impl Device {
                 step(c).map_err(|e| self.write_failed(e))
             })
             .map_err(commonty_storage::Error::Refused)
-        })
-        .map(|_| ())
+        };
+        let done = if new { take_reader_on(name, reader, None, &mut held) } else { take_reader(name, reader, &mut held) };
+        done.map(|_| ())
         // for lack of room outside a step (the copy it reads ahead)
         .map_err(|e| self.write_failed(e))
     }

@@ -234,7 +234,10 @@ fn take(s: &Sitting, id: u64, source: &Source, name: &str, how: Option<How>, tak
     };
     // at the place it has, or the one it is given
     let at = d.with_client(|c| Ok(crate::device::persons_place(c, &to)))?;
-    d.by("files").take_file(&at, &mut Counted { from, sitting: s, id })?;
+    let (by, from) = (d.by("files"), &mut Counted { from, sitting: s, id });
+    // the names were read before the sync this may wait for: one that comes
+    // in with it is not the one a new version was asked for
+    if how == Some(How::Version) { by.take_file(&at, from)? } else { by.take_new_file(&at, from)? }
     taken.names.insert(to);
     Ok(true)
 }
@@ -515,6 +518,53 @@ mod tests {
                 let names = whole(&d.read_copy().unwrap());
                 assert_eq!(whole(&b), names, "{case}");
                 println!("{case}: {names:?}");
+            }
+        }
+    }
+
+    // `during` while a sync has the storage, which then takes in what the
+    // other device saved, before what waits goes in
+    fn in_a_sync(d: &Device, during: impl FnOnce()) {
+        let (out, is_out) = std::sync::mpsc::channel();
+        let (go, may_go) = std::sync::mpsc::channel::<()>();
+        let syncing = { let d = d.clone(); std::thread::spawn(move || d.with_client_away(|c| { out.send(()).unwrap(); may_go.recv().unwrap(); c.sync().map(|_| ()) }).expect("the client").unwrap()) };
+        is_out.recv().unwrap();
+        during();
+        until("it waits for the sync", || d.uploads().unwrap()["items"][0]["state"] == "sending");
+        std::thread::sleep(Duration::from_millis(300));
+        go.send(()).unwrap();
+        syncing.join().unwrap();
+    }
+
+    // the sync an upload waits for brings in another device's file of its
+    // name: it goes beside that, asked or not, and is no new version of it
+    #[test]
+    fn a_name_that_comes_in_with_the_sync_it_waits_for_is_not_written_over() {
+        for both in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (d, mut b) = crate::device::tests::with_a_second(tmp.path());
+            std::fs::write(tmp.path().join("n"), "mine").unwrap();
+            let theirs = if both { "n (2)" } else { "n" };
+            if both {
+                d.save_file("n", b"first").unwrap();
+                d.upload(vec![tmp.path().join("n")], "").unwrap();
+                assert_eq!(quiet(&d)["asks"], 1);
+            }
+            b.put(theirs, b"theirs").unwrap();
+            b.sync().unwrap();
+            in_a_sync(&d, || {
+                if both { d.upload_answer(None, How::Both).unwrap(); } else { d.upload(vec![tmp.path().join("n")], "").unwrap(); }
+            });
+            assert_eq!(quiet(&d)["items"], json!([]));
+            for _ in 0..2 {
+                d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                b.sync().unwrap();
+            }
+            let c = d.read_copy().unwrap();
+            for c in [&*c, &b] {
+                let mut got: Vec<String> = crate::device::persons_files(c).into_iter().filter(|l| l.name == "n" || l.name.starts_with("n (")).map(|l| String::from_utf8(c.get(&l.name).unwrap()).unwrap()).collect();
+                got.sort();
+                assert_eq!(got, if both { vec!["first", "mine", "theirs"] } else { vec!["mine", "theirs"] }, "keep both: {both}");
             }
         }
     }
