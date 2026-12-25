@@ -1730,6 +1730,10 @@ fn desktop() -> Vec<Step> {
         s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Unlock')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile :is(canvas, img)') && !document.querySelector('c-pin#hidden-pin')"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
         s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
+        // Trash is emptied only once the question is answered
+        s("PhotoTrashAsk", "(async () => { const inv = window.__TAURI__.core.invoke, pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__emptied = async () => (await inv('photos', { action: { do: 'walkEmptied' } })).times; window.__trash = null; __w.click('.ph-nav button', 'Trash'); await pause(600); __w.click('.ph-head .ph-btn', 'Empty Trash'); await pause(500); window.__trash = { times: await window.__emptied() }; })()", "=(window.__note = `emptied ${window.__trash?.times} times unasked`) && window.__trash?.times === 0 && /for good: [0-9,.]+ photos/.test(document.querySelector('.c-popup-text')?.textContent) && document.activeElement?.textContent === 'Cancel'"),
+        s("PhotoTrashCancel", "(async () => { window.__trash = null; __w.click('.c-popup .c-btn', 'Cancel'); await new Promise((r) => setTimeout(r, 300)); window.__trash = { times: await window.__emptied() }; })()", "=window.__trash?.times === 0 && !document.querySelector('.c-popup') && document.querySelector('.ph-head h1')?.textContent === 'Trash'"),
+        s("PhotoTrashEmpty", "(async () => { window.__trash = null; __w.click('.ph-head .ph-btn', 'Empty Trash'); await new Promise((r) => setTimeout(r, 300)); __w.click('.c-popup .c-btn', 'Empty Trash'); await new Promise((r) => setTimeout(r, 500)); window.__trash = { times: await window.__emptied() }; })()", "=window.__trash?.times === 1 && !document.querySelector('.c-popup')"),
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
@@ -2846,6 +2850,8 @@ fn photos(action: &Value) -> Result<Value, String> {
         }
         "walkTextExport" => text_export(action),
         "walkCpu" => Ok(web_cpu()),
+        "emptyTrash" => { EMPTIED.fetch_add(1, Ordering::SeqCst); Ok(json!({ "gone": 0 })) }
+        "walkEmptied" => Ok(json!({ "times": EMPTIED.load(Ordering::SeqCst) })),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
         "month" => {
@@ -2886,6 +2892,7 @@ static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
 const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static EMPTIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // a library with no photo that has a place: the map still draws the world
 static PHOTOS_NO_PLACES: AtomicBool = AtomicBool::new(false);
