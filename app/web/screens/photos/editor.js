@@ -283,7 +283,7 @@ export const photoEdit = {
       marks.leave();
       sharp?.d.clear();
       // the eyedropper reads the original too
-      if (src) invoke("photos", { action: { do: "deepDone", id: p.id } }).catch(() => {});
+      if (src) invoke("photos", { action: { do: "deepDone", id: p.id } }).catch(() => {}); // only tells the app its tiles may go
       leftHidden();
     };
 
@@ -305,7 +305,7 @@ export const photoEdit = {
       buttons();
     }, fail);
     buttons();
-    return el("div", { className: "ph-edit" },
+    return el("div", { className: "ph-edit c-dark" },
       el("div", { className: "ph-ed-top" }, act("Close", "x", back), parts, el("span", { className: "grow" }), undo, redo, revert, save), stage, strip);
   },
 };
