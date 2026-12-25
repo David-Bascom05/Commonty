@@ -253,6 +253,41 @@ const tests = {
       }
     } finally { document.removeEventListener("click", hear); }
   },
+  async "search finds at each letter, on the same page, and Enter opens the first"() {
+    const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
+    await fresh(["Lake house/porch.txt", "Lake house/steps.bin", "lake.txt", ...many]);
+    const { here } = await import("/app.js");
+    const field = document.querySelector("c-header .search input"), page = document.querySelector(".fs");
+    let worst = 0;
+    const type = (t) => { const at = performance.now(); field.value = t; field.dispatchEvent(new Event("input", { bubbles: true })); document.body.getBoundingClientRect(); worst = Math.max(worst, performance.now() - at); };
+    const same = () => document.querySelector(".fs") === page && document.activeElement === field && field.isConnected;
+    field.focus();
+    for (const t of ["f", "f0", "f00", "f000", "f0004", "f00042"]) type(t);
+    check("found", names().join() === "f00042.txt", names().slice(0, 5));
+    for (const t of ["l", "la", "lak"]) type(t);
+    const kept = row("lake.txt");
+    type("lake");
+    // a folder's name finds what is in it
+    check("a folder's files too", names().slice().sort().join() === "Lake house/porch.txt,Lake house/steps.bin,lake.txt", names());
+    check("what is found again stays", row("lake.txt") === kept);
+    check("the field keeps its focus, on the same page", same());
+    type("nothing has this name");
+    check("it says so", document.querySelector(".fs-none")?.textContent === "Nothing found", document.querySelector(".fs-body").textContent.slice(0, 80));
+    const enter = () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    type("");
+    await until("emptied, all is back", () => names().length === 10_002);
+    check("still the same page", same());
+    type("steps");
+    enter();
+    check("Enter opens the first", here() === "file" && document.querySelector(".fv-bar .name").textContent === "steps.bin", here());
+    // one that cannot be shown says what it is and how large
+    await until("it is open", () => document.querySelector(".fv-other"));
+    check("what it is, and how large", /, 11 B$/.test(document.querySelector(".fv-other span:last-child").textContent), document.querySelector(".fv-stage").innerHTML.slice(0, 600));
+    document.querySelector(".fv-bar [aria-label=Back]").click();
+    check("back to what was found", names().join() === "Lake house/steps.bin" && document.querySelector("c-header .search input").value === "steps", names());
+    said["a letter typed over 10000 files, ms"] = Math.round(worst);
+    check(`the page hangs at a letter: ${Math.round(worst)} ms`, worst < 2000); // this is for a hang alone
+  },
   async "ten thousand files stay as they are while others come in"() {
     const many = Array.from({ length: 10_000 }, (_, i) => `f${String(i).padStart(5, "0")}.txt`);
     await fresh(many);

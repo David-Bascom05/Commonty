@@ -70,9 +70,10 @@ export const files = {
   placeholder: "Search files",
   monty: "files.search",
   sub: (p) => Boolean(p.folder) || Boolean(p.view && p.view !== "mine"),
-  onSearch(q) { go("files", q ? { view: "search", query: q } : {}); },
+  // Enter: the list is there already, and its first opens
+  onSearch(q) { if (!this.first?.(q)) go("files", q ? { view: "search", query: q } : {}); },
   render(p) {
-    const view = p.view ?? "mine";
+    let view = p.view ?? "mine";
     const folder = p.folder ?? "";
     const key = store.spaceKey();
     // a shared space's files and the apps' own are looked at, not changed
@@ -107,7 +108,7 @@ export const files = {
       if (view === "recent") return [...l.things].sort((a, b) => b.time - a.time).slice(0, 200);
       if (view === "search") {
         const q = (p.query ?? "").toLowerCase();
-        return sorted([...l.things, ...l.apps].filter((t) => base(t.name).toLowerCase().includes(q)));
+        return sorted([...l.things, ...l.apps].filter((t) => t.name.toLowerCase().includes(q)));
       }
       const all = view === "apps" ? inside(l.apps, [], folder) : inside(l.things, l.folders, folder);
       // what is on its way here has its row already, and a folder of such has one
@@ -131,7 +132,7 @@ export const files = {
       if (view === "trash" || t.fresh) return;
       if (t.folder) go("files", { ...(view === "apps" ? { view } : {}), folder: t.name });
       else if (t.app) { if (view !== "apps") go("files", { view: "apps", folder: parent(t.name), sel: t.name }); }
-      else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace }) => ({ name, namespace })) });
+      else go("file", { name: t.name, namespace: t.namespace, from: { view, folder, query: p.query }, among: shown.filter((x) => !x.folder && !x.app).map(({ name, namespace, size }) => ({ name, namespace, size })) });
     };
     const pickedThings = () => shown.filter((t) => picked.has(idOf(t)) && !t.fresh);
     const pick = (t, e) => {
@@ -583,12 +584,31 @@ export const files = {
       picked.clear(); for (const id of l) picked.add(id);
       if (from) from = now(from);
     });
-    this.leave = () => { unwatch(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
+    this.leave = () => { this.first = null; unwatch(); unnamed(); letGo.abort(); removeEventListener("commonty-drop", dropped); };
     this.changed = (services) => { if (services.includes("files")) { store.read(); if (view === "trash") store.readTrash(); } };
     this.backNow = () => {
       if (folder) go("files", { ...(view === "apps" ? { view } : {}), folder: parent(folder), sel: folder });
       else if (view !== "mine") go("files");
       else return false;
+      return true;
+    };
+    // what is typed in the header is looked for at each letter, on this same
+    // page: the field keeps its focus, and rows found again stay as they are.
+    // Emptied, the page is what it was. `p` too: the page may be made again
+    const was = view === "search" ? "mine" : view;
+    document.querySelector("c-header").addEventListener("input", (e) => {
+      const q = e.target.value.trim();
+      if (!e.target.matches("input[type=search]") || q === (view === "search" ? p.query : "")) return;
+      naming = null; moving = null; picked.clear(); from = null;
+      view = q ? "search" : was;
+      Object.assign(p, { view, query: q });
+      page.classList.toggle("trash", view === "trash");
+      draw();
+      body.scrollTop = 0;
+    }, { signal: letGo.signal });
+    this.first = (q) => {
+      if (view !== "search" || q !== p.query || !shown.length) return false;
+      open(shown[0]);
       return true;
     };
     this.pick = (l) => { picked.clear(); for (const n of l) picked.add(n); from = l[0]; mark(); };

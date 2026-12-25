@@ -3,7 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { go } from "../../app.js";
+import { go, size } from "../../app.js";
 import { kindOf, viewerOf } from "./kinds.js";
 import { base, remove, spaceKey } from "./store.js";
 
@@ -27,7 +27,7 @@ export const file = {
     const step = (d) => { if (among[at + d]) { at += d; show(); } };
     const prev = act("Previous", "back", () => step(-1), "large"), next = act("Next", "back", () => step(1), "large");
     prev.classList.add("prev", "c-dark"); next.classList.add("next", "c-dark");
-    const none = (t) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: base(t.name) }), el("span", { text: kindOf(t.name, true) }));
+    const none = (t) => el("div", { className: "fv-other c-dark" }, icon("file", 40), el("b", { text: base(t.name) }), el("span", { text: [kindOf(t.name, true), ...(t.size === undefined ? [] : [size(t.size)])].join(", ") }));
     const mayDrop = !spaceKey() && !p.page; // a page's file is the page's to delete
     const failed = (e) => { import("../../kit/empty.js"); return el("div", { className: "fv-other c-dark" }, el("c-empty", { quiet: true, failure: e, action: el("c-button", { label: "Try again", variant: "secondary", onclick: () => show() }) })); };
     let stop = null, turn = 0;

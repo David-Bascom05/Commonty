@@ -9,7 +9,7 @@ You get to any file by folder or by name, and read it if it is text.
 
 1. Open **Files** from Home.
 2. Double-click a folder to go into it; on a phone, tap it. Click a part of the path at the top to go back up.
-3. Or type part of a name in **Search files** at the top and press Enter. It looks through every folder, not only the one you are in.
+3. Or type part of a name in **Search files** at the top. Files whose name, or whose folder's name, has it show as you type, from every folder. Press Enter to open the first.
 4. Double-click a file to open it; on a phone, tap it. The arrow keys go to the files beside it.
 
 ![A text file open in Files](open.png)
