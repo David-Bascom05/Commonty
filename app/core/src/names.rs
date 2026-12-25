@@ -75,6 +75,7 @@ pub const KEEPS: &[(&str, &[&str])] = &[
             "music/p/h/{id}/{month}",
         ],
     ),
+    ("monty", &["monty/memory.json", "monty/corrections.json"]),
     ("projects", &["projects/you", "projects/teams/{any}/{hex16}/{n}", "projects/money/{any}/{hex16}/{n}"]),
 ];
 
@@ -120,7 +121,9 @@ pub fn keeper(name: &str) -> Option<&'static str> {
     let of = |n: &str| KEEPS.iter().find(|(_, lines)| lines.iter().any(|l| matches(l, n))).map(|(app, _)| *app);
     of(name).or_else(|| {
         let (base, from) = name.split_once(" (conflict from ")?;
-        of(base).filter(|_| from.ends_with(')') && !from.contains('/'))
+        let (_, end) = from.rsplit_once(')').filter(|_| !from.contains('/'))?;
+        // the mark stands before the ending: "a (conflict from desk).json"
+        if end.is_empty() || end.starts_with('.') { of(&format!("{base}{end}")) } else { None }
     })
 }
 
@@ -180,7 +183,7 @@ mod tests {
     // the folder is an ordinary one, but for the very names an app writes
     #[test]
     fn a_folder_called_like_any_app_is_the_persons() {
-        for f in ["photos", "movies", "music", "projects", "games"] {
+        for f in ["photos", "movies", "music", "projects", "monty", "games"] {
             for rest in ["cat.jpg", "2026/a.jpg", "index.json", "e/x", "o/holiday", "t/notes.txt", "gone/list"] {
                 let name = format!("{f}/{rest}");
                 assert_eq!((place(&name), keeper(&name)), (name.clone(), None));
@@ -215,6 +218,8 @@ mod tests {
             "music/settings".into(), format!("music/t/{h32}"), format!("music/art/{h24}"), "music/m/01234567-89ab-cdef-0123-456789abcdef".into(),
             "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(), format!("music/t/{h32} (conflict from desk)"),
             "mail/index.json".into(), "git/notes/tips/x".into(), ".commonty/apps".to_string(),
+            "projects/you".into(), "projects/teams/house/0123456789abcdef/0".into(), "projects/money/my house/0123456789abcdef/12".into(), "projects/you (conflict from desk)".into(),
+            "monty/memory.json".into(), "monty/corrections.json".into(), "monty/memory (conflict from desk).json".into(),
         ];
         for n in &own {
             assert!(keeper(n).is_some(), "{n}");
@@ -226,7 +231,9 @@ mod tests {
     fn a_file_an_earlier_version_put_in_an_apps_folder_is_the_persons() {
         for n in ["photos/2026/a.jpg", "photos/a/x.jpg", "photos/o/holiday", "photos/e/ABCDEF", "movies/film.mkv", "movies/o/film.mkv", "movies/s/a/1", "games/a.txt", "photos/p/g/a-b",
             "music/song.mp3", "music/t/notes.txt", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3", "music/art/cover", "music/settings.txt",
-            "music/song (conflict from desk).mp3", "music/p/h/desk/2026-123"] {
+            "music/song (conflict from desk).mp3", "music/p/h/desk/2026-123",
+            "projects/house/plan.pdf", "projects/teams/notes", "projects/teams/house/0123456789abcdef/03", "projects/teams/house/a/b/3", "projects/you.txt",
+            "monty/notes.txt", "monty/memory.txt", "monty/a/memory.json", "Monty/memory.json"] {
             assert_eq!(keeper(n), None, "{n}");
             assert_eq!(all(&[n]), [Some(n.to_string())]);
             assert_eq!(found(&[n], n).as_deref(), Some(n));
