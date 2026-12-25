@@ -25,7 +25,7 @@ RULES = {
 }
 HAD = json.loads((ROOT / ".github/tests/web_had.json").read_text())
 
-IMPORT = re.compile(r"""^(?:import|export)\b[^;"']*["'](\.[^"']+)["']""", re.M)
+IMPORT = re.compile(r"""^(?:import|export)\b(?:[^;"'()]*\bfrom)?\s*["'](\.[^"']+)["']""", re.M)
 
 
 def count(rule, text):
