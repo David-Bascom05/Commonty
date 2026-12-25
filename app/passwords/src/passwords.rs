@@ -608,6 +608,42 @@ mod tests {
         Ok(Stamp::stored(v).to_string())
     }
 
+    // An entry made, changed and deleted, an attachment and an import, by an
+    // app that ends at every step; the same while a sync has the storage
+    #[test]
+    fn a_change_is_there_whichever_step_the_app_ends_at() {
+        use commonty_app_device::testing::{ended_at_every_step, hold_client};
+        crate::register();
+        let of = |d: &Device| DeviceStore(Arc::new(OneDevice(d.clone())));
+        let first = |s: &DeviceStore| s.load().unwrap().into_iter().find(|i| i.name.starts_with("items/")).unwrap();
+        let shows = |d: &Device| {
+            let s = of(d);
+            let mut all: Vec<String> = s.load().unwrap().into_iter().map(|i| format!("{} {}", i.name, String::from_utf8(i.bytes).unwrap())).collect();
+            all.sort();
+            format!("{all:?} {:?}", s.get("files/a/b").ok())
+        };
+        let before = |d: &Device| of(d).put("items/one", b"first").unwrap();
+        type Step<'a> = &'a (dyn Fn(&DeviceStore) -> Result<(), String> + Sync);
+        let changes: [Step; 5] = [
+            &|s| s.put("items/new", b"made"),
+            &|s| s.put_on("items/one", b"changed", first(s).version.as_deref()).map(drop),
+            &|s| s.delete_version("items/one", &first(s).version.unwrap()).map(drop),
+            &|s| s.put("files/a/b", b"attached"),
+            &|s| s.apply(&[("items/one".into(), Some(b"imported".to_vec()))]),
+        ];
+        for change in changes {
+            ended_at_every_step(&before, &|d| change(&of(d)), &shows);
+        }
+        ended_at_every_step(
+            &before,
+            &|d| {
+                let _sync = hold_client(d);
+                changes[1](&of(d))
+            },
+            &shows,
+        );
+    }
+
     #[test]
     fn an_import_and_a_large_attachment_are_not_refused_while_a_sync_holds_the_storage() {
         crate::register();
