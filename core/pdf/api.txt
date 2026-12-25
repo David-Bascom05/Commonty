@@ -367,6 +367,7 @@ crate::raster: pub fn coverage(width: usize, height: usize, polys: &[Poly], rule
 crate::raster: pub fn stroke(subs: &[(Poly, bool)], s: &Stroke) -> Vec<Poly>
 crate::raster: pub type Point = (f64, f64)
 crate::raster: pub type Poly = Vec<Point>
+crate::render: impl Cs
 crate::render: impl Document
 crate::render: impl Document :: pub fn render_page(&self, page: &Page, scale: f64, cancel: &Cancel) -> Result<Bitmap>
 crate::render: impl R<'_>
