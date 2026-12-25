@@ -221,7 +221,7 @@ impl commonty_app_device::hooks::Service for PagesService {
         let (Some(sitting), Ok(client)) = (device.this_sitting(), device.read_copy()) else { return };
         let saves = folder(&device.storage_dir());
         let new = sitting.memory(|d: &mut Docs| d.0.as_mut().is_some_and(|o| !o.pages.unread(&Boxes { client: &client, saves, dir: &o.dir, seal: o.seal }).is_empty()));
-        if new == Some(true) { sync_pages(&sitting, &client); }
+        if new == Some(true) { self.after_sync(device); }
     }
 }
 

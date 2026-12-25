@@ -591,6 +591,8 @@ the document model in JavaScript).
 - It is on this device's disk, whole and sealed, before the block is
   written, and goes to storage behind that: adding one waits for no sync and
   no connection. Where the disk is full nothing is added, and it is said.
+  It leaves its place on the disk only once reads find it in storage, so it
+  opens at every moment from the click on.
   Another device shows a file it has not been sent yet as not here yet.
 - One drop or paste holds 100 MB at most; picked files have no limit of
   their own.
