@@ -38,6 +38,7 @@ const allowed = new Set([
   "network",
   "computers",
   "crash",
+  "backups",
   "buckets",
   "projects",
   "passwords",

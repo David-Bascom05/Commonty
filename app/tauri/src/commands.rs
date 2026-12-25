@@ -1009,3 +1009,12 @@ mod sitting_tests {
         }
     }
 }
+
+/// Device backups (docs/design/device-backups.md): the devices and their
+/// backups, the size first, start, pause, browse, restore, delete, settings
+#[tauri::command(async)]
+pub fn backups(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    use crate::backups::BackupsExt;
+    device.activity();
+    device.backups(&app, &action)
+}

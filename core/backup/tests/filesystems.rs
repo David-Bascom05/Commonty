@@ -1,0 +1,518 @@
+// Used-block maps on real filesystems, made by their own mkfs tools on image
+// files (no loop devices, nothing mounted): the map must equal the tool's own
+// account, and an image restored onto a second file must pass the
+// filesystem's check and equal the first over every used block.
+//
+// The tools come from nixpkgs (dosfstools, e2fsprogs, ntfs3g, xfsprogs,
+// btrfs-progs, cryptsetup). Without them these tests say so and pass, so a
+// bare `cargo test` stays hermetic; the Nix check puts them on PATH and sets
+// COMMONTY_BACKUP_TOOLS=require, so in CI a missing tool fails instead.
+
+use commonty_backup::bytes::{FileDev, RangeSet, ReadAt};
+use commonty_backup::check::{completeness, Expect};
+use commonty_backup::image::{read_back, read_image_file, restore_volume, write_streams, FileMap, VolumeImage};
+use commonty_backup::snapshot::{BackupKind, Snapshot};
+use commonty_backup::store::MemStore;
+use commonty_backup::tree::{Entry, Kind};
+use commonty_backup::usedmap::{self, FsKind, Opener};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const TOOLS_HINT: &str = "nix shell nixpkgs#dosfstools nixpkgs#e2fsprogs nixpkgs#ntfs3g nixpkgs#xfsprogs nixpkgs#btrfs-progs nixpkgs#cryptsetup -c cargo test -p commonty-backup";
+
+fn on_path(t: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(t).is_file()))
+}
+
+fn need(tools: &[&str]) -> bool {
+    let missing: Vec<&str> = tools.iter().copied().filter(|t| !on_path(t)).collect();
+    if missing.is_empty() {
+        return true;
+    }
+    if std::env::var("COMMONTY_BACKUP_TOOLS").as_deref() == Ok("require") {
+        panic!("missing {missing:?}, which the check must have");
+    }
+    eprintln!("skipped: {missing:?} not found; run under `{TOOLS_HINT}`");
+    false
+}
+
+fn run(cmd: &str, args: &[&str]) -> String {
+    let out = Command::new(cmd).args(args).output().unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    assert!(out.status.success(), "{cmd} {args:?} failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn run_bytes(cmd: &str, args: &[&str]) -> Vec<u8> {
+    let out = Command::new(cmd).args(args).output().unwrap();
+    assert!(out.status.success(), "{cmd} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+fn tmp() -> tempfile::TempDir {
+    // beside the build, not in a memory-backed /tmp
+    let base = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&base).unwrap();
+    tempfile::tempdir_in(base).unwrap()
+}
+
+fn noise(n: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+// the files every filesystem is filled with
+fn source(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let files = vec![
+        ("big.bin".to_string(), noise(300_000, 1)),
+        ("small.txt".to_string(), b"hello\n".to_vec()),
+        ("sub/mid.bin".to_string(), noise(100_000, 2)),
+        ("sub/deeper/zeros.bin".to_string(), vec![0u8; 70_000]),
+    ];
+    for (p, d) in &files {
+        let p = dir.join(p);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, d).unwrap();
+    }
+    files
+}
+
+fn empty_file(p: &Path, size: u64) {
+    std::fs::File::create(p).unwrap().set_len(size).unwrap();
+}
+
+// image the volume, check it, restore it onto a fresh file, read it back,
+// and compare every used block
+fn image_and_restore(img: &Path, files: &[FileMap]) -> (PathBuf, usedmap::UsedMap, VolumeImage, MemStore) {
+    let dev = FileDev::open(img).unwrap();
+    let map = usedmap::used_map(&dev).unwrap();
+    let mut store = MemStore::new([7; 32]);
+    let st = write_streams(&mut store, "s", &dev, &map.used, files, &[]).unwrap();
+    let mut vol = VolumeImage::empty(map.fs, dev.size());
+    vol.used = map.used.total();
+    vol.streams = st.streams;
+    vol.extents = st.extents;
+    vol.index = st.index;
+    let mut snap = Snapshot::new("pc", "t", BackupKind::Computer);
+    snap.volumes.push(vol.clone());
+    completeness(&store, &snap, &Expect { volumes: vec![map.used.clone()], ..Default::default() }).unwrap();
+    let out = img.with_extension("restored");
+    empty_file(&out, dev.size());
+    let mut w = FileDev::open_rw(&out).unwrap();
+    let written = restore_volume(&store, &vol, &mut w).unwrap();
+    assert_eq!(written, map.used);
+    let r = FileDev::open(&out).unwrap();
+    assert!(read_back(&store, &vol, &r).unwrap().is_empty());
+    for (a, b) in map.used.iter() {
+        let mut at = a;
+        while at < b {
+            let n = (b - at).min(1 << 20) as usize;
+            assert_eq!(dev.read_vec(at, n).unwrap(), r.read_vec(at, n).unwrap(), "used block at {at} differs");
+            at += n as u64;
+        }
+    }
+    (out, map, vol, store)
+}
+
+fn ranges_total(r: &RangeSet, start: u64, end: u64) -> u64 {
+    r.intersect(start, end).total()
+}
+
+// dumpe2fs's free ranges, as block numbers
+fn dumpe2fs_free(img: &Path) -> (u64, Vec<(u64, u64)>) {
+    let out = run("dumpe2fs", &[img.to_str().unwrap()]);
+    let bs: u64 = out.lines().find_map(|l| l.strip_prefix("Block size:")).unwrap().trim().parse().unwrap();
+    let mut free = Vec::new();
+    for l in out.lines().filter_map(|l| l.trim().strip_prefix("Free blocks:")) {
+        for r in l.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+            let (a, b) = r.split_once('-').unwrap_or((r, r));
+            free.push((a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap() + 1));
+        }
+    }
+    (bs, free)
+}
+
+// the walk: debugfs's stat lists each file's blocks as (logical):physical
+// ranges, the indirect blocks of ext2/3 files marked apart
+fn ext_files(img: &Path, files: &[(String, Vec<u8>)], bs: u64) -> Vec<FileMap> {
+    let range = |r: &str| -> (u64, u64) {
+        let (a, b) = r.split_once('-').unwrap_or((r, r));
+        (a.trim().parse().unwrap(), b.trim().parse().unwrap())
+    };
+    files
+        .iter()
+        .map(|(p, d)| {
+            let stat = run("debugfs", &["-R", &format!("stat /{p}"), img.to_str().unwrap()]);
+            let mut extents: Vec<(u64, u64, u64)> = Vec::new();
+            let list = stat.split_once("EXTENTS:").or_else(|| stat.split_once("BLOCKS:")).map(|x| x.1).unwrap_or("");
+            for item in list.split(',').map(str::trim).filter(|i| i.starts_with('(')) {
+                let Some((lr, pr)) = item[1..].split_once("):") else { continue };
+                if lr.contains("IND") || lr.starts_with("ETB") {
+                    continue;
+                }
+                let (l0, l1) = range(lr);
+                let (p0, _) = range(pr.split_whitespace().next().unwrap());
+                extents.push((l0 * bs, p0 * bs, (l1 - l0 + 1) * bs));
+            }
+            let mut e = Entry::new(p.rsplit('/').next().unwrap().as_bytes(), Kind::File);
+            e.size = d.len() as u64;
+            FileMap { path: p.split('/').map(|c| c.as_bytes().to_vec()).collect(), entry: e, extents }
+        })
+        .collect()
+}
+
+fn check_ext(mkfs: &str, extra: &[&str], size: u64, want: FsKind) {
+    if !need(&[mkfs, "dumpe2fs", "e2fsck", "debugfs"]) {
+        return;
+    }
+    let dir = tmp();
+    let src = dir.path().join("src");
+    let files = source(&src);
+    let img = dir.path().join("fs.img");
+    empty_file(&img, size);
+    let mut args = vec!["-q", "-F", "-d", src.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    args.push(img.to_str().unwrap());
+    run(mkfs, &args);
+    let (bs, free) = dumpe2fs_free(&img);
+    let dev = FileDev::open(&img).unwrap();
+    let map = usedmap::used_map(&dev).unwrap();
+    assert_eq!(map.fs, want);
+    let sb = commonty_backup::usedmap::ext::read_super(&dev).unwrap();
+    // used = every block of the filesystem but the ones dumpe2fs calls free
+    let mut want_used = RangeSet::from_ranges([(0, sb.blocks * bs)]);
+    for (a, b) in &free {
+        want_used.remove(a * bs, b * bs);
+    }
+    assert_eq!(map.used, want_used, "{mkfs} {extra:?}: our map differs from dumpe2fs");
+    let fm = ext_files(&img, &files, bs);
+    let (out, _, vol, store) = image_and_restore(&img, &fm);
+    run("e2fsck", &["-fn", out.to_str().unwrap()]);
+    for (p, d) in &files {
+        assert_eq!(&run_bytes("debugfs", &["-R", &format!("cat /{p}"), out.to_str().unwrap()]), d, "{p}");
+    }
+    // single files from the image's index alone
+    let mut n = 0;
+    commonty_backup::tree::walk(&store, vol.index.as_ref().unwrap(), &mut |path, e| {
+        if e.kind == Kind::File {
+            let want = &files.iter().find(|(p, _)| p.as_bytes() == path.join(&b'/').as_slice()).unwrap().1;
+            let mut got = Vec::new();
+            read_image_file(&store, &vol, e, &mut got).unwrap();
+            assert_eq!(&got, want);
+            n += 1;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(n, files.len());
+}
+
+#[test]
+fn ext4_small_blocks() {
+    check_ext("mkfs.ext4", &[], 16 << 20, FsKind::Ext(4));
+}
+
+#[test]
+fn ext4_uninit_groups_and_flex_bg() {
+    // many groups, most never written: BLOCK_UNINIT, with flex_bg's metadata in group 0
+    check_ext("mkfs.ext4", &["-b", "4096", "-g", "2048", "-N", "256"], 64 << 20, FsKind::Ext(4));
+}
+
+#[test]
+fn ext4_meta_bg() {
+    check_ext("mkfs.ext4", &["-b", "1024", "-g", "1024", "-O", "meta_bg,^resize_inode"], 24 << 20, FsKind::Ext(4));
+}
+
+#[test]
+fn ext3_and_ext2() {
+    check_ext("mkfs.ext3", &[], 16 << 20, FsKind::Ext(3));
+    check_ext("mkfs.ext2", &["-b", "4096"], 16 << 20, FsKind::Ext(2));
+}
+
+// FAT: mkfs.vfat cannot fill a filesystem, so one file is written by hand,
+// as an OS would: its cluster chain in every FAT, its data, its root entry
+fn fat_add_file(img: &Path, data: &[u8]) {
+    let mut d = std::fs::read(img).unwrap();
+    let g = commonty_backup::usedmap::fat::geometry(&d[..512]).unwrap();
+    let fat_at = (g.reserved * g.bps) as usize;
+    let fat_len = (g.fat_sectors * g.bps) as usize;
+    let cb = g.cluster_bytes() as usize;
+    let need = data.len().div_ceil(cb);
+    let mut free = Vec::new();
+    let mut n = 3;
+    while free.len() < need {
+        if commonty_backup::usedmap::fat::entry(&d[fat_at..fat_at + fat_len], g.bits, n) == 0 {
+            free.push(n);
+        }
+        n += 2; // fragmented on purpose
+    }
+    let eoc = match g.bits {
+        12 => 0xfff,
+        16 => 0xffff,
+        _ => 0x0fff_ffff,
+    };
+    for copy in 0..g.fats as usize {
+        let fat = &mut d[fat_at + copy * fat_len..fat_at + (copy + 1) * fat_len];
+        for (i, &c) in free.iter().enumerate() {
+            let v = free.get(i + 1).map(|&x| x as u32).unwrap_or(eoc);
+            match g.bits {
+                12 => {
+                    let o = (c + c / 2) as usize;
+                    if c % 2 == 0 {
+                        fat[o] = v as u8;
+                        fat[o + 1] = (fat[o + 1] & 0xf0) | ((v >> 8) as u8 & 0x0f);
+                    } else {
+                        fat[o] = (fat[o] & 0x0f) | ((v << 4) as u8 & 0xf0);
+                        fat[o + 1] = (v >> 4) as u8;
+                    }
+                }
+                16 => fat[c as usize * 2..c as usize * 2 + 2].copy_from_slice(&(v as u16).to_le_bytes()),
+                _ => fat[c as usize * 4..c as usize * 4 + 4].copy_from_slice(&v.to_le_bytes()),
+            }
+        }
+    }
+    let data_start = g.data_start() as usize;
+    for (i, &c) in free.iter().enumerate() {
+        let part = &data[i * cb..((i + 1) * cb).min(data.len())];
+        let at = data_start + (c as usize - 2) * cb;
+        d[at..at + part.len()].copy_from_slice(part);
+    }
+    let root = if g.bits == 32 {
+        let rc = u32::from_le_bytes(d[44..48].try_into().unwrap()) as usize;
+        data_start + (rc - 2) * cb
+    } else {
+        fat_at + g.fats as usize * fat_len
+    };
+    let mut e = [0u8; 32];
+    e[..11].copy_from_slice(b"BIG     BIN");
+    e[11] = 0x20;
+    e[20..22].copy_from_slice(&((free[0] >> 16) as u16).to_le_bytes());
+    e[26..28].copy_from_slice(&(free[0] as u16).to_le_bytes());
+    e[28..32].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    let slot = (0..).map(|i| root + i * 32).find(|&o| d[o] == 0).unwrap();
+    d[slot..slot + 32].copy_from_slice(&e);
+    if g.bits == 32 {
+        // the free-cluster hint in FSInfo
+        let fsi = u16::from_le_bytes([d[48], d[49]]) as usize * g.bps as usize;
+        let count = u32::from_le_bytes(d[fsi + 488..fsi + 492].try_into().unwrap());
+        if count != u32::MAX {
+            d[fsi + 488..fsi + 492].copy_from_slice(&(count - need as u32).to_le_bytes());
+        }
+    }
+    std::fs::write(img, d).unwrap();
+}
+
+fn check_fat(bits: &str, size: u64, extra: &[&str]) {
+    if !need(&["mkfs.vfat", "fsck.fat"]) {
+        return;
+    }
+    let dir = tmp();
+    let img = dir.path().join("fat.img");
+    empty_file(&img, size);
+    let mut args = vec!["-F", bits];
+    args.extend_from_slice(extra);
+    args.push(img.to_str().unwrap());
+    run("mkfs.vfat", &args);
+    fat_add_file(&img, &noise(50_000, 3));
+    let report = run("fsck.fat", &["-n", "-v", img.to_str().unwrap()]);
+    let line = report.lines().last().unwrap();
+    let used_clusters: u64 = line.rsplit(", ").next().unwrap().split('/').next().unwrap().parse().unwrap();
+    let dev = FileDev::open(&img).unwrap();
+    let map = usedmap::used_map(&dev).unwrap();
+    assert_eq!(map.fs, FsKind::Fat(bits.parse().unwrap()));
+    let g = commonty_backup::usedmap::fat::geometry(&dev.read_vec(0, 512).unwrap()).unwrap();
+    let ours = ranges_total(&map.used, g.data_start(), g.data_start() + g.clusters * g.cluster_bytes()) / g.cluster_bytes();
+    assert_eq!(ours, used_clusters, "FAT{bits}: {line}");
+    let (out, _, _, _) = image_and_restore(&img, &[]);
+    run("fsck.fat", &["-n", out.to_str().unwrap()]);
+}
+
+#[test]
+fn fat12_16_32() {
+    check_fat("12", 2 << 20, &[]);
+    check_fat("16", 32 << 20, &[]);
+    check_fat("32", 40 << 20, &[]);
+}
+
+#[test]
+fn ntfs() {
+    if !need(&["mkntfs", "ntfscp", "ntfsinfo", "ntfsfix", "ntfscat"]) {
+        return;
+    }
+    let dir = tmp();
+    let src = dir.path().join("src");
+    let files = source(&src);
+    let img = dir.path().join("ntfs.img");
+    empty_file(&img, 24 << 20);
+    run("mkntfs", &["-q", "-F", "-f", "-L", "Windows", img.to_str().unwrap()]);
+    for (p, _) in files.iter().filter(|(p, _)| !p.contains('/')) {
+        run("ntfscp", &["-f", img.to_str().unwrap(), src.join(p).to_str().unwrap(), p]);
+    }
+    let info = run("ntfsinfo", &["-m", "-f", img.to_str().unwrap()]);
+    let free: u64 = info.lines().find_map(|l| l.trim().strip_prefix("Free Clusters:")).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+    let dev = FileDev::open(&img).unwrap();
+    assert_eq!(usedmap::ntfs::free_clusters(&dev).unwrap(), free);
+    let map = usedmap::used_map(&dev).unwrap();
+    assert_eq!(map.fs, FsKind::Ntfs);
+    assert_eq!(map.label, "Windows");
+    let (out, _, _, _) = image_and_restore(&img, &[]);
+    run("ntfsfix", &["-n", out.to_str().unwrap()]);
+    for (p, d) in files.iter().filter(|(p, _)| !p.contains('/')) {
+        assert_eq!(&run_bytes("ntfscat", &["-f", out.to_str().unwrap(), p]), d);
+    }
+}
+
+#[test]
+fn xfs() {
+    if !need(&["mkfs.xfs", "xfs_db", "xfs_repair"]) {
+        return;
+    }
+    let dir = tmp();
+    let src = dir.path().join("src");
+    let files = source(&src);
+    let proto = dir.path().join("proto");
+    let mut p = String::from("boot\n0 0\nd--755 0 0\n");
+    for (name, _) in files.iter().filter(|(n, _)| !n.contains('/')) {
+        p += &format!("{name} ---644 0 0 {}\n", src.join(name).display());
+    }
+    p += "$\n";
+    std::fs::write(&proto, p).unwrap();
+    let img = dir.path().join("xfs.img");
+    empty_file(&img, 300 << 20);
+    run("mkfs.xfs", &["-q", "-f", "-L", "data", "-p", proto.to_str().unwrap(), img.to_str().unwrap()]);
+    let out = run("xfs_db", &["-r", "-c", "freesp -d", img.to_str().unwrap()]);
+    let dev = FileDev::open(&img).unwrap();
+    let sb = usedmap::xfs::read_super(&dev).unwrap();
+    let mut want: Vec<(u64, u64)> = out
+        .lines()
+        .filter_map(|l| {
+            let v: Vec<u64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 3).then(|| (v[0] * sb.agblocks + v[1], v[2]))
+        })
+        .collect();
+    let mut ours: Vec<(u64, u64)> = (0..sb.agcount).flat_map(|ag| usedmap::xfs::free_extents(&dev, &sb, ag).unwrap().into_iter().map(move |(s, l)| (ag * sb.agblocks + s, l))).collect();
+    want.sort();
+    ours.sort();
+    assert_eq!(ours, want);
+    let map = usedmap::used_map(&dev).unwrap();
+    assert_eq!(map.label, "data");
+    assert_eq!(map.used.total() / sb.block, sb.dblocks - want.iter().map(|w| w.1).sum::<u64>());
+    let (restored, _, _, _) = image_and_restore(&img, &[]);
+    run("xfs_repair", &["-n", "-f", restored.to_str().unwrap()]);
+}
+
+#[test]
+fn btrfs() {
+    if !need(&["mkfs.btrfs", "btrfs"]) {
+        return;
+    }
+    let dir = tmp();
+    let src = dir.path().join("src");
+    let files = source(&src);
+    let img = dir.path().join("btrfs.img");
+    empty_file(&img, 128 << 20);
+    run("mkfs.btrfs", &["-q", "-f", "-L", "home", "--rootdir", src.to_str().unwrap(), img.to_str().unwrap()]);
+    let dump = run("btrfs", &["inspect-internal", "dump-tree", "-t", "dev", img.to_str().unwrap()]);
+    let mut want = Vec::new();
+    let mut start = None;
+    for l in dump.lines() {
+        if let Some(rest) = l.trim().strip_prefix("item ") {
+            start = rest.split_once("DEV_EXTENT ").map(|(_, r)| r.split(')').next().unwrap().parse::<u64>().unwrap());
+        }
+        if let (Some(s), Some(len)) = (start, l.split("length ").nth(1)) {
+            want.push((s, len.trim().parse::<u64>().unwrap()));
+            start = None;
+        }
+    }
+    let dev = FileDev::open(&img).unwrap();
+    let mut ours = usedmap::btrfs::dev_extents(&dev).unwrap();
+    ours.sort();
+    want.sort();
+    assert!(!want.is_empty());
+    assert_eq!(ours, want);
+    // FIEMAP's logical addresses through the chunk map, as the chunk tree says
+    let chunks = run("btrfs", &["inspect-internal", "dump-tree", "-t", "chunk", img.to_str().unwrap()]);
+    let mut logical = None;
+    let mut mapped = 0;
+    for l in chunks.lines() {
+        if let Some((_, r)) = l.split_once("CHUNK_ITEM ") {
+            logical = r.split(')').next().and_then(|x| x.parse::<u64>().ok());
+        }
+        if let (Some(lg), Some(r)) = (logical, l.trim().strip_prefix("stripe 0 devid 1 offset ")) {
+            let phys: u64 = r.trim().parse().unwrap();
+            assert_eq!(usedmap::btrfs::to_physical(&dev, &[(0, lg + 4096, 4096)]).unwrap(), vec![(0, phys + 4096, 4096)]);
+            logical = None;
+            mapped += 1;
+        }
+    }
+    assert!(mapped > 0);
+    let map = usedmap::used_map(&dev).unwrap();
+    assert_eq!(map.label, "home");
+    let (restored, _, _, _) = image_and_restore(&img, &[]);
+    run("btrfs", &["check", "--readonly", restored.to_str().unwrap()]);
+    let back = dir.path().join("back");
+    std::fs::create_dir(&back).unwrap();
+    run("btrfs", &["restore", restored.to_str().unwrap(), back.to_str().unwrap()]);
+    for (p, d) in &files {
+        assert_eq!(&std::fs::read(back.join(p)).unwrap(), d, "{p}");
+    }
+}
+
+// opens a LUKS container by handing over an inner image, as the restore USB
+// hands over the opened mapping
+struct InnerImage(PathBuf);
+
+impl Opener for InnerImage {
+    fn open_luks<'a>(&'a mut self, _uuid: &str) -> Option<Box<dyn ReadAt + 'a>> {
+        Some(Box::new(FileDev::open(&self.0).unwrap()))
+    }
+}
+
+#[test]
+fn luks_header_raw_and_content_through_the_mapping() {
+    if !need(&["cryptsetup", "mkfs.ext4"]) {
+        return;
+    }
+    let dir = tmp();
+    let inner = dir.path().join("inner.img");
+    empty_file(&inner, 8 << 20);
+    let src = dir.path().join("src");
+    source(&src);
+    run("mkfs.ext4", &["-q", "-F", "-d", src.to_str().unwrap(), inner.to_str().unwrap()]);
+    let inner_map = usedmap::used_map(&FileDev::open(&inner).unwrap()).unwrap();
+    for (ty, extra) in [("luks2", vec!["--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000"]), ("luks1", vec!["--iter-time", "1"])] {
+        let img = dir.path().join(format!("{ty}.img"));
+        empty_file(&img, 24 << 20);
+        let pw = dir.path().join("pw");
+        std::fs::write(&pw, "not a real passphrase").unwrap();
+        let mut args = vec!["luksFormat", "-q", "--type", ty, "--key-file", pw.to_str().unwrap()];
+        args.extend(extra.iter().copied());
+        args.push(img.to_str().unwrap());
+        run("cryptsetup", &args);
+        let dump = run("cryptsetup", &["luksDump", img.to_str().unwrap()]);
+        let offset: u64 = if ty == "luks2" {
+            dump.lines().find_map(|l| l.trim().strip_prefix("offset:")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+        } else {
+            dump.lines().find_map(|l| l.trim().strip_prefix("Payload offset:")).unwrap().trim().parse::<u64>().unwrap() * 512
+        };
+        let dev = FileDev::open(&img).unwrap();
+        let h = usedmap::luks::header(&dev).unwrap();
+        assert_eq!(h.data_offset, offset);
+        let uuid = run("cryptsetup", &["luksUUID", img.to_str().unwrap()]);
+        assert_eq!(h.uuid, uuid.trim());
+        let vm = usedmap::map_volume(&dev, &mut InnerImage(inner.clone())).unwrap();
+        assert_eq!(vm.map.used, RangeSet::from_ranges([(0, offset)]));
+        let (at, im) = vm.inner.unwrap();
+        assert_eq!(at, offset);
+        assert_eq!(im.map.used, inner_map.used);
+        // without the passphrase: kept as ciphertext, said so
+        let closed = usedmap::map_volume(&dev, &mut usedmap::NoOpener).unwrap();
+        assert!(closed.inner.is_none() && !closed.note.is_empty());
+    }
+}

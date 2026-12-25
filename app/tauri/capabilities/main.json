@@ -40,6 +40,7 @@
     "allow-network",
     "allow-computers",
     "allow-crash",
+    "allow-backups",
     "allow-buckets",
     "allow-projects",
     "allow-passwords",

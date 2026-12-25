@@ -128,13 +128,22 @@ crate::ask_pace: pub const LIST_BUSY_EVERY: u64
 crate::ask_pace: pub const LIST_EVERY: u64
 crate::ask_pace: pub const LIST_MOST_WAIT: u64
 crate::ask_pace: pub fn openssh_public(key: &[u8; 32]) -> String
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room :: pub left_after: u64
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room :: pub limit: u64
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room :: pub short: u64
+crate::boxes: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Room :: pub used: u64
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
+crate::boxes: impl Device :: pub fn storage_room(&self, takes: u64) -> Result<Room, String>
 crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
+crate::boxes: impl Room
+crate::boxes: impl Room :: pub fn of(used: u64, limit: u64, takes: u64) -> Room
+crate::boxes: pub const GRANTED: u64
 crate::boxes: pub fn seen(c: &Client) -> Vec<BoxSeen>
 crate::boxes: pub fn settle(c: &mut Client)
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action

@@ -14,7 +14,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "backups", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -30,6 +30,7 @@ WALKED = {
     "commonty-app-git": ["git"],
     "commonty-app-computers": ["computers"],
     "commonty-app-passwords": ["passwords"],
+    "commonty-app-backup": ["backups"],
     "commonty-app-games": ["games"],
     "commonty-app-org": ["org"],
     "commonty-app-pages": ["pages"],
@@ -41,6 +42,7 @@ WALKED = {
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
+    "app/web/screens/backups": ["backups"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -75,6 +77,7 @@ WALK_FILES = {
     "app/tauri/src/walk_projects.rs": ["projects"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
+    "app/tauri/src/walk_backups.rs": ["backups"],
 }
 WALK_ALL = ["app/tauri/src/walk.rs", "app/tauri/src/walk_layout.js", "app/check-native-ui.sh",
             "tests/photos/samples.sh", "tests/movies/walk-film.sh"]
@@ -250,7 +253,7 @@ def plan(files, names, deps):
 # in one whole walk, to share them out evenly; only the balance depends on these
 SHARDS = 3
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
-           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30}
+           "computers": 59, "org": 92, "passwords": 15, "pages": 60, "projects": 90, "music": 30, "backups": 15}
 # projects and music: guesses from their steps (47 and 15, about 1.7 s each as
 # Passwords' were), not measured yet
 # organisations' steps start from Settings (walk.rs, NEEDS)

@@ -29,6 +29,8 @@ mod walk_computers;
 mod walk_passwords;
 mod walk_pages;
 mod walk_crash;
+mod walk_backups;
+mod backups;
 mod projects;
 mod walk_movies;
 mod walk_music;
@@ -108,6 +110,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::backups,
         commands::buckets,
         commands::projects,
         commands::passwords,
@@ -441,6 +444,8 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                    // device backups' schedule, and one a lock stopped (backups.rs)
+                    backups::BackupsExt::backups_tick(&*device, &handle);
                 });
             }
 

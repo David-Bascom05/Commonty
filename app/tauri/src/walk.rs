@@ -481,6 +481,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
+        "backups" => crate::walk_backups::backups(&args["action"]),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
             "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
             "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
@@ -979,6 +980,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_games::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
+        crate::walk_backups::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
@@ -2035,6 +2037,16 @@ fn desktop() -> Vec<Step> {
         s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
         s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
         s("PasswordsCancelled", "__w.click('.locked.over .link')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
+        // Backups is one page of the account menu with Back (device-backups.md):
+        // the devices on the left in their groups, this computer's backups on the right
+        s("BackupsPage", "__w.menu('Backups')", "=[...document.querySelectorAll('.bk-list .group')].map((g) => g.textContent).join() === 'Computers,Phones,Old devices' && document.querySelectorAll('.btable .br[data-id]').length >= 3 && !document.querySelector('c-sidenav')"),
+        s("BackupsSizeFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
+        s("BackupsRecentlyDeleted", "__w.click('.bk-list .dev.small')", "=document.querySelector('.bk-list .dev.small.on')"),
+        s("BackupsBack", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
+        s("BackupsNoFolders", "__w.world({ backupsFolders: [] }).then(() => { __w.menu('Backups'); setTimeout(() => __w.click('.bk-list .dev', 'This computer'), 500); })", "=document.querySelectorAll('.btable .br[data-id]').length >= 3 && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Back up this computer now'))"),
+        s("BackupsAsksFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Which folders should be backed up?' && document.querySelectorAll('.panel input[type=checkbox]').length === 3 && !document.querySelector('.panel .figs')"),
+        s("BackupsChosen", "document.querySelector('.panel input[type=checkbox]').click(); setTimeout(() => __w.click('.panel c-button button', 'Continue'), 200)", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
+        s("BackupsBackAgain", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -2147,7 +2159,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "music", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "backups", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -2166,6 +2178,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("Computers", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
+    ("BackupsPage", "backups"),
     ("Locked", "shell"),
 ];
 

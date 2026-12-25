@@ -4,6 +4,8 @@ use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{KeyInit, Tag, XChaCha20Poly1305, XNonce};
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::pad::padme;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub const NONCE: usize = 24;
 pub const TAG: usize = 16;
@@ -72,6 +74,137 @@ fn zstd_shrinks(plain: &[u8]) -> Option<Vec<u8>> {
     (packed.len() < plain.len()).then_some(packed)
 }
 
+// How hard a chunk is compressed. `Default` is what every file has had:
+// level 1, a 64 KiB sample first. Backups (device-backups.md, Compression)
+// take `Fixed` or `Adaptive`: a level-1 probe over the whole chunk, kept raw
+// under 2% saved, else a stronger level, and every compressed body
+// decompressed and compared before it is sealed. Every level decodes with
+// the same code and the same codec byte: nothing about the format moves.
+#[derive(Clone, Debug, Default)]
+pub enum Compression {
+    #[default]
+    Default,
+    Fixed(i32),
+    Adaptive(Arc<Adaptive>),
+}
+
+pub const MIN_LEVEL: i32 = 3;
+pub const MAX_LEVEL: i32 = 19;
+
+// one thread's compress speed at each level, bytes a second, as measured on
+// the laptop (device-backups.md, Measured): where the choice starts before
+// anything is measured here
+const SEED_RATES: [f64; 20] = [
+    0.0, 700e6, 560e6, 440e6, 330e6, 250e6, 190e6, 150e6, 120e6, 100e6, 85e6, 70e6, 58e6, 46e6,
+    38e6, 30e6, 22e6, 16e6, 11e6, 8e6,
+];
+
+// the highest level from 3 to 19 whose compressors, on `threads` cores, keep
+// ahead of an upload of `upload` bytes a second; 3 when none does
+pub fn choose_level(rates: &[f64; 20], threads: u64, upload: u64) -> i32 {
+    let mut best = MIN_LEVEL;
+    for level in MIN_LEVEL..=MAX_LEVEL {
+        if rates[level as usize] * threads.max(1) as f64 >= upload as f64 {
+            best = level;
+        }
+    }
+    best
+}
+
+// The level that keeps up, from compress speeds measured as chunks go
+// through. A level not measured yet is the seed table's, scaled by how this
+// machine compares with the laptop at the level measured last.
+#[derive(Debug)]
+pub struct Adaptive {
+    upload: AtomicU64,
+    threads: u64,
+    rates: Mutex<([Option<f64>; 20], f64)>,
+}
+
+impl Adaptive {
+    pub fn new(upload_rate: u64, threads: usize) -> Arc<Adaptive> {
+        Arc::new(Adaptive {
+            upload: AtomicU64::new(upload_rate),
+            threads: threads.max(1) as u64,
+            rates: Mutex::new(([None; 20], 1.0)),
+        })
+    }
+
+    // the upload's speed now, bytes a second (the engine's moving average)
+    pub fn set_upload_rate(&self, rate: u64) {
+        self.upload.store(rate, Ordering::Relaxed);
+    }
+
+    pub fn rates(&self) -> [f64; 20] {
+        let (measured, scale) = *self.rates.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = [0.0; 20];
+        for (l, o) in out.iter_mut().enumerate() {
+            *o = measured[l].unwrap_or(SEED_RATES[l] * scale);
+        }
+        out
+    }
+
+    pub fn level(&self) -> i32 {
+        choose_level(&self.rates(), self.threads, self.upload.load(Ordering::Relaxed))
+    }
+
+    fn record(&self, level: i32, bytes: usize, took: std::time::Duration) {
+        let secs = took.as_secs_f64();
+        if !(1..=MAX_LEVEL).contains(&level) || bytes < 4096 || secs <= 0.0 {
+            return;
+        }
+        let rate = bytes as f64 / secs;
+        let mut r = self.rates.lock().unwrap_or_else(|e| e.into_inner());
+        let l = level as usize;
+        let now = r.0[l].map_or(rate, |old| old * 0.8 + rate * 0.2);
+        r.0[l] = Some(now);
+        r.1 = now / SEED_RATES[l];
+    }
+}
+
+// a backup chunk's body: None to store it raw
+fn probe_then(plain: &[u8], level: i32, adaptive: Option<&Adaptive>) -> Option<Vec<u8>> {
+    if plain.is_empty() {
+        return None;
+    }
+    let probe = zstd::bulk::compress(plain, 1).ok()?;
+    // under 2% saved: stored as it is, and no higher level tried
+    if probe.len() * 50 > plain.len() * 49 {
+        return None;
+    }
+    let level = level.clamp(1, MAX_LEVEL);
+    let best = if level <= 1 {
+        probe
+    } else {
+        let began = std::time::Instant::now();
+        match zstd::bulk::compress(plain, level) {
+            Ok(p) => {
+                if let Some(a) = adaptive {
+                    a.record(level, plain.len(), began.elapsed());
+                }
+                if p.len() < probe.len() { p } else { probe }
+            }
+            Err(_) => probe,
+        }
+    };
+    // decompressed and compared before it is sealed: a compressor bug stores
+    // the chunk raw, never wrong
+    let mut back = vec![0u8; plain.len()];
+    match zstd::bulk::Decompressor::new().and_then(|mut d| d.decompress_to_buffer(&best, &mut back)) {
+        Ok(n) if n == plain.len() && back == plain => Some(best),
+        _ => None,
+    }
+}
+
+// the body `how` compresses a chunk to, or None where it is stored raw
+pub fn compressed(plain: &[u8], how: &Compression) -> Option<Vec<u8>> {
+    match how {
+        Compression::Default => zstd_shrinks(plain),
+        Compression::Fixed(level) => probe_then(plain, *level, None),
+        Compression::Adaptive(a) => probe_then(plain, a.level(), Some(a)),
+    }
+}
+
 // codec byte, then the body's length, then the body, then zeros
 const HEAD: usize = 5;
 
@@ -84,7 +217,12 @@ pub fn padded_len(body: usize) -> usize {
 // a chunk compressed where that shrinks it, then padded and sealed with its
 // codec byte: nonce, ciphertext of (codec, length, body, zeros), tag
 pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error> {
-    let packed = zstd_shrinks(plain);
+    seal_chunk_with(key, id, plain, &Compression::Default)
+}
+
+// the same, compressed as `how` says
+pub fn seal_chunk_with(key: &Key, id: &Hash, plain: &[u8], how: &Compression) -> Result<Vec<u8>, Error> {
+    let packed = compressed(plain, how);
     let (codec, body) = match &packed {
         Some(p) => (CODEC_ZSTD, p.as_slice()),
         None => (CODEC_NONE, plain),
