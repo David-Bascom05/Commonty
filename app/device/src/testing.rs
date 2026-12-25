@@ -102,6 +102,15 @@ pub fn alone(dir: &Path) -> Device {
     again(dir)
 }
 
+/// No service of the fleet's is asked, whatever the device is signed in as:
+/// their addresses become one on this machine that nothing answers
+fn reach_nothing(cfg: &mut Config) {
+    let nowhere = "http://127.0.0.1:9";
+    cfg.transport = std::sync::Arc::new(commonty_accounts::transport::Http::new(nowhere));
+    cfg.users_url = Some(nowhere.into());
+    cfg.mail_url = Some(nowhere.into());
+}
+
 /// A text another device typed under `name` meanwhile, as a sync brings it: an
 /// app's `saves` shows it among `others`. Unlocked only
 pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
@@ -113,6 +122,7 @@ pub fn again(dir: &Path) -> Device {
     let mut cfg = Config::from_fleet();
     cfg.storage_url = None;
     cfg.storage_key = None;
+    reach_nothing(&mut cfg);
     Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
 }
 
@@ -499,4 +509,112 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(true)
     }
     commonty_storage::no_retention!();
+}
+
+// How long an action may take to answer while a sync is held: one that waits
+// for the box never does, so this only has to be past what a loaded machine
+// takes
+const ANSWERS: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What a person or a program does, one action at a time, each while a sync
+/// waits for a box that never answers
+pub struct Actions<'scope, 'env> {
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    device: &'env Device,
+    // the sync under way, and the boxes held for it and those before
+    sync: Option<std::thread::ScopedJoinHandle<'scope, ()>>,
+    boxes: Vec<Arc<Slow>>,
+    done: Vec<(&'static str, String, Result<(), String>)>,
+}
+
+impl<'scope> Actions<'scope, '_> {
+    // a sync that waits for its box, begun again when the last gave way to an
+    // action and ended. A box of its own each time: one that was left waiting
+    // counts as away for a while
+    fn held(&mut self) -> Result<(), String> {
+        let d = self.device;
+        if self.sync.as_ref().is_some_and(|s| !s.is_finished()) && self.boxes.last().is_some_and(|b| b.waiting() > 0) {
+            return Ok(());
+        }
+        let slow = Arc::new(Slow::default());
+        let reach = Arc::new(crate::net::Reach::new(slow.clone()));
+        d.with_client_mut(|c| {
+            c.attach(HELD_PLACE, "r", "held", "held", reach);
+            Ok(())
+        })?;
+        slow.hold();
+        self.boxes.push(slow.clone());
+        // one that finds another already under way ends without coming to the
+        // box, as behind the action before: the next one does
+        for _ in 0..100 {
+            let sync = self.scope.spawn(move || drop(d.sync_now()));
+            while !(d.inner().away && slow.waiting() > 0) && !sync.is_finished() {
+                std::thread::yield_now();
+            }
+            if !sync.is_finished() {
+                self.sync = Some(sync);
+                return Ok(());
+            }
+        }
+        Err("no sync came to wait for the box".into())
+    }
+
+    /// Does `action`, listed in app/actions.tsv under `command`
+    pub fn act(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope) {
+        let said = self.held().and_then(|()| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.scope.spawn(move || drop(tx.send(run())));
+            match rx.recv_timeout(ANSWERS) {
+                Ok(out) => out.map_err(|e| format!("refused: {e}")),
+                Err(_) => Err(format!("no answer within {} s", ANSWERS.as_secs())),
+            }
+        });
+        self.done.push((command, action.to_string(), said));
+    }
+}
+
+// where the held box is attached: no box of a test's own
+const HELD_PLACE: u64 = 99;
+
+/// `region` with each of its actions done while a sync is held. Every one
+/// must answer, and be listed `ok` in app/actions.tsv; and every `ok` row of
+/// `commands` must be done
+pub fn during_a_held_sync<'env>(device: &'env Device, commands: &[&str], region: impl for<'s> FnOnce(&mut Actions<'s, 'env>)) {
+    let done = std::thread::scope(|scope| {
+        let mut actions = Actions { scope, device, sync: None, boxes: vec![], done: vec![] };
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| region(&mut actions)));
+        // every thread still waiting goes on, and the scope can end
+        for held in &actions.boxes {
+            held.release();
+        }
+        out.map(|()| actions.done)
+    });
+    held_to_the_list(commands, &done.unwrap_or_else(|e| std::panic::resume_unwind(e)));
+}
+
+fn held_to_the_list(commands: &[&str], done: &[(&'static str, String, Result<(), String>)]) {
+    let table = include_str!("../../actions.tsv");
+    let rows: std::collections::BTreeMap<(&str, &str), &str> = table
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let mut f = l.split('\t');
+            let (command, action, status) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+            ((command, action), status)
+        })
+        .collect();
+    let mut wrong = vec![];
+    for (command, action, said) in done {
+        match said {
+            Err(e) => wrong.push(format!("{command} {action}: {e}")),
+            Ok(()) if rows.get(&(*command, action.as_str())) != Some(&"ok") => wrong.push(format!("{command} {action}: answers, so list it `ok` in app/actions.tsv")),
+            Ok(()) => {}
+        }
+    }
+    for ((command, action), status) in &rows {
+        if commands.contains(command) && *status == "ok" && !done.iter().any(|(c, a, _)| c == command && a == action) {
+            wrong.push(format!("{command} {action}: listed `ok` and not done by this test"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

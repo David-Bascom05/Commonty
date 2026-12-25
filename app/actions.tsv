@@ -1,0 +1,439 @@
+# Every action of every app and of the door for programs: `ok` when a test does
+# it while a sync is held (device/src/testing.rs, during_a_held_sync) and it
+# answers; `unproven` when none does, with why. Each action in the code has a row
+# (.github/tests/test_actions.py), and no more may be unproven than on main.
+# command<TAB>action<TAB>status[<TAB>why not run]
+activity	-	ok
+add_box	-	unproven	no test yet
+admin	cancelInvite	unproven	no test yet
+admin	extendExport	unproven	no test yet
+admin	invite	unproven	no test yet
+admin	invites	unproven	no test yet
+admin	makeAdmin	unproven	no test yet
+admin	makeMember	unproven	no test yet
+admin	members	unproven	no test yet
+admin	remove	unproven	no test yet
+admin	removeDeclared	unproven	no test yet
+agent	-	unproven	no test yet
+apps	order	ok
+apps	read	ok
+apps	set	ok
+apps	stop	unproven	no test yet
+buckets	-	unproven	no test yet
+change_pin	-	ok
+computers	create	unproven	no test yet
+computers	known	unproven	no test yet
+computers	list	unproven	no test yet
+computers	now	unproven	no test yet
+computers	terminal	unproven	no test yet
+control	adminBoxes	unproven	no test yet
+control	adminBoxesKept	unproven	no test yet
+control	change	unproven	no test yet
+control	claim	unproven	no test yet
+control	claimTicket	unproven	no test yet
+control	collectJobs	unproven	no test yet
+control	completeClaims	unproven	no test yet
+control	joined	unproven	no test yet
+control	pause	unproven	no test yet
+control	publishKey	unproven	no test yet
+control	removeBox	unproven	no test yet
+control	resume	unproven	no test yet
+control	retire	unproven	no test yet
+control	runJob	unproven	no test yet
+control	stopJob	unproven	no test yet
+crash	always	unproven	no test yet
+crash	discard	unproven	no test yet
+crash	next	unproven	no test yet
+crash	send	unproven	no test yet
+door	computers.connect	unproven	no test yet
+door	computers.key	unproven	no test yet
+door	computers.list	unproven	no test yet
+door	computers.reach	unproven	no test yet
+door	computers.sign	unproven	no test yet
+door	files.delete	ok
+door	files.get	ok
+door	files.list	ok
+door	files.put	ok
+door	git.actionAdd	unproven	no test yet
+door	git.actionUpdate	unproven	no test yet
+door	git.actionUpdates	unproven	no test yet
+door	git.actions	unproven	no test yet
+door	git.at	unproven	no test yet
+door	git.cacheDelete	unproven	no test yet
+door	git.caches	unproven	no test yet
+door	git.checks	unproven	no test yet
+door	git.delete	unproven	no test yet
+door	git.describe	unproven	no test yet
+door	git.fetch	unproven	no test yet
+door	git.lfsDownload	unproven	no test yet
+door	git.lfsUpload	unproven	no test yet
+door	git.list	unproven	no test yet
+door	git.onFailure	unproven	no test yet
+door	git.packageDelete	unproven	no test yet
+door	git.packageDownload	unproven	no test yet
+door	git.packagePublish	unproven	no test yet
+door	git.packages	unproven	no test yet
+door	git.private	unproven	no test yet
+door	git.public	unproven	no test yet
+door	git.push	unproven	no test yet
+door	git.releaseDelete	unproven	no test yet
+door	git.releaseDownload	unproven	no test yet
+door	git.releasePublish	unproven	no test yet
+door	git.releases	unproven	no test yet
+door	git.repos	unproven	no test yet
+door	git.rerun	unproven	no test yet
+door	git.runDelete	unproven	no test yet
+door	git.runOutput	unproven	no test yet
+door	git.runs	unproven	no test yet
+door	git.secretDelete	unproven	no test yet
+door	git.secretSet	unproven	no test yet
+door	git.secrets	unproven	no test yet
+door	git.talk	unproven	no test yet
+door	git.wait	unproven	no test yet
+door	mail.list	unproven	no test yet
+door	mail.read	unproven	no test yet
+door	mail.send	unproven	no test yet
+door	photos.albumAdd	unproven	no test yet
+door	photos.albumRemove	unproven	no test yet
+door	photos.albums	unproven	no test yet
+door	photos.export	unproven	no test yet
+door	photos.get	unproven	no test yet
+door	photos.import	unproven	no test yet
+door	photos.list	unproven	no test yet
+door	photos.trash	unproven	no test yet
+door	raise	unproven	no test yet
+door	terminal.fetch	unproven	no test yet
+door	terminal.push	unproven	no test yet
+explain	-	unproven	words an error from a table in the program: no device in it
+games	backupNow	unproven	no test yet
+games	chipIn	unproven	no test yet
+games	command	unproven	no test yet
+games	configure	unproven	no test yet
+games	console	unproven	no test yet
+games	create	unproven	no test yet
+games	delete	unproven	no test yet
+games	invite	unproven	no test yet
+games	join	unproven	no test yet
+games	keep	unproven	no test yet
+games	manager	unproven	no test yet
+games	modInstall	unproven	no test yet
+games	modSearch	unproven	no test yet
+games	resize	unproven	no test yet
+games	restart	unproven	no test yet
+games	restore	unproven	no test yet
+games	revoke	unproven	no test yet
+games	rollBack	unproven	no test yet
+games	say	unproven	no test yet
+games	server	unproven	no test yet
+games	servers	unproven	no test yet
+games	start	unproven	no test yet
+games	stop	unproven	no test yet
+games	takeBack	unproven	no test yet
+git	actionAdd	unproven	no test yet
+git	actionUpdate	unproven	no test yet
+git	actionUpdates	unproven	no test yet
+git	actions	unproven	no test yet
+git	blob	unproven	no test yet
+git	branches	unproven	no test yet
+git	cacheDelete	unproven	no test yet
+git	caches	unproven	no test yet
+git	comment	unproven	no test yet
+git	commit	unproven	no test yet
+git	commits	unproven	no test yet
+git	create	unproven	no test yet
+git	delete	unproven	no test yet
+git	deleteBranch	unproven	no test yet
+git	describe	unproven	no test yet
+git	fork	unproven	no test yet
+git	images	unproven	no test yet
+git	issue	unproven	no test yet
+git	issues	unproven	no test yet
+git	last	unproven	no test yet
+git	library	unproven	no test yet
+git	libraryAdd	unproven	no test yet
+git	libraryChange	unproven	no test yet
+git	libraryDefinition	unproven	no test yet
+git	libraryPicker	unproven	no test yet
+git	librarySave	unproven	no test yet
+git	libraryUpdate	unproven	no test yet
+git	lineComment	unproven	no test yet
+git	merge	unproven	no test yet
+git	newBranch	unproven	no test yet
+git	newForkPull	unproven	no test yet
+git	newIssue	unproven	no test yet
+git	newPull	unproven	no test yet
+git	notifications	unproven	no test yet
+git	notificationsRead	unproven	no test yet
+git	onFailure	unproven	no test yet
+git	packageDelete	unproven	no test yet
+git	packageSave	unproven	no test yet
+git	packages	unproven	no test yet
+git	paths	unproven	no test yet
+git	public	unproven	no test yet
+git	pullDiff	unproven	no test yet
+git	queue	unproven	no test yet
+git	queuePass	unproven	no test yet
+git	queueSetting	unproven	no test yet
+git	readme	unproven	no test yet
+git	refresh	unproven	no test yet
+git	releaseDelete	unproven	no test yet
+git	releaseNew	unproven	no test yet
+git	releaseSave	unproven	no test yet
+git	releases	unproven	no test yet
+git	rename	unproven	no test yet
+git	repo	unproven	no test yet
+git	repos	unproven	no test yet
+git	review	unproven	no test yet
+git	revise	unproven	no test yet
+git	runDelete	unproven	no test yet
+git	runSave	unproven	no test yet
+git	runSummary	unproven	no test yet
+git	runs	unproven	no test yet
+git	search	unproven	no test yet
+git	searchCode	unproven	no test yet
+git	secretDelete	unproven	no test yet
+git	secretSet	unproven	no test yet
+git	secrets	unproven	no test yet
+git	setIssue	unproven	no test yet
+git	tags	unproven	no test yet
+git	tree	unproven	no test yet
+git	visibility	unproven	no test yet
+git	watch	unproven	no test yet
+guests	invite	unproven	no test yet
+guests	join	unproven	no test yet
+guests	leave	unproven	no test yet
+guests	list	unproven	no test yet
+guests	open	unproven	no test yet
+guests	revoke	unproven	no test yet
+guests	server	unproven	no test yet
+guests	servers	unproven	no test yet
+leave	close	unproven	no test yet
+leave	quit	unproven	no test yet
+list_things	-	ok
+lock	-	ok
+mail	aliases	unproven	no test yet
+mail	attach	unproven	no test yet
+mail	label	unproven	no test yet
+mail	list	unproven	no test yet
+mail	makeAlias	unproven	no test yet
+mail	mark	unproven	no test yet
+mail	open	unproven	no test yet
+mail	openLink	unproven	no test yet
+mail	save	unproven	no test yet
+mail	send	unproven	no test yet
+mail	switchAlias	unproven	no test yet
+mail	takeIn	unproven	no test yet
+mail	unattach	unproven	no test yet
+manage	addPasskey	unproven	no test yet
+manage	addSecurityKey	unproven	no test yet
+manage	allow	unproven	no test yet
+manage	approve	unproven	no test yet
+manage	askRecovery	unproven	no test yet
+manage	cancelAskRecovery	unproven	no test yet
+manage	checkRecovery	unproven	no test yet
+manage	closeAccount	unproven	no test yet
+manage	confirmAskRecovery	unproven	no test yet
+manage	decideRemoval	unproven	no test yet
+manage	deny	unproven	no test yet
+manage	disputeRemoval	unproven	no test yet
+manage	exportAll	unproven	no test yet
+manage	finishAskRecovery	unproven	no test yet
+manage	finishRecovery	unproven	no test yet
+manage	newRecovery	unproven	no test yet
+manage	offer	unproven	no test yet
+manage	read	unproven	no test yet
+manage	renewWithRecovery	unproven	no test yet
+manage	replaceRecovery	unproven	no test yet
+manage	restoreAccount	unproven	no test yet
+manage	revoke	unproven	no test yet
+manage	setPassword	unproven	no test yet
+manage	watch	unproven	no test yet
+monty	-	unproven	no test yet
+movies	castAbort	unproven	no test yet
+movies	castControl	unproven	no test yet
+movies	castFind	unproven	no test yet
+movies	castForget	unproven	no test yet
+movies	castStart	unproven	no test yet
+movies	castState	unproven	no test yet
+movies	castStop	unproven	no test yet
+movies	convert	unproven	no test yet
+movies	convertStop	unproven	no test yet
+movies	download	unproven	no test yet
+movies	downloadRemove	unproven	no test yet
+movies	downloads	ok
+movies	importDropped	unproven	no test yet
+movies	importPick	unproven	no test yet
+movies	importRun	unproven	no test yet
+movies	importState	ok
+movies	list	ok
+movies	liveFrame	unproven	no test yet
+movies	lookup	unproven	no test yet
+movies	open	ok
+movies	pause	unproven	no test yet
+movies	place	ok
+movies	play	unproven	no test yet
+movies	prefs	ok
+movies	rate	ok
+movies	refresh	ok
+movies	rename	ok
+movies	restore	ok
+movies	seek	unproven	no test yet
+movies	setUp	unproven	no test yet
+movies	still	ok
+movies	subtitle	unproven	no test yet
+movies	title	ok
+movies	trash	ok
+movies	warm	unproven	no test yet
+music	importPick	unproven	no test yet
+music	playlistPick	unproven	no test yet
+my_boxes	-	unproven	no test yet
+network	forward	unproven	no test yet
+network	invites	unproven	no test yet
+network	status	unproven	no test yet
+network	system	unproven	no test yet
+network	unforward	unproven	no test yet
+open_thing	-	ok
+opened_code	-	unproven	no test yet
+org	add	unproven	no test yet
+org	addTeam	unproven	no test yet
+org	configure	unproven	no test yet
+org	dropTeam	unproven	no test yet
+org	editTeam	unproven	no test yet
+org	found	unproven	no test yet
+org	grant	unproven	no test yet
+org	hide	unproven	no test yet
+org	join	unproven	no test yet
+org	leave	unproven	no test yet
+org	list	unproven	no test yet
+org	open	unproven	no test yet
+org	part	unproven	no test yet
+org	read	unproven	no test yet
+org	remove	unproven	no test yet
+org	setRole	unproven	no test yet
+org	spaces	unproven	no test yet
+org	ungrant	unproven	no test yet
+pages	add_block	unproven	no test yet
+pages	add_page	ok
+pages	behind	ok
+pages	comment_add	ok
+pages	comment_list	ok
+pages	comment_reply	unproven	no test yet
+pages	comment_resolve	unproven	no test yet
+pages	db_deleted	unproven	no test yet
+pages	db_edit	unproven	no test yet
+pages	db_read	unproven	no test yet
+pages	delete_block	unproven	no test yet
+pages	delete_page	ok
+pages	deleted	ok
+pages	duplicate	ok
+pages	edit	ok
+pages	export	ok
+pages	file_add	unproven	no test yet
+pages	file_dropped	unproven	no test yet
+pages	file_save	unproven	no test yet
+pages	history	ok
+pages	history_restore	unproven	no test yet
+pages	history_view	unproven	no test yet
+pages	html	unproven	no test yet
+pages	import	unproven	no test yet
+pages	import_enex	unproven	no test yet
+pages	import_folder	unproven	no test yet
+pages	link	ok
+pages	links_to	ok
+pages	mark	unproven	no test yet
+pages	merge	unproven	no test yet
+pages	move_block	ok
+pages	move_page	ok
+pages	name	unproven	no test yet
+pages	namespace	unproven	no test yet
+pages	open	ok
+pages	page	unproven	no test yet
+pages	photo	unproven	no test yet
+pages	prefs	ok
+pages	prefs_read	ok
+pages	put_back	ok
+pages	read	ok
+pages	row	unproven	no test yet
+pages	search	ok
+pages	set_icon	unproven	no test yet
+pages	set_prop	unproven	no test yet
+pages	set_text	unproven	no test yet
+pages	set_title	unproven	no test yet
+pages	set_type	unproven	no test yet
+pages	split	unproven	no test yet
+passwords	approve	unproven	no test yet
+passwords	authorityFile	unproven	no test yet
+passwords	close	unproven	no test yet
+passwords	fingerprint	unproven	no test yet
+passwords	refuse	unproven	no test yet
+passwords	remove	unproven	no test yet
+passwords	setUp	unproven	no test yet
+passwords	signOut	unproven	no test yet
+passwords	start	unproven	no test yet
+passwords	status	unproven	no test yet
+passwords	trust	unproven	no test yet
+passwords	turn	unproven	no test yet
+passwords	unlock	unproven	no test yet
+photos	add	unproven	no test yet
+photos	ahead	ok
+photos	albumAdd	ok
+photos	albumDelete	ok
+photos	albumNew	ok
+photos	albumRemove	ok
+photos	albums	ok
+photos	backupAdd	unproven	no test yet
+photos	backupNow	unproven	no test yet
+photos	backupRemove	unproven	no test yet
+photos	backupView	unproven	no test yet
+photos	caption	ok
+photos	closeHidden	unproven	no test yet
+photos	details	ok
+photos	download	unproven	no test yet
+photos	dump	unproven	no test yet
+photos	edit	ok
+photos	emptyTrash	ok
+photos	ente	unproven	no test yet
+photos	favourite	ok
+photos	folders	unproven	no test yet
+photos	hide	ok
+photos	importClear	unproven	no test yet
+photos	importPick	unproven	no test yet
+photos	importStart	unproven	no test yet
+photos	importState	unproven	no test yet
+photos	mapCopyright	unproven	no test yet
+photos	mapStatus	unproven	no test yet
+photos	month	unproven	no test yet
+photos	open	ok
+photos	openHidden	unproven	no test yet
+photos	places	ok
+photos	records	unproven	no test yet
+photos	restore	ok
+photos	session	ok
+photos	sharedAdd	unproven	no test yet
+photos	sharedInvite	unproven	no test yet
+photos	sharedList	ok
+photos	sharedMembers	unproven	no test yet
+photos	sharedNew	unproven	no test yet
+photos	sharedOpen	unproven	no test yet
+photos	sharedRefresh	unproven	no test yet
+photos	sharedRemove	unproven	no test yet
+photos	sharedSync	unproven	no test yet
+photos	sharedUninvite	unproven	no test yet
+photos	summary	ok
+photos	takeout	unproven	no test yet
+photos	textLayer	unproven	no test yet
+photos	timeline	unproven	no test yet
+photos	trash	ok
+photos	trashDays	ok
+projects	importApi	unproven	no test yet
+projects	openSite	unproven	no test yet
+projects	save	unproven	no test yet
+remove_box	-	unproven	no test yet
+rename_box	-	unproven	no test yet
+scan_code	-	unproven	no test yet
+set_setting	-	ok
+sign_in	-	unproven	no test yet
+status	-	ok
+storage_usage	-	unproven	no test yet
+try_now	-	unproven	no test yet
+unlock	-	ok

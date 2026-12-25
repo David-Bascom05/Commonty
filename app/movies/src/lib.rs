@@ -6,6 +6,9 @@ mod e2e;
 // they stand on the test device, which is unix-only
 #[cfg(all(test, unix))]
 mod no_wait;
+// ffmpeg's video, on Linux where the checks have it
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_nowait;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;
