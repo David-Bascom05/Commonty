@@ -180,3 +180,4 @@
 .fs .icon.star { flex-shrink: 0; color: var(--amber); }
 .fs-card .cap .t:has(+ .star) { flex: 0 1 auto; }
 .fs-card .cap .fs-more { margin-left: auto; }
+.fs-row, .fs-card { -webkit-touch-callout: none; }
