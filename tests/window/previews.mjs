@@ -7,10 +7,27 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browser, page, pixels, serve } from "./corner.mjs";
+import { png, svgOf, wrapped } from "../web/preview/pictures.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
 const [web, chromium, pictures] = process.argv.slice(2);
+// a board: a green ground, a red ring in it, clear outside
+const board = (cx, extra) => png(300, 200, (x, y) => (x < 10 || y < 10 || x > 289 || y > 189 ? [0, 0, 0, 0] : Math.abs(Math.hypot(x - cx, y - 100) - 50) < 12 ? [210, 40, 30, 255] : extra && x > 230 && y > 140 ? [240, 200, 40, 255] : [40, 120, 70, 255]));
+const flower = (colour, more = "") => svgOf(`<style>.leaf { fill: ${colour}; }</style><defs><ellipse id="l" cx="0" cy="-26" rx="11" ry="24" class="leaf"/></defs><g transform="translate(100 60)">${[0, 60, 120, 180, 240, 300].map((r) => `<use href="#l" transform="rotate(${r})"/>`).join("")}<circle r="13" fill="#e0a21b"/></g>${more}`, 'viewBox="0 0 200 120"');
+const list = (rows, f) => Buffer.from(rows.map((i) => f(i).map((c) => (/[",]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(",")).join("\n"));
+const many = Array.from({ length: 5001 }, (_, i) => i), words = ["Bolt M3 × 12", "Washer, spring", 'Nut 1/4" hex', "Bearing 608", "Belt GT2 200 mm"];
+const line = (i, price = 1) => (i ? [String(i), words[i % 5], String((i * 37) % 900), (((i * 13) % 700) / 100 * price).toFixed(2), ["Aisle 4", "Aisle 9", ""][i % 3]] : ["Part", "Name", "Stock", "Price", "Place"]);
 const made = {
+  "board.png": board(110), "board2.png": board(170, true),
+  "flower.svg": flower("#b3401f"), "flower2.svg": flower("#1d4470", '<rect x="150" y="80" width="40" height="30" fill="#1d5c42"/>'),
+  // would write to the page, fetch and run, were it ever put into one
+  "script.svg": svgOf(`<script>window.ran = 1; parent.ran = 1</script><image href="/fetched.png" width="9" height="9"/><foreignObject width="50" height="50"><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="parent.ran = 1"/></foreignObject><rect width="200" height="100" fill="#d2281e" onload="parent.ran = 1"/>`),
+  "bomb.svg": svgOf(`<g id="a0"><path d="M0 0h1"/></g>${many.slice(1, 40).map((i) => `<g id="a${i}"><use href="#a${i - 1}"/><use href="#a${i - 1}"/></g>`).join("")}<use href="#a39"/>`),
+  "bomb.png": wrapped(60000, 60000, Buffer.alloc(0)), "cut.png": board(110).subarray(0, 60),
+  "stock.csv": list(many, (i) => line(i)),
+  "stock2.csv": list(many.filter((i) => i !== 40 && i !== 41).flatMap((i) => (i === 900 ? [900, 9001] : [i])), (i) => line(i, i % 1000 === 7 ? 2 : 1)),
+  "wide.csv": list(many.slice(0, 300), (i) => Array.from({ length: 400 }, (_, c) => (i ? String(i * c) : `Column ${c + 1}`))),
+  "empty.csv": Buffer.from("\n"),
   "plate.stl": binary(plate(60, 40, 6, [20, 20], 9)),
   "plate2.stl": binary([...plate(60, 40, 6, [24, 20], 9), ...block([48, 5, 6], [56, 13, 14])]),
   "words.stl": text([["block", block([0, 0, 0], [20, 10, 5])], ["ball", ball([30, 5, 5], 5, 16)]]),
@@ -38,12 +55,12 @@ async function open(at, more = "") {
   await p.run("window.made = {}");
   for (const [name, bytes] of Object.entries(made)) await p.run(`window.made[${JSON.stringify(name)}] = ${JSON.stringify(bytes.toString("base64"))}, 0`);
   p.show = async (...names) => { await p.run(`window.show(${names.map((n) => JSON.stringify(n)).join()})`); await p.until("['done', 'plain'].includes(window.p.dataset.state)", names.join()); await p.rest(); };
-  p.keep = async (name) => { await p.until("p.view ? p.view.still : true", "the whole is drawn"); const s = await p.shot(); if (pictures) await writeFile(join(pictures, `${name}.png`), s); return pixels(s); };
+  p.keep = async (name) => { await p.until("p.view?.still ?? true", "the whole is drawn"); const s = await p.shot(); if (pictures) await writeFile(join(pictures, `${name}.png`), s); return pixels(s); };
   return p;
 }
 // how much of the picture is of this kind of colour
 const share = ({ step, out }, like) => { let n = 0; for (let i = 0; i < out.length; i += step) if (like(out[i], out[i + 1], out[i + 2])) n++; return (n * step) / out.length; };
-const BLUE = (r, g, bl) => bl > r + 60 && bl > g + 25, RED = (r, g) => r > g + 70, GREEN = (r, g) => g > r + 35, GREY = (r, g, bl) => Math.abs(r - bl) < 25 && r > 120 && r < 225;
+const BLUE = (r, g, bl) => bl > r + 60 && bl > g + 25, RED = (r, g) => r > g + 70, GREEN = (r, g) => g > r + 35, YELLOW = (r, g, bl) => r > 200 && g > 160 && bl < 90, GREY = (r, g, bl) => Math.abs(r - bl) < 25 && r > 120 && r < 225;
 
 for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   const at = `at ${width}x${height}`, p = await open({ width, height, coarse });
@@ -76,6 +93,73 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   hold(share(over, GREEN) > 0.004 && share(over, RED) > 0.0005, `what came is green and what went red ${at}`);
   await p.show("cut.stl");
   hold(await p.run("p.innerText") === "This STL file ends before its last triangle.\nthe text of cut.stl", `a damaged file says so and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  // pictures: seen through where they are clear, both ways of looking at a change
+  await p.show("board.png");
+  hold(await p.run("p.querySelector('.size').textContent") === "300 × 200", `a picture's size ${at}`);
+  const alone = await p.keep(`picture-${width}`);
+  hold(share(alone, GREEN) > 0.02 && share(alone, RED) > 0.005, `the picture is drawn ${at}`);
+  await p.show("board.png", "board2.png");
+  hold(share(await p.keep(`pictures-${width}`), RED) > 0.008, `both pictures are drawn ${at}`);
+  await tab("Swipe");
+  await p.rest();
+  const half = share(await p.keep(`swipe-${width}`), YELLOW);
+  await p.run("p.querySelector('.swipe').focus()");
+  await p.key("Home", 36);
+  await p.run("document.activeElement.blur()"); // the mark of the focus is yellow too
+  await p.rest();
+  hold(half > 0.002 && share(await p.keep(`swiped-${width}`), YELLOW) > 0.002, `the picture after is right of the divider ${at}`);
+  await p.run("p.querySelector('.swipe').focus()");
+  await p.key("End", 35);
+  await p.run("document.activeElement.blur()"); // the mark of the focus is yellow too
+  await p.rest();
+  hold(share(await p.keep(`swiped-back-${width}`), YELLOW) < 0.0005, `and the one before left of it ${at}`);
+  await tab("Overlay");
+  await p.rest();
+  await p.keep(`faded-${width}`);
+  await p.show("flower.svg", "flower2.svg");
+  await p.keep(`drawings-${width}`);
+  await p.show("flower.svg");
+  await p.run("p.view.closer(6, p.clientWidth / 2, 150)");
+  await p.rest();
+  await p.keep(`drawing-${width}`);
+  await p.show("script.svg");
+  hold(share(await p.keep(`script-${width}`), RED) > 0.05 && await p.run("window.ran === undefined && !p.querySelector('svg, script, image') && !performance.getEntriesByType('resource').some((r) => r.name.includes('fetched'))"), `an SVG runs and fetches nothing ${at}`);
+  for (const [name, why] of [["bomb.svg", "This drawing is too complex to be shown here."], ["bomb.png", "This picture is too large to be shown here."], ["cut.png", "This picture can't be shown on this device, or is damaged."], ["empty.csv", "This table is empty."]]) {
+    await p.show(name);
+    hold(await p.run("p.innerText") === `${why}\nthe text of ${name}`, `${name} says why and shows its text ${at}: ${JSON.stringify(await p.run("p.innerText"))}`);
+  }
+  // tables
+  const rows = () => p.run("JSON.stringify([...p.querySelectorAll('.r:not(.top)')].map((r) => [r.className, ...[...r.children].map((c) => c.textContent)].join('|')))").then(JSON.parse);
+  const filled = (what) => p.until("p.querySelectorAll('.r:not(.top)').length && [...p.querySelectorAll('.r')].every((r) => r.children.length)", what);
+  await p.show("stock.csv");
+  await filled("the table's cells");
+  await p.keep(`table-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "5,000 rows, 5 columns", `a table's size ${at}`);
+  hold((await rows())[1].startsWith('r|2|2|Nut 1/4" hex|74|0.26'), `a table's cells ${at}: ${(await rows())[1]}`);
+  await p.run("p.querySelector('.pv-table').scrollTop = 1e9");
+  await p.rest();
+  await filled("the last rows");
+  hold((await rows()).at(-1).startsWith("r|5000|5000|"), `its last row ${at}: ${(await rows()).at(-1)}`);
+  hold(await p.run("p.querySelectorAll('.c').length") < 1300, `only the cells in view are on the page ${at}`);
+  await p.show("wide.csv");
+  await p.run("p.querySelector('.pv-table').scrollLeft = 1e9");
+  await p.rest();
+  await filled("the last columns");
+  hold((await rows())[1].endsWith("|798"), `its last column ${at}: ${(await rows())[1].slice(-40)}`);
+  await p.show("stock.csv", "stock2.csv");
+  await filled("the changes");
+  await p.keep(`changes-${width}`);
+  hold(await p.run("p.querySelector('.size').textContent") === "5 rows changed, 1 added, 2 removed", `what changed ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  const changes = await rows();
+  // a phone has no room for the price without a move to the side
+  hold((coarse || changes.some((r) => /^r\|7\|.*\|0\.911\.82/.test(r))) && changes.some((r) => r.startsWith("r gone|40|")), `by cell ${at}: ${changes.slice(0, 14).join("  ")}`);
+  hold(await p.run("[...p.querySelectorAll('.num')].every((c) => c.scrollWidth <= c.clientWidth)"), `a number is seen whole ${at}: ${await p.run("[...p.querySelectorAll('.num')].filter((c) => c.scrollWidth > c.clientWidth).slice(0, 6).map((c) => [c.textContent, c.scrollWidth, c.clientWidth].join(' ')).join('; ')")}`);
+  hold(await p.run("[...p.querySelectorAll('.is')].every((c) => c.scrollWidth <= c.clientWidth)"), `a changed cell is seen whole ${at}`);
+  await tab("All rows");
+  await p.rest();
+  await filled("all rows");
+  hold((await rows())[0].startsWith("r|1|1|"), `all rows ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no table is wider than the window ${at}`);
   // lost, and back
   await p.show("large.stl");
   await p.run("window.lost = p.view.lose(), lost.loseContext()");
@@ -90,13 +174,14 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
 {
   // What is held of a file, by its reader, its picture and its element: none
   // of it is there after a lock, nor after the file is left
-  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set();
+  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
+    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); return f(m); }); } }); }
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
     { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
     HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
-  const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
-  const NONE = "[0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"]]) {
+  const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
+  const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"]]) {
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
     await p.run(lock);

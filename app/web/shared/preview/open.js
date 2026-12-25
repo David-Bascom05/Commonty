@@ -49,7 +49,7 @@ adopt("preview", `
 
 // A viewer is `make(frame)`: { heard(data), show(way), leave() }. `heard` takes
 // what its worker says and answers true once there is something to see, "done"
-// once that is all; `show` one of the ways it offered. Of the frame it uses
+// once that is all, or a promise of these; `asks` keeps its worker; `show` one of the ways it offered. Of the frame it uses
 // `of` (preview.js), `body`, `size`, `tools`, `offer`, `plainly`, `ask`
 export function open(root, of) {
   const began = performance.now();
@@ -93,12 +93,12 @@ export function open(root, of) {
   const frame = { of, root, body, size, tools, offer, plainly,
     ask: (what) => worker?.postMessage({ ask: true, ...what }) };
 
-  function heard({ data }) {
+  async function heard({ data }) {
     if (over) return;
     try {
       if (data.is === "bad") { plainly(data.why); return; }
-      const all = viewer.heard(data);
-      if (!all) return;
+      const all = await viewer.heard(data);
+      if (!all || over) return;
       seen = true;
       root.dataset.state ??= "shown";
       root.took ??= performance.now() - began;
@@ -113,14 +113,16 @@ export function open(root, of) {
   root.replaceChildren(box);
   (async () => {
     if (of.size > MOST_BYTES) { plainly("This file is too large to be shown here."); return; }
-    const [viewers, reads] = VIEWERS[of.kind], coming = viewers();
+    const [viewers, reads] = VIEWERS[of.kind];
+    // made while the file is read: the first picture in a browser takes it a moment
+    const coming = viewers().then(({ make }) => { if (!over) viewer = make(frame); });
     coming.catch(() => { /* said below */ });
     let old, now;
     try { [old, now] = await Promise.all([of.old?.(), of.now?.()]); } catch (e) { console.error("preview:", e); plainly(`This file can't be fetched: ${e.message ?? e}`); return; }
     if (over) return;
     try {
       worker = new Worker(reads, { type: "module" });
-      worker.onmessage = (m) => (viewer ? heard(m) : coming.then(() => heard(m)));
+      worker.onmessage = (m) => (viewer ? heard(m) : coming.then(() => heard(m), () => { /* said below */ }));
       worker.onerror = (e) => { console.error("preview:", e.message); if (!seen) plainly("This file can't be read."); };
     } catch (e) { console.error("preview:", e); plainly("This device can't show this file."); return; }
     wait(() => (seen ? stop() : plainly("This file takes too long to draw.")));
@@ -132,10 +134,7 @@ export function open(root, of) {
       for (const piece of bytes) { worker?.postMessage({ of: to, piece }); await new Promise((done) => setTimeout(done, 0)); }
     }
     worker?.postMessage({ kind: of.kind, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
-    try {
-      const { make } = await coming;
-      if (!over) viewer = make(frame);
-    } catch (e) { console.error("preview:", e); plainly(e.said ?? "This device can't show this file."); }
+    try { await coming; } catch (e) { console.error("preview:", e); plainly(e.said ?? "This device can't show this file."); }
   })();
 
   return () => { over = true; stop(); viewer?.leave(); viewer = null; };

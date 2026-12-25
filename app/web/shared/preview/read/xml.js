@@ -19,9 +19,10 @@ export const unescaped = (s) => (s.includes("&") ? s.replace(/&(#x[0-9a-f]{1,6}|
 // Each tag's name without its prefix comes from `names`, the few the caller
 // asks for, null for any other: compared as bytes
 export class Tags {
-  constructor(b, names) {
+  constructor(b, names, { doctype = false } = {}) {
+    this.doctype = doctype; // passed over where it has no part of its own
     this.b = b;
-    this.at = 0;
+    this.at = this.from = 0;
     this.names = names.map((n) => [n, Uint8Array.from(n, (c) => c.charCodeAt(0))]);
     this.keys = new Int32Array(MOST_ATTRS * 4);
     this.n = 0;
@@ -47,6 +48,19 @@ export class Tags {
     }
     throw new Bad(BROKEN);
   }
+  // a document type: only its name and address, which are not fetched
+  type() {
+    const b = this.b;
+    if (!this.doctype) throw new Bad(BROKEN);
+    let q = 0;
+    for (let i = this.at; i < b.length; i++) {
+      if (q) { if (b[i] === q) q = 0; continue; }
+      if (b[i] === 34 || b[i] === 39) q = b[i];
+      else if (b[i] === 91) break;
+      else if (b[i] === 62) { this.at = i + 1; return; }
+    }
+    throw new Bad(BROKEN);
+  }
   // false at the end
   next() {
     const b = this.b, end = b.length;
@@ -58,14 +72,16 @@ export class Tags {
       if (b[this.at] !== 33) break;
       if (b[this.at + 1] === 45 && b[this.at + 2] === 45) { this.at += 3; this.past("-->"); }
       else if (b[this.at + 1] === 91) this.past("]]>");
-      else throw new Bad(BROKEN); // a document type: nothing here has one
+      else this.type();
     }
+    this.from = this.at - 1;
     let i = this.at;
     this.close = b[i] === 47;
     if (this.close) i++;
     let from = i;
     for (; i < end && !space(b[i]) && b[i] !== 62 && b[i] !== 47; i++) if (b[i] === 58) from = i + 1;
     this.name = this.find(from, i);
+    this.span = [from, i];
     this.n = 0;
     this.empty = false;
     for (;;) {
@@ -86,6 +102,7 @@ export class Tags {
       i = v0;
       while (i < end && b[i] !== q) i++;
       if (i >= end) throw new Bad(BROKEN);
+      if (this.n >= MOST_ATTRS && this.doctype) throw new Bad(BROKEN); // none may go unseen
       if (this.n < MOST_ATTRS) { this.keys.set([k0, k1, v0, i], this.n * 4); this.n++; }
       i++;
     }
@@ -103,8 +120,12 @@ export class Tags {
   }
   text(key) {
     const a = this.attr(key);
-    return a < 0 ? null : unescaped(utf8.decode(this.b.subarray(this.keys[a + 2], this.keys[a + 3])));
+    return a < 0 ? null : this.valueAt(a);
   }
+  // of any tag and attribute, for a caller that must see them all
+  whole() { return utf8.decode(this.b.subarray(...this.span)); }
+  keyAt(a) { return utf8.decode(this.b.subarray(this.keys[a], this.keys[a + 1])); }
+  valueAt(a) { return unescaped(utf8.decode(this.b.subarray(this.keys[a + 2], this.keys[a + 3]))); }
   num(key) {
     const a = this.attr(key);
     if (a < 0) return NaN;

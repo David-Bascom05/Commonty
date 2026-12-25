@@ -1,0 +1,206 @@
+// Tables of text: CSV, and TSV. Only where each cell begins and ends is kept,
+// so a large file costs little more than itself, and the page asks for the
+// rows it shows.
+"use strict";
+
+import { Bad, Grow } from "./bytes.js";
+
+export const MOST_CELLS = 8_000_000; // of a file
+export const MOST_COLUMNS = 2_000;
+export const MOST_ROWS = 500_000; // more are not tall enough for a browser's page
+const LONGEST = 400; // characters of a cell that are shown
+const QUOTE = 34, CR = 13, LF = 10;
+const TOO_MANY = "This table has more cells than can be shown here.";
+const utf8 = new TextDecoder();
+
+// text in UTF-16, as some spreadsheets write it, as UTF-8
+function plain(b) {
+  if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return b.subarray(3);
+  const wide = b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : b[0] === 0xfe && b[1] === 0xff ? "utf-16be" : null;
+  return wide ? new TextEncoder().encode(new TextDecoder(wide).decode(b)) : b;
+}
+
+// What parts the cells: the one that is in the first lines most evenly
+function parting(b) {
+  const counts = [44, 59, 9, 124].map((c) => [c, [0]]), end = Math.min(b.length, 64 << 10);
+  let quoted = false, lines = 1;
+  for (let i = 0; i < end && lines <= 50; i++) {
+    if (b[i] === QUOTE) quoted = !quoted;
+    else if (quoted) continue;
+    else if (b[i] === LF) { if (i + 1 < end) { lines++; for (const [, n] of counts) n.push(0); } } else for (const [c, n] of counts) if (b[i] === c) n[n.length - 1]++;
+  }
+  const worth = ([, n]) => { const first = n[0]; return first ? (n.filter((k) => k === first).length / n.length) * 1000 + Math.min(first, 100) : 0; };
+  return counts.reduce((a, c) => (worth(c) > worth(a) ? c : a))[0];
+}
+
+export class Sheet {
+  // cells one after the other: `from[i]` where the i-th begins, `to[i]` where
+  // it ends; `row[r]` the first of row r
+  constructor(bytes, kind) {
+    const b = (this.b = plain(bytes)), cut = kind === "tsv" ? 9 : parting(b);
+    const from = new Grow(Uint32Array, MOST_CELLS, TOO_MANY), to = new Grow(Uint32Array, MOST_CELLS, TOO_MANY), row = new Grow(Uint32Array, MOST_CELLS, TOO_MANY);
+    this.columns = 0;
+    let i = 0;
+    while (i < b.length) {
+      // a line with nothing in it is no row
+      if (b[i] === LF) { i++; continue; }
+      if (b[i] === CR && b[i + 1] === LF) { i += 2; continue; }
+      row.push(from.n);
+      const first = from.n;
+      for (;;) {
+        from.push(i);
+        if (b[i] === QUOTE) {
+          for (i++; i < b.length; i++) if (b[i] === QUOTE) { if (b[i + 1] === QUOTE) i++; else { i++; break; } }
+        }
+        while (i < b.length && b[i] !== cut && b[i] !== LF && b[i] !== CR) i++;
+        to.push(i);
+        if (b[i] !== cut || i >= b.length) break;
+        i++;
+      }
+      if (b[i] === CR) i++;
+      if (b[i] === LF) i++;
+      const wide = from.n - first;
+      if (wide > MOST_COLUMNS) throw new Bad("This table has more columns than can be shown here.");
+      if (wide > this.columns) this.columns = wide;
+    }
+    row.push(from.n);
+    this.from = from.done(); this.to = to.done(); this.row = row.done();
+    this.rows = this.row.length - 1;
+    if (!this.rows) throw new Bad("This table is empty.");
+  }
+  at(r, c) { const i = this.row[r] + c; return r >= 0 && c >= 0 && i < this.row[r + 1] ? i : -1; }
+  cell(r, c) {
+    const i = this.at(r, c);
+    if (i < 0) return "";
+    const { b } = this;
+    let from = this.from[i], to = this.to[i];
+    if (b[from] !== QUOTE) return short(utf8.decode(b.subarray(from, Math.min(to, from + LONGEST * 4))));
+    let s = utf8.decode(b.subarray(from + 1, Math.min(to, from + 1 + LONGEST * 8)));
+    if (to <= from + 1 + LONGEST * 8) s = s.replace(/"([^"]*)$/, "$1"); // the closing one
+    return short(s.replaceAll('""', '"'));
+  }
+  // the same number for the same bytes
+  hash(r, c) {
+    const i = this.at(r, c);
+    let h = 0x811c9dc5;
+    if (i < 0) return h;
+    let from = this.from[i], to = this.to[i];
+    // written with quotes or without, it is the same cell
+    if (this.b[from] === QUOTE && this.b[to - 1] === QUOTE && to - from > 1) { from++; to--; }
+    for (let k = from; k < to; k++) h = Math.imul(h ^ this.b[k], 0x01000193);
+    return h >>> 0;
+  }
+}
+const short = (s) => (s.length > LONGEST ? `${s.slice(0, LONGEST)}…` : s);
+
+const NUMBER = /^\s*[-+(]?[$€£¥]?\s?[\d.,\s]*\d\s*[%)]?(?:e[-+]?\d+)?\s*$/i;
+// how wide a column is, in letters, and whether it holds numbers: by some of its rows
+export function shape(sheets, columns) {
+  const wide = new Array(columns).fill(3), numbers = new Array(columns).fill(0), words = new Array(columns).fill(0);
+  for (const { sheet, of } of sheets) {
+    // spread unevenly: a table that repeats itself is not met at the same row each time
+    const most = Math.min(sheet.rows, Math.max(20, Math.floor(20_000 / columns))), all = most === sheet.rows;
+    for (let c = 0; c < columns; c++) {
+      if (of && of[c] < 0) continue;
+      const from = of ? of[c] : c;
+      for (let n = 0; n < most; n++) {
+        const r = all || n < 10 ? n : Math.floor(((n * 0.6180339887) % 1) * sheet.rows);
+        const s = sheet.cell(r, from);
+        if (!s) continue;
+        wide[c] = Math.max(wide[c], Math.min(42, s.length));
+        if (r) { if (NUMBER.test(s)) numbers[c]++; else words[c]++; }
+      }
+    }
+  }
+  return { wide, number: numbers.map((n, c) => n > 0 && n >= words[c] * 9) };
+}
+
+// Two lists put side by side: pairs of places that hold the same, in order.
+// What both begin and end with, then what is once in each, then the small
+// gaps between those in full
+export function same(a, b) {
+  const pairs = [];
+  let lo = 0, ea = a.length, eb = b.length;
+  while (lo < ea && lo < eb && a[lo] === b[lo]) { pairs.push([lo, lo]); lo++; }
+  const tail = [];
+  while (ea > lo && eb > lo && a[ea - 1] === b[eb - 1]) tail.push([--ea, --eb]);
+  const middle = (la, ha, lb, hb) => {
+    const n = ha - la, m = hb - lb;
+    if (!n || !m) return;
+    if (n * m <= 250_000) {
+      const w = m + 1, len = new Uint16Array((n + 1) * w);
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i * w + j] = a[la + i] === b[lb + j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1]);
+      for (let i = 0, j = 0; i < n && j < m;) {
+        if (a[la + i] === b[lb + j]) pairs.push([la + i++, lb + j++]);
+        else if (len[(i + 1) * w + j] >= len[i * w + j + 1]) i++; else j++;
+      }
+      return;
+    }
+    const once = new Map();
+    for (let i = la; i < ha; i++) { const e = once.get(a[i]); if (e) e[0]++; else once.set(a[i], [1, i, 0, 0]); }
+    for (let j = lb; j < hb; j++) { const e = once.get(b[j]); if (e) { e[2]++; e[3] = j; } }
+    // the longest run of them that is in order in both
+    const found = [...once.values()].filter((e) => e[0] === 1 && e[2] === 1).sort((p, q) => p[1] - q[1]), ends = [], before = new Int32Array(found.length);
+    found.forEach((e, k) => {
+      let l = 0, h = ends.length;
+      while (l < h) { const mid = (l + h) >> 1; if (found[ends[mid]][3] < e[3]) l = mid + 1; else h = mid; }
+      before[k] = l ? ends[l - 1] : -1;
+      ends[l] = k;
+    });
+    const run = [];
+    for (let k = ends.length ? ends[ends.length - 1] : -1; k >= 0; k = before[k]) run.push(found[k]);
+    if (!run.length) return; // nothing alike in so large a gap: all of it changed
+    let pa = la, pb = lb;
+    for (const [, i, , j] of run.reverse()) { middle(pa, i, pb, j); pairs.push([i, j]); pa = i + 1; pb = j + 1; }
+    middle(pa, ha, pb, hb);
+  };
+  middle(lo, ea, lo, eb);
+  for (let i = tail.length; i--;) pairs.push(tail[i]);
+  return pairs;
+}
+
+// What changed between two tables, by cell. Its columns are those of both, a
+// column known by its name; its rows [before, after], -1 where there is none
+export function compared(old, now) {
+  const names = (s) => Array.from({ length: s.columns }, (_, c) => s.cell(0, c) || `\0${c}`), a = names(old), b = names(now);
+  const columns = merged(same(a, b), a.length, b.length);
+  const both = columns.filter(([x, y]) => x >= 0 && y >= 0);
+  const row = (s, side) => Array.from({ length: s.rows }, (_, r) => { let h = 7, g = 1; for (const c of both) { const v = s.hash(r, c[side]); h = Math.imul(h, 31) + v | 0; g = Math.imul(g ^ v, 0x5bd1e995) ^ (g >>> 15); } return (h >>> 0) * 0x200000 + ((g >>> 0) & 0x1fffff); });
+  const ha = row(old, 0), hb = row(now, 1);
+  // the first row names the columns, in both
+  const pairs = [[0, 0], ...same(ha.slice(1), hb.slice(1)).map(([i, j]) => [i + 1, j + 1])];
+  const rows = [];
+  // between two that stayed: a row that keeps its first cell, or half of them, is the same row changed
+  const between = (la, ta, lb, tb) => {
+    const alike = (i, j) => {
+      if (both.length && old.hash(i, both[0][0]) === now.hash(j, both[0][1]) && old.cell(i, both[0][0])) return true;
+      let n = 0;
+      const some = both.slice(0, 64);
+      for (const [x, y] of some) if (old.hash(i, x) === now.hash(j, y)) n++;
+      return n * 2 >= some.length && n > 0;
+    };
+    let j = lb;
+    for (let i = la; i < ta; i++) {
+      let k = j;
+      while (k < tb && k < j + 50 && !alike(i, k)) k++;
+      if (k >= tb || k >= j + 50) { rows.push([i, -1]); continue; }
+      while (j < k) rows.push([-1, j++]);
+      rows.push([i, j++]);
+    }
+    while (j < tb) rows.push([-1, j++]);
+  };
+  let pa = 0, pb = 0;
+  for (const [i, j] of pairs) { between(pa, i, pb, j); rows.push([i, j]); pa = i + 1; pb = j + 1; }
+  between(pa, old.rows, pb, now.rows);
+  return { columns, rows, said: ([i, j]) => (i < 0 ? "new" : j < 0 ? "gone" : ha[i] === hb[j] ? "" : "changed") };
+}
+function merged(pairs, n, m) {
+  const out = [];
+  let i = 0, j = 0;
+  for (const [x, y] of [...pairs, [n, m]]) {
+    while (i < x) out.push([i++, -1]);
+    while (j < y) out.push([-1, j++]);
+    if (x < n) { out.push([x, y]); i++; j++; }
+  }
+  return out;
+}
