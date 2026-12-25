@@ -1,0 +1,27 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/commonty/libcommonty_listen.so": "listen/lib/libcommonty_listen.so",
+          "/usr/share/doc/commonty/onnxruntime-LICENSE.txt": "listen/share/licenses/commonty-listen/onnxruntime-LICENSE",
+          "/usr/share/doc/commonty/onnxruntime-ThirdPartyNotices.txt": "listen/share/licenses/commonty-listen/onnxruntime-ThirdPartyNotices.txt"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/lib/commonty/libcommonty_listen.so": "listen/lib/libcommonty_listen.so",
+          "/usr/share/doc/commonty/onnxruntime-LICENSE.txt": "listen/share/licenses/commonty-listen/onnxruntime-LICENSE",
+          "/usr/share/doc/commonty/onnxruntime-ThirdPartyNotices.txt": "listen/share/licenses/commonty-listen/onnxruntime-ThirdPartyNotices.txt"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/lib/commonty/libcommonty_listen.so": "listen/lib/libcommonty_listen.so",
+          "/usr/share/doc/commonty/onnxruntime-LICENSE.txt": "listen/share/licenses/commonty-listen/onnxruntime-LICENSE",
+          "/usr/share/doc/commonty/onnxruntime-ThirdPartyNotices.txt": "listen/share/licenses/commonty-listen/onnxruntime-ThirdPartyNotices.txt"
+        }
+      }
+    }
+  }
+}

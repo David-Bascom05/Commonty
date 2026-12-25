@@ -137,6 +137,18 @@ class Workflows(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             self.assertNotRegex(triggers(path.read_text()), r"\n    tags:", path.name)
 
+    def test_each_linux_package_carries_the_listener_with_its_licences(self):
+        import json
+        linux = json.loads((GITHUB.parent / "app/tauri/tauri.listen.json").read_text())["bundle"]["linux"]
+        self.assertEqual(sorted(linux), ["appimage", "deb", "rpm"])
+        for kind, one in linux.items():
+            self.assertIn("/usr/lib/commonty/libcommonty_listen.so", one["files"], kind)
+            self.assertEqual(len([f for f in one["files"] if f.startswith("/usr/share/doc/commonty/onnxruntime-")]), 2, kind)
+        for name in ("release.yml", "package.yml"):
+            text = (WORKFLOWS / name).read_text()
+            self.assertIn("tauri/tauri.listen.json", text, name)
+            self.assertLess(text.index("bash tauri/listen.sh"), text.index("cargo tauri build"), name)
+
     def test_a_package_is_started_by_hand_alone_for_each_system_the_gate_starts(self):
         text = (WORKFLOWS / "package.yml").read_text()
         self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", triggers(text)), ["workflow_dispatch"])

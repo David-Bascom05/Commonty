@@ -309,6 +309,11 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
       - run: cargo install --locked tauri-cli@^2
+      # the library for words while speaking (core/listen), from the commit's
+      # own source; no binary cache but cache.nixos.org, whose paths are signed
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: The listener
+        run: bash tauri/listen.sh
       - name: The commands
         run: |
           cargo build --profile app -p commonty-agent -p commonty-git --bins
@@ -326,7 +331,7 @@ jobs:
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
+            cargo tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' --config tauri/tauri.listen.json -- --profile app
           img=$(find ../target/app/bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
           [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
           mkdir -p ../nightly

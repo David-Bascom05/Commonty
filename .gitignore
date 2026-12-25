@@ -6,3 +6,5 @@ target/
 __pycache__/
 # the guides as tauri/build.rs copies them from docs/guide
 app/web/guide/
+# the library for words while speaking, as tauri/listen.sh gathers it for the packages
+app/tauri/listen/

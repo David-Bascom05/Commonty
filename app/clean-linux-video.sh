@@ -24,6 +24,10 @@ case $kind in
       [ -f "$f" ] && ldd "$f" 2>/dev/null | sed -n "s|^\s*\(\S*\) => not found|$f: \1|p"; true
     done)
     [ -z "$missing" ] || { echo "the .deb does not depend on what these link:" >&2; echo "$missing" >&2; exit 1; }
+    # words while speaking: the library is where the app looks, with its licences (the loop above says that it finds what it links)
+    for f in lib/commonty/libcommonty_listen.so share/doc/commonty/onnxruntime-LICENSE.txt share/doc/commonty/onnxruntime-ThirdPartyNotices.txt; do
+      [ -s "/usr/$f" ] || { echo "the .deb lacks $f" >&2; exit 1; }
+    done
     dpkg -l gstreamer1.0-libav gstreamer1.0-plugins-good | grep '^ii' ;;
   appimage)
     # what AppImages leave to the system (linuxdeploy's excludelist), which
@@ -31,6 +35,8 @@ case $kind in
     apt-get install -y -qq libegl1 libasound2t64 libfontconfig1 libfribidi0 \
       libharfbuzz0b libjack-jackd2-0 libpipewire-0.3-0t64 libusb-1.0-0 > /dev/null
     cp "$pkg" /tmp/app.AppImage && chmod +x /tmp/app.AppImage
+    (cd /tmp && ./app.AppImage --appimage-extract 'usr/lib/commonty/*' > /dev/null && ldd squashfs-root/usr/lib/commonty/libcommonty_listen.so > listen.ldd && ! grep 'not found' listen.ldd) \
+      || { echo "the AppImage's library for words while speaking is not there or does not load" >&2; exit 1; }
     export APPIMAGE_EXTRACT_AND_RUN=1
     app=/tmp/app.AppImage ;;
 esac

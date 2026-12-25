@@ -1116,6 +1116,9 @@ reads no cache. A release asks for one run a system beside the complete run
 waits for another. No other run bundles anything. To try a change to
 packaging, dispatch it on the branch; only a run on main can be signed.
 
+Linux's job has Nix for one thing: the library for words while speaking
+(`app/tauri/listen.sh`, docs/design/listen.md), built from the commit's source.
+
 Tauri's command is its project's own release file, pinned in the workflow by
 version and SHA-256. The hashes are those GitHub records for the assets of
 `tauri-cli-v<version>`; raise both together.

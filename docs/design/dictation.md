@@ -1026,7 +1026,7 @@ One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the cha
     (`core/voice/src/models.rs`), the same files as the live translator's pack (docs/design/listen.md): nothing of it is hosted by us.
   - **Where the library comes from.** `libcommonty_listen` (core/listen). It is looked for beside the app first (`lib/commonty` on Linux,
     `Frameworks` on a Mac, the program's own folder on Windows), then on Linux by its name, where the Nix package says where it is. **The Nix
-    package has it; the deb, the rpm, the AppImage, Windows and the Macs do not carry it yet**, and dictate without it.
+    package, the deb, the rpm and the AppImage carry it; Windows and the Macs do not yet**, and dictate without it.
   - **When it does not answer.** Each call is a tenth of a second of work; the end waits for it three seconds, then gives it up for the
     sentence (Qwen3-ASR does it) and loads it again for the next. One that fails is dropped and loaded again.
   - Where a graphics card is there and the recogniser is not, the recorder asks Qwen3-ASR once a second instead (a pass under 1.1 s).
