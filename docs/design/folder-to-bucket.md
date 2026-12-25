@@ -38,7 +38,7 @@ worse ever after: a second kind of bucket, which cannot be public.
 4. **Switch.** Compare the folder again: anything added or changed since step 2
    goes back to step 2. Then mark the bucket as standing for this folder, and
    only then remove the originals, each only if it is still the version that
-   was copied (`delete` of that version, never of a name).
+   was copied (compared at the moment of removing, never by name alone).
 5. A crash or a lock at any point resumes from what was written down, or
    leaves both copies. Nothing is ever removed that was not read back.
 
