@@ -8,14 +8,14 @@ import { el } from "../../kit/dom.js";
 import { iconButton } from "./parts.js";
 import { look, deep, fitted, called, onPixel } from "./look.js";
 
-// how long the arrows and the zoom buttons stay once the pointer rests
+// how long the arrows stay once the pointer rests (the zoom buttons stay: viewer.css)
 const REST = 2000;
 
 // `actions`: the bar's buttons, around its "Details" one ("details" in the
-// list). `step(way)`: the one beside it asked for. `again(id)`: its picture
+// list). `step(way)`: the one beside it asked for. `close()`: Escape. `again(id)`: its picture
 // for the stage's size now. `original(id)`: { w, h, url(level, column, row) }
 // once its own pixels can be read, `letGo(id)` when they are not needed.
-export function viewer({ actions, step, again, original, letGo }) {
+export function viewer({ actions, step, close, again, original, letGo }) {
   const stage = el("div", { className: "ph-stage" });
   const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
   const side = (way) => { if (!eye.moving) step(way); };
@@ -86,11 +86,24 @@ export function viewer({ actions, step, again, original, letGo }) {
   });
   seen.observe(stage);
 
-  // the arrows and the zoom buttons: there while the pointer moves
+  // the arrows: there while the pointer moves
   let rest = 0;
   const wake = () => { left.classList.add("awake"); clearTimeout(rest); rest = setTimeout(() => left.classList.remove("awake"), REST); };
   left.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") wake(); });
   left.addEventListener("pointerleave", () => left.classList.remove("awake"));
+  // Escape: out of the photo, whatever has the focus and however it is looked
+  // at. Heard before the page's others, so an open menu or question, which it
+  // closes, is still seen to be open; not for a key held down since the
+  // editor, nor one that ends a video's full screen
+  const out = (k) => {
+    if (k.key !== "Escape" || k.repeat || k.isComposing || document.fullscreenElement || k.target.closest?.("c-header input")
+      || document.querySelector(".c-veil, [role=menu]:not([hidden])")) return;
+    k.preventDefault();
+    // words being written are kept, as when their field is left
+    if (info.contains(document.activeElement)) document.activeElement.blur();
+    close();
+  };
+  document.addEventListener("keydown", out, true);
   const keys = (k) => {
     if (k.ctrlKey || k.metaKey || k.altKey || k.target.closest?.("input, textarea, select, [contenteditable], .c-veil")) return;
     const f = { ArrowRight: () => side(1), ArrowLeft: () => side(-1), i: toDetails, I: toDetails,
@@ -127,7 +140,7 @@ export function viewer({ actions, step, again, original, letGo }) {
     fit(id) { if (shown && shown.id !== id) eye.fit(); },
     // no picture: these instead, or what the app puts there itself
     empty(...what) { gone(); shown = null; zoom.hidden = true; waits.textContent = ""; if (what.length) stage.replaceChildren(...what); },
-    leave() { document.removeEventListener("keydown", keys); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); gone(); shown = null; },
+    leave() { document.removeEventListener("keydown", keys); document.removeEventListener("keydown", out, true); seen.disconnect(); clearTimeout(rest); clearTimeout(refit); gone(); shown = null; },
   };
   return api;
 }

@@ -35,6 +35,10 @@ const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
+// a screen of tiles as one small picture (commonty-photos-render, sheet):
+// each SHEET_CELL pixels square, SHEET_ACROSS to a row
+const sheetUrl = (ids) => `${base}gs/${ids.join("-")}`;
+const SHEET_CELL = 96, SHEET_ACROSS = 8, SHEET_MOST = 160;
 export const screenUrl = (id) => `${base}s/${id}`;
 // a piece of a photo's original at its own size, for a zoomed view (look.js)
 export const deepUrl = (id, level, c, r) => `${base}d/${level}/${c}-${r}/${id}`;
@@ -199,6 +203,18 @@ function tilePicture(url, px) {
   const r = tileEntry(url, px, true);
   pumpTiles();
   return r.p;
+}
+// tiles no longer wanted (their row was scrolled past): those not begun yet
+// never are, so what is on screen now does not wait behind them
+function dropTiles(urls) {
+  for (const u of urls) {
+    const r = tiles.get(u);
+    if (!r?.waiting) continue;
+    waiting.splice(waiting.indexOf(r), 1);
+    tiles.delete(u);
+    tileBytes -= r.px * r.px * 4;
+    r.resolve(null);
+  }
 }
 // the tiles to read ahead, nearest first, in place of the last such list
 function readAhead(urls, px) {
@@ -428,7 +444,7 @@ export const photos = {
     let frame = began;
     const watch = (t) => { window.__photos.gap = Math.max(window.__photos.gap, t - frame); frame = t; if (window.__photos.first < 0) requestAnimationFrame(watch); };
     requestAnimationFrame(watch);
-    let lastTop = 0, lastT = performance.now(), speed = 0;
+    let lastTop = 0, lastT = performance.now(), speed = 0, far = false;
     // the scroller as the last frame read it, once: reading it again after
     // the page changed would lay the page out again in the middle of a frame
     const at = { top: 0, h: 0, w: 0 };
@@ -467,7 +483,9 @@ export const photos = {
       return lo;
     }
 
-    async function fill(rowEl, r) {
+    // `rough`: a small picture first, from the screen's sheet (`sheets`), and
+    // the tiles' own once that is there
+    async function fill(rowEl, r, rough) {
       let entries;
       try { entries = await month(view, r.month, r.count); } catch { return; }
       // a row taken out meanwhile (scrolled past, the grid built again or
@@ -476,6 +494,9 @@ export const photos = {
       const gone = () => left || rowEl.parentNode !== sizer;
       if (gone()) return;
       const part = entries.slice(r.start, r.start + cols);
+      rowEl.tiles = part.map((e) => tileUrl(e.id));
+      const own = [];
+      rowEl.sharpen = () => { rowEl.sharpen = null; for (const f of own) f(); };
       for (const e of part) {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
           dataset: { id: e.id },
@@ -493,8 +514,9 @@ export const photos = {
         };
         if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
-        tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
+        own.push(() => tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
           if (gone()) return;
+          b.querySelector(".rough")?.remove();
           if (!pic) { none(); return; }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
@@ -505,9 +527,47 @@ export const photos = {
           // enough to look at (a megabyte each, for tiles a fling passes)
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
-        });
+        }));
       }
+      // or the drag ended while its month was read
+      if (!rough || !far) rowEl.sharpen();
     }
+
+    // The screen while the scroll bar is dragged: its photos small, as one
+    // picture. A tile each is a read and a decode each, some 50 ms a screen,
+    // and the bar passes a screen a frame. Two at a time; of the screens that
+    // wait, the newest alone. The tiles' own come when no screen waits
+    let sheetsOut = 0, sheetNext = null;
+    function sheets(list) {
+      sheetNext = list;
+      if (sheetsOut >= 2) return;
+      sheetNext = null;
+      sheetsOut++;
+      // one that did not come: the tiles' own pictures come all the same
+      sheet(list).catch((e) => console.info("photos: sheet", e)).then(() => {
+        sheetsOut--;
+        if (left) return;
+        if (sheetNext) sheets(sheetNext); else if (!sheetsOut) sharpen();
+      });
+    }
+    async function sheet(list) {
+      await Promise.all(list.map((x) => x.filled));
+      const want = list.filter((x) => x.parentNode === sizer)
+        .flatMap((x) => [...x.children]).filter((b) => !b.firstElementChild).slice(0, SHEET_MOST);
+      if (!want.length) return;
+      const answer = await fetch(sheetUrl(want.map((b) => b.dataset.id)));
+      if (!answer.ok) return;
+      const all = await createImageBitmap(await answer.blob());
+      want.forEach((b, i) => {
+        if (b.firstElementChild || !b.isConnected) return;
+        const c = el("canvas", { className: "rough", width: SHEET_CELL, height: SHEET_CELL });
+        c.getContext("2d", { willReadFrequently: true })
+          .drawImage(all, (i % SHEET_ACROSS) * SHEET_CELL, Math.floor(i / SHEET_ACROSS) * SHEET_CELL, SHEET_CELL, SHEET_CELL, 0, 0, SHEET_CELL, SHEET_CELL);
+        b.append(c);
+      });
+      all.close();
+    }
+    const sharpen = () => { for (const r of rows.values()) r.sharpen?.(); };
 
     function draw() {
       if (!layout.length) return;
@@ -529,14 +589,21 @@ export const photos = {
       at.top = scroller.scrollTop; at.h = scroller.clientHeight; at.w = scroller.clientWidth;
       const top = at.top, h = at.h;
       const now = performance.now();
-      speed = Math.abs(top - lastTop) / Math.max(1, now - lastT); // px per ms
+      const moved = top - lastTop;
+      speed = Math.abs(moved) / Math.max(1, now - lastT); // px per ms
       lastTop = top; lastT = now;
       // what is drawn: the screen and a screen either side, the screen alone
       // until it has drawn; what is decoded ahead: more the faster it
       // moves, in its direction
-      const side = window.__photos.first < 0 ? 0 : h;
+      // more than a screen since the last frame (the scroll bar dragged
+      // through a large library: one of its pixels is a screen or two): the
+      // screen alone, its pictures and no others, until it settles
+      far = Math.abs(moved) > h;
+      const side = window.__photos.first < 0 || far ? 0 : h;
       const from = find(Math.max(0, top - side)), to = find(top + h + side);
-      for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); }
+      for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); if (r.tiles) dropTiles(r.tiles); }
+      const rough = far && typeof createImageBitmap !== "undefined";
+      if (!rough) sharpen();
       for (let i = from; i <= to; i++) {
         if (rows.has(i)) continue;
         const r = layout[i];
@@ -544,12 +611,20 @@ export const photos = {
         rowEl.style.top = `${r.top}px`;
         rowEl.style.height = `${r.height}px`;
         if (r.kind === "head") rowEl.textContent = r.label;
-        else fill(rowEl, r);
+        else rowEl.filled = fill(rowEl, r, rough);
         sizer.append(rowEl);
         rows.set(i, rowEl);
       }
+      if (rough) sheets([...rows.values()].filter((x) => x.filled));
       // the screen's own tiles go first: read ahead once it has drawn
       if (window.__photos.first < 0) return;
+      if (far) {
+        // what is next in the way it goes: its records, so its pictures are asked for at once
+        const next = layout[find(Math.max(0, top + 2 * moved))];
+        month(view, next.month, summary.find((m) => m.month === next.month)?.count).catch(() => {}); // asked again when it is on screen
+        aheadRows = "";
+        return;
+      }
       const ahead = h * (2 + Math.min(6, speed * 4));
       const lo = find(Math.max(0, top - ahead / 2)), hiRow = find(top + h + ahead);
       const key = `${lo}-${hiRow}`;
@@ -591,6 +666,8 @@ export const photos = {
       if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
       near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now(); });
     };
+    // stopped: the screens either side too, when only this one was drawn
+    const settled = () => { if (far) drawSoon(); onScreen(); };
     scroller.addEventListener("scroll", () => {
       window.__photos.scrolledAt = performance.now();
       drawSoon();
@@ -599,7 +676,7 @@ export const photos = {
       if (speed <= 0.3 && performance.now() - told > 100) { told = performance.now(); near(fitAhead); }
       clearTimeout(settle);
       if (speed > 0.3) wanted = [];
-      settle = setTimeout(onScreen, speed > 0.3 ? 80 : 16);
+      settle = setTimeout(settled, speed > 0.3 ? 80 : 16);
     }, { passive: true });
     // laid out again only when the width (and so the columns) changes; a
     // height that changes (the head's note, the window) only draws what is

@@ -736,6 +736,17 @@ impl PhotosExt for Device {
             let held = o.deep.held(&i).ok_or("no such picture")?;
             return Ok((held.piece(level, c, r)?, "image/jpeg", false));
         }
+        if kind == "gs" {
+            // a screen of tiles as one small picture, "<id>-<id>-...": refused
+            // whole if any is not shown now; never kept
+            let ids: Vec<[u8; 32]> = rest.split('-').take(commonty_photos_render::SHEET_MOST + 1)
+                .map(commonty_photos_core::fingerprint::parse).collect::<Option<_>>().ok_or("no such picture")?;
+            if ids.len() > commonty_photos_render::SHEET_MOST { return Err("no such picture".into()); }
+            let shown = self.hidden_open();
+            o.lib.read().unwrap_or_else(|e| e.into_inner()).check(&ids, shown)?;
+            let tiles: Vec<_> = ids.iter().map(|i| o.lib.read().unwrap_or_else(|e| e.into_inner()).image(&Store(self), Size::Grid, i, shown).ok()).collect();
+            return Ok((commonty_photos_render::sheet(&tiles)?, "image/jpeg", false));
+        }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),

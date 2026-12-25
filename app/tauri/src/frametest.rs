@@ -198,6 +198,13 @@ fn xdotool() -> std::process::Command {
     std::process::Command::new(std::env::var_os("FRAME_TEST_XDOTOOL").unwrap_or_else(|| "xdotool".into()))
 }
 
+/// The walk's: the pointer, the wheel and the keys as xdotool takes them
+#[cfg(target_os = "linux")]
+pub(crate) fn hand(acts: &[&str]) -> Result<(), String> {
+    let out = xdotool().args(acts).output().map_err(|e| format!("xdotool: {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(format!("xdotool {}: {}", acts.join(" "), String::from_utf8_lossy(&out.stderr).trim())) }
+}
+
 // the windows named Commonty and where they are, for the log
 fn windows() {
     let out = xdotool().args(["search", "--onlyvisible", "--name", ""]).output();

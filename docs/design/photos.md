@@ -186,6 +186,23 @@ at the size it is shown. It is met by making loading and drawing fast:
   canvas that keeps its pixels, with a prefetch window that grows with scroll
   speed. A tile not decoded by the time it is on screen is a bug to fix,
   never something to mask.
+  - The scroll bar dragged through a large library is the one exception: one
+    of its pixels is a screen or more, and a screen of tiles, a read and a
+    decode each, takes some 50 ms, so most of a drag showed empty places.
+    While a frame moves more than a screen, only that screen is drawn, its
+    photos small (96 pixels) from one JPEG the device makes of its tiles
+    (`gs`, `commonty_photos_render::sheet`), and tiles scrolled past before
+    they were begun are dropped. The tiles' own pictures take their place
+    when no newer screen waits. Measured by the walk's PhotosBar steps (20,040
+    photos; the share of the screen's photos drawn over the drag's frames, 4
+    cores, llvmpipe, 3 walks each): slowly 31 to 35 % before and 48 to 61 %
+    since, fast 3 to 5 % and 14 to 28 %, one jump 41 to 52 % and 81 to 94 %.
+    PhotosBarFast and PhotosBarJump fail under 10 and 65 %; the slow drag's
+    share follows the machine's load too closely to have a limit.
+  - Threats of the sheet, each with a test: a hidden photo's tile in one
+    while Hidden is locked (refused whole, by the check every picture has);
+    an address kept from before a lock (the opening's token); a list made
+    long to use up memory (at most 160 tiles).
   - Each canvas is kept in memory (`willReadFrequently`), not on the GPU:
     WebKitGTK paints nothing of a GPU canvas taken out of the page and put
     back, which is every tile after the viewer. Only a real GPU shows it.
@@ -250,8 +267,12 @@ at the size it is shown. It is met by making loading and drawing fast:
   video starts under 300 ms.
 - Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
   shows): the photo fills the window. Arrows at its sides, and zoom buttons
-  with the size ("Fit", or the percentage once zoomed), come as the pointer moves and go once it rests 2
-  seconds; there is none at the first and last photo. The arrow keys and a
+  with the size ("Fit", or the percentage once zoomed). The arrows come as the
+  pointer moves and go once it rests 2 seconds; there is none at the first and
+  last photo. The zoom buttons stay for as long as the photo is zoomed or the
+  pointer is anywhere on it, over whatever is drawn of the photo. Escape
+  leaves the photo from every state, zoomed or not and whatever has the
+  focus; an open menu or question, and a video's full screen, take it first. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
 - Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a

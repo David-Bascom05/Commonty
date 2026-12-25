@@ -1,0 +1,173 @@
+// The walk's hands on Photos (walk.rs): the X server's own pointer, wheel
+// and keys (xdotool), as a person's, never events the page makes itself.
+// Each function plays one thing David did and gives back what went wrong.
+window.__hands = (() => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f, most = 5000) => { const t0 = performance.now(); while (!f()) { if (performance.now() - t0 > most) return false; await wait(20); } return true; };
+  const $ = (q) => document.querySelector(q);
+  const hand = (...a) => __w.world({ hand: a.map(String) });
+  // where the page is on the screen: learnt from the pointer itself
+  let off = null;
+  const place = async () => {
+    if (off) return;
+    await hand("search", "--onlyvisible", "--name", "^Commonty$", "windowfocus", "--sync");
+    let at = null;
+    const hear = (e) => { at = [e.clientX, e.clientY]; };
+    document.addEventListener("pointermove", hear, true);
+    await hand("mousemove", 600, 400, "sleep", 0.1, "mousemove", 700, 500);
+    await wait(300);
+    document.removeEventListener("pointermove", hear, true);
+    if (!at) throw new Error("the page hears no pointer");
+    off = [700 - at[0], 500 - at[1]];
+  };
+  const on = (x, y) => [Math.round(x + off[0]), Math.round(y + off[1])];
+  const middle = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const to = (x, y) => hand("mousemove", ...on(x, y), "sleep", 0.05);
+  const click = async (e) => { await to(...middle(e)); await hand("click", 1); };
+  const key = (k) => hand("key", k);
+
+  const viewer = () => $(".ph-viewer"), picture = () => $(".ph-stage .ph-pic img");
+  const zoomed = () => Boolean($(".ph-stage.zoomed"));
+  const size = () => $(".ph-pic").getBoundingClientRect().width;
+  // on top where it stands, so seen and pressed: what the page says of its
+  // own style is not enough (the zoomed photo once lay over the buttons)
+  const top = (e) => { const [x, y] = middle(e); return e.contains(document.elementFromPoint(x, y)); };
+  const buttons = () => { const z = $(".ph-zoom"); if (!z || z.hidden) return false; const s = getComputedStyle(z), r = z.getBoundingClientRect(), v = window.visualViewport;
+    return s.opacity === "1" && s.pointerEvents !== "none" && r.width > 0 && r.right <= innerWidth && r.bottom <= innerHeight && v.scale === 1
+      && [...z.querySelectorAll("button"), $('.ph-bar [aria-label="Back"]')].every(top); };
+  const grid = async () => {
+    if (!$(".ph-timeline")) { (await import(new URL("./app.js", location.href).href)).go("photos"); }
+    await until(() => document.querySelectorAll(".ph-tile :is(canvas, img)").length > 10);
+    await wait(300);
+  };
+  // the photo in the grid's middle, pressed
+  const opened = async (video = false) => {
+    await grid();
+    const b = $(".ph-scroll").getBoundingClientRect();
+    const t = [...document.querySelectorAll(".ph-tile")].filter((x) => { const r = x.getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom && x.firstElementChild && Boolean(x.querySelector(".ph-dur")) === video; });
+    const tile = t[Math.floor(t.length / 2)];
+    if (!tile) throw new Error(`no ${video ? "video" : "photo"} to press`);
+    await click(tile);
+    if (!await until(() => (video ? $(".ph-stage video") : picture()))) throw new Error("did not open");
+    await wait(200);
+  };
+  const LONG = 2400; // longer than anything on the photo waits before it goes
+
+  return {
+    async place() { await place(); },
+    // + and -: seen for as long as the photo is zoomed, and while the pointer
+    // is on it, however long that rests
+    async buttons(part) {
+      await place();
+      const wrong = [], must = (what) => { if (!buttons()) wrong.push(what); };
+      const zoom = (name) => $(`.ph-zoom [aria-label="${name}"]`);
+      if (part === 1) {
+        await opened();
+        await wait(LONG); must("opened, the pointer resting where it pressed");
+        await to(...middle($(".ph-stage"))); await wait(LONG); must("the pointer resting on the photo");
+        for (let i = 1; i <= 3; i++) {
+          const was = size();
+          await click(zoom("Zoom in")); await wait(250);
+          if (!(size() > was)) wrong.push(`+ pressed ${i} times: not larger`);
+          must(`+ pressed ${i} times`);
+        }
+        await wait(LONG); must("+ pressed, the pointer resting on it");
+        const was = size();
+        await click(zoom("Zoom in")); await wait(250);
+        if (!(size() > was)) wrong.push("+ pressed again after a rest: not larger");
+        await click(zoom("Zoom out")); await wait(LONG); must("- pressed, the pointer resting on it");
+      } else {
+        if (!viewer()) await opened();
+        await key("0"); await until(() => !zoomed());
+        await to(...middle($(".ph-stage")));
+        await hand("keydown", "ctrl", "click", "--repeat", 4, "--delay", 40, 4, "keyup", "ctrl");
+        if (!await until(zoomed, 1500)) wrong.push("the wheel did not zoom");
+        await wait(LONG); must("the wheel, then a rest");
+        await key("0"); await until(() => !zoomed()); await wait(400);
+        await hand("click", "--repeat", 2, "--delay", 80, 1);
+        if (!await until(zoomed, 1500)) wrong.push("a double click did not zoom");
+        await wait(LONG); must("a double click, then a rest");
+        const [x, y] = middle($(".ph-stage"));
+        await hand("mousemove", ...on(x, y), "mousedown", 1, "sleep", 0.05, "mousemove", ...on(x - 60, y - 30), "sleep", 0.05, "mousemove", ...on(x - 120, y - 60), "mouseup", 1);
+        await wait(LONG); must("dragged, then a rest");
+        await to(innerWidth / 2, 12); await wait(LONG); must("zoomed, the pointer off the photo");
+      }
+      // the photo as it was, for the check of the page's layout
+      await key("0"); await until(() => !zoomed());
+      return wrong;
+    },
+    // Escape leaves the photo for the grid it was opened from
+    async escape(part) {
+      await place();
+      const wrong = [];
+      const leaves = async (what, ready, video = false) => {
+        if (!viewer()) await opened(video);
+        try { await ready(); } catch (e) { wrong.push(`${what}: ${e.message}`); return; }
+        await key("Escape");
+        if (!await until(() => !viewer() && $(".ph-timeline"), 1500)) { wrong.push(what); (await import(new URL("./app.js", location.href).href)).go("photos"); await until(() => !viewer()); }
+      };
+      const nowhere = () => document.activeElement?.blur?.();
+      if (part === 1) {
+        await leaves("just opened", async () => {});
+        await leaves("zoomed by +", async () => { await click($('.ph-zoom [aria-label="Zoom in"]')); await until(zoomed); });
+        await leaves("zoomed by a double click", async () => { await to(...middle($(".ph-stage"))); await hand("click", "--repeat", 2, "--delay", 80, 1); await until(zoomed); });
+        await leaves("a click on the photo", async () => { await click($(".ph-stage")); });
+        await leaves("the focus nowhere", async () => { nowhere(); });
+      } else if (part === 2) {
+        await leaves("the details open", async () => { await key("i"); await until(() => viewer().scrollTop > 8); await wait(400); });
+        await leaves("writing the caption", async () => { await key("i"); await until(() => viewer().scrollTop > 8 && $(".ph-caption textarea")); await wait(400); await click($(".ph-caption textarea")); await until(() => document.activeElement?.tagName === "TEXTAREA"); });
+        for (const name of ["Favourite", "Next"]) await leaves(`the focus on ${name}`, async () => { const b = $(`.ph-viewer [aria-label="${name}"]`); b.focus(); if (document.activeElement !== b) throw new Error("no focus"); });
+        await leaves("after the editor", async () => {
+          const [x, y] = middle($('.ph-viewer [aria-label="Edit"]')); await to(x, y); await hand("click", 1);
+          if (!await until(() => $(".ph-edit"))) throw new Error("no editor");
+          await wait(300);
+          const out = [...document.querySelectorAll(".ph-edit button")].find((b) => ["Cancel", "Close", "Save"].includes(b.textContent.trim() || b.ariaLabel));
+          if (!out) throw new Error("no way out of the editor");
+          await click(out);
+          if (!await until(() => viewer() && picture())) throw new Error("not back at the photo");
+        });
+      } else {
+        await leaves("a video", async () => {}, true);
+        await leaves("a click on a video", async () => { await click($(".ph-stage")); }, true);
+      }
+      return wrong;
+    },
+    // the library read again, at the size the walk's world gives it now
+    async many() {
+      const p = await import(new URL("./screens/photos/photos.js", location.href).href), app = await import(new URL("./app.js", location.href).href);
+      p.forgetMonths(); app.go("home"); await wait(300); app.go("photos");
+      await grid();
+    },
+    // The scroll bar's thumb dragged by hand through 20,000 photos. While it
+    // is dragged and after: the frames' gaps, and how long the screen where it
+    // stopped waits for its last picture
+    async bar(kind) {
+      await place();
+      const sc = $(".ph-scroll"), r = sc.getBoundingClientRect(), long = sc.scrollHeight, x = r.right - 4;
+      const thumb = () => r.top + (sc.scrollTop / (long - sc.clientHeight)) * (r.height - Math.max(20, (r.height * sc.clientHeight) / long)) + 8;
+      sc.scrollTop = 0; await wait(600);
+      // the share of the screen's photos that are drawn: a month's heading or
+      // two may take a row, never more
+      const full = Math.floor(sc.clientWidth / 184) * Math.floor(sc.clientHeight / 200);
+      const drawn = (sharp) => { const v = sc.getBoundingClientRect(); const seen = [...sc.querySelectorAll(".ph-tile")].filter((t) => { const q = t.getBoundingClientRect(); return q.bottom > v.top && q.top < v.bottom; }); return seen.filter((t) => t.firstElementChild && !(sharp && t.querySelector(".rough"))).length / Math.max(full, seen.length); };
+      // every 4 px of the bar are screens of photos
+      const way = { normal: { by: 1, every: 0.033, n: 90 }, fast: { by: 6, every: 0.016, n: 70 }, jump: { by: 380, every: 0.05, n: 1 } }[kind];
+      const y0 = thumb(), acts = [];
+      for (let i = 1; i <= way.n; i++) acts.push("mousemove", ...on(x, y0 + i * way.by), "sleep", way.every);
+      await hand("mousemove", ...on(x, y0), "sleep", 0.1, "mousedown", 1, "sleep", 0.05);
+      const gaps = []; let last = performance.now(), going = true, filled = 0, frames = 0;
+      const beat = (t) => { gaps.push(t - last); last = t; frames++; filled += drawn(); if (going) requestAnimationFrame(beat); };
+      requestAnimationFrame((t) => { last = t; requestAnimationFrame(beat); });
+      await hand(...acts);
+      const top = sc.scrollTop, stop = performance.now();
+      const small = (await until(() => sc.scrollTop > 0 && drawn() === 1, 10000)) ? Math.round(performance.now() - stop) : -1;
+      const came = await until(() => sc.scrollTop > 0 && drawn(true) === 1, 10000);
+      const wait1 = performance.now() - stop;
+      going = false;
+      await hand("mouseup", 1);
+      gaps.sort((a, b) => a - b);
+      const q = (f) => Math.round(gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * f))]);
+      return { kind, px: Math.round(top), of: long, frames, p50: q(0.5), p95: q(0.95), max: q(1), filled: Math.round((100 * filled) / frames), small, shown: came ? Math.round(wait1) : -1 };
+    },
+  };
+})();
