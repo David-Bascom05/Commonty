@@ -1765,7 +1765,6 @@ function publicData(get) {
     branches: (o, r) => get(`${R(o, r)}/branches`),
     tree: (o, r, ref, path) => get(`${R(o, r)}/tree`, { ref, path }),
     blob: (o, r, ref, path) => get(`${R(o, r)}/blob`, { ref, path }),
-    bytes: (o, r, ref, path) => get(`${R(o, r)}/raw`, { ref, path }).then((b) => b.data),
     readme: (o, r, ref) => get(`${R(o, r)}/readme`, { ref }).catch((e) => (/not found/i.test(String(e)) ? null : Promise.reject(e))),
     commits: (o, r, ref, path, limit, after) => get(`${R(o, r)}/commits`, { ref, path, limit, after }),
     commit: (o, r, id) => get(`${R(o, r)}/commit/${enc(id)}`),
@@ -1834,7 +1833,21 @@ export function appData(call, me, onChange) {
   }).catch(() => {});
   // a write: what it touched is read again
   const wrote = (p) => p.finally(() => { cards.clear(); k.stale(); });
-  const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
+  const site = (path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) });
+  const pub = publicData(site);
+  // a file in the pieces the app hands it over in
+  const pieces = async (get) => {
+    const out = [];
+    for (let had = 0, size = 1; had < size;) {
+      const b = await get(had);
+      if (had && b.size !== size) throw new Error("the file changed while it was read");
+      size = b.size;
+      if (!b.data) break;
+      out.push(b.data);
+      had += (b.data.length / 4) * 3 - (b.data.endsWith("==") ? 2 : b.data.endsWith("=") ? 1 : 0);
+    }
+    return out;
+  };
   const own = (o) => o === me();
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
   const whose = (o) => (own(o) ? null : o);
@@ -1891,7 +1904,7 @@ export function appData(call, me, onChange) {
     tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
     blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
     // for a viewer, once: kept by none
-    bytes: (o, r, ref, path) => pick(o, () => call({ do: "bytes", repo: r, ref: ref || null, path }).then((b) => b.data), () => pub.bytes(o, r, ref, path)),
+    bytes: (o, r, ref, path) => pick(o, () => pieces((from) => call({ do: "bytes", repo: r, ref: ref || null, path, from })), () => pieces((from) => site(`repos/${enc(o)}/${enc(r)}/raw`, { ref, path, from }))),
     readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
     commits: (o, r, ref, path, limit, after) => k.read(at(o, r, "commits", ref, path, limit, after), () => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
       () => pub.commits(o, r, ref, path, limit, after))),

@@ -5,20 +5,20 @@
 import { Bad, MOST_BYTES } from "./read/bytes.js";
 import { stl } from "./read/stl.js";
 import { threemf } from "./read/threemf.js";
-import { gathered, memory, middleOf, ready } from "./read/mesh.js";
+import { gathered, middleOf, placedAt, ready } from "./read/mesh.js";
 import { apart, edgesOf } from "./read/apart.js";
+import { memory } from "./read/draw.js";
+import { handedOver, light, lightly, shared } from "./read/light.js";
 
 const READ = { stl, "3mf": threemf };
-// more triangles than this are shown as they are first, and finished after
-const AT_ONCE = 150_000;
-
-const bytesOf = (from) => {
-  if (typeof from !== "string") return new Uint8Array(from);
-  // base64, as the app's own answers are
-  const text = atob(from), out = new Uint8Array(text.length);
-  for (let i = 0; i < out.length; i++) out[i] = text.charCodeAt(i);
+// an ArrayBuffer, or base64 as the app's own answers are, in one or in pieces
+function bytesOf(from) {
+  if (from instanceof ArrayBuffer) return new Uint8Array(from);
+  const texts = [from].flat().map((t) => atob(t)), out = new Uint8Array(texts.reduce((n, t) => n + t.length, 0));
+  let at = 0;
+  for (const t of texts) for (let i = 0; i < t.length; i++) out[at++] = t.charCodeAt(i);
   return out;
-};
+}
 
 async function read(kind, from) {
   const b = bytesOf(from);
@@ -27,36 +27,40 @@ async function read(kind, from) {
   return { ...found, ...gathered(found) };
 }
 
-// triangles alone, to have something to turn at once
-function rough(g) {
-  const at = middleOf(g);
-  const parts = g.welded.map((w, i) => {
-    if (!w) return null;
-    const pos = new Float32Array(w.tri.length * 3);
-    for (let k = 0, o = 0; k < w.tri.length; k++) { const v = w.tri[k] * 3; pos[o++] = w.at[v]; pos[o++] = w.at[v + 1]; pos[o++] = w.at[v + 2]; }
-    return { name: "", colour: g.parts[i].colour ?? null, paint: null, pos, nor: null, edges: new Float32Array(0) };
-  });
-  return { min: g.min, max: g.max, middle: at, triangles: 0, parts,
-    placed: g.all.map(({ part, m, move }) => ({ part, name: "", m: new Float32Array([m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, move[0] - at[0], move[1] - at[1], move[2] - at[2], 1]) })) };
-}
+// the colours of a part's triangles, where they have their own
+const paints = (g) => (part, t) => {
+  const p = g.parts[part];
+  if (!p.paint) return null;
+  const own = p.paint.get(g.welded[part].from[t]);
+  return own ? [...own, 255] : [...(p.colour ?? [0, 0, 0]), p.colour ? 255 : 0];
+};
+const lightOf = (g, must) => light(g.welded, g.all, paints(g), must);
+const send = (what) => postMessage(what, [...new Set([what.model, what.old, what.now, what.over].filter(Boolean).flatMap((m) => [...memory(m.full), ...memory(m.light)]))]);
 
-const send = (what) => postMessage(what, [what.model, what.old, what.now, what.over].filter(Boolean).flatMap(memory));
-
+// a file may come in pieces, before the word that all is there
+let pieces = {};
 self.onmessage = async ({ data }) => {
+  if (data.piece !== undefined) { (pieces[data.of] ??= []).push(data.piece); return; }
+  data = { ...data, ...pieces };
+  pieces = {};
   try {
     if (data.old === undefined) {
       const g = await read(data.kind, data.now);
-      if (g.welded.reduce((n, w) => n + (w ? w.tri.length / 3 : 0), 0) > AT_ONCE) send({ is: "first", model: rough(g) });
-      send({ is: "done", model: ready(g) });
+      const l = lightOf(g), middle = middleOf(g);
+      // a large model's light one alone, to have something to turn at once
+      if (l) send({ is: "first", model: { min: g.min, max: g.max, middle, triangles: 0, long: 0, full: lightly(l, g.parts, g.all.map((p) => placedAt(p, middle))), light: null } });
+      send({ is: "done", model: handedOver(ready(g), l, () => lightOf(g, true)) });
       return;
     }
     const [old, now] = [await read(data.kind, data.old), await read(data.kind, data.now)];
     const middle = middleOf({ min: old.min.map((v, k) => Math.min(v, now.min[k])), max: old.max.map((v, k) => Math.max(v, now.max[k])) });
-    const pair = { is: "pair", old: ready(old, middle), now: ready(now, middle) };
-    const edges = edgesOf(pair.now);
-    send(pair);
+    const was = ready(old, middle), is = ready(now, middle), edges = edgesOf(is);
+    send({ is: "pair", old: handedOver(was, lightOf(old), () => lightOf(old, true)), now: handedOver(is, lightOf(now), () => lightOf(now, true)) });
     let over = null;
-    try { over = apart(old, now, middle, edges); } catch (e) { if (!(e instanceof Bad || e instanceof RangeError)) throw e; }
+    try {
+      const o = apart(old, now, middle, edges), whole = shared(o.parts);
+      over = handedOver(o, light(whole, o.placed), () => light(whole, o.placed, undefined, true));
+    } catch (e) { if (!(e instanceof Bad || e instanceof RangeError)) throw e; }
     send({ is: "over", over });
   } catch (e) {
     if (!(e instanceof Bad)) console.error("preview:", e);

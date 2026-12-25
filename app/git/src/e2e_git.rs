@@ -176,6 +176,23 @@ fn a_file_s_bytes_are_given_to_a_viewer() {
         sizes.push(bytes["size"].as_u64().unwrap());
     }
     assert!(sizes[0] == sizes[1] && sizes[1] > sizes[2], "{sizes:?}");
+    // a large one comes in pieces that make it whole, the same after another
+    // file was asked for in between
+    let large: String = (0..1_300_000u64).map(|i| char::from(b'a' + (i * i % 23) as u8)).chain("end".chars()).collect::<String>().repeat(4);
+    w.push_file("parts", "main", "large.txt", &large).unwrap();
+    commonty_git::app::tell_moved("parts");
+    let (mut got, mut from) = (String::new(), 0);
+    while from < large.len() {
+        let p = ask(&w, json!({ "do": "bytes", "repo": "parts", "path": "large.txt", "from": from }));
+        ask(&w, json!({ "do": "bytes", "repo": "parts", "path": "src/main.rs" }));
+        assert_eq!(p["size"], large.len());
+        let d = p["data"].as_str().unwrap();
+        assert!(!d.is_empty() && d.len() <= 4 << 20);
+        from += d.len() / 4 * 3 - d.bytes().rev().take_while(|b| *b == b'=').count();
+        got.push_str(d);
+    }
+    assert_eq!(got.len(), large.len().div_ceil(3) * 4);
+    assert_eq!(ask(&w, json!({ "do": "bytes", "repo": "parts", "path": "large.txt", "from": 9_999_999_999u64 }))["data"], "");
     let none = crate::git::action(json!({ "do": "bytes", "repo": "parts", "path": "src/none.stl" })).unwrap();
     assert!(w.run(none).is_err());
 }

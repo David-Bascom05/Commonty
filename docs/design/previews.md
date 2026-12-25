@@ -18,10 +18,41 @@ type that has a viewer has a visual change too.
   (`read/mesh.js`), whoever made them.
 - The app's window asks for a file's bytes with Git's `bytes` action
   (core/git/remote/src/app.rs): the device's own copy, the object itself for
-  one kept with Git LFS, at most 64 MiB.
+  one kept with Git LFS, at most 64 MiB, in pieces of 3 MiB so that no answer
+  holds the page.
 
 Everything is our own JavaScript, with no library, WebAssembly, `eval` or
 inline script, so the public pages' content policy can take it as it is.
+
+## Smooth on any machine
+
+Turning a model must be smooth without a graphics card too, and the page is
+never held for more than about 50 ms.
+
+- The worker makes a light model of about 30 000 triangles of any larger one
+  (`read/light.js`), and puts small parts together where they stand
+  (`read/draw.js`): a call to the card costs about 1 ms when it is drawn in
+  software, however little it draws.
+- While the eye moves, the light one is drawn, and with fewer pixels when a
+  picture takes more than 26 ms. At rest the whole is drawn 20 000 triangles
+  at a time and shown when it is finished; a move drops it.
+- Nothing is asked of the card until it has done what it was asked before (a
+  fence), so its queue never makes the page wait.
+- In a long commit at most six viewers are open: those near the window.
+- Edges that would cover the faces are drawn faintly, and not while moving.
+
+Measured on 2026-12-25 on a Ryzen 7 8745HX, headless Chrome drawing in
+software at 1100 x 800, other builds running:
+
+| file | first picture | read | turning | page held, turning |
+|---|---|---|---|---|
+| STL 26 KB | 51 ms | 106 ms | 60 a second | 14 ms |
+| STL 62.6 MB, 1.25 million triangles | 603 ms | 1.0 s | 60 a second | under 12 ms |
+| STL 50 MB, 1 million triangles with ribs | 523 ms | 0.9 s | 60 a second | 14 ms |
+| 3MF, one part placed 6 500 times, 3.4 million triangles | 57 ms | 0.5 s | 60 a second | under 12 ms |
+| 3MF, 9 990 parts | 405 ms | 0.6 s | 60 a second | 35 ms |
+
+A browser's first WebGL picture holds the page once, 30 to 120 ms in software.
 
 ## Types
 

@@ -5,6 +5,12 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { adopt } from "../../kit/style.js";
+
+adopt("preview-place", `
+c-preview { display: block; min-width: 0; }
+.pv-wait { display: grid; place-items: center; height: 300px; color: var(--ink-4); }
+`);
 
 // a name's ending, and how it is shown
 const KINDS = { stl: "stl", "3mf": "3mf" };
@@ -15,17 +21,42 @@ export const kindOf = (name) => KINDS[/\.([a-z0-9_]+)$/i.exec(name)?.[1].toLower
 const kept = new Map();
 const KEEP = 1000; // ms without a place on the page
 
+// Each open one holds a picture on the graphics card, and a browser gives out
+// few: one opens when it comes near the window, and past this many the one
+// longest out of sight closes, keeping its place, until it comes back
+const OPEN = 6;
+const open = new Set();
+const near = new IntersectionObserver((seen) => { for (const { target, isIntersecting } of seen) target.near(isIntersecting); }, { rootMargin: "400px" });
+
 class Preview extends HTMLElement {
   connectedCallback() {
     clearTimeout(this.leaving);
-    if (this.begun) return;
-    this.begun = true;
-    this.append(el("div", { className: "pv-wait", text: "Loading…" }));
-    import("./open.js").then((m) => { if (!this.over) this.leave = m.open(this, this.of); })
+    near.observe(this);
+    if (!this.firstChild) this.append(el("div", { className: "pv-wait", text: "Loading…" }));
+  }
+  near(yes) {
+    this.away = yes ? null : performance.now();
+    if (yes) this.begin();
+  }
+  begin() {
+    if (this.over || open.has(this)) return;
+    open.add(this);
+    const far = [...open].filter((p) => p.away).sort((a, b) => a.away - b.away);
+    while (open.size > OPEN && far.length) far.shift().close();
+    import("./open.js").then((m) => { if (open.has(this)) { this.leave = m.open(this, this.of); this.style.minHeight = ""; } })
       .catch((e) => { console.error("preview:", e); this.replaceChildren(...[this.of.plain?.()].filter(Boolean)); });
   }
+  close() {
+    this.style.minHeight = `${this.offsetHeight}px`;
+    open.delete(this);
+    this.leave?.();
+    this.leave = null;
+    delete this.dataset.state;
+    this.replaceChildren(el("div", { className: "pv-wait", text: "Loading…" }));
+  }
   disconnectedCallback() {
-    this.leaving = setTimeout(() => { this.over = true; kept.delete(this.key); this.leave?.(); this.replaceChildren(); }, KEEP);
+    near.unobserve(this);
+    this.leaving = setTimeout(() => { this.over = true; kept.delete(this.key); open.delete(this); this.leave?.(); this.replaceChildren(); }, KEEP);
   }
 }
 customElements.define("c-preview", Preview);
@@ -37,7 +68,7 @@ function one(key, of) {
   Object.assign(p, { key, of });
   kept.set(key, p);
   // one shown by nobody is let go of too
-  p.leaving = setTimeout(() => { if (!p.isConnected && !p.begun) kept.delete(key); }, KEEP);
+  p.leaving = setTimeout(() => { if (!p.isConnected) { p.over = true; kept.delete(key); } }, KEEP);
   return p;
 }
 

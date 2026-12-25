@@ -1,6 +1,6 @@
 // What a reader found, made ready to draw: corners shared, normals smooth
-// within a crease, edges where faces meet at an angle. The viewer (view3d.js)
-// takes this and knows no file type:
+// within a crease, edges where faces meet at an angle. What is
+// drawn is made of this (light.js, draw.js), whatever the file was:
 //   { min, max, triangles, parts: [{ name, colour, pos, nor, paint, edges }],
 //     placed: [{ part, name, m }] }
 // `pos` nine numbers a triangle and `edges` six a line, about the part's own
@@ -108,9 +108,12 @@ export function shaded({ at, tri }) {
   return { pos, nor, edges: lines(at, tri, face, long, first, round) };
 }
 
-// the sides where two faces meet at an angle, and those only one face has
+// The sides where two faces meet at an angle, and those only one face has: but
+// where many have only one, the file's faces do not share their corners, and
+// that says nothing of the shape
 function lines(at, tri, face, long, first, round) {
   let out = new Float32Array(3072), n = 0;
+  const open = [];
   const draw = (a, b) => {
     if (n + 6 > out.length) { const next = new Float32Array(out.length * 2); next.set(out); out = next; }
     for (let d = 0; d < 3; d++) { out[n + d] = at[a * 3 + d]; out[n + 3 + d] = at[b * 3 + d]; }
@@ -139,10 +142,11 @@ function lines(at, tri, face, long, first, round) {
         const dot = (face[t * 3] * face[o * 3] + face[t * 3 + 1] * face[o * 3 + 1] + face[t * 3 + 2] * face[o * 3 + 2]) / (long[t] * long[o]);
         // written the other way round, their normals disagree and the faces need not
         if ((turned ? -dot : dot) > CREASE) continue;
-      }
+      } else if (!others) { open.push(a, b); continue; }
       draw(a, b);
     }
   }
+  if (open.length / 2 <= Math.max(600, tri.length / 3 / 20)) for (let i = 0; i < open.length; i += 2) draw(open[i], open[i + 1]);
   return out.slice(0, n);
 }
 
@@ -187,6 +191,8 @@ const boxOf = (at) => { const b = box(); for (let i = 0; i < at.length; i++) { c
 const cornersOf = (b) => Array.from({ length: 24 }, (_, i) => ((((i / 3) | 0) >> (i % 3)) & 1 ? b.max : b.min)[i % 3]);
 export const middleOf = (b) => [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2);
 
+export const placedAt = ({ part, name, m, move }, about) => ({ part, name, m: new Float32Array([m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, move[0] - about[0], move[1] - about[1], move[2] - about[2], 1]) });
+
 // the whole, about `middle` (a second model's, to be drawn beside it)
 export function ready(found, middle) {
   const g = found.all ? found : gathered(found), about = middle ?? middleOf(g);
@@ -207,10 +213,7 @@ export function ready(found, middle) {
   });
   const placed = g.all.map(({ part, name, m, move }) => {
     triangles += parts[part].pos.length / 9;
-    return { part, name, m: new Float32Array([m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, move[0] - about[0], move[1] - about[1], move[2] - about[2], 1]) };
+    return placedAt({ part, name, m, move }, about);
   });
   return { min: g.min, max: g.max, middle: about, triangles, parts, placed };
 }
-
-// every array's memory, to be handed over and not copied
-export const memory = (model) => [...new Set(model.parts.flatMap((p) => (p ? [p.pos.buffer, p.nor?.buffer, p.edges.buffer, p.paint?.buffer] : [])).filter(Boolean))];

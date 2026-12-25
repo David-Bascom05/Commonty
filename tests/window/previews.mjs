@@ -38,7 +38,7 @@ async function open(at, more = "") {
   await p.run("window.made = {}");
   for (const [name, bytes] of Object.entries(made)) await p.run(`window.made[${JSON.stringify(name)}] = ${JSON.stringify(bytes.toString("base64"))}, 0`);
   p.show = async (...names) => { await p.run(`window.show(${names.map((n) => JSON.stringify(n)).join()})`); await p.until("['done', 'plain'].includes(window.p.dataset.state)", names.join()); await p.rest(); };
-  p.keep = async (name) => { const s = await p.shot(); if (pictures) await writeFile(join(pictures, `${name}.png`), s); return pixels(s); };
+  p.keep = async (name) => { await p.until("p.view ? p.view.still : true", "the whole is drawn"); const s = await p.shot(); if (pictures) await writeFile(join(pictures, `${name}.png`), s); return pixels(s); };
   return p;
 }
 // how much of the picture is of this kind of colour

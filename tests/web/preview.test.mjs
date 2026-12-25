@@ -7,9 +7,11 @@ import { Bad, num } from "../../app/web/shared/preview/read/bytes.js";
 import { stl } from "../../app/web/shared/preview/read/stl.js";
 import { threemf } from "../../app/web/shared/preview/read/threemf.js";
 import { Tags, unescaped } from "../../app/web/shared/preview/read/xml.js";
-import { gathered, memory, middleOf, ready } from "../../app/web/shared/preview/read/mesh.js";
+import { gathered, middleOf, ready } from "../../app/web/shared/preview/read/mesh.js";
+import { drawing, memory } from "../../app/web/shared/preview/read/draw.js";
+import { LIGHT, handedOver, light } from "../../app/web/shared/preview/read/light.js";
 import { apart, edgesOf } from "../../app/web/shared/preview/read/apart.js";
-import { ball, binary, block, mesh, model, packed, parts, plate, RELS, text, threemf as package3mf } from "./preview/shapes.mjs";
+import { ball, binary, block, mesh, model, normal, packed, parts, plate, RELS, text, threemf as package3mf } from "./preview/shapes.mjs";
 
 // the same numbers every run: a failure can be run again
 function dice(seed) { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; }
@@ -234,8 +236,39 @@ test("a change: what stayed, came and went", () => {
   assert.equal(over(cube, cube).changed, false);
 });
 
+const handed = (found) => { const g = { ...found, ...gathered(found) }; return handedOver(ready(g), light(g.welded, g.all), () => light(g.welded, g.all, undefined, true)); };
+const count = (pieces) => pieces.reduce((n, p) => n + p.pos.length / 9, 0);
+
+test("many small parts are drawn as few pieces, each where it stands", async () => {
+  const blocks = Array.from({ length: 3000 }, (_, i) => `<item objectid="1" transform="0 1 0 -1 0 0 0 0 1 ${i % 60 * 3} ${Math.floor(i / 60) * 3} 0"/>`).join("");
+  const found = await threemf(package3mf(`<resources><basematerials id="8"><base displaycolor="#C0392B"/></basematerials><object id="1" pid="8" pindex="0">${mesh(block([0, 0, 0], [1, 2, 1]))}</object></resources><build>${blocks}</build>`));
+  const m = handed(found);
+  assert.equal(count(m.full), 36000);
+  assert.ok(m.full.length <= 3 && m.light.length <= 5, `${m.full.length} and ${m.light?.length} pieces`);
+  for (const p of m.full) {
+    assert.deepEqual([...p.paint.subarray(0, 4)], [0xc0, 0x39, 0x2b, 255]);
+    for (let i = 0; i < p.pos.length; i++) assert.ok(p.pos[i] >= m.min[i % 3] - m.middle[i % 3] - 1e-3 && p.pos[i] <= m.max[i % 3] - m.middle[i % 3] + 1e-3);
+    // turned with their part, normals still stand on the faces
+    for (let t = 0; t < p.pos.length; t += 9 * 97) {
+      const at = (k) => [0, 1, 2].map((d) => p.pos[t + k * 3 + d]), n = normal([at(0), at(1), at(2)]), l = Math.hypot(...n);
+      assert.ok([0, 1, 2].reduce((sum, d) => sum + n[d] * p.nor[(t / 3) * 4 + d], 0) / l > 125);
+    }
+  }
+});
+
+test("a large model has a light one of the same size and place, a small one none", () => {
+  assert.equal(handed(stl(binary(block([0, 0, 0], [1, 1, 1])))).light, null);
+  for (const faces of [ball([3, 4, 5], 10, 200), [...ball([0, 0, 0], 10, 150), ...block([20, 0, 0], [21, 1, 1])]]) {
+    const m = handed(stl(binary(faces))), at = [0, 1, 2].map((k) => { let lo = Infinity, hi = -Infinity; for (const p of m.light) for (let i = k; i < p.pos.length; i += 3) { lo = Math.min(lo, p.pos[i]); hi = Math.max(hi, p.pos[i]); } return [lo, hi]; });
+    assert.ok(count(m.light) > LIGHT.triangles / 4 && count(m.light) <= LIGHT.triangles * 2, `${count(m.light)}`);
+    at.forEach(([lo, hi], k) => near([lo, hi], [m.min[k] - m.middle[k], m.max[k] - m.middle[k]], 0.4));
+    assert.ok(Math.abs(m.light.reduce((n, p) => n + area(p.pos), 0) / m.full.reduce((n, p) => n + area(p.pos), 0) - 1) < 0.03);
+  }
+});
+
 test("what is handed to the page is handed over once", () => {
-  const m = ready(stl(binary(block([0, 0, 0], [1, 1, 1]))));
-  const all = memory({ parts: [...m.parts, ...m.parts] });
-  assert.equal(all.length, new Set(all).size);
+  const m = ready(stl(binary(ball([0, 0, 0], 1, 40)))), here = m.placed[0];
+  const pieces = drawing(m.parts, [here, here, here]);
+  assert.equal(pieces.length, 3);
+  assert.equal(memory([...pieces, ...pieces]).length, 3); // its corners, normals and edges
 });

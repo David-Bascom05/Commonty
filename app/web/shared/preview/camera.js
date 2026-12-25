@@ -2,7 +2,7 @@
 // (interface/forge-render/src/camera.rs). Lengths in the model's own.
 "use strict";
 
-const FIELD = (45 * Math.PI) / 180;
+export const FIELD = (45 * Math.PI) / 180;
 const TURN = 0.008; // radians a pixel
 const UPRIGHT = Math.PI / 2;
 

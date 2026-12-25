@@ -44,12 +44,15 @@ pub enum Action {
         reference: Option<String>,
         path: String,
     },
-    /// a file's bytes, for a viewer: base64, its Git LFS object where it is one
+    /// a file's bytes, for a viewer: base64, its Git LFS object where it is
+    /// one, from `from` on and no more than PIECE at once
     Bytes {
         repo: String,
         #[serde(rename = "ref", default)]
         reference: Option<String>,
         path: String,
+        #[serde(default)]
+        from: u64,
     },
     Commits {
         repo: String,
@@ -339,16 +342,41 @@ pub enum Action {
     },
 }
 
-// The most of a file a viewer is given (app/web/shared/preview/read/bytes.js)
+// The most of a file a viewer is given (app/web/shared/preview/read/bytes.js),
+// and of it at once: the window's page stands still while it takes an answer in
 const MOST_SHOWN: u64 = 64 << 20;
+const PIECE: usize = 3 << 20;
 const TOO_LARGE: &str = "it is too large to be shown here";
 
-fn shown(b: &[u8]) -> Result<Value, String> {
+// The file being handed over in pieces, so that the later ones are not read
+// from the repository anew: one, for as long as its last piece is not taken
+static HANDED: std::sync::Mutex<Option<(String, std::sync::Arc<Vec<u8>>)>> = std::sync::Mutex::new(None);
+
+// a piece of the file `which` names, whose bytes `all` reads
+fn piece(which: String, from: u64, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String> {
     use base64::Engine;
+    let had = {
+        let held = HANDED.lock().unwrap_or_else(|e| e.into_inner());
+        held.as_ref().filter(|(w, _)| from > 0 && *w == which).map(|(_, b)| b.clone())
+    };
+    let b = match had {
+        Some(b) => b,
+        None => std::sync::Arc::new(all()?),
+    };
     if b.len() as u64 > MOST_SHOWN {
         return Err(TOO_LARGE.into());
     }
-    Ok(json!({ "size": b.len(), "data": base64::engine::general_purpose::STANDARD.encode(b) }))
+    let at = usize::try_from(from).unwrap_or(usize::MAX).min(b.len());
+    let end = b.len().min(at + PIECE);
+    let data = base64::engine::general_purpose::STANDARD.encode(&b[at..end]);
+    let size = b.len();
+    let mut held = HANDED.lock().unwrap_or_else(|e| e.into_inner());
+    if end < size {
+        *held = Some((which, b));
+    } else if held.as_ref().is_some_and(|(w, _)| *w == which) {
+        *held = None;
+    }
+    Ok(json!({ "size": size, "data": data }))
 }
 
 // What the mirror does to its bare repository: by git where git is
@@ -783,11 +811,11 @@ impl Local {
                 Action::Tags { .. } => self.refs_of(repo, "refs/tags/", &conflicts),
                 Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
-                Action::Bytes { reference, path, .. } => {
+                Action::Bytes { repo, reference, path, from } => piece(self.piece_of(repo, reference, path), *from, || {
                     let b = open()?.raw(reference.as_deref(), d, path).map_err(view)?;
                     // a Git LFS object is in storage: read the usual way
-                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { shown(&b) }
-                }
+                    if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { Ok(b) }
+                }),
                 Action::Commits { reference, path, limit, after, .. } => {
                     to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
                 }
@@ -1121,29 +1149,7 @@ impl Local {
             Action::Blob { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
             }),
-            Action::Bytes { repo, reference, path } => {
-                // the bytes themselves, not a JSON answer, out of the read
-                let found = std::cell::RefCell::new(Vec::new());
-                self.read_copy(c, &repo, &|card, _| {
-                    *found.borrow_mut() = open(&repo)?.raw(reference.as_deref(), &card.default_branch, &path).map_err(view)?;
-                    Ok(Value::Null)
-                })?;
-                let b = found.into_inner();
-                let Some((at, size)) = commonty_git_core::lfs::pointer(&b) else { return shown(&b) };
-                if size > MOST_SHOWN {
-                    return Err(TOO_LARGE.into());
-                }
-                let oid = String::from_utf8_lossy(&b[at..at + 64]).into_owned();
-                // written here only while it is read
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let file = self.kept(&repo).join(format!("shown-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-                std::fs::create_dir_all(self.kept(&repo)).map_err(|e| e.to_string())?;
-                let got = crate::lfs::fetch(c, &repo, &oid, size, &file).and_then(|()| std::fs::read(&file).map_err(|e| e.to_string()));
-                let gone = std::fs::remove_file(&file);
-                let got = got?;
-                gone.map_err(|e| format!("{}: {e}", file.display()))?;
-                shown(&got)
-            }
+            Action::Bytes { repo, reference, path, from } => piece(self.piece_of(&repo, &reference, &path), from, || self.whole(c, &repo, reference.as_deref(), &path)),
             Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
                     open(&repo)?
@@ -1744,6 +1750,35 @@ impl Local {
         Ok(())
     }
 
+    fn piece_of(&self, repo: &str, reference: &Option<String>, path: &str) -> String {
+        format!("{}\0{}\0{path}", self.bare(repo).display(), reference.as_deref().unwrap_or_default())
+    }
+
+    // a file's bytes for a viewer, its Git LFS object where it is one
+    fn whole(&self, c: &mut dyn Storage, repo: &str, reference: Option<&str>, path: &str) -> Result<Vec<u8>, String> {
+        // the bytes themselves, not a JSON answer, out of the read
+        let found = std::cell::RefCell::new(Vec::new());
+        self.read_copy(c, repo, &|card, _| {
+            *found.borrow_mut() = Repo::open(&self.bare(repo)).map_err(view)?.raw(reference, &card.default_branch, path).map_err(view)?;
+            Ok(Value::Null)
+        })?;
+        let b = found.into_inner();
+        let Some((at, size)) = commonty_git_core::lfs::pointer(&b) else { return Ok(b) };
+        if size > MOST_SHOWN {
+            return Err(TOO_LARGE.into());
+        }
+        let oid = String::from_utf8_lossy(&b[at..at + 64]).into_owned();
+        // written here only while it is read
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let file = self.kept(repo).join(format!("shown-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(self.kept(repo)).map_err(|e| e.to_string())?;
+        let got = crate::lfs::fetch(c, repo, &oid, size, &file).and_then(|()| std::fs::read(&file).map_err(|e| e.to_string()));
+        let gone = std::fs::remove_file(&file);
+        let got = got?;
+        gone.map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(got)
+    }
+
     // the site's API, read for the page: only its GETs, nothing else
     pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String> {
         let site = self.site.as_ref().ok_or("this app knows no git site")?;
@@ -1764,7 +1799,9 @@ impl Local {
         let mut url = format!("{site}/api/v1/{}", parts.join("/"));
         let known = ["ref", "path", "limit", "after", "q", "page", "owner", "repo"];
         let mut sep = '?';
-        for (k, v) in query {
+        // which piece of a file is this side's to give
+        let from = query.get("from").map_or(Ok(0), |f| f.parse::<u64>()).map_err(|_| "not a place in a file")?;
+        for (k, v) in query.iter().filter(|(k, _)| *k != "from") {
             if !known.contains(&k.as_str()) {
                 return Err(format!("{k} is not a question the site takes"));
             }
@@ -1786,10 +1823,16 @@ impl Local {
             .build()
             .into();
         crate::may_reach(&url)?;
-        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
-        if parts.last() == Some(&"raw") && r.status().as_u16() == 200 {
-            return shown(&r.body_mut().with_config().limit(MOST_SHOWN).read_to_vec().map_err(|_| TOO_LARGE.to_string())?);
+        if matches!(parts.as_slice(), ["repos", _, _, "raw"]) {
+            return piece(url.clone(), from, || {
+                let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+                if r.status().as_u16() != 200 {
+                    return Err(format!("the site answered {}", r.status().as_u16()));
+                }
+                r.body_mut().with_config().limit(MOST_SHOWN).read_to_vec().map_err(|_| TOO_LARGE.to_string())
+            });
         }
+        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
         let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;
         if r.status().as_u16() != 200 {

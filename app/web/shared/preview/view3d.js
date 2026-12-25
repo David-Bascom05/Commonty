@@ -1,16 +1,27 @@
-// A finished model turned by hand (read/mesh.js says what a model is): faces,
+// A finished model turned by hand (read/draw.js says what it is given): faces,
 // edges and the view cube, drawn when something changed and not otherwise. One
 // picture, or two beside each other seen by one eye. It knows no file type: a
 // model from any source is shown.
+//
+// It stays smooth on a machine that draws slowly, or without a graphics card:
+// while the eye moves a large model's light one is drawn, with fewer pixels
+// when a picture takes too long; at rest the whole is drawn a slice at a time
+// behind what is seen. Nothing more is asked of the card until it has done
+// what it was asked before, so the page never waits for it.
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { Camera, angles } from "./camera.js";
+import { Camera, FIELD, angles } from "./camera.js";
 import { FACES, drawCube, found } from "./cube.js";
 
+const HERE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const TURNING = 280; // ms, to one of the standard views
 const CUBE = 92;
-const PIECE = 2 << 20; // bytes handed to the card at once
+const CHUNK = 20_000; // triangles or lines handed over and drawn at once
+const ROW = 256; // lines in a row of the texture that holds them
+const REST = 90; // ms without a move until the whole is drawn
+const SLOW = 26, QUICK = 9; // ms a moving picture takes: fewer pixels, or more
+const PIXELS = [1, 0.7, 0.5, 0.35, 0.25]; // of the picture's width, while it moves
 const FACE = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 at; layout(location=1) in vec4 n; layout(location=2) in vec4 paint;
@@ -36,20 +47,24 @@ void main() {
   vec3 lit = base * (room + 0.62 * key + 0.16 * fill) + 0.06 * shine;
   ink = vec4(pow(lit, vec3(1.0 / 2.2)) * colour.a, colour.a);
 }`;
-// each edge a thin strip, as wide on every screen, a little before its faces
+// Each edge a thin strip, as wide on every screen, a little before its faces.
+// Its ends are read from a texture and not drawn as instances, which cost a
+// machine without a graphics card about a call each
 const EDGE = `#version 300 es
 precision highp float;
-layout(location=0) in vec3 a; layout(location=1) in vec3 b;
-uniform mat4 view, place; uniform vec2 px; uniform float wide;
+uniform mat4 view, place; uniform vec2 px; uniform float wide; uniform highp sampler2D ends;
 void main() {
+  int line = gl_VertexID / 6, corner = gl_VertexID - line * 6;
+  ivec2 row = ivec2(line % ${ROW} * 2, line / ${ROW});
+  vec3 a = texelFetch(ends, row, 0).xyz, b = texelFetch(ends, row + ivec2(1, 0), 0).xyz;
   vec4 p = view * place * vec4(a, 1.0), q = view * place * vec4(b, 1.0);
   float near = 1e-6;
   if (p.w < near) p = mix(p, q, (near - p.w) / (q.w - p.w)); else if (q.w < near) q = mix(q, p, (near - q.w) / (p.w - q.w));
   vec2 d = (q.xy / q.w - p.xy / p.w) * px;
   d = dot(d, d) > 1e-12 ? normalize(d) : vec2(1.0, 0.0);
-  bool first = gl_VertexID < 2;
+  bool first = corner == 0 || corner == 1 || corner == 3;
   vec4 o = first ? p : q;
-  float side = (gl_VertexID & 1) == 0 ? 1.0 : -1.0;
+  float side = corner == 0 || corner == 2 || corner == 4 ? 1.0 : -1.0;
   o.xy += (vec2(-d.y, d.x) * side + d * (first ? -0.5 : 0.5)) * wide / px * o.w;
   o.z -= 0.002 * o.w;
   gl_Position = o;
@@ -58,6 +73,18 @@ const EDGE_INK = `#version 300 es
 precision highp float;
 uniform vec4 colour; out vec4 ink;
 void main() { ink = vec4(colour.rgb * colour.a, colour.a); }`;
+
+// a finished picture put on the page, larger than it was drawn if need be
+const WHOLE = `#version 300 es
+uniform vec2 part; out vec2 at;
+void main() { vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); at = v * part; gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }`;
+const WHOLE_INK = `#version 300 es
+precision highp float;
+uniform sampler2D from; in vec2 at; out vec4 ink;
+void main() { ink = texture(from, at); }`;
+
+// what the last viewer learnt of this machine: which of PIXELS is quick enough
+let level = 0;
 
 export class NoPicture extends Error {}
 
@@ -84,7 +111,7 @@ export function view3d({ gone, turned }) {
   const cube = el("canvas", { className: "pv-cube", ariaHidden: "true" });
   const names = el("div", { className: "pv-names" });
   const root = el("div", { className: "pv-3d" }, canvas, cube, names);
-  const gl = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: "low-power" });
+  const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, powerPreference: "low-power" });
   if (!gl) throw new NoPicture("no WebGL 2");
   const pen = cube.getContext("2d");
   const style = getComputedStyle(document.documentElement), token = (n) => style.getPropertyValue(n).trim();
@@ -93,69 +120,84 @@ export function view3d({ gone, turned }) {
   const usual = rgb(token("--edge")), line = rgb(token("--ink"));
   const IS = { added: [...rgb(token("--green")), 1], removed: [...rgb(token("--danger")), 0.55], same: [...rgb(token("--edge")), 1] };
 
-  let shown = [], wanted = [], camera = null, edges = true, over = null, asked = 0, lost = false, done = false, going = null, tools = null, box = { w: 0, h: 0 };
-  const hidden = new Set();
+  let shown = [], wanted = [], camera = null, edges = true, over = null, asked = 0, lost = false, done = false, going = null, tools = null, goal = null, box = { w: 0, h: 0 };
 
   function start() {
-    tools = { face: program(gl, FACE, FACE_INK), edge: program(gl, EDGE, EDGE_INK) };
-    gl.enable(gl.DEPTH_TEST);
+    tools = { face: program(gl, FACE, FACE_INK), edge: program(gl, EDGE, EDGE_INK), whole: program(gl, WHOLE, WHOLE_INK), none: gl.createVertexArray() };
     gl.depthFunc(gl.LEQUAL);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    goal = asking = giving = resting = null;
   }
-  // handed to the card a piece at a time, so the page can go on between them
-  function* upload(model, held) {
-    const parts = [];
-    function* buffer(data) {
-      const b = gl.createBuffer(), bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-      held.push(b);
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      gl.bufferData(gl.ARRAY_BUFFER, bytes.length, gl.STATIC_DRAW);
-      for (let i = 0; i < bytes.length; i += PIECE) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, i, bytes.subarray(i, i + PIECE)); yield; }
-      return b;
-    }
-    for (const p of model.parts) {
-      if (!p) { parts.push(null); continue; }
-      const [pos, nor, paint, edges] = [yield* buffer(p.pos), p.nor && (yield* buffer(p.nor)), p.paint && (yield* buffer(p.paint)), p.edges.length ? yield* buffer(p.edges) : null];
-      const face = gl.createVertexArray();
-      gl.bindVertexArray(face);
-      const put = (at, b, n, type, unit) => { if (!b) return; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, n, type, unit, 0, 0); };
-      put(0, pos, 3, gl.FLOAT, false);
-      put(1, nor, 4, gl.BYTE, true);
-      put(2, paint, 4, gl.UNSIGNED_BYTE, true);
-      let edge = null;
-      if (edges) {
-        edge = gl.createVertexArray();
-        gl.bindVertexArray(edge);
-        gl.bindBuffer(gl.ARRAY_BUFFER, edges);
-        for (const k of [0, 1]) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 3, gl.FLOAT, false, 24, k * 12); gl.vertexAttribDivisor(k, 1); }
-      }
-      gl.bindVertexArray(null);
-      parts.push({ face, edge, own: Boolean(p.nor), paint: Boolean(p.paint), corners: p.pos.length / 3, lines: p.edges.length / 6 });
-    }
-    return { parts, free() { for (const b of held) gl.deleteBuffer(b); for (const p of parts) if (p) { gl.deleteVertexArray(p.face); if (p.edge) gl.deleteVertexArray(p.edge); } } };
+  // where pictures are drawn before they are put on the page: `rest` with
+  // smooth edges, and `move`, of which a part is used when fewer pixels are
+  function goals() {
+    const w = canvas.width, h = canvas.height;
+    if (goal?.w === w && goal.h === h) return;
+    for (const b of goal?.buffers ?? []) gl.deleteRenderbuffer(b);
+    for (const t of goal?.textures ?? []) gl.deleteTexture(t);
+    for (const f of goal?.frames ?? []) gl.deleteFramebuffer(f);
+    const buffers = [], textures = [], frames = [];
+    const frame = () => { const f = gl.createFramebuffer(); frames.push(f); gl.bindFramebuffer(gl.FRAMEBUFFER, f); return f; };
+    const buffer = (kind, at, samples) => { const b = gl.createRenderbuffer(); buffers.push(b); gl.bindRenderbuffer(gl.RENDERBUFFER, b); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, kind, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, b); };
+    const texture = () => { const t = gl.createTexture(); textures.push(t); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return t; };
+    const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+    const rest = frame(); buffer(gl.RGBA8, gl.COLOR_ATTACHMENT0, samples); buffer(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, samples);
+    const smooth = frame(), smoothed = texture();
+    const move = frame(), moving = texture(); buffer(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT, 0);
+    goal = { w, h, buffers, textures, frames, rest, smooth, smoothed, move, moving };
   }
-  // `then` once all of it is on the card: at once when it is little, else over
-  // some frames, what is shown staying until then
-  let loading = 0;
-  function load(what, then) {
-    const mine = ++loading, held = [];
-    function* all() { for (const s of what) s.gpu ??= yield* upload(s.model, held); }
-    const steps = all();
-    const go = () => {
-      if (done || lost) return;
-      if (mine !== loading) { for (const b of held) gl.deleteBuffer(b); return; }
-      const began = performance.now();
-      do {
-        if (steps.next().done) {
-          then();
-          // asked a moment later: asked at once, the page waits for the card
-          setTimeout(() => { if (!done && !lost && gl.getError() === gl.OUT_OF_MEMORY) gone("This file is too large to be drawn on this device."); }, 1500);
-          return;
+
+  // A model's pieces on the card, in chunks no larger than are drawn at once:
+  // a step of this hands over one. `into` is a set being filled
+  function* upload(pieces, into) {
+    const buffer = (data) => { const b = gl.createBuffer(); into.buffers.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); };
+    const array = () => { const a = gl.createVertexArray(); into.arrays.push(a); gl.bindVertexArray(a); return a; };
+    // a part placed again is the same triangles
+    const had = new Map();
+    for (const p of pieces) {
+      let one = had.get(p.pos.buffer);
+      if (!one) {
+        one = { faces: [], edges: [] };
+        had.set(p.pos.buffer, one);
+        const corners = p.pos.length / 3, lines = p.edges.length / 6;
+        for (let i = 0; i < corners; i += CHUNK * 3) {
+          const n = Math.min(CHUNK * 3, corners - i), a = array();
+          const put = (at, data, size, type, unit) => { if (!data) return; buffer(data.subarray(i * size, (i + n) * size)); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, type, unit, 0, 0); };
+          put(0, p.pos, 3, gl.FLOAT, false);
+          put(1, p.nor, 4, gl.BYTE, true);
+          put(2, p.paint, 4, gl.UNSIGNED_BYTE, true);
+          gl.bindVertexArray(null);
+          one.faces.push({ a, n });
+          yield;
         }
-      } while (performance.now() - began < 6);
-      requestAnimationFrame(go);
-    };
-    go();
+        for (let i = 0; i < lines; i += CHUNK) {
+          const n = Math.min(CHUNK, lines - i), t = gl.createTexture(), rows = Math.ceil(n / ROW), full = n % ROW === 0;
+          into.textures.push(t);
+          gl.bindTexture(gl.TEXTURE_2D, t);
+          for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+          let ends = p.edges.subarray(i * 6, (i + n) * 6);
+          if (!full) { const whole = new Float32Array(rows * ROW * 6); whole.set(ends); ends = whole; }
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, ROW * 2, rows, 0, gl.RGB, gl.FLOAT, ends);
+          one.edges.push({ t, n });
+          yield;
+        }
+      }
+      into.pieces.push({ ...one, m: p.m ?? HERE, is: IS[p.is], colour: p.colour, own: Boolean(p.nor), paint: Boolean(p.paint) });
+    }
+  }
+  const fresh = () => ({ pieces: [], buffers: [], arrays: [], textures: [] });
+  const free = (set) => { for (const b of set?.buffers ?? []) gl.deleteBuffer(b); for (const a of set?.arrays ?? []) gl.deleteVertexArray(a); for (const t of set?.textures ?? []) gl.deleteTexture(t); };
+  // [{ model, name, light, full }] on the card: `light` what is turned, `full`
+  // what is drawn at rest, null where they are the same
+  function* handed(what, then) {
+    for (const s of what) if (!s.light) { const set = fresh(); s.sets.push(set); yield* upload(s.model.light ?? s.model.full, set); s.light = set; }
+    then();
+    for (const s of what) if (s.model.light && !s.full) { const set = fresh(); s.sets.push(set); yield* upload(s.model.full, set); s.full = set; }
+    // asked a moment later: asked at once, the page waits for the card
+    setTimeout(() => { if (!done && !lost && gl.getError() === gl.OUT_OF_MEMORY) gone("This file is too large to be drawn on this device."); }, 1500);
   }
 
   // beside each other, or on a narrow page one above the other
@@ -165,69 +207,158 @@ export function view3d({ gone, turned }) {
   };
   const aspect = () => { const p = panes()[0]; return p && p.h ? p.w / p.h : 1; };
 
-  function draw() {
-    asked = 0;
-    if (lost || done || !camera || !box.w || !box.h) return;
-    if (going) {
-      const k = Math.min(1, (performance.now() - going.at) / TURNING);
-      camera.between(going.from, going.to, k);
-      if (k === 1) { going = null; turned?.(); } else again();
-    }
-    const scale = canvas.width / box.w;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+  // how strong a model's edges are drawn: how much of it they would cover
+  const strength = (model, at) => {
+    const wide = Math.hypot(...[0, 1, 2].map((k) => model.max[k] - model.min[k])), mm = at.h / (2 * Math.tan(FIELD / 2) * camera.far);
+    return Math.min(1, Math.max(0.08, (0.12 * wide * wide * mm) / Math.max(1e-9, model.long)));
+  };
+  // What the shown models look like from here, on `frame`, `scale` pixels a
+  // CSS pixel: a step of this is as much as is asked of the card at once
+  function* painted(frame, scale, whole) {
+    const [f, r, u] = camera.axes(), eye = camera.eye(), W = Math.round(box.w * scale), H = Math.round(box.h * scale);
+    const on = () => gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    on();
+    gl.viewport(0, 0, W, H);
+    gl.depthMask(true);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const [f, r, u] = camera.axes(), eye = camera.eye();
-    panes().forEach((at, i) => {
-      const { model, gpu } = shown[i];
-      gl.viewport(Math.round(at.x * scale), Math.round((box.h - at.y - at.h) * scale), Math.round(at.w * scale), Math.round(at.h * scale));
-      const view = camera.matrix(at.w / at.h);
-      const each = (clear, put) => model.placed.forEach((p, k) => {
-        const part = gpu.parts[p.part], is = IS[model.parts[p.part]?.is];
-        if (part && !hidden.has(k) && (is ? is[3] < 1 : false) === clear) put(p, part, model.parts[p.part], is);
-      });
-      const faces = (clear) => {
-        const { p, at: to } = tools.face;
+    let left = CHUNK;
+    const where = panes(), what = shown;
+    for (let i = 0; i < where.length; i++) {
+      const at = where[i], set = whole ? what[i].full ?? what[i].light : what[i].light, view = camera.matrix(at.w / at.h);
+      // the same state again after a pause, in which others may have drawn
+      const enter = (tool, clear, strong) => {
+        on();
+        gl.viewport(Math.round(at.x * scale), Math.round((box.h - at.y - at.h) * scale), Math.round(at.w * scale), Math.round(at.h * scale));
+        gl.enable(gl.DEPTH_TEST);
+        if (clear || strong < 1) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
+        gl.depthMask(!clear);
+        const { p, at: to } = tools[tool];
         gl.useProgram(p);
         gl.uniformMatrix4fv(to.view, false, view);
-        gl.uniform3fv(to.eye, eye); gl.uniform3fv(to.right, r); gl.uniform3fv(to.up, u); gl.uniform3fv(to.back, f.map((v) => -v));
-        each(clear, (placed, part, of, is) => {
-          if (!part.corners) return;
-          const c = is ?? [...(of.colour ? of.colour.map((v) => v / 255) : usual), 1];
-          gl.uniform4fv(to.colour, c);
-          gl.uniform1i(to.own, part.own ? 1 : 0);
-          gl.uniformMatrix4fv(to.place, false, placed.m);
-          if (!part.paint) gl.vertexAttrib4f(2, 0, 0, 0, 0);
-          gl.bindVertexArray(part.face);
-          gl.drawArrays(gl.TRIANGLES, 0, part.corners);
-        });
+        if (tool === "face") { gl.uniform3fv(to.eye, eye); gl.uniform3fv(to.right, r); gl.uniform3fv(to.up, u); gl.uniform3fv(to.back, f.map((v) => -v)); }
+        else { gl.uniform2f(to.px, at.w * scale, at.h * scale); gl.uniform1f(to.wide, Math.max(1, 1.1 * scale)); gl.uniform4f(to.colour, ...line, strong); }
+        return to;
       };
-      faces(false);
-      if (edges) {
-        const { p, at: to } = tools.edge;
-        gl.useProgram(p);
-        gl.uniformMatrix4fv(to.view, false, view);
-        gl.uniform2f(to.px, at.w * scale, at.h * scale);
-        gl.uniform1f(to.wide, Math.max(1, 1.1 * scale));
-        gl.uniform4f(to.colour, ...line, 1);
-        each(false, (placed, part) => {
-          if (!part.edge) return;
-          gl.uniformMatrix4fv(to.place, false, placed.m);
-          gl.bindVertexArray(part.edge);
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, part.lines);
-        });
+      for (const [tool, clear] of [["face", false], ["edge", false], ["face", true]]) {
+        // so many edges that they would hide the faces are drawn faintly, and
+        // not at all while the eye moves
+        const strong = tool === "edge" ? strength(what[i].model, at) : 1;
+        if (tool === "edge" && (!edges || (strong < 0.5 && !whole))) continue;
+        let to = null, now = null;
+        for (const piece of set.pieces) {
+          if ((piece.is ? piece.is[3] < 1 : false) !== clear) continue;
+          for (const { a, t, n } of piece[tool === "face" ? "faces" : "edges"]) {
+            to ??= enter(tool, clear, strong);
+            if (now !== piece) {
+              now = piece;
+              gl.uniformMatrix4fv(to.place, false, piece.m);
+              if (tool === "face") {
+                gl.uniform4fv(to.colour, piece.is ?? [...(piece.colour ? piece.colour.map((v) => v / 255) : usual), 1]);
+                gl.uniform1i(to.own, piece.own ? 1 : 0);
+                if (!piece.paint) gl.vertexAttrib4f(2, 0, 0, 0, 0);
+              }
+            }
+            if (tool === "face") { gl.bindVertexArray(a); gl.drawArrays(gl.TRIANGLES, 0, n); }
+            else { gl.bindVertexArray(tools.none); gl.bindTexture(gl.TEXTURE_2D, t); gl.drawArrays(gl.TRIANGLES, 0, n * 6); }
+            // a call costs too, however little it draws
+            left -= 1000 + (tool === "face" ? n / 3 : n * 2);
+            if (left <= 0) { gl.bindVertexArray(null); yield; left = CHUNK; to = now = null; }
+          }
+        }
       }
-      gl.enable(gl.BLEND);
-      gl.depthMask(false);
-      faces(true);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
-    });
+    }
     gl.bindVertexArray(null);
-    drawCube(pen, camera, CUBE, cube.width / CUBE, over, inks);
   }
-  const again = () => { if (!asked && !done) asked = requestAnimationFrame(draw); };
+  function shownFrom(texture, part) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(tools.whole.p);
+    gl.uniform2f(tools.whole.at.part, ...part);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.bindVertexArray(tools.none);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+  // ---- what is asked of the card, one thing at a time
+  let asking = null, giving = null, resting = null, stirred = true, movedAt = 0, still = false, timer = 0;
+  // whether the card has done what it was asked; what that took, told to `then`
+  function idle() {
+    if (!asking) return true;
+    const took = performance.now() - asking.at;
+    if (gl.getSyncParameter(asking.sync, gl.SYNC_STATUS) !== gl.SIGNALED && took < 4000) return false;
+    gl.deleteSync(asking.sync);
+    asking.then?.(took);
+    asking = null;
+    return true;
+  }
+  const ask = (then) => { asking = { sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), at: performance.now(), then }; gl.flush(); };
+  // three slow ones in a row, or many quick ones, change how many pixels
+  let slow = 0, quick = 0, early = 3;
+  const learnt = (took) => {
+    // the first ones also make the card ready
+    if (early-- > 0) return;
+    slow = took > SLOW ? slow + 1 : 0;
+    quick = took < QUICK ? quick + 1 : 0;
+    if (took > SLOW * 3 || slow >= 3) { level = Math.min(PIXELS.length - 1, level + (took > SLOW * 3 ? 2 : 1)); slow = 0; } else if (quick >= 30 && level) { level--; quick = 0; }
+  };
+
+  function turn() {
+    cancelAnimationFrame(asked);
+    asked = 0;
+    if (lost || done) return;
+    if (!idle()) { later(); return; }
+    if (camera && shown.length && box.w && box.h) {
+      if (going) {
+        const k = Math.min(1, (performance.now() - going.at) / TURNING);
+        camera.between(going.from, going.to, k);
+        stirred = true;
+        if (k === 1) { going = null; turned?.(); }
+      }
+      if (stirred) {
+        stirred = false;
+        still = false;
+        resting = null;
+        movedAt = performance.now();
+        goals();
+        const dpr = canvas.width / box.w, scale = dpr * PIXELS[level];
+        for (const step of painted(goal.move, scale, false)) void step;
+        shownFrom(goal.moving, [Math.round(box.w * scale) / goal.w, Math.round(box.h * scale) / goal.h]);
+        drawCube(pen, camera, CUBE, cube.width / CUBE, over, inks);
+        ask(learnt);
+        again();
+        return;
+      }
+    }
+    if (giving) {
+      if (giving.next().done) giving = null;
+      ask();
+      again();
+      return;
+    }
+    if (still || !camera || !shown.length || !box.w) return;
+    const wait = REST - (performance.now() - movedAt);
+    if (wait > 0) { clearTimeout(timer); timer = setTimeout(again, wait); return; }
+    resting ??= painted(goal.rest, canvas.width / box.w, true);
+    if (resting.next().done) {
+      resting = null;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, goal.rest);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, goal.smooth);
+      gl.blitFramebuffer(0, 0, goal.w, goal.h, 0, 0, goal.w, goal.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      shownFrom(goal.smoothed, [1, 1]);
+      still = !giving;
+    }
+    ask();
+    again();
+  }
+  // soon, without waiting for the screen's next picture
+  const later = () => { clearTimeout(timer); timer = setTimeout(turn, 2); };
+  const again = () => { if (!asked && !done) asked = requestAnimationFrame(turn); };
+  // something is to be seen anew
+  const stir = () => { stirred = true; again(); };
 
   function sized() {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = Math.min(3, devicePixelRatio || 1);
@@ -238,7 +369,7 @@ export function view3d({ gone, turned }) {
     cube.width = cube.height = Math.round(CUBE * dpr);
     // what was fitted stays fitted
     if (camera && (first || fitted) && was !== aspect()) camera.fitBox(half, aspect());
-    draw();
+    stir();
   }
   let half = [1, 1, 1], fitted = true;
   const seen = new ResizeObserver(sized);
@@ -248,7 +379,7 @@ export function view3d({ gone, turned }) {
     const from = camera.state();
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) { camera.between(from, to, 1); going = null; turned?.(); }
     else going = { from, to, at: performance.now() };
-    again();
+    stir();
   };
   const fitTo = (change) => { const c = new Camera(camera.radius); Object.assign(c, { yaw: camera.yaw, pitch: camera.pitch }, change); c.fitBox(half, aspect()); fitted = true; go(c.state()); };
 
@@ -259,7 +390,7 @@ export function view3d({ gone, turned }) {
   // a place in its own pane, -1 to 1, y up
   const place = (x, y) => { const p = panes().find((q) => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h) ?? panes()[0]; return [((x - p.x) / p.w) * 2 - 1, 1 - ((y - p.y) / p.h) * 2]; };
   const paneHeight = () => panes()[0].h;
-  const moved = () => { going = null; again(); };
+  const moved = () => { going = null; stir(); };
   canvas.addEventListener("pointerdown", (e) => {
     if (!camera) return;
     down.set(e.pointerId, local(e));
@@ -307,11 +438,11 @@ export function view3d({ gone, turned }) {
     if (e.shiftKey || /^[+=-]$/.test(e.key)) fitted = false;
     going = null;
     f();
-    again();
+    stir();
   });
 
   const at = (e) => { const r = cube.getBoundingClientRect(); return camera && found(camera, CUBE, e.clientX - r.left, e.clientY - r.top); };
-  const point = (region) => { if (String(region) === String(over)) return; over = region; cube.style.cursor = region ? "pointer" : ""; again(); };
+  const point = (region) => { if (String(region) === String(over)) return; over = region; cube.style.cursor = region ? "pointer" : ""; drawCube(pen, camera, CUBE, cube.width / CUBE, over, inks); };
   cube.addEventListener("pointermove", (e) => point(at(e)));
   cube.addEventListener("pointerleave", () => point(null));
   cube.addEventListener("click", (e) => { const r = at(e); if (r) api.from(r); });
@@ -328,46 +459,60 @@ export function view3d({ gone, turned }) {
   canvas.addEventListener("webglcontextrestored", () => {
     clearTimeout(back);
     lost = false;
-    try { start(); for (const s of wanted) s.gpu = null; const what = wanted; load(what, () => { shown = what; draw(); }); } catch (e) { console.error("preview:", e); gone("This device can't draw this now."); }
+    try { start(); for (const s of wanted) Object.assign(s, { light: null, full: null, sets: [] }); shown = []; hand(); } catch (e) { console.error("preview:", e); gone("This device can't draw this now."); }
   });
   start();
+
+  // `wanted` handed over, then shown; what is shown already stays until then
+  function hand() {
+    const what = wanted;
+    giving = handed(what, () => {
+      for (const s of shown) if (!what.includes(s)) for (const set of s.sets) free(set);
+      shown = what;
+      const mid = what[0].model.middle;
+      half = [0, 1, 2].map((k) => Math.max(...what.map(({ model }) => Math.max(model.max[k] - mid[k], mid[k] - model.min[k]))));
+      if (!camera) { camera = new Camera(Math.hypot(...half)); camera.fitBox(half, aspect()); } else if (fitted && !down.size) camera.fitBox(half, aspect());
+      stir();
+    });
+    still = false;
+    // little is there at once
+    for (const end = performance.now() + 4; giving && performance.now() < end;) if (giving.next().done) giving = null;
+    again();
+  }
 
   const api = {
     root,
     // [{ model, name }], one or two of one middle; the eye stays where it is
     // when there is one already
     show(what, label) {
-      const next = wanted = what.map(({ model, name }) => shown.find((s) => s.model === model && s.gpu) ? { ...shown.find((s) => s.model === model), name } : { model, name, gpu: null });
-      const mid = what[0].model.middle;
-      const reach = [0, 1, 2].map((k) => Math.max(...what.map(({ model }) => Math.max(model.max[k] - mid[k], mid[k] - model.min[k]))));
-      const swap = () => {
-        for (const s of shown) if (!next.some((n) => n.gpu === s.gpu)) s.gpu?.free();
-        shown = next;
-        half = reach;
-        names.replaceChildren(...(what.some((w) => w.name) ? what.map((w) => el("span", { text: w.name ?? "" })) : []));
-        canvas.ariaLabel = label;
-        if (!camera) { camera = new Camera(Math.hypot(...half)); camera.fitBox(half, aspect()); } else if (fitted && !down.size) camera.fitBox(half, aspect());
-        again();
-      };
-      if (lost) { shown = next; half = reach; } else load(next, swap);
+      // those of an earlier call that never came to be shown
+      for (const s of wanted) if (!shown.includes(s)) for (const set of s.sets) free(set);
+      resting = null;
+      wanted = what.map(({ model, name }) => {
+        const had = shown.find((s) => s.model === model);
+        if (had) { had.name = name; return had; }
+        return { model, name, light: null, full: null, sets: [] };
+      });
+      names.replaceChildren(...(what.some((w) => w.name) ? what.map((w) => el("span", { text: w.name ?? "" })) : []));
+      canvas.ariaLabel = label;
+      if (!lost) hand();
     },
     get edges() { return edges; },
-    set edges(on) { edges = on; again(); },
-    // a placed part, by its number, shown or not
-    hide(k, yes) { if (yes) hidden.add(k); else hidden.delete(k); again(); },
+    set edges(on) { edges = on; stir(); },
     fit() { if (camera) fitTo({}); },
     from(way) { if (camera) fitTo(angles(way)); },
     // what the walk and the tests ask
     camera: () => camera?.state(),
-    drawNow: draw,
+    get still() { return still; },
+    get level() { return level; },
     lose: () => gl.getExtension("WEBGL_lose_context"),
     leave() {
       if (done) return;
       done = true;
       cancelAnimationFrame(asked);
       clearTimeout(back);
+      clearTimeout(timer);
       seen.disconnect();
-      for (const s of shown) s.gpu?.free();
       gl.getExtension("WEBGL_lose_context")?.loseContext();
       shown = wanted = [];
     },

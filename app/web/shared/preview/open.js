@@ -14,7 +14,6 @@ import { MOST_BYTES } from "./read/bytes.js";
 
 const LONGEST = 20_000; // ms a file may take to be read
 adopt("preview", `
-c-preview { display: block; min-width: 0; }
 .pv { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
 .pv-head { display: flex; align-items: center; gap: var(--s2); min-height: 48px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--line); background: var(--bar); font-size: var(--t-sm); }
 .pv-head .size { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -32,7 +31,6 @@ c-preview { display: block; min-width: 0; }
 .pv-names { position: absolute; inset: 0; display: flex; pointer-events: none; }
 .pv-names span { flex: 1; padding: var(--s3) var(--s4); font: 600 var(--t-sm) var(--sans); color: var(--ink-3); }
 .pv-names span + span { border-left: 1px solid var(--line); }
-.pv-wait { display: grid; place-items: center; height: 300px; color: var(--ink-4); }
 .pv-said { display: flex; align-items: center; min-height: 48px; padding: var(--s2) var(--s4); color: var(--ink-3); font-size: var(--t-sm); }
 .pv-keys { display: flex; gap: var(--s3); white-space: nowrap; }
 .pv-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); }
@@ -71,8 +69,8 @@ export function open(root, of) {
   function plainly(why) {
     if (over) return;
     stop();
-    eye?.leave();
-    eye = null;
+    made?.leave();
+    made = eye = null;
     const plain = of.plain?.();
     root.dataset.state = "plain";
     root.replaceChildren(el("div", { className: "pv" }, el("div", { className: "pv-said", role: "status", text: why })), el("div", { className: "pv-plain" }, plain ?? null));
@@ -101,9 +99,12 @@ export function open(root, of) {
     ways.hidden = list.length < 2;
   }
 
+  // the first of these in a browser takes it a moment: made while the file is read
+  let made = null;
+  const canvas = () => (made ??= view3d({ gone: plainly }));
   function drawn(model) {
     if (!eye) {
-      eye = view3d({ gone: plainly });
+      eye = canvas();
       body.replaceChildren(eye.root);
       const edges = el("c-iconbutton", { icon: "cube", label: "Edges", size: "small", pressed: true, onclick: () => { eye.edges = !eye.edges; edges.pressed = eye.edges; } });
       const views = menuButton(el("c-button", { label: "View", variant: "quiet", size: "small" }), () => [...FACES.map(([label, from]) => ({ label, onpick: () => eye?.from(from) })), "-", { label: "Corner", onpick: () => eye?.from([1, -1, 1]) }], { label: "View" });
@@ -144,6 +145,7 @@ export function open(root, of) {
     }
   };
 
+  delete root.took;
   root.replaceChildren(box);
   ways.hidden = true;
   (async () => {
@@ -153,12 +155,18 @@ export function open(root, of) {
     if (over) return;
     try { worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" }); } catch (e) { console.error("preview:", e); plainly("This device can't show this file."); return; }
     late = setTimeout(() => (eye ? stop() : plainly("This file takes too long to draw.")), LONGEST);
+    try { canvas(); } catch (e) { console.error("preview:", e); plainly("This device can't draw 3D here."); return; }
     worker.onmessage = heard;
     worker.onerror = (e) => { console.error("preview:", e.message); if (!eye) plainly("This file can't be read."); };
-    const both = old !== undefined && now !== undefined;
-    const give = (both ? [old, now] : [now ?? old]).filter((b) => typeof b !== "string");
-    worker.postMessage(both ? { kind: of.kind, old, now } : { kind: of.kind, now: now ?? old }, [...new Set(give)]);
+    const all = old !== undefined && now !== undefined ? { old, now } : { now: now ?? old };
+    // a file in pieces goes over in pieces: the page is never held for long
+    for (const [to, bytes] of Object.entries(all)) {
+      if (!Array.isArray(bytes)) continue;
+      all[to] = [];
+      for (const piece of bytes) { worker?.postMessage({ of: to, piece }); await new Promise((done) => setTimeout(done, 0)); }
+    }
+    worker?.postMessage({ kind: of.kind, ...all }, [...new Set(Object.values(all).filter((b) => b instanceof ArrayBuffer))]);
   })();
 
-  return () => { over = true; stop(); eye?.leave(); eye = null; models = {}; };
+  return () => { over = true; stop(); made?.leave(); made = eye = null; models = {}; };
 }
