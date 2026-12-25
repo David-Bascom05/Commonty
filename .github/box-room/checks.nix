@@ -1,6 +1,6 @@
 # Storage beside members' computers, on exactly that commit's tree (`rev`)
 let
-  rev = "27f8472e76f8564ad18d8513d833044bd6512f7d";
+  rev = "953dae7374b3c81fbe166b960ea0a607016eb2ca";
   release = builtins.getFlake "git+file://${toString ../..}?shallow=1&rev=${rev}";
   system = "x86_64-linux";
   inherit (release.inputs.nixpkgs) lib;
