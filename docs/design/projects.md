@@ -342,6 +342,9 @@ links         Git links, page links, attachments (Integrations)
   value it has now ticked. A key opens it at the same place. Only the command
   menu, and forms of several fields, are popups in the middle. On a touch
   screen a row is one button and opens the issue.
+- A team's statuses are renamed and added in its settings, each of a kind
+  (backlog, not started, started, completed, cancelled), after the others of
+  that kind; what an issue counts as is its status's kind.
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
   column on the right, as Linear has them (David, 2026-12-20); on a phone

@@ -4,6 +4,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import { popup } from "../../kit/popup.js";
 import { invoke, fail } from "../../app.js";
 import { extraSections } from "./settings-extras.js";
 import { act, actRow, addLine, drawIdle, field, seg } from "./parts.js";
@@ -24,7 +25,7 @@ function section(title, ...body) {
 }
 
 function row(label, control) {
-  return el("div", { className: "pj-set-row" }, el("span", { text: label }), control);
+  return el("div", { className: "pj-set-row" }, typeof label === "string" ? el("span", { text: label }) : el("span", { className: "pj-status" }, label), control);
 }
 
 async function set(team, key, value, extra = {}) {
@@ -38,6 +39,24 @@ function toggle(label, on, change) {
   const t = el("c-toggle", { label, checked: on });
   t.addEventListener("change", (e) => change(e.detail));
   return t;
+}
+
+const KIND = { triage: "Triage", backlog: "Backlog", unstarted: "Not started", started: "Started", completed: "Completed", cancelled: "Cancelled" };
+
+function newStatus(m) {
+  const name = field("Name", { autofocus: true });
+  const kind = el("c-select", { label: "Counts as", options: Object.entries(KIND).slice(1).map(([value, label]) => ({ value, label })), value: "started" });
+  const add = async () => {
+    const n = name.value.trim();
+    if (!n) { name.focus(); return; }
+    p.close();
+    const at = m.statuses.findLastIndex((s) => s.kind === kind.value);
+    m.statuses.splice(at + 1, 0, { id: "new", name: n, kind: kind.value });
+    draw();
+    try { metas.set(m.id, await ask({ do: "addStatus", team: m.id, name: n, kind: kind.value })); draw(); } catch (e) { fail(e); load(); }
+  };
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  const p = popup({ title: "New status", className: "small", body: el("div", { className: "pj-form" }, name, kind), foot: el("c-button", { label: "Add", onclick: add }) });
 }
 
 const SCALES = [["off", "Off"], ["points", "Points (1, 2, 3, 5, 8)"], ["tshirt", "Sizes (XS to XL)"], ["hours", "Hours"]];
@@ -83,9 +102,10 @@ function body() {
       try { follows.set(m.id, await ask({ do: "setGitFollow", team: m.id, step, on })); } catch (e) { fail(e); }
       draw();
     }))) : [])),
-    section("Statuses", ...m.statuses.map((s) => row(s.name,
+    section("Statuses", ...m.statuses.map((s) => row([el("span", { className: `pj-dot k-${s.kind}`, title: KIND[s.kind] }), manage ? el("input", { className: "pj-status-name", value: s.name, ariaLabel: `Name of ${s.name}`, maxLength: 100, // in its row, as the limit is
+      onchange: (e) => { const v = e.target.value.trim(); if (v) { s.name = v; set(m.id, "statusName", v, { status: s.id }); } else e.target.value = s.name; } }) : el("span", { text: s.name })],
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
-        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
+        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) }))), manage ? addLine("Add status", () => newStatus(m)) : null),
     section("Labels", ...m.labels.map((l) => actRow({ icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?` },
       () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); })), newLabel),
     section("Templates", ...(m.issueTemplates ?? []).map((t) => actRow({ icon: "issue", title: t.name, meta: t.title, action: "Change" }, () => template(m, t))),

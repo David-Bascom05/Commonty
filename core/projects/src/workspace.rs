@@ -85,6 +85,14 @@ fn opt(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(|x| x.to_string())
 }
 
+/// More than a board can show
+const MAX_STATUSES: usize = 40;
+
+fn status_name(name: &str) -> Result<String, String> {
+    let name = bounded(name.trim().to_string(), MAX_NAME, "A status")?;
+    if name.is_empty() { Err("A status needs a name".into()) } else { Ok(name) }
+}
+
 fn bounded(text: String, max: usize, what: &str) -> Result<String, String> {
     if text.chars().count() > max {
         return Err(format!("{what} is at most {max} characters"));
@@ -590,6 +598,23 @@ impl Workspace {
                 let color = opt(a, "color").filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_else(|| "#5B6B7F".into());
                 self.write(t, now, vec![(Key::new(Entity::Label, &id, "name"), json!(name)), (Key::new(Entity::Label, &id, "color"), json!(color))]);
                 Ok(json!({ "id": id }))
+            }
+            // a status of a kind, after those of its kind
+            "addStatus" => {
+                let t = self.at(&s(a, "team"))?;
+                let name = status_name(&s(a, "name"))?;
+                let kind = StatusKind::parse(&s(a, "kind")).filter(|k| *k != StatusKind::Triage).ok_or("not a kind of status")?;
+                let all = self.teams[t].team.statuses();
+                if all.len() >= MAX_STATUSES {
+                    return Err(format!("A team has at most {MAX_STATUSES} statuses"));
+                }
+                let order = crate::order::between(all.iter().rfind(|x| x.kind == kind).map(|x| x.order.as_str()), None);
+                let id = self.new_id();
+                self.write(t, now, vec![(Key::new(Entity::Status, &id, "name"), json!(name)), (Key::new(Entity::Status, &id, "kind"), json!(kind)), (Key::new(Entity::Status, &id, "order"), json!(order))]);
+                if self.teams[t].team.statuses().iter().all(|x| x.id != id) {
+                    return Err("your role may not change the team's statuses".into());
+                }
+                Ok(self.team_meta(t))
             }
             "template" => self.template(a, now),
             "issueTemplate" => self.issue_template(a, now),
@@ -1332,6 +1357,13 @@ impl Workspace {
             "cycleStart" => (Key::new(Entity::Team, "", "cycleStart"), json!(Date::parse(v.as_str().unwrap_or("")).ok_or("not a date")?)),
             "guestIssues" | "private" => (Key::new(Entity::Team, "", &field), json!(v.as_bool().unwrap_or(false))),
             "wip" => (Key::new(Entity::Status, &s(a, "status"), "wip"), v.as_u64().map(|n| json!(n.min(10_000))).unwrap_or(Value::Null)),
+            "statusName" => {
+                let id = s(a, "status");
+                if self.teams[t].team.statuses().iter().all(|x| x.id != id) {
+                    return Err("no such status".into());
+                }
+                (Key::new(Entity::Status, &id, "name"), json!(status_name(v.as_str().unwrap_or(""))?))
+            }
             "removeLabel" => (Key::new(Entity::Label, v.as_str().unwrap_or(""), "deleted"), json!(true)),
             _ => return Err(format!("{field} is not a team setting")),
         };

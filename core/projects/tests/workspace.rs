@@ -325,3 +325,26 @@ fn a_recurring_issue_is_listed_and_stopped() {
     w.handle(&json!({ "do": "home" }), NOW + 30 * 86_400).unwrap();
     assert_eq!(ask(&mut w, json!({ "do": "list", "team": t }))["count"], before, "none made after it was stopped");
 }
+
+#[test]
+fn a_status_is_added_after_its_kind_renamed_and_taken_back() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let names = |v: &Value| v["statuses"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let m = ask(&mut w, json!({ "do": "addStatus", "team": t, "name": " Blocked ", "kind": "started" }));
+    assert_eq!(names(&m), ["Triage", "Backlog", "Todo", "In progress", "In review", "Blocked", "Done", "Cancelled"]);
+    let id = m["statuses"][5]["id"].as_str().unwrap().to_string();
+    let i = ask(&mut w, json!({ "do": "create", "team": t, "title": "Hinge", "status": id }));
+    let rows = ask(&mut w, json!({ "do": "list", "team": t, "scope": "", "group": "status" }));
+    assert!(rows["groups"].as_array().unwrap().iter().any(|g| g["name"] == "Blocked" && g["count"] == 1), "{i} {rows}");
+    let m = ask(&mut w, json!({ "do": "setTeam", "team": t, "field": "statusName", "status": id, "value": "Waiting" }));
+    assert_eq!(names(&m)[5], "Waiting");
+    for bad in [json!({ "do": "addStatus", "team": t, "name": " ", "kind": "started" }), json!({ "do": "addStatus", "team": t, "name": "New", "kind": "triage" }), json!({ "do": "addStatus", "team": t, "name": "New", "kind": "" }),
+        json!({ "do": "setTeam", "team": t, "field": "statusName", "status": "none", "value": "New" }), json!({ "do": "setTeam", "team": t, "field": "statusName", "status": id, "value": "" })] {
+        assert!(w.handle(&bad, NOW).is_err(), "{bad}");
+    }
+    let m = ask(&mut w, json!({ "do": "addStatus", "team": t, "name": "Tested", "kind": "completed" }));
+    assert_eq!(names(&m)[7], "Tested");
+    ask(&mut w, json!({ "do": "undo" }));
+    assert!(!names(&ask(&mut w, json!({ "do": "team", "team": t }))).contains(&"Tested".to_string()));
+}
