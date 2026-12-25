@@ -739,7 +739,8 @@ impl Pages {
     /// within five minutes of each other by one device counted as one
     fn history(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
-        let all = self.page_doc(&page)?.history().map_err(err)?;
+        let d = self.page_doc(&page)?;
+        let (all, mine) = (d.history().map_err(err)?, d.peer());
         let mut out: Vec<Value> = vec![];
         let mut last: Option<(u64, i64)> = None;
         for v in all.iter() {
@@ -747,7 +748,7 @@ impl Pages {
             if same {
                 if let Some(g) = out.last_mut() { g["count"] = json!(g["count"].as_u64().unwrap_or(1) + 1); }
             } else {
-                out.push(json!({ "peer": v.peer, "counter": v.counter, "at": v.at, "count": 1 }));
+                out.push(json!({ "peer": v.peer, "counter": v.counter, "at": v.at, "count": 1, "mine": v.peer == mine }));
             }
             last = Some((v.peer, v.at));
         }
@@ -4025,7 +4026,7 @@ pub(crate) mod tests {
         assert!(!versions.is_empty() && versions.len() <= 200);
         // everything made within five minutes by this device is one group, whose newest place is now
         assert_eq!(versions.len(), 1);
-        assert!(versions[0]["count"].as_u64().unwrap() >= 3);
+        assert!(versions[0]["count"].as_u64().unwrap() >= 3 && versions[0]["mine"] == true);
         let now = p.handle(&json!({ "do": "history_view", "page": page, "peer": versions[0]["peer"], "counter": versions[0]["counter"] })).unwrap();
         assert_eq!(now["blocks"].as_array().unwrap().len(), 2);
         // the very first place: from the raw history, the oldest change

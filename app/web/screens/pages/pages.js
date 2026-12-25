@@ -28,7 +28,6 @@ import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
 import { lines, place, sheet, step as cellStep, tableEl, tooMuch } from "./table.js";
 import { handle } from "./handle.js";
-import { history } from "./history.js";
 import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
 import { steps } from "./undo.js";
 
@@ -194,7 +193,8 @@ function drawTaken({ mirror, title, icon: field }, data) {
 // page is taken back, or made again. The app does it, then the page is read
 function turnBack(kind) {
   const v = view;
-  if (!v?.title.isConnected || composing) return;
+  // (not while another time of the page is looked at)
+  if (!v?.title.isConnected || composing || pastShown()) return;
   closeSlash();
   step.cut();
   reads.next(async () => {
@@ -698,14 +698,54 @@ function iconPicker(page, current) {
   } });
 }
 
-// the page's past: when it changed, how it looked then, and putting it back
-async function historyPopup(page) {
+// the page's past, in a bar beside it: { panel, shut, past } while it is open
+let past = null;
+async function historyBar(page) {
   await flush();
-  history(page, { ask, fail, el, icon, popup, painted, then: () => go("pages", { page }) });
+  const live = document.querySelector(".pages-screen .pbody");
+  if (shown !== page || !live) return;
+  if (past?.panel.isConnected) { past.shut(); return; }
+  document.querySelector(".cpanel")?.remove();
+  const { history } = await import("./past.js");
+  past = history(page, { ask, fail, live, draw: (lines) => pastEl(page, lines), gone: () => { past = null; }, copied: () => toast("Copied"),
+    put: (words) => { go("pages", { page }); toast(words, "", () => turnBack("undo")); } });
+  document.querySelector(".pages-screen").append(past.panel);
+}
+const pastShown = () => Boolean(past?.panel.isConnected && past.past());
+// The page with the lines of another time, drawn as the page is: only read, and
+// copied from. `lines`: [{ b, how }]
+const focusNone = () => null;
+function pastEl(page, lines) {
+  const of = (gone) => ({ id: page, blocks: lines.filter((x) => (x.how === "gone") === gone).map((x) => (x.b.inline ? { ...x.b, inline: false } : x.b)) });
+  const kept = of(false), gone = of(true), at = { true: 0, false: 0 };
+  const rows = lines.map(({ b, how }) => {
+    const on = how === "gone" ? gone : kept, i = at[how === "gone"]++, row = blockEl(on.blocks[i], on, i, focusNone);
+    if (how) { row.classList.add(`h${how}`); row.prepend(el("span", { className: "hsaid", text: `${{ new: "New", changed: "Changed", gone: "Taken out" }[how]}: ` })); }
+    return row;
+  });
+  const deep = depths(lines.map((x) => x.b));
+  rows.forEach((r, i) => { if (deep[i]) r.classList.add(`in${deep[i]}`); });
+  const n = tree.find((x) => x.id === page);
+  const body = el("div", { className: "blocks", ariaLabel: "The page then" }, ...rows);
+  for (const x of [body, ...body.querySelectorAll("*")]) {
+    delete x.dataset.id;
+    if (x.isContentEditable || x.contentEditable === "plaintext-only") { x.contentEditable = "false"; x.role = null; x.dataset.placeholder = ""; }
+    if (/^(BUTTON|INPUT|SELECT|C-.*)$/.test(x.tagName)) x.inert = true;
+  }
+  // nothing in it is pressed; words can be chosen, films and sounds played
+  for (const type of ["click", "pointerdown", "mousedown", "keydown", "input", "beforeinput", "change", "paste", "drop"]) {
+    body.addEventListener(type, (e) => { if (!e.target.closest("video, audio")) { e.stopPropagation(); if (type === "click") e.preventDefault(); } }, true);
+  }
+  // (in its own size, so that the title stays where it is)
+  const head = iconButton({ current: n?.icon ?? "", used: () => [], choose: () => null });
+  head.inert = true;
+  if (!n?.icon) head.classList.add("pthenbare");
+  return el("article", { className: "pbody pthen" }, head, el("h1", { className: "ptitle", text: n?.title || "Untitled" }), body);
 }
 
 // the page's comment threads, in a panel beside the page
 async function commentsPanel(page) {
+  past?.shut();
   document.querySelector(".cpanel")?.remove();
   const panel = el("aside", { className: "cpanel", ariaLabel: "Comments",
     onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); panel.remove(); } } });
@@ -749,7 +789,7 @@ function menuOf(page, spaces) {
     words && { label: "Undo", icon: "undo", run: () => turnBack("undo") },
     words && { label: "Redo", icon: "redo", run: () => turnBack("redo") },
     words && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
-    words && { label: "History", icon: "clock", run: () => historyPopup(page) },
+    words && { label: "History", icon: "clock", run: () => historyBar(page) },
     !node?.row && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
     { label: "Copy link", icon: "clip", run: () => copyAddress(page) },
     words && { label: "Export", icon: "file", run: () => exportPopup(page) },
@@ -1740,7 +1780,7 @@ const ACTS = {
   down: (b, mirror) => moveBeside(b, mirror, 1),
   delete: (b, mirror) => dropLine(b, mirror),
   comment: async () => { await commentsPanel(shown); document.querySelector(".cpanel .cnew textarea")?.focus(); },
-  history: () => historyPopup(shown),
+  history: () => historyBar(shown),
   export: () => exportPopup(shown),
   address: () => copyAddress(shown),
 };
@@ -2009,6 +2049,7 @@ export const pages = {
     return wrap;
   },
   back() {
+    if (past?.panel.isConnected) { past.shut(); return true; }
     if (stepBack()) return true;
     if (!inPage || !narrow.matches) return false;
     go("pages");
