@@ -112,7 +112,7 @@ pub fn open_file(device: &Device, name: String) -> Result<u64, String> {
 fn keep(device: &Device, id: u64, kept: Kept) -> Result<(), String> {
     let s = device.this_sitting().ok_or("locked")?;
     s.memory(|o: &mut Open| {
-        let Open(open, files) = o;
+        let Open(open, files, _) = o;
         // those closed since are let go
         files.retain(|id, _| open.get(*id).is_some());
         files.insert(id, kept);
