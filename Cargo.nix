@@ -5715,7 +5715,7 @@ rec {
           }
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/tauri; };
-        libName = "commonty_app";type = [ "staticlib" "cdylib" "rlib" ];
+        libName = "commonty_app";type = [ "cdylib" "rlib" ];
         dependencies = [
           {
             name = "base64";
@@ -7347,6 +7347,10 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
           }
@@ -7381,10 +7385,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-app-core";
-            packageId = "commonty-app-core";
-          }
           {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
@@ -7596,6 +7596,10 @@ rec {
         libName = "commonty_app_projects";
         dependencies = [
           {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
           }
@@ -7643,10 +7647,6 @@ rec {
           {
             name = "commonty-app-authn";
             packageId = "commonty-app-authn";
-          }
-          {
-            name = "commonty-app-core";
-            packageId = "commonty-app-core";
           }
           {
             name = "commonty-app-device";

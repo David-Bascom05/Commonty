@@ -552,6 +552,68 @@ the document model in JavaScript).
 - Undo is per device and undoes only that device's own edits (the
   engine's undo manager with the local origin), grouped by 500 ms.
 
+### Pages inside a page
+
+- `/page` makes a page inside the open one, puts a line for it where the
+  cursor is and opens it with the cursor in its title. `/table` does the
+  same with a database. The line shows the page's icon and title as they
+  are now, and a click opens it. Back returns to the same place.
+- The line is a block of the kind `page`, whose property `page` names the
+  page. It says only where the page stands: which pages are inside is said
+  by the sidebar document alone. What follows from that, on every device
+  alike and without a write when a page is read:
+  - a page inside without a line stands at the end;
+  - a line for a page that is not inside (deleted, or moved in the
+    sidebar) is not shown, and stands there again when the page is back;
+  - of two lines for one page, written on two devices at once, the first
+    is shown, and the other goes when the line is next moved.
+- Deleting the line deletes the page: it goes to Deleted, with the pages in
+  it. What another device writes in it meanwhile is taken, and is there when
+  it is put back; a page put in it meanwhile stands at the top.
+- A version put back changes where the lines stand, never which pages are
+  inside. An export has the title in the line's place.
+- Duplicate copies a page with every page and table in it, right behind it:
+  words with their marks, rows, columns and views. Lines and relations
+  between what is copied lead to the copies, others to where they led.
+  Comments and history stay with the page.
+- A copy names the files of the page it was made of, which are not stored
+  twice (below).
+- An app from before lines (0.14 and older) shows one as an empty line of
+  text, and the page in its sidebar as always. Words typed in that line
+  stand under it, as text. Deleting that line there deletes no page: it
+  stands at the end.
+
+## Files of a page
+
+- A file put into a page from a device (`/file`, dropped or pasted) is the
+  page's own: `.commonty/pages/<page>/f/<random>/<name>`, as it was, in no
+  other app. A block of the kind `file` names it, with its size.
+- It is on this device's disk, whole and sealed, before the block is
+  written, and goes to storage behind that: adding one waits for no sync and
+  no connection. Where the disk is full nothing is added, and it is said.
+  Another device shows a file it has not been sent yet as not here yet.
+- One drop or paste holds 100 MB at most; picked files have no limit of
+  their own.
+- Taking the block out, or deleting the page, takes no file: Undo, history
+  and Put back find it. A copy of a page names the same file.
+- Adding one costs the size of the file, whatever else there is.
+
+## Links to pages
+
+- "@" or "[[" in a text, with what a page is called behind it, makes a link
+  to that page; so does pasting a page's link (Copy link in its menu,
+  `commonty://page/<page>`). It moves nothing: a line (above) is where a page
+  stands, a link only leads there.
+- It is words in the text with a mark that names the page. The words are the
+  title the page had then, and each drawing says beside them what it is
+  called now: a page that is renamed writes in no other. One that is deleted
+  is shown as that, and as before once it is back.
+- A page lists the pages that link to it, with the words that do. They are
+  found by reading the blocks of every page, as the search does.
+- In a copy, links between the pages copied lead to the copies.
+- An app that does not know links (0.14 and older) shows the words.
+- A line parted by Enter or joined by Backspace keeps its marks and links.
+
 ## Comments, mentions and assigning
 
 - A comment thread is anchored to a range of the page's text by two stable
@@ -577,8 +639,8 @@ the document model in JavaScript).
   nothing else of its space. Someone the page reaches but who could not see
   the file sees it all the same, as the embed's author chose; taking the
   embed out ends the read.
-- Images and files dropped into a page are stored in the page's
-  namespace. Pages never appear in the Files drive.
+- Files put into a page are the page's own (Files of a page, above). Pages
+  never appear in the Files drive.
 - Link previews (bookmarks) are fetched once by the device that adds them
   and stored in the block; readers fetch nothing from the site.
 
@@ -789,3 +851,29 @@ Built:
 
 Not yet: everything from step 2 of the build plan on (storage and sync in
 the app, the `live` frame, boundaries as namespaces, the window).
+
+Not yet: Delete for good, for a page in Deleted. The words, the files and
+their space go, or the button does not say so. What it takes:
+
+1. Storage erases a list of paths at once, with every version of each.
+2. It keeps to storage's rule on how long what is deleted can be recovered
+   (storage.md, Deletion-recovery requirement): where that holds, the page is
+   said to be gone from a day on, not at once.
+3. Storage says when every box has erased its pieces, a box that was off
+   too. Until then the page is shown as being deleted.
+4. All that holds the page goes: its updates and snapshots, its comments,
+   its files, and the same for every page in it. A file that another page
+   shows stays.
+5. The sidebar document, which has titles and icons in its history, is
+   written anew without them, and every device goes over to the new one.
+6. A lasting mark says that the page is gone: no device takes it in or sends
+   it again.
+7. Copies are pages of their own, and exports are the person's files: they
+   stay, and the question says so.
+8. Each device lets go of what it holds, in memory, on its disk and in
+   storage's cache, at its next sync. A device that never syncs again keeps
+   its own, and the question says so.
+9. Words written on another device that knew nothing of it are shown to the
+   person there before they go, never dropped unsaid.
+10. Every device of the account runs an app that knows the mark, before it is
+    offered.

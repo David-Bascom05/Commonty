@@ -23,6 +23,10 @@ pub struct Name {
 
 impl Name {
     pub fn parse(name: &str) -> Option<Name> {
+        // what Files hides and what is read here are one rule
+        if !commonty_app_core::apps::own_file(name) {
+            return None;
+        }
         let mut parts = name.strip_prefix("projects/")?.split('/');
         let money = match parts.next()? {
             "teams" => false,

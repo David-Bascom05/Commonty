@@ -8,8 +8,11 @@ use serde_json::json;
 use you::YOU;
 
 const WHO: &str = "ann";
+const T: &str = "0123456789abcdef0123456789abcdef";
 
 fn unlocked(dir: &std::path::Path) -> Device {
+    // as at the app's start: whatever test runs first or alone
+    register();
     let d = alone(dir);
     d.unlock(Some(PIN)).unwrap();
     d
@@ -35,6 +38,17 @@ fn put(d: &Device, name: &str, bytes: &[u8]) {
     })
     .unwrap();
     Hooks.synced(d, &commonty_app_device::reads::services_of(name).into_iter().collect());
+    read_behind(d);
+}
+
+// what a sync brought is read behind the window: until that is over
+fn read_behind(d: &Device) {
+    catch_up(&d.this_sitting().unwrap(), WHO);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while d.this_sitting().unwrap().memory(|o: &mut Open| o.reading).unwrap() {
+        assert!(std::time::Instant::now() < until, "still reading");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 fn titles(d: &Device, team: &str) -> BTreeSet<String> {
@@ -43,7 +57,7 @@ fn titles(d: &Device, team: &str) -> BTreeSet<String> {
 
 fn log_on(d: &Device) -> SavedLog {
     let me = files(d).unwrap().0;
-    let mut log = log_of(d, &me, "t", "", false);
+    let mut log = log_of(d, &me, T, "", false);
     for name in files(d).unwrap().1.keys() {
         let (parts, on) = parts(d, name).unwrap();
         for p in parts {
@@ -57,7 +71,7 @@ fn log_on(d: &Device) -> SavedLog {
 fn the_saved_log_holds_what_every_log_promises() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let me = peer_of(&files(&d).unwrap().0, "t");
+    let me = peer_of(&files(&d).unwrap().0, T);
     let open = || Box::new(log_on(&d)) as Box<dyn Log>;
     testing::a_change_is_kept_once_and_found_by_its_stamp(open(), me);
     testing::changes_come_back_in_the_order_they_were_taken(open(), me);
@@ -70,7 +84,7 @@ fn the_saved_log_holds_what_every_log_promises() {
 fn a_long_log_is_many_files_and_comes_back_whole() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let me = peer_of(&files(&d).unwrap().0, "t");
+    let me = peer_of(&files(&d).unwrap().0, T);
     let long = "x".repeat(20 << 10);
     let mut log = log_on(&d);
     // one by one, then many at once, as an import
@@ -95,8 +109,8 @@ fn a_persons_own_projects_folder_is_left_to_them() {
     use commonty_app_core::apps::own_file;
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
-    let theirs = ["music/song.mp3", "projects/house/plan.pdf", "projects/teams/house/plan.txt", "projects/teams/notes"];
-    for n in &theirs[..3] {
+    let theirs = ["music/song.mp3", "projects/house/plan.pdf", "projects/teams/house/0123456789abcdef/3", "projects/teams/house/plan.txt", "projects/teams/notes"];
+    for n in &theirs[..4] {
         put(&d, n, n.as_bytes());
     }
     let seen = || {
@@ -104,13 +118,13 @@ fn a_persons_own_projects_folder_is_left_to_them() {
         v.sort();
         v
     };
-    assert_eq!(seen(), theirs[..3]);
+    assert_eq!(seen(), theirs[..4], "before first use");
     let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "s1" })).unwrap());
     ask(&d, json!({ "do": "create", "team": team, "title": "Paint the door" })).unwrap();
     let project = id(ask(&d, json!({ "do": "newProject", "team": team, "name": "Move" })).unwrap());
     ask(&d, json!({ "do": "addCost", "team": team, "project": project, "amount": 40, "what": "Paint" })).unwrap();
     ask(&d, json!({ "do": "setReach", "kind": "assigned", "reach": "off" })).unwrap();
-    put(&d, theirs[3], theirs[3].as_bytes());
+    put(&d, theirs[4], theirs[4].as_bytes());
     again(&d);
     assert_eq!(titles(&d, &team), ["Paint the door".to_string()].into());
     assert_eq!(seen(), theirs);
@@ -216,6 +230,25 @@ fn a_file_that_cannot_be_read_stops_projects_and_is_not_written_over() {
 }
 
 #[test]
+fn what_another_device_wrote_and_cannot_be_read_yet_holds_up_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
+    let name = Name { team: team.clone(), money: false, peer: 5, n: 0 }.to_string();
+    // named by a sync, and not to be read now
+    put(&d, &name, b"junk");
+    ask(&d, json!({ "do": "create", "team": team, "title": "Here" })).unwrap();
+    assert_eq!(titles(&d, &team), ["Here".to_string()].into());
+    // it can be read: in by itself, beside what was made meanwhile
+    put(&d, &name, json!({ "v": 1, "team": team, "space": "", "changes": [testing::change(1, 5, "a")] }).to_string().as_bytes());
+    read_behind(&d);
+    let held = || with(&d, WHO, |w| w.teams[0].team.changes().iter().any(|c| c.stamp.peer == 5)).unwrap();
+    assert!(held());
+    again(&d);
+    assert!(held() && titles(&d, &team).contains("Here"));
+}
+
+#[test]
 fn a_change_that_is_not_on_the_disk_is_not_said_to_be_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let d = unlocked(tmp.path());
@@ -267,4 +300,48 @@ fn a_locked_app_answers_nothing_and_asks_no_service() {
     let d = alone(tmp.path());
     assert_eq!(handle(&d, &json!({ "do": "home" })).unwrap_err(), "locked");
     assert_eq!(import_api(&d, &json!({ "do": "importApi", "format": "github", "repo": "me/x", "token": "x" })).unwrap_err(), "locked");
+}
+
+// every word of an answer the first version gave is in today's; today's may say more
+fn says_as_much(now: &Value, then: &Value, at: &str) {
+    match (now, then) {
+        (Value::Object(n), Value::Object(t)) => t.iter().for_each(|(k, v)| says_as_much(n.get(k).unwrap_or(&Value::Null), v, &format!("{at}.{k}"))),
+        (Value::Array(n), Value::Array(t)) => {
+            assert_eq!(n.len(), t.len(), "{at}");
+            n.iter().zip(t).enumerate().for_each(|(i, (n, t))| says_as_much(n, t, &format!("{at}[{i}]")));
+        }
+        _ => assert_eq!(now, then, "{at}"),
+    }
+}
+
+// first.json: the files the version David tried first (70805d665) wrote, with
+// the answers it gave. They are read whole, written on, and read again
+#[test]
+fn what_the_first_version_wrote_is_read_whole_and_written_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let first: Value = serde_json::from_str(include_str!("first.json")).unwrap();
+    let team = first["team"].as_str().unwrap();
+    let files = first["files"].as_object().unwrap();
+    for (name, text) in files {
+        assert!(commonty_app_core::apps::own_file(name), "{name}");
+        put(&d, name, &serde_json::to_vec(text).unwrap());
+    }
+    let made: Vec<&str> = first["issues"].as_array().unwrap().iter().map(|v| v["issue"]["id"].as_str().unwrap()).collect();
+    let same = || {
+        for (i, then) in made.iter().zip(first["issues"].as_array().unwrap()) {
+            says_as_much(&ask(&d, json!({ "do": "issue", "id": i })).unwrap(), then, i);
+        }
+        says_as_much(&ask(&d, json!({ "do": "money", "team": team })).unwrap()["costs"], &first["costs"], "costs");
+        says_as_much(&ask(&d, json!({ "do": "notifySettings" })).unwrap()["kinds"], &first["kinds"], "kinds");
+    };
+    same();
+    again(&d);
+    same();
+    let new = id(ask(&d, json!({ "do": "create", "team": team, "title": "Hang the lamp" })).unwrap());
+    ask(&d, json!({ "do": "set", "ids": [made[2]], "field": "title", "value": "Order the tiles" })).unwrap();
+    again(&d);
+    let keys: BTreeSet<String> = made.iter().copied().chain([&*new]).map(|i| ask(&d, json!({ "do": "issue", "id": i })).unwrap()["issue"]["key"].as_str().unwrap().to_string()).collect();
+    assert_eq!(keys.len(), made.len() + 1, "{keys:?}");
+    assert_eq!(titles(&d, team), ["Paint the door", "Mend the gate", "Order the tiles", "Hang the lamp"].map(String::from).into());
 }

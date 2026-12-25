@@ -306,6 +306,13 @@ impl Arbiter for Worker {
         (r.stripe.is_some() == stripes && r.matches(lease) && self.trusts(&r)).then_some(r)
     }
 
+    // a Worker that knows no `release` keeps the claim its ten minutes
+    fn release(&self, lease: &Lease, _by: u64) {
+        let by_stripe = self.by_stripe.lock().unwrap_or_else(|e| e.into_inner()).remove(lease);
+        let name = if by_stripe { stripe_lease_name(lease) } else { lease_name(lease) };
+        let _ = self.call("release", json!({ "lease": name, "owner": hex(&lease.owner) }));
+    }
+
     fn trusts(&self, r: &Receipt) -> bool {
         self.receipts.is_some_and(|k| r.signed_by(&k))
     }

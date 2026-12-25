@@ -76,7 +76,11 @@ pub fn tray(app: &tauri::App) -> tauri::Result<()> {
             // the state, and the window never waits on it
             "lock" => {
                 let app = app.clone();
-                std::thread::spawn(move || crate::leaving::lock(&app, Why::Asked));
+                std::thread::spawn(move || {
+                    if !crate::leaving::asks(&app, "lock") {
+                        app.state::<Device>().lock(Why::Asked)
+                    }
+                });
             }
             "quit" => {
                 let app = app.clone();

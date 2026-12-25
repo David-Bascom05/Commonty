@@ -13,6 +13,7 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
+pub mod attach;
 pub mod pages;
 pub mod pages_boxes;
 pub mod pages_md;
@@ -62,7 +63,7 @@ fn read_prefs(p: &mut Pages, b: &Boxes) {
 
 /// What the window may change in Pages: saved at once, and in storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -82,6 +83,7 @@ pub trait PagesExt {
 fn open_with(dir: PathBuf, client: &Client, saves: &Arc<Folder>) -> Result<Open, String> {
     let (me, seal) = (client.device_key().public(), client.device_key().seal_public());
     let b = Boxes { client, saves: saves.clone(), dir: &dir, seal };
+    attach::tidy(&dir);
     let mut pages = restored(&b)?;
     read_prefs(&mut pages, &b);
     if let Err(e) = pages.pull(&b) { eprintln!("pages: read what is stored: {e}"); }
@@ -91,6 +93,7 @@ fn open_with(dir: PathBuf, client: &Client, saves: &Arc<Folder>) -> Result<Open,
 
 impl PagesExt for Device {
     fn pages(&self, action: &Value) -> Result<Value, String> {
+        if let Some(done) = attach::action(self, action) { return done; }
         self.unlocked_here()?;
         let s = self.this_sitting().ok_or("locked")?;
         let (client, saves) = (self.read_copy()?, folder(&self.storage_dir()));
@@ -207,6 +210,8 @@ impl commonty_app_device::hooks::Service for PagesService {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
     fn after_sync(&self, device: &Device) {
+        // a page's files before the words that name them. Nothing here holds up the words
+        attach::give_now(device);
         let (Some(sitting), Ok(client)) = (device.this_sitting(), device.read_copy()) else { return };
         sync_pages(&sitting, &client);
     }
@@ -227,6 +232,7 @@ pub fn register() {
 
 /// What this crate adds to the device
 pub mod prelude {
+    pub use crate::attach::PageFilesExt;
     pub use crate::PagesExt;
 }
 
@@ -234,6 +240,8 @@ pub mod prelude {
 mod e2e_hold;
 #[cfg(all(test, unix))]
 mod e2e_kept;
+#[cfg(all(test, unix))]
+mod e2e_files;
 #[cfg(test)]
 mod e2e_open_page;
 
@@ -290,6 +298,7 @@ mod tests {
 
     fn sync_by(held: Documents, dir: &std::path::Path, client: &mut Client) -> bool {
         let saves = folder(client.dir());
+        if let Err(e) = attach::give(client, &dir.join("pages")) { eprintln!("{e}"); }
         saves.give(client, true);
         let came = super::sync_open(held, dir, client, &saves);
         saves.give(client, true);
