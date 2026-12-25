@@ -290,7 +290,7 @@ export const passwordsSettings = {
         return r;
       })) : el("div", { className: "empty", text: "Nobody" })));
       const who = el("c-field", { id: "emergency-who", label: "Their username" });
-      const wait = el("select", { ariaLabel: "Wait" }, ...[1, 3, 7, 14, 30, 90].map((d) => el("option", { value: String(d), text: `${d} day${d > 1 ? "s" : ""}`, selected: d === emergency.defaultWait })));
+      const wait = el("c-select", { label: "Wait", options: [1, 3, 7, 14, 30, 90].map((d) => ({ value: String(d), label: `${d} day${d > 1 ? "s" : ""}` })), value: String(emergency.defaultWait) });
       parts.push(section("Give access", el("div", { className: "rows-form" }, who, wait,
         el("c-button", { label: "Give access", onclick: async () => {
           if (!who.value.trim()) { fail("Say who"); return; }
