@@ -45,17 +45,20 @@
 #monty .m-z { position: absolute; right: -4px; top: -16px; font: 700 13px var(--sans); color: var(--ink-2); text-shadow: 0 0 2px #fff; opacity: 0; pointer-events: none; }
 #monty:is(.m-look, .m-peek) [data-face="sleepy"] .m-z { animation: m-z 2.2s ease-out .4s infinite; }
 
-/* a hat on its days, on while he looks up or peeks */
-#monty .m-hat { position: absolute; left: 12px; top: -21px; width: 30px; height: 24px; transform: rotate(-10deg); opacity: 0; transition: opacity .3s; pointer-events: none; background: center / contain no-repeat; }
+/* a hat on its days, all day, over the edge of his head on every side */
+#monty .m-hat { position: absolute; left: -6px; top: -30px; width: 66px; height: 48px; transform: rotate(-7deg); opacity: 0; transition: opacity .3s; pointer-events: none; background: center / contain no-repeat; }
 #monty [data-hat="party"] .m-hat { background-image: url(party.svg); }
 #monty [data-hat="witch"] .m-hat { background-image: url(witch.svg); }
 #monty [data-hat="santa"] .m-hat { background-image: url(santa.svg); }
-#monty.m-look .m-hat { opacity: 1; }
+#monty [data-hat] .m-hat { opacity: 1; }
+/* and his face a little lower, clear of the brim */
+#monty [data-hat] .m-eyes { top: -8px; }
+#monty.m-look [data-hat] .m-mark { transform: translateY(12px) scale(.5); }
 
 /* the peek: he leans out, looks around, blinks, and ducks back */
 #monty.m-tucked.m-peek .m-btn { animation: m-peek 4.6s cubic-bezier(.35, .1, .25, 1) both; transition: none; visibility: visible; pointer-events: auto; }
 #monty.m-peek .m-mark { animation: m-mouth 4.6s ease-in-out both; }
-#monty.m-peek :is(.m-eyes, .m-hat) { animation: m-eyes 4.6s both; }
+#monty.m-peek .m-eyes { animation: m-eyes 4.6s both; }
 #monty.m-peek .m-pupil { animation: m-glance 4.6s ease-in-out both; }
 #monty.m-peek .m-lid { animation: m-blink 4.6s both; }
 @keyframes m-peek {

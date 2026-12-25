@@ -22,6 +22,8 @@ const APP = `
     if (name === "status") return Promise.resolve({ setUp: true, unlocked: true, username: "ann", account: { name: "ann" }, apps: ["mail", "files", "photos", "movies"], settings: {} });
     if (name === "monty") {
       window.__asked.push(args.action.do);
+      if (args.action.do === "shown") return Promise.resolve({ kept: { day: 9, wait: 900 } });
+      if (args.action.do === "face") window.__told = args.action;
       if (args.action.do === "face") return Promise.resolve({ ...window.__face, tucked: false });
       if (args.action.do === "send") return Promise.resolve({ events: [{ t: "no-model" }] });
       return Promise.resolve({});
@@ -258,6 +260,49 @@ async function main(web, chromium, pictures) {
     await p.key(" ", 32, " ");
     await p.rest();
     hold(!(await p.run(isTucked)) && !(await p.run(panelOpen)), "Space brings him back and opens nothing");
+
+    // his hat, on its days: on the still button, through a look, off with neither
+    const HAT = "(() => { const b = document.querySelector('#monty .m-btn'), h = getComputedStyle(b.querySelector('.m-hat')); return b.dataset.hat === 'santa' && Number(h.opacity) === 1 && h.backgroundImage.includes('santa.svg'); })()";
+    const q = await page(b, { script: `${APP}
+      window.__face = { face: null, hat: 'santa', kept: { day: 9, wait: 700 } };
+      window.setInterval = ((real) => (f, ms) => { if (ms === 5000 || ms === 60000) { window.__tick = f; return 0; } return real(f, ms); })(window.setInterval);` });
+    await q.open(site.url);
+    await q.until(up);
+    await q.rest();
+    hold(await q.run(HAT), "he wears his hat at rest");
+    await keep("hat-rest", await q.shot());
+    await q.move(300, 300);
+    await q.run("document.hasFocus = () => true; window.__face = { ...window.__face, face: { t: 'eyes', look: 'happy', ms: 2500 } }; window.__asked = []; document.querySelector('input[type=search]')?.focus(); window.__tick()");
+    await q.rest();
+    hold(await q.run(HAT) && await q.run("document.querySelector('#monty').classList.contains('m-look')"), "and as he looks up");
+    await keep("hat-look", await q.shot());
+    hold(await q.run("__told.visible && !__told.other_app_front && !__told.form_focus && __told.idle_s < 5 && __told.kept.wait === 700"), "a field that only has the focus does not hold him back, and what was kept is told");
+    await new Promise((r) => setTimeout(r, 3200));
+    hold(await q.run(HAT) && !(await q.run("document.querySelector('#monty').classList.contains('m-look')")), "and afterwards");
+    hold(await q.run("__asked.filter((a) => a === 'shown').length === 1 && JSON.parse(localStorage.getItem('monty-face')).wait === 900"), "a look he had is told once, and what is kept follows");
+    await q.run("window.__asked = []; document.hasFocus = () => false; window.__tick(); document.hasFocus = () => true");
+    hold(await q.run("__asked.length === 0"), "nothing is asked while another window is in front");
+    // something over him: not a look, and none told
+    await q.run("(() => { const d = document.createElement('div'); d.className = 'c-veil'; d.style.cssText = 'position:fixed;inset:0;z-index:50'; document.body.append(d); })(); window.__tick()");
+    await q.rest();
+    hold(await q.run("__told.modal && !__asked.includes('shown') && !document.querySelector('#monty').classList.contains('m-look')"), "under a dialog he does not look up, and it is not counted");
+    await q.run("document.querySelector('body > .c-veil').remove(); window.__asked = []; window.dispatchEvent(new Event('focus'))");
+    await q.rest();
+    hold(await q.run("__asked.includes('shown') && document.querySelector('#monty').classList.contains('m-look')"), "a look that was due comes as soon as the member is back");
+    // every hat over every face, asked again and again as the app does
+    const plain = "!document.querySelector('#monty .m-btn').dataset.face";
+    await q.until(plain);
+    for (const hat of ["santa", "witch", "party"]) for (const [face, look] of [["eyes", "look"], ["eyes", "wink"], ["eyes", "surprised"], ["eyes", "happy"], ["sleepy", "sleepy"]]) {
+      await q.run(`window.__face = { hat: '${hat}', face: { t: '${face}', look: '${look}', ms: 700 }, kept: {} }; window.__tick()`);
+      await q.until("document.querySelector('#monty').classList.contains('m-look')");
+      await new Promise((r) => setTimeout(r, 400));
+      const on = `(() => { const b = document.querySelector('#monty .m-btn'), h = getComputedStyle(b.querySelector('.m-hat')); return b.dataset.hat === '${hat}' && h.opacity === '1' && h.backgroundImage.includes('${hat}.svg'); })()`;
+      const during = await q.run(`${on} && document.querySelector('#monty .m-btn').dataset.face === '${look}'`);
+      await keep(`hat-${hat}-${look}`, await q.shot());
+      await q.until(plain);
+      hold(during && await q.run(on), `the ${hat} hat stays on over ${look}`);
+    }
+    await q.close();
 
     // his peek: he shows, he goes, and a press on him opens nothing either
     await p.run("document.querySelector('#monty .m-arrow').click(); window.__m = document.querySelector('#monty'); 0");

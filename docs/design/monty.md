@@ -774,15 +774,17 @@ with the app's own vector art; no animation library.
 
 ### Face events
 
-- Every 20 to 60 minutes of use (a random wait, drawn again each time; time
-  counts only while the window is visible and the member did something in the
-  last two minutes), at most 3 a day (local day), the button grows eyes
+- Every 10 to 30 minutes of use (a random wait, drawn again each time; time
+  counts only while the window is in front and the member did something in the
+  last half minute; it is kept over a restart), at most 10 a day (local day), the button grows eyes
   over the chat-mark mouth, with one random look of four (look, wink,
   surprised, happy). The pupils follow the pointer, or a finger, for about
   5 s, then the eyes fade back into the plain button.
 - Never while the panel is open, a routine's `point` is running, a modal or
-  an ask card is showing, a form field has focus, or another app is in front
-  of the window.
+  an ask card is showing, a film, a photo or anything else has the window or
+  lies over him, the member is typing (a field that only has the focus is not
+  that), or another app is in front of the window. A look that comes due then
+  waits for the next good moment; it counts only once it was shown.
 - Sleepy: between 23:00 and 06:00 local time his eyes are half closed and a
   small "z" floats up beside the button, in place of the four looks and as
   long as they last.
@@ -797,7 +799,7 @@ party   31 Dec to 1 Jan
 
   If two overlap the later row wins; the table has a test that every day of
   the year picks at most one. On those days he wears the hat, tilted
-  on top of the button, while he looks up or peeks; the plain button has none.
+  on top of the button, all day long: still, looking up and as he peeks.
 - Birthday: the profile gets an optional birthday (month and day; the year is
   never asked or stored); stored in the account's sealed profile, read on the
   device, never sent anywhere. On that day, once, at the first unlock, a
