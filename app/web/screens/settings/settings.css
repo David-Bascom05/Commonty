@@ -10,8 +10,7 @@
 /* the gap between sections: the tab's own, and the same between sections
    grouped inside one of its parts */
 .settings { --sect-gap: 36px; }
-.settings .tab { display: flex; flex-direction: column; gap: var(--sect-gap); }
-.settings :not(.tab, .org-pair) > .sect + .sect { margin-top: var(--sect-gap); }
+.settings :not(.tab) > .sect + .sect { margin-top: var(--sect-gap); }
 .me-line { display: flex; align-items: center; gap: 16px; }
 .me-line .avatar { width: 44px; height: 44px; font-size: 18px; }
 .me-line .names { display: flex; flex-direction: column; gap: 2px; }
@@ -69,10 +68,11 @@
 .licence-text { white-space: pre-wrap; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
 
 /* Network: the networks side by side, a forward's fields on one line */
-.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 .network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
 .network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+c-sections > .link-back { margin-bottom: var(--s4); }
 .link-back:hover { text-decoration: underline; }
 .sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
 .sub-pin { display: flex; align-items: center; gap: var(--s3); }

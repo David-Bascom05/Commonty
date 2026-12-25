@@ -60,7 +60,7 @@ function systemRow(s, done) {
 }
 
 export function networkTab() {
-  const body = el("div", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
+  const body = el("c-sections", { className: "tab network-tab" }, el("div", { className: "empty", text: "Loading…" }));
   const draw = () => ask({ do: "status" }).then((s) => {
     const nets = s.networks.length ? s.networks.map(networkCard) : [el("div", { className: "empty", text: "No networks yet" })];
     const fwds = el("div", { className: "card rows" }, ...s.forwards.map((f) => {

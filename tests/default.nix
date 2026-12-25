@@ -1040,6 +1040,20 @@ in
         cat log
         mv log $out
       '';
+  # every app's settings in a real Chromium at five widths: across the window,
+  # sections side by side where two fit (tests/window/widths.mjs)
+  widths-window =
+    pkgs.runCommand "widths-window"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        # Chromium ends where it finds no font for a field of the system's
+        export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+        HOME=$TMPDIR node ${./window}/widths.mjs ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share

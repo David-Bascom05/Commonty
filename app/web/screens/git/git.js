@@ -1340,11 +1340,11 @@ function settings(p, host, root) {
       repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
       el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
     const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
-    main.append(
+    main.append(el("c-sections", {},
       el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
       el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
       ...ciSettings(p, host),
-      el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
+      el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm)));
   });
 }
 

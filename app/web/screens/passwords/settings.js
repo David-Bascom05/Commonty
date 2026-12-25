@@ -68,7 +68,7 @@ export const passwordsSettings = {
   frame: "app",
   service: "Passwords",
   render() {
-    const body = el("div", { className: "pw-set" }, el("div", { className: "empty", text: "" }));
+    const body = el("c-sections", {}, el("div", { className: "empty", text: "" }));
     let page = "main";
     let last = null;
     const act = async (action, done) => {
@@ -274,6 +274,6 @@ export const passwordsSettings = {
     ask({ do: "status" }).then(draw).catch((e) => {
       body.replaceChildren(says(el("div", { className: "empty" }), `Passwords could not be read: ${e}`));
     });
-    return body;
+    return el("div", { className: "pw-set" }, body);
   },
 };

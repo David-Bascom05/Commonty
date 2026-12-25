@@ -221,27 +221,23 @@ window.__layoutCheck = (scope = document.body) => {
     if (it.node.nodeType === 3 && /^(null|undefined|NaN|\[object Object\])$/.test(it.node.data.trim())) out.add(`a stray word: ${say(it.node)}`);
   }
 
-  // Settings: one section after another, with nothing between them, keeps
-  // the standard gap (--sect-gap), however the sections are grouped
+  // Settings: one section under another, with nothing between them, keeps the
+  // standard gap (--sect-gap), however the sections are grouped. Under is what
+  // is seen: sections can lie in two columns, so each is measured from the
+  // lowest one above it that is over any of its width
   const settings = document.querySelector(".settings");
   if (settings && shown(settings)) {
     const want = parseFloat(css(settings).getPropertyValue("--sect-gap"));
-    const sects = [...settings.querySelectorAll(".sect")].filter((e) => shown(e) && e.getBoundingClientRect().height);
-    for (let i = 0; i + 1 < sects.length; i++) {
-      const a = sects[i], b = sects[i + 1];
-      if (a.contains(b)) continue;
-      // anything with a size between the two in the page's order
-      const walk = document.createTreeWalker(settings, NodeFilter.SHOW_ELEMENT);
-      walk.currentNode = a;
-      let between = false;
-      for (let n = walk.nextNode(); n && n !== b; n = walk.nextNode()) {
-        if (a.contains(n) || n.contains(b)) continue;
-        if (shown(n) && n.getBoundingClientRect().height) { between = true; break; }
-      }
-      if (between) continue;
-      // side by side, as a pair of columns
-      if (b.getBoundingClientRect().top < a.getBoundingClientRect().bottom) continue;
-      const gap = b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+    const over = (r, q) => r.left < q.right - 1 && r.right > q.left + 1;
+    const all = [...settings.querySelectorAll("*")].map((e) => [e, e.getBoundingClientRect()]).filter(([e, r]) => r.height && shown(e));
+    const sects = all.filter(([e]) => e.matches(".sect"));
+    for (const [b, q] of sects) {
+      const above = sects.filter(([a, r]) => a !== b && !a.contains(b) && !b.contains(a) && over(r, q) && r.bottom <= q.top + 1);
+      if (!above.length) continue;
+      const [a, r] = above.reduce((x, y) => (y[1].bottom > x[1].bottom ? y : x));
+      // anything with a size seen between the two
+      if (all.some(([n, m]) => !a.contains(n) && !b.contains(n) && !n.contains(a) && !n.contains(b) && over(m, q) && m.bottom > r.bottom + 1 && m.top < q.top - 1)) continue;
+      const gap = q.top - r.bottom;
       if (Math.abs(gap - want) > 1) out.add(`sections ${Math.round(gap)}px apart, not ${want}: ${say(a.querySelector("h2") || a)} and ${say(b.querySelector("h2") || b)}`);
     }
   }
