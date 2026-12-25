@@ -45,6 +45,8 @@
 @media (max-width: 720px) {
   .mu-bar { padding-right: max(16px, var(--corner-w)); }
   .mu-bar .mu-ctls { --corner-x: var(--corner); }
+  /* the tabs below the bar share what is left beside him */
+  .mu-tabs { padding-right: var(--corner-w); }
   /* the position only gets shorter: its time goes, not the whole row */
   .mu-bar .mu-prog { animation: none !important; }
   .mu-main { padding-bottom: max(24px, var(--corner-w) / 2); }
