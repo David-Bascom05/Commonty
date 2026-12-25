@@ -13,6 +13,7 @@ import { lockCard } from "../signin/signin.js";
 import { passwordsSettings } from "./settings.js";
 import { popup } from "../../kit/popup.js";
 import { hold, tell } from "../../leaving.js";
+import { reconcile, toKeep, draftName } from "./draft.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -31,6 +32,11 @@ let emergency = null;
 // what an entry or a Send being typed was when it was opened: a change from it is unsaved
 let editBase = null;
 let sendBase = null;
+// unfinished entries kept over a lock (draft.js, draft.rs): the ones read back and not open, newest first; the write
+// that is waiting; and whether they were read yet since the unlock
+let drafts = [];
+let draftTimer = 0;
+let draftsRead = false;
 
 // What an edit was when it was opened is kept as a short fingerprint, never as a copy of it (a copy would hold the
 // password in the clear after the edit is over). Keys sorted, so the same edit is the same fingerprint
@@ -46,8 +52,12 @@ const snap = (x) => fingerprint(JSON.stringify(x, sorted));
 const startEditing = (r) => { editing = r; editBase = snap(r); };
 const startSend = (x) => { sendEditing = x; sendBase = snap(x); };
 // the one place an edit ends: what was typed and what it is compared with are let go together
-function endEdit(which = "both") {
-  if (which !== "send") { editing = null; editBase = null; }
+function endEdit(which = "both", locking = false) {
+  if (which !== "send") {
+    // saved, discarded or trashed: its draft goes; at a lock it stays (it was kept as it was typed)
+    if (editing && !locking) dropDraft(editing);
+    editing = null; editBase = null;
+  }
   if (which !== "item") { sendEditing = null; sendBase = null; }
 }
 const dirtyItem = () => Boolean(editing) && snap(editing) !== editBase;
@@ -61,7 +71,8 @@ const here = () => document.querySelector(".pw");
 export function forgetSession() {
   data = null; kind = "all"; picked = null; shown = new Set(); tab = "items";
   sends = null; sendPicked = null; emergency = null;
-  endEdit();
+  drafts = []; draftsRead = false;
+  endEdit("both", true);
 }
 
 const KINDS = [
@@ -170,6 +181,12 @@ function navPane(page) {
   const shownItems = items.filter(KINDS.find((k) => k.key === kind).test).sort((a, b) => a.name.localeCompare(b.name));
   if (!data) list.append(el("div", { className: "empty", text: "" }));
   else if (!shownItems.length) list.append(el("div", { className: "empty", text: items.length ? "None here" : "No passwords yet" }));
+  for (const d of drafts) {
+    list.append(el("button", { type: "button", className: "pw-row pw-unfinished", onclick: async () => { if (!(await settleEdits())) return; openDraft(d); redraw(page); } }, // a row like the entries' rows below
+      tile(d.item),
+      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: d.item.name || "New item" }), el("span", { className: "pw-ru", text: "Not saved yet" })),
+      el("c-badge", { text: "Unfinished", tone: "amber" })));
+  }
   for (const r of shownItems) {
     const row = el("button", { type: "button", className: `pw-row${picked === r.id && !editing ? " on" : ""}`, onclick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } },
       tile(r),
@@ -237,9 +254,42 @@ export async function settleEdits() {
 
 // the lock, or Passwords closing by itself: it cannot ask, so what was typed is dropped
 export function drop() {
-  endEdit();
+  flushDraft();
+  endEdit("both", true);
   tell(invoke, fail);
 }
+
+// ---- an unfinished entry is kept as it is typed (sealed by the app, on this device), at most once a second ----
+function keepDraft() {
+  if (!editing || draftTimer || !dirtyItem()) return;
+  draftTimer = setTimeout(flushDraft, 1000);
+}
+function flushDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = 0;
+  const plain = editing && dirtyItem() ? toKeep(editing) : null;
+  if (plain) ask({ do: "draftKeep", item: plain }).catch(() => {}); // locked meanwhile: what was kept before is what stays
+}
+// what was kept for this entry is removed (it is saved, discarded or trashed)
+function dropDraft(r, name = draftName(r)) {
+  clearTimeout(draftTimer);
+  draftTimer = 0;
+  ask({ do: "draftDrop", id: name }).catch(() => {}); // locked: the keys that would read it go with the lock, it is dropped when read
+}
+// after an unlock: what was typed is back where it was, with "Not saved yet"; more than one is listed as Unfinished
+async function readDrafts(page) {
+  let found;
+  try { found = (await ask({ do: "draftRead" })).items ?? []; } catch { return; }
+  const list = reconcile(found, everyItem());
+  if (!draftsRead && !editing && !sendEditing && list.length) {
+    const [first, ...rest] = list;
+    editing = first.item; editBase = snap(first.base); picked = null;
+    drafts = rest;
+  } else drafts = list.filter((d) => !editing || draftName(d.item) !== draftName(editing));
+  draftsRead = true;
+  redraw(page);
+}
+const openDraft = (d) => { editing = d.item; editBase = snap(d.base); picked = null; drafts = drafts.filter((x) => x !== d); };
 
 // One save at a time: pressed again while it runs, the running one is given back, never a second save
 const saving = { item: null, send: null };
@@ -255,12 +305,15 @@ async function doSaveEntry(page, r) {
   const sent = structuredClone(r);
   let saved;
   try {
-    const { _shared, ...plain } = sent;
-    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: sent, revisionDate: sent.revisionDate ?? null });
+    const { _shared, _was, _gone, ...plain } = sent;
+    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: plain, revisionDate: plain.revisionDate ?? null });
   } catch (e) { fail(e); return false; }
   picked = saved.id;
   if (editing === r && snap(r) !== snap(sent)) {
+    // typed while it saved: the editor goes on from what was saved; the draft it had is the saved one's, a new one follows
+    dropDraft(sent);
     r.id = saved.id;
+    delete r._was; delete r._gone;
     r.revisionDate = saved.revisionDate ?? r.revisionDate;
     editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate });
   } else if (editing === r) endEdit("item");
@@ -364,7 +417,7 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r, true),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { startEditing(structuredClone(r)); redraw(page); } }) : null),
+      r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { const d = drafts.find((x) => x.item.id === r.id); if (d) openDraft(d); else startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     more.length ? el("div", { className: "card pw-card" }, ...more) : null,
     el("div", { className: "pw-foot" }, edited ? `Edited ${edited}` : "", history ? ` · ${history} older password${history > 1 ? "s" : ""}` : ""));
@@ -395,8 +448,11 @@ function editor(page, r) {
     try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
     catch (e) { fail(e); }
   };
-  return el("div", { className: "pw-item", oninput: () => tell(invoke, fail), onchange: () => tell(invoke, fail) },
-    el("div", { className: "pw-ihead" }, tile(r, true), el("div", { className: "pw-it" }, name),
+  const unsaved = el("span", { className: "pw-unsaved", text: "Not saved yet", hidden: !dirtyItem() });
+  const typed = () => { tell(invoke, fail); unsaved.hidden = !dirtyItem(); keepDraft(); };
+  return el("div", { className: "pw-item", oninput: typed, onchange: typed },
+    r._gone ? el("div", { className: "pw-note", text: "This entry was deleted on another device. Saving makes it a new one." }) : null,
+    el("div", { className: "pw-ihead" }, tile(r, true), el("div", { className: "pw-it" }, name, unsaved),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
     card1, card2, trash ? el("div", { className: "card rows" }, trash) : null);
@@ -423,6 +479,7 @@ async function load(page) {
   data = d;
   if (!picked && !editing) picked = [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   redraw(page);
+  await readDrafts(page);
 }
 
 // ---- Sends: text shared by a link anyone can open ----
