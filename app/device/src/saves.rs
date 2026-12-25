@@ -7,7 +7,7 @@
 //! One file a name, sealed to the account's inbox key as saves made while
 //! locked are (storage's inbox.rs), so it needs no secret to write and a lock
 //! never makes it unreadable. Each text knows the version it was typed on:
-//! one typed beside another device's is kept beside it (`Client::put_on`).
+//! one typed beside another device's is kept beside it (`Client::put_saved`).
 //!
 //! No call waits for a sync, a box or another app: `save` waits for the
 //! disk, `later` for nothing. What many devices change in one file (a list,
@@ -33,7 +33,7 @@
 //! ```
 use crate::device::Device;
 use commonty_storage::boxes::{atomic_write, Faults};
-use commonty_storage::client::Client;
+use commonty_storage::client::{Client, Saved};
 use commonty_storage::codec::{Reader, Writer};
 use commonty_storage::keys::{seal_to, Ring};
 use commonty_storage::{inbox, Error, VersionId};
@@ -1095,7 +1095,7 @@ impl Folder {
             let v = match over {
                 // one commit: a record's history says what it was joined from
                 true => c.put_over(&name, &bytes, k.base, &std::mem::take(&mut k.gone)),
-                false => c.put_on(&name, &bytes, on),
+                false => c.put_saved(&name, &bytes, on, Saved { at: k.at / 1000, after: k.given.map(|g| g.1) }),
             };
             k.given = Some((k.at, v.map_err(text)?));
         }
@@ -1243,8 +1243,7 @@ fn newest(_: Option<&[u8]>, mine: &[u8], _: &[u8]) -> Option<Vec<u8>> {
 }
 
 // What storage is told a text was made from. One saved after a removal is made
-// from what was let go: storage takes the same bytes made from the same version
-// for one save given twice, and would take it for the text the removal is of
+// from what was let go, so that it takes its place and is no copy beside it
 fn made_from(c: &Client, name: &str, k: &Kept) -> Option<VersionId> {
     if k.gone.is_empty() {
         return k.base;
@@ -1793,6 +1792,55 @@ mod tests {
                     let (got, t2) = read(c).unwrap_or_else(|| panic!("{who}: the file went (later {later}, on {on:?})"));
                     assert_eq!((got.as_str(), t2.others.len()), (text.as_str(), 0), "{who}: later {later}, on {on:?}");
                     assert_ne!(t2.stamp, t.stamp, "another version");
+                }
+            }
+        }
+    }
+
+    // The very bytes of another version there is, typed on the same one: a
+    // save of its own, seen beside what stands, whoever made the other and
+    // whether it still holds the name or was replaced. Given twice, as after
+    // a crash before it was noted here, it is still one version
+    #[test]
+    fn the_bytes_of_another_version_are_a_save_of_their_own() {
+        for by_other in [false, true] {
+            for replaced in [false, true] {
+                for crash in [false, true] {
+                    let case = format!("by the other device {by_other}, replaced {replaced}, crash {crash}");
+                    let tmp = tempfile::tempdir().unwrap();
+                    let (mut a, mut b) = two_devices(tmp.path());
+                    save(&a, "one", None).unwrap();
+                    sent(&mut a);
+                    b.sync().unwrap();
+                    let on = read(&a).unwrap().1.stamp;
+                    let maker = if by_other { &mut b } else { &mut a };
+                    let mut s = save(maker, "the same", Some(on)).unwrap();
+                    sent(maker);
+                    if replaced {
+                        s = save(maker, "newer", Some(s)).unwrap();
+                        sent(maker);
+                    }
+                    let _ = s;
+                    a.sync().unwrap();
+                    let before = a.versions_of(N);
+                    // a window that still shows the first text
+                    save(&a, "the same", Some(on)).unwrap();
+                    if crash {
+                        let file = a.dir().join(file_of(N));
+                        let note = std::fs::read(&file).unwrap();
+                        at(&a).give(&mut a, true);
+                        std::fs::write(&file, note).unwrap();
+                        at(&a).look_again();
+                    }
+                    sent(&mut a);
+                    b.sync().unwrap();
+                    let new: Vec<_> = a.versions_of(N).into_iter().filter(|v| before.iter().all(|w| w.id != v.id)).collect();
+                    assert_eq!(new.len(), 1, "one version of its own: {case}");
+                    for c in [&a, &b] {
+                        let heads: Vec<VersionId> = c.heads_of(N).iter().map(|v| v.id).collect();
+                        assert!(heads.len() == 2 && heads.contains(&new[0].id), "beside the other: {case}");
+                        assert!(written(c).contains(&"the same".to_string()), "{case}");
+                    }
                 }
             }
         }
