@@ -1088,13 +1088,14 @@ impl Folder {
         let live: Vec<VersionId> = c.heads_of(&name).iter().map(|v| v.id).collect();
         // by version, never by a listed name: a copy's name passes to another
         // once one is gone. One replaced since is no longer what was let go
+        let on = made_from(c, &name, &k);
         k.gone.retain(|v| live.contains(v));
         if k.kind == Kind::Text {
             let over = !k.gone.is_empty() && live.first().copied() == k.base && k.gone.iter().all(|v| Some(*v) != k.base);
             let v = match over {
                 // one commit: a record's history says what it was joined from
                 true => c.put_over(&name, &bytes, k.base, &std::mem::take(&mut k.gone)),
-                false => c.put_on(&name, &bytes, k.base),
+                false => c.put_on(&name, &bytes, on),
             };
             k.given = Some((k.at, v.map_err(text)?));
         }
@@ -1167,11 +1168,15 @@ impl Folder {
         let old = self.kept(&file).map_err(text)?;
         let old = old.filter(|k| !k.removed_since(c, name));
         let waits = old.as_ref().filter(|k| k.kind == Kind::Text);
-        let heads = c.heads_of(name);
+        // those let go here count as deleted, though storage is not told yet
+        let gone = old.as_ref().map_or(&[][..], |k| &k.gone);
+        let mut heads = c.heads_of(name);
+        heads.retain(|v| !gone.contains(&v.id));
+        let removed = heads.is_empty() && old.as_ref().is_some_and(|k| k.kind == Kind::Removed);
         // the one text that is the record: what waits here if nobody else
         // saved it since, or storage's only version. None for several to join
         let one = match (&old, &heads[..]) {
-            (Some(k), heads) if k.kind == Kind::Text => heads.iter().all(|v| Some(v.id) == k.base || k.gone.contains(&v.id)).then_some(Stamp { at: k.at, base: k.base }),
+            (Some(k), heads) if k.kind == Kind::Text => heads.iter().all(|v| Some(v.id) == k.base).then_some(Stamp { at: k.at, base: k.base }),
             (_, [v]) => Some(Stamp::stored(v.id)),
             _ => None,
         };
@@ -1184,8 +1189,9 @@ impl Folder {
         let (base, over, now) = match waits.zip(mine) {
             _ if known.is_some() => (one.and_then(|s| s.base), vec![], known),
             Some((k, mine)) if one.is_some() => (k.base, vec![], Some(Arc::new(mine))),
+            None if removed => (None, vec![], None),
             here => {
-                let r = merged::read_by(c, name, rules).map_err(text)?;
+                let r = merged::read_by(c, name, rules, gone).map_err(text)?;
                 let (base, over) = (r.versions().0, r.versions().1.to_vec());
                 let now = match (here, r.value) {
                     (Some((k, mine)), Some(theirs)) => {
@@ -1234,6 +1240,32 @@ impl Folder {
 // a whole file has no parts to join: the one written last is the file
 fn newest(_: Option<&[u8]>, mine: &[u8], _: &[u8]) -> Option<Vec<u8>> {
     Some(mine.to_vec())
+}
+
+// What storage is told a text was made from. One saved after a removal is made
+// from what was let go: storage takes the same bytes made from the same version
+// for one save given twice, and would take it for the text the removal is of
+fn made_from(c: &Client, name: &str, k: &Kept) -> Option<VersionId> {
+    if k.gone.is_empty() {
+        return k.base;
+    }
+    let parents: BTreeMap<VersionId, Option<VersionId>> = c.versions_of(name).into_iter().map(|v| (v.id, v.parent)).collect();
+    // whether `v` was made from `old`, in however many steps
+    let from = |v: VersionId, old: VersionId| {
+        let mut at = Some(v);
+        for _ in 0..parents.len() {
+            at = at.and_then(|v| parents.get(&v).copied().flatten());
+            if at.is_none_or(|v| v == old) {
+                break;
+            }
+        }
+        at == Some(old)
+    };
+    let last = k.gone.iter().filter(|g| parents.contains_key(g) && !k.gone.iter().any(|v| from(*v, **g))).max().copied();
+    match k.base {
+        Some(b) if !k.gone.iter().any(|g| *g == b || from(*g, b)) => Some(b),
+        base => last.or(base),
+    }
 }
 
 // time for storage to have it
@@ -1716,6 +1748,100 @@ mod tests {
         assert_eq!((read(&a), read(&b)), (None, None));
     }
 
+    // A file let go and the same one saved again before storage hears of
+    // either: the removal names the version it was asked for, and the save made
+    // after it is another. For a first version and for a later one, saved on
+    // nothing, on what was let go, and on an older text of this device
+    #[test]
+    fn the_same_file_saved_again_after_a_waiting_removal_stays() {
+        for (later, crash) in [(false, false), (true, false), (false, true), (true, true)] {
+            for on in ["nothing", "the removed", "an older"] {
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut a, mut b) = two_devices(tmp.path());
+                let mut typed = save(&a, "one", None).unwrap();
+                sent(&mut a);
+                let old = read(&a).unwrap().1.stamp;
+                if later {
+                    save(&a, "the same", Some(old)).unwrap();
+                    sent(&mut a);
+                } else {
+                    typed = old;
+                }
+                b.sync().unwrap();
+                let (text, t) = read(&a).unwrap();
+                at(&a).remove("mail", N, t.stamp).unwrap();
+                assert_eq!(read(&a), None);
+                let on = match on {
+                    "nothing" => None,
+                    "the removed" => Some(t.stamp),
+                    _ => Some(if later { old } else { typed }),
+                };
+                save(&a, &text, on).unwrap();
+                assert_eq!(read(&a).unwrap().0, text);
+                if crash {
+                    // given to storage, and again: the app ended before it was
+                    // noted here
+                    let file = a.dir().join(file_of(N));
+                    let note = std::fs::read(&file).unwrap();
+                    at(&a).give(&mut a, true);
+                    std::fs::write(&file, note).unwrap();
+                    at(&a).look_again();
+                }
+                sent(&mut a);
+                b.sync().unwrap();
+                for (c, who) in [(&a, "here"), (&b, "on the other device")] {
+                    let (got, t2) = read(c).unwrap_or_else(|| panic!("{who}: the file went (later {later}, on {on:?})"));
+                    assert_eq!((got.as_str(), t2.others.len()), (text.as_str(), 0), "{who}: later {later}, on {on:?}");
+                    assert_ne!(t2.stamp, t.stamp, "another version");
+                }
+            }
+        }
+    }
+
+    // The same for a record: let go, it is not there for the next change,
+    // which may make the very same bytes again (an Undo)
+    #[test]
+    fn a_record_let_go_is_not_there_and_the_same_one_made_again_stays() {
+        const R: &str = "photos/marks";
+        for later in [false, true] {
+            // another device's copy beside it, which was not let go, stays joined in
+            for copy in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                let (mut a, mut b) = two_devices(tmp.path());
+                change(&a, "one", "");
+                sent(&mut a);
+                if later {
+                    change(&a, "two", "");
+                    sent(&mut a);
+                }
+                b.sync().unwrap();
+                let f = at(&a);
+                let t = f.read(&a, "photos", R).unwrap().unwrap();
+                if copy {
+                    b.put_on(R, b"phone", None).unwrap();
+                    b.sync().unwrap();
+                    a.sync().unwrap();
+                }
+                f.remove("photos", R, t.stamp).unwrap();
+                assert_eq!(record(&a).as_deref(), copy.then_some("phone"), "let go (later {later})");
+                let again = String::from_utf8(t.bytes).unwrap();
+                let whole = if copy { format!("{again} phone") } else { again.clone() };
+                let made = at(&a).update(|| Ok(&a), "photos", R, &Rules::joined(join), &mut None, |_| Ok(Some(whole.clone().into_bytes())), |_| false).unwrap();
+                assert_eq!(made.unwrap().to_vec(), whole.as_bytes());
+                assert_eq!(record(&a).as_ref(), Some(&whole));
+                assert!(f.waits(None), "nothing sent yet");
+                sent(&mut a);
+                b.sync().unwrap();
+                assert_eq!((record(&a), record(&b)), (Some(whole.clone()), Some(whole)), "later {later}, copy {copy}");
+                for c in [&a, &b] {
+                    let v = c.heads_of(R);
+                    assert_eq!(v.len(), 1);
+                    assert_ne!(Some(v[0].id), t.stamp.base, "another version");
+                }
+            }
+        }
+    }
+
     #[test]
     fn removing_what_was_sent_leaves_a_newer_text() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1972,6 +2098,11 @@ mod tests {
             }, |_| false)
             .unwrap();
         String::from_utf8(now.unwrap().to_vec()).unwrap()
+    }
+
+    fn record(c: &Client) -> Option<String> {
+        let now = at(c).update(|| Ok(c), "photos", "photos/marks", &Rules::joined(join), &mut None, |_| Ok(None), |_| false).unwrap();
+        now.map(|b| String::from_utf8(b.to_vec()).unwrap())
     }
 
     #[test]
