@@ -339,6 +339,16 @@ impl R<'_> {
                             if let Some(a) = self.doc.dict_get(d, "ca").and_then(|o| o.as_f64()) { gs.fa = a.clamp(0.0, 1.0) }
                             if let Some(a) = self.doc.dict_get(d, "CA").and_then(|o| o.as_f64()) { gs.sa = a.clamp(0.0, 1.0) }
                             if let Some(w) = self.doc.dict_get(d, "LW").and_then(|o| o.as_f64()) { gs.width = w.abs() }
+                            if let Some(c) = self.doc.dict_get(d, "LC").and_then(|o| o.as_i64()) { gs.cap = match c { 1 => Cap::Round, 2 => Cap::Square, _ => Cap::Butt } }
+                            if let Some(j) = self.doc.dict_get(d, "LJ").and_then(|o| o.as_i64()) { gs.join = match j { 1 => Join::Round, 2 => Join::Bevel, _ => Join::Miter } }
+                            if let Some(m) = self.doc.dict_get(d, "ML").and_then(|o| o.as_f64()) { gs.miter = m.max(1.0) }
+                            // the dash is an array of the array and the phase
+                            if let Some(dd) = self.doc.dict_get(d, "D").and_then(|o| o.as_array().map(|a| a.to_vec())) {
+                                if let Some(arr) = dd.first().map(|x| self.doc.resolve(x)).and_then(|x| x.as_array().map(|a| a.iter().take(64).filter_map(|v| self.doc.resolve(v).as_f64()).collect::<Vec<f64>>())) {
+                                    gs.dash = arr;
+                                    gs.phase = dd.get(1).and_then(|x| self.doc.resolve(x).as_f64()).unwrap_or(0.0);
+                                }
+                            }
                             if let Some(sm) = self.doc.dict_get(d, "SMask") {
                                 if let Some(sd) = sm.as_dict() {
                                     let prior = gs.smask_from.take().unwrap_or_else(|| gs.clip.clone());
