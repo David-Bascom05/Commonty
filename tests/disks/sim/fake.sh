@@ -52,7 +52,10 @@ case $program in
     [ -s "$priv" ] || exit 1
     cp "$priv" "$(after -c "$@")"
     ;;
-  tpm2_unseal) cat "$(after -c "$@")" ;;
+  tpm2_unseal)
+    [ ! -e "$SIM/tpm-fails" ] || { echo >>"$SIM/tpm-fails"; exit 1; }
+    cat "$(after -c "$@")"
+    ;;
   tpm2_sign) echo signature >"$(after -o "$@")" ;;
   tpm2_readpublic) echo spki >"$(after -o "$@")" ;;
   tpm2_nvreadpublic) [ -e "$SIM/nv" ] || exit 1 ;;
@@ -98,6 +101,17 @@ case $program in
     data=$(after --data "$@")
     url=
     for a; do case $a in http*) url=$a ;; esac done
+    # an hour's waits (sim.py): "<until> <code> <seconds it takes>" by the clock
+    if [ -r "$SIM/weather" ]; then
+      read -r now <"$SIM/clock"
+      while read -r until code takes; do
+        [ "$now" -lt "$until" ] || continue
+        echo $((now + takes)) >"$SIM/clock"
+        printf %s "$code"
+        [ "$code" != 000 ] || exit 7
+        exit 0
+      done <"$SIM/weather"
+    fi
     case $url in
       */api/unlock | */api/unlock/checkin)
         if [ -e "$SIM/share" ]; then
@@ -130,6 +144,13 @@ case $program in
   udevadm | ip | ping | systemctl) ;;
   # nobody is at the box
   systemd-ask-password)
+    if [ -r "$SIM/clock" ]; then
+      read -r now <"$SIM/clock"
+      for a; do case $a in --timeout=*) wait=${a#--timeout=} ;; esac done
+      echo "$wait" >>"$SIM/waits"
+      echo $((now + wait)) >"$SIM/clock"
+      [ $((now + wait)) -ge 3600 ] || exit 1
+    fi
     : >"$SIM/stuck"
     kill -KILL 0
     ;;

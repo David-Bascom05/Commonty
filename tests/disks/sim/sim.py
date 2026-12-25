@@ -13,6 +13,8 @@ was written to /boot since the last `sync` is then either all there or empty.
   recovery    once enrolled, the recovery copy opens every pool
   left-behind a data disk that is not there keeps a way in: its own recovery
               copy opens it, and it is moved to the box's key once seen
+  waits       how long the boot waits between asks, over an hour in which the
+              network, the unlock service or the TPM does not work
 
   sudo python3 tests/disks/sim/sim.py
 
@@ -270,6 +272,50 @@ def absent_disk(box, at, lost, back=False):
         raise Broken("recovery", "the recovery copy does not open data1")
 
 
+def waits(weather, tpm_fails=False):
+    """an enrolled box boots, `weather` by its clock: whether it opened within
+    the hour, its waits, and how often it asked the TPM for its half"""
+    box = Box()
+    box.restart()
+    box.run("enrol")
+    text = read(f"{WORLD}/boot.sh").replace("WAIT=0\n", "WAIT=30\ntrap 'read -r SECONDS <\"$SIM/clock\"' DEBUG\n", 1)
+    write(f"{WORLD}/boot.sh", text)
+    write(f"{WORLD}/clock", "0\n")
+    write(f"{WORLD}/weather", "".join(f"{until} {code} {takes}\n" for until, code, takes in weather))
+    if tpm_fails:
+        write(f"{WORLD}/tpm-fails", "")
+    opened = box.restart()
+    return opened, [int(w) for w in read(f"{WORLD}/waits").split()], len(read(f"{WORLD}/tpm-fails").splitlines())
+
+
+def hour(first, takes=0, slower=True):
+    """the waits of an hour with no answer: `first`, then WAIT, and slower and
+    slower after the fourth where nothing answers"""
+    out, at, pause = [], 0, 30
+    while at < 3600:
+        n = len(out) - len(first)
+        if slower and n >= 4:
+            pause = min(pause * 2, 300)
+        out.append(first[len(out)] if n < 0 else pause)
+        at += out[-1] + takes
+    return out
+
+
+def all_waits():
+    down = 9999
+    for name, asked, want in [
+        ("the address comes a moment after the first ask", ([(1, "000", 0)],), (True, [2], 0)),
+        ("no network for an hour", ([(down, "000", 0)],), (False, hour([2, 2, 2]), 0)),
+        ("a network that swallows every ask", ([(down, "000", 20)],), (False, hour([], takes=20), 0)),
+        ("the service answers with an error", ([(down, "500", 0)],), (False, hour([], slower=False), 0)),
+        ("the TPM fails", ([], True), (False, hour([]), len(hour([])))),
+    ]:
+        got = waits(*asked)
+        if got != want:
+            sys.exit(f"sim: waits, {name}: opened, waits, asks of a failing TPM: {got}; wanted {want}")
+        print(f"waits, {name}: {'opens' if got[0] else 'an hour'} after {len(got[1])}: {' '.join(map(str, got[1][:10]))}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--fault", help="one fault, as power:12:lost")
@@ -282,6 +328,8 @@ def main():
         enter_namespace(sys.argv[1:])
     mount_world()
 
+    if args.part and args.part.startswith("0/"):
+        all_waits()
     box = Box()
     try:
         scenario(box, None, 0, False)
