@@ -1000,9 +1000,7 @@ in
       ''
         cp ${../app/web/monty/model.js} model.js
         cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        cp ${../app/web/monty/place.js} place.js
-        cp ${../app/web/monty/place.test.mjs} place.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs
         touch $out
       '';
   # his corner in a real Chromium: tucked, not one pixel of him, and brought

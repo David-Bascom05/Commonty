@@ -755,9 +755,22 @@ with the app's own vector art; no animation library.
 ### The button and the panel
 
 - A round chat button, 52 px, navy, 20 px from the lower right corner and
-  clear of the system's navigation (insets respected on phones). He lies over
-  no control that scrolling cannot move out from under him: he moves up over
-  it (`app/web/monty/place.js`), and in past a scroll bar. A real
+  clear of the system's navigation (insets respected on phones). That is his
+  place in every app and at every size: he never moves out of the way, the
+  page makes room (`app/web/monty/corner.css`). While he is out, pages and
+  lists can be scrolled on until their end is clear of him, so
+  nothing to read or press stays under him; tucked away, that room is given
+  back. Menus, dialogs and films open over him. What stands in his corner
+  gives way by kind, and he always comes in from the side. A button on its
+  own (Mail's New email) goes up and ends straight over him, and he never
+  touches it: he peeks in beside it, raises a wand, a glow and a few
+  sparkles go over, and it lifts by itself, sways, hovers and settles; only
+  then does he come in. A bar (Music's player) ends beside him: he frowns at
+  it and shoves it aside. About a second either way, pleased at the end; the
+  whole scene the first time in an app, after that a short one. The new place takes a press at once, and so does the
+  button on its way. It happens once for each time he comes out, as he does
+  or as the first page with something there opens; never while the member
+  types or has the pointer there, and not at all with reduced motion. A real
   button with the accessible name "Ask Monty". It appears in every app once
   unlocked (not on the lock, sign-in or unlock screens) and in the AI app.
 - Click: a panel opens over the page, above the button, 370 by 520 px on
