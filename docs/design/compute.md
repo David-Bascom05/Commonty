@@ -756,9 +756,10 @@ Built:
   hands them one at a time, on a thread of its own, to the compute
   service's socket (group `commonty-compute-orders`, the agent's only).
   An order that starts or makes something (create, start, rebuild, resize)
-  waits a day at most, and the computer then says its box did not answer. A
-  stop, delete, purge or restore waits for its box as long as it takes; the screen says stopping, box offline, until
-  the box confirms. Nothing is written per ask (cost.rs
+  waits a day at most; after a create, start or rebuild that ran out, the
+  computer says its box did not answer. A stop, delete, purge or restore
+  waits for its box as long as it takes; the screen says stopping, box
+  offline, until the box confirms. Nothing is written per ask (cost.rs
   `ROWS_PER_COMPUTE_ASK = 0`, and 6 rows per `computer-create`, measured in
   `controller_rows_written_a_day`).
 - What came of each order (built 2026-12-12): the agent hands an order on
