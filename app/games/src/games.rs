@@ -980,6 +980,34 @@ impl Games {
         Ok(json!({}))
     }
 
+    /// A server stopped outside its page: the controller's answer is the
+    /// list's newest word on it
+    pub fn stopped(&self, src: &dyn Source, entry: &Value) {
+        let _ = self.at(src, |st| {
+            let at = st.asked.unwrap_or(0);
+            st.changed(at, entry);
+        });
+    }
+
+    /// The member's servers that run, for Settings, Apps: id and name
+    pub fn running(&self, src: &dyn Source) -> Vec<Value> {
+        let all = self.at(src, |st| st.games()).unwrap_or_default();
+        all.iter().filter(|c| c["running"] == true && c["trashed"].as_u64().unwrap_or(0) == 0).map(|c| json!({ "id": c["id"], "name": c["name"] })).collect()
+    }
+
+    /// As a page's Stop, for each: one whose game has not said it saved is
+    /// left running, and said
+    pub fn stop_all(&'static self, src: &Arc<dyn Source>, ids: &[String]) -> Result<(), String> {
+        let mut left = 0;
+        for id in ids {
+            left += usize::from(self.handle(src.clone(), &json!({ "do": "stop", "id": id }))?["unsaved"] == true);
+        }
+        match left {
+            0 => Ok(()),
+            _ => Err("a game has not confirmed that it saved, so its server is still running: stop it from its page".into()),
+        }
+    }
+
     fn let_go(&self, id: &str) -> bool {
         self.waits.lock().unwrap_or_else(|p| p.into_inner()).remove(id).is_some()
     }
@@ -1952,6 +1980,14 @@ mod tests {
             assert_eq!((&r["unsaved"], &r["late"]), (&json!(true), &json!(true)), "{with}");
             assert!(!f.did.lock().unwrap().contains(&"controller".to_string()), "{with}");
         }
+        // a resize restarts it, and what stops from Settings is no different
+        let size = json!({ "do": "resize", "id": id, "cores": 2, "memoryMib": 4096, "diskGib": 20 });
+        *f.stops.lock().unwrap() = Some(Err("connection lost".to_string()));
+        run();
+        f.did.lock().unwrap().clear();
+        assert_eq!(g.handle(src.clone(), &size).unwrap()["unsaved"], true);
+        assert!(g.stop_all(&src, &[id.to_string()]).unwrap_err().contains("still running"));
+        assert!(!f.did.lock().unwrap().contains(&"controller".to_string()));
         for yes in [None, Some(Err("the server is asleep".to_string()))] {
             *f.stops.lock().unwrap() = yes.clone();
             for what in ["stop", "restart", "delete", "resize"] {
@@ -2080,6 +2116,18 @@ mod tests {
     fn a_refusal_is_said_without_its_code() {
         assert_eq!(said("403: not-changed: a disk only grows".into()), "a disk only grows");
         assert_eq!(said("not signed in".into()), "not signed in");
+    }
+
+    // what Settings, Apps lists: the servers that run, until one is stopped
+    #[test]
+    fn the_servers_that_run_are_the_ones_listed() {
+        let (g, _, src) = fake(1_000);
+        g.load(&src, "ann");
+        let entry = |id: &str, running: bool, trashed: u64| json!({ "id": id, "name": id, "game": "minecraft", "running": running, "trashed": trashed });
+        g.at(&*src, |st| st.list = Some(json!({ "games": [entry("a1", true, 0), entry("b2", false, 0), entry("c3", true, 5)] }))).unwrap();
+        assert_eq!(g.running(&*src), [json!({ "id": "a1", "name": "a1" })]);
+        g.stopped(&*src, &entry("a1", false, 0));
+        assert!(g.running(&*src).is_empty());
     }
 
     #[test]

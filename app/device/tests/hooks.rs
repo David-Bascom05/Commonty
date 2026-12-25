@@ -36,6 +36,14 @@ impl Service for Ear {
         heard("held");
         7
     }
+    fn running(&self, _: &Device) -> Vec<serde_json::Value> {
+        heard("running");
+        vec![7.into()]
+    }
+    fn stop(&self, _: &Device, _: &[String]) -> Result<(), String> {
+        heard("stop");
+        Ok(())
+    }
     fn client_synced(&self, _: &Device, _: &Client) {
         heard("client_synced");
     }
@@ -137,7 +145,11 @@ fn declared() -> BTreeSet<String> {
 
 /// The fan-out that calls a method: its own name, but for `held`
 fn fan_out(method: &str) -> &str {
-    if method == "held" { "held_except" } else { method }
+    match method {
+        "held" => "held_except",
+        "stop" => "stop_running",
+        _ => method,
+    }
 }
 
 #[test]
@@ -164,6 +176,8 @@ fn every_call_reaches_a_registered_service() {
     assert_eq!(hooks::held_except(&device, &[]), 7);
     assert_eq!(hooks::held_except(&device, &["ear"]), 0);
     assert_eq!(hooks::update_ready(), None);
+    assert_eq!(hooks::running(&device)["ear"], serde_json::json!([7]));
+    assert_eq!(hooks::stop_running(&device, "ear", &[]), Ok(()));
     hooks::revoked(&device);
     device.lock(Why::Asked);
 

@@ -35,6 +35,9 @@ crate::games: impl Games :: pub fn load_for(&'static self, src: &Arc<dyn Source>
 crate::games: impl Games :: pub fn owned(&self, src: &dyn Source) -> Vec<String>
 crate::games: impl Games :: pub fn roll_end(&self, src: &dyn Source, id: &str, why: Option<String>)
 crate::games: impl Games :: pub fn roll_start(&self, src: &dyn Source, id: &str) -> bool
+crate::games: impl Games :: pub fn running(&self, src: &dyn Source) -> Vec<Value>
+crate::games: impl Games :: pub fn stop_all(&'static self, src: &Arc<dyn Source>, ids: &[String]) -> Result<(), String>
+crate::games: impl Games :: pub fn stopped(&self, src: &dyn Source, entry: &Value)
 crate::games: impl Games :: pub fn take_end(&self, src: &dyn Source)
 crate::games: impl Games :: pub fn take_start(&self, src: &dyn Source) -> bool
 crate::games: impl Games :: pub fn took(&self, src: &dyn Source, id: &str, why: Option<String>)
