@@ -119,7 +119,7 @@ export const mail = {
 
 // a draft left open by a lock, a restart or another screen: back to it
 async function resume(mine) {
-  const at = await mailDo({ do: "draftLastOpen" }).catch((e) => { toast(String(e)); return null; });
+  const at = await mailDo({ do: "draftLastOpen" }).catch((e) => { toast(String(e), "error"); return null; });
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
@@ -183,7 +183,7 @@ async function readDrafts(mine) {
   mine.drafts = rows.filter((d) => !d.problem);
   mine.problems = rows.flatMap((d) => d.problem ?? []);
   // a damaged one is said by one look only: not left to the Drafts list
-  if (view.folder !== "drafts") mine.problems.forEach((p) => toast(p));
+  if (view.folder !== "drafts") mine.problems.forEach((p) => toast(p, "error"));
   drawFolders();
   if (view.folder === "drafts") drawList();
 }
