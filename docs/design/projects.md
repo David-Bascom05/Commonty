@@ -326,6 +326,17 @@ links         Git links, page links, attachments (Integrations)
 - The issue view: title, description, sub-issues, relations, links, the
   thread (comments and activity together), and its properties in a narrow
   column on the right, as Linear has them (David, 2026-12-20).
+- A property is a symbol: an icon, an avatar or a coloured dot, with a word
+  only where the symbol does not say it all (a project's name, a day). It has
+  its name and value as tooltip and accessible name, and opens its own list
+  beside itself, typed into to narrow it or picked from by digit (0 for none).
+  One table (`symbols.js`) makes them for a row, a card, New issue and the
+  issue's page. In a row and on a card, what is not set is left out, but for
+  priority, status and assignee; what the group or the page says already is
+  not said again.
+- New issue is a title, a text and one row of these symbols. What was typed
+  and not made is kept until it is made, discarded or the app is locked, one
+  for new issues and one under each parent.
 - Projects: the list of a team's projects with progress, lead and target;
   a project page with its issues, milestones, updates and linked pages.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to

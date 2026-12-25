@@ -44,11 +44,13 @@ const APP = `(() => {
       inbox: () => ({ notes: some([{ id: "n", issue: "i2", key: "HM-2", title: issues[1].title, what: "comment", detail: "Bought the paint", byName: "Ann", at: now - 60, read: false }]), unread: 1 }),
       alarms: () => ({ alarms: some([{ issue: "i1", key: "HM-1", title: "Paint the door", due: day(1), overdue: false }]) }),
       notifySettings: () => ({ kinds: [{ kind: "assigned", reach: "popup" }, { kind: "comments", reach: "inbox" }], muted: [], off: [], teams: some([{ id: "T", name: "House", projects: [{ id: "P", name: "Move", subscribed: true }] }]) }),
+      create: () => ({ id: "i99", key: "HM-99" }),
       gitFollow: () => ({ pushed: true, review: true, merged: true }),
     })[a.do]?.(),
   };
   window.__TAURI__ = { core: { convertFileSrc: () => "", invoke: (name, args) => {
     if (name === "projects") {
+      (window.__sent ??= []).push(args.action);
       // "part": the teams are known, and nothing else is answered
       if (window.__mode === "refused" || (window.__mode === "part" && args.action.do !== "home")) return Promise.reject("the disk does not answer");
       if (window.__no && args.action.kind === window.__no) return Promise.reject("the disk does not answer");
@@ -60,8 +62,8 @@ const APP = `(() => {
 
 const why = "the disk does not answer";
 const says = { empty: [["Start a team", true]], refused: [[why, true], ["Try again", true], ["Start a team", false]], waiting: [["Start a team", false]] };
-// the timeline and the workload, and on a phone the menu, are moved sideways
-const STRIP = `for (const e of document.querySelectorAll(".pj-nav, .pj-tl-scroll, .pj-load")) e.dataset.sideways = "";`;
+// the timeline, the workload and the board, and on a phone the menu, are moved sideways
+const STRIP = `for (const e of document.querySelectorAll(".pj-nav, .pj-tl-scroll, .pj-load, .pj-board")) e.dataset.sideways = "";`;
 // `layout`: the layout picked there
 const pick = (layout) => (layout ? `[...document.querySelectorAll(".pj-bar button")].find((b) => b.textContent === "${layout}")?.click(); setTimeout(() => { ${STRIP} }, 50);` : "");
 const at = (name, place, words, layout) => [name, "projects", { place }, pick(layout) + STRIP, { ...says, full: words.map((w) => [w, true]) }];
@@ -120,11 +122,68 @@ async function bare(p) {
   }
   return found;
 }
+// An issue's properties, by symbol: in a row, on a card, in New issue and on
+// the issue's page each has a name and a tooltip, and opens a list of its own
+// that a digit picks from
+async function symbols(p, width) {
+  return p.run(`(async () => {
+    const m = await import("./app.js"), found = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), all = (q, e = document) => [...e.querySelectorAll(q)];
+    const key = (k, to = document) => to.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const go = async (place) => { m.go("projects", { place }); await wait(200); };
+    const seen = (e) => e.getClientRects().length && !e.closest(".away"), list = { kind: "list", team: "T", scope: "" };
+    const press = async (where, name, digit, sent) => {
+      const b = all('button.pj-sym[data-prop="' + name + '"]', document.querySelector(where)).find(seen), at = where + ", " + name;
+      if (!b) { found.push(at + ": not there"); return; }
+      if (!b.ariaLabel.startsWith(name + ": ") || !b.title.startsWith(b.ariaLabel)) found.push(at + ": is called " + b.ariaLabel + " and " + b.title);
+      b.click(); await wait(60);
+      const l = document.querySelector(".c-picker");
+      if (l?.ariaLabel !== name || !l.querySelector("input")) { found.push(at + ": opens " + l?.ariaLabel); return; }
+      const before = window.__sent.length;
+      key(digit, l.querySelector("input")); await wait(20);
+      if (name !== "Labels" && document.querySelector(".c-picker")) found.push(at + ": the list stays after " + digit);
+      if (sent) { const a = window.__sent[before]; for (const [k, v] of Object.entries(sent)) if (JSON.stringify(a?.[k]) !== JSON.stringify(v)) found.push(at + ": sends " + JSON.stringify(a)); }
+      if (document.querySelector(".c-picker")) key("Escape", document.querySelector(".c-picker input"));
+      await wait(60);
+    };
+    const layout = async (t) => { all(".pj-bar button").find((b) => b.textContent === t).click(); await wait(200); };
+    await go(list); await layout("List");
+    const row = '.pj-list .pj-row[data-id="i2"]';
+    await press(row, "Priority", "1", { do: "set", ids: ["i2"], field: "priority", value: 1 });
+    await press(row, "Status", "3", { do: "set", ids: ["i2"], field: "status", value: "s2" });
+    await press(row, "Assignee", "0", { do: "set", field: "assignee", value: null });
+    if (${width} > 1100) for (const [n, d, sent] of [["Labels", "2", { do: "label", label: "l2", on: false }], ["Project", "2", { field: "project", value: "Q" }], ["Cycle", "1", { field: "cycle", value: "c1" }], ["Due date", "0", { field: "due", value: null }]]) await press(row, n, d, sent);
+    await layout("Board");
+    await press('.pj-card[data-id="i1"]', "Priority", "4", { field: "priority", value: 4 });
+    await press('.pj-card[data-id="i1"]', "Project", "0", { field: "project", value: null });
+    await layout("List");
+    await go({ kind: "issue", id: "i2" });
+    for (const n of ["Status", "Priority", "Assignee", "Labels", "Project", "Estimate", "Due date", "Cycle"]) await press(".pj-props", n, "1", { ids: ["i2"] });
+    await go(list); key("c"); await wait(60);
+    const asked = window.__sent.length;
+    for (const n of ["Status", "Priority", "Assignee", "Labels", "Project", "Estimate", "Due date", "Cycle"]) await press(".pj-create", n, "1");
+    if (window.__sent.slice(asked).some((a) => a.do === "set")) found.push("New issue sets an issue before there is one");
+    const title = document.querySelector(".pj-in-title"); title.value = "Hang the door"; title.dispatchEvent(new Event("input", { bubbles: true }));
+    // closed by a slip, all of it is there again
+    document.querySelector(".c-popup-x").click(); key("c"); await wait(60);
+    if (document.querySelector(".pj-in-title").value !== "Hang the door" || document.querySelector('.pj-create [data-prop="Priority"]').ariaLabel !== "Priority: Urgent") found.push("what was typed and not made is lost");
+    // and with a list open over it, the popup is no wider than the window
+    document.querySelector('.pj-create [data-prop="Priority"]').click(); await wait(60);
+    for (const q of [".c-veil", ".c-popup", ".c-popup-body", ".c-popup-foot"]) { const e = document.querySelector(q); if (e.scrollWidth > e.clientWidth + 1) found.push("New issue with a kept draft: " + q + " is " + (e.scrollWidth - e.clientWidth) + " wider than its room"); }
+    key("Escape", document.querySelector(".c-picker input"));
+    key("Enter", document.querySelector(".pj-in-title")); await wait(60);
+    const made = window.__sent.find((a) => a.do === "create"), want = { title: "Hang the door", team: "T", status: "s0", priority: 1, assignee: "ann", labels: ["l1"], project: "P", estimate: 1, cycle: "c1" };
+    for (const [k, v] of Object.entries(want)) if (JSON.stringify(made?.[k]) !== JSON.stringify(v)) found.push("New issue sends " + k + " " + JSON.stringify(made?.[k]));
+    key("c"); await wait(60);
+    if (document.querySelector(".pj-in-title").value) found.push("an issue that was made is offered again");
+    document.querySelector(".c-popup-x").click();
+    return found; })()`);
+}
 await look({
   app: APP,
   views,
-  also: async (p, mode) => {
-    if (mode === "full" || mode === "waiting") return board(p, mode);
+  also: async (p, mode, width) => {
+    if (mode === "full") return [...await board(p, mode), ...await symbols(p, width)];
+    if (mode === "waiting") return board(p, mode);
     if (mode === "empty") return bare(p);
     const wait = "new Promise((r) => setTimeout(r, 200))", read = () => p.run("document.querySelector('.pj-main').innerText"), found = [];
     // the teams are known and the page's own answer is refused; Try again then shows it

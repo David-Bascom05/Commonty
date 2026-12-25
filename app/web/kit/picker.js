@@ -1,9 +1,10 @@
 // A list to pick from, typed into to narrow it, opened beside what was
 // pressed (on a phone at the bottom of the window):
 //   picker(button, { label: "Status", items, value, onpick: (value) => ... });
-// An item: { value, label, icon, mark, hint, group, disabled } (`mark`: makes
-// what stands before the label where an icon is not enough; `group`: the
-// heading over it and those like it that follow).
+// An item: { value, label, icon, mark, hint, key, group, disabled } (`mark`:
+// makes what stands before the label where an icon is not enough; `group`: the
+// heading over it and those like it that follow; `key`: the digit that picks it
+// while nothing is typed, said at its end).
 // `items` can be a promise, or be asked for with what is typed: (text) => items.
 // `many`: `value` is a list, a pick turns one on or off and the list stays:
 // onpick(value, on). `onnew(text)`: offered when nothing is called that.
@@ -35,6 +36,7 @@ adopt("picker", `
 .c-picker .pick-line .pick-tick .icon { color: var(--accent); }
 .c-picker .pick-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-picker .pick-hint { flex: none; font-weight: 400; color: var(--ink-4); }
+.c-picker .pick-key { flex: none; min-width: 12px; font: 500 var(--t-xs) var(--mono); color: var(--ink-4); text-align: right; }
 .c-picker .pick-said { padding: 10px 16px; font: var(--t-sm) var(--sans); color: var(--ink-3); }
 @media (pointer: coarse) { .c-picker { --find: 50px; } .c-picker input { font-size: var(--t); } }
 @media (max-width: 600px) {
@@ -84,6 +86,8 @@ export function picker(anchor, { label, items, value = null, many = false, none 
     if (o?.mark) e.append(o.mark()); else if (o?.icon) e.append(icon(o.icon));
     e.append(el("span", { className: "pick-words", text: words, title: words }));
     if (o?.hint) e.append(el("span", { className: "pick-hint", text: o.hint }));
+    // on a touch screen there is no digit to press beside the list
+    if (o?.key && !touch && !input.value) e.append(el("span", { className: "pick-key", text: o.key, ariaHidden: "true" }));
     if (l.at === at) e.classList.add("at");
     return e;
   };
@@ -183,7 +187,9 @@ export function picker(anchor, { label, items, value = null, many = false, none 
     if (e.isComposing) return;
     const n = options.length, page = Math.max(1, Math.floor(list.clientHeight / high) - 1);
     const to = { ArrowDown: at + 1 >= n ? 0 : at + 1, ArrowUp: at ? at - 1 : n - 1, PageDown: Math.min(n - 1, at + page), PageUp: Math.max(0, at - page) }[e.key];
+    const by = input.value || e.ctrlKey || e.metaKey || e.altKey ? -1 : options.findIndex((i) => lines[i].item?.key === e.key);
     if (to !== undefined) { e.preventDefault(); if (n) go(to); }
+    else if (by >= 0) { e.preventDefault(); pick(by); }
     else if (e.key === "Enter" && e.target.closest?.(".c-iconbutton, c-iconbutton, c-notice") === null) { e.preventDefault(); pick(at); }
   });
 

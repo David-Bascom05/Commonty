@@ -103,6 +103,15 @@ async function several() {
   check("closed when the page was drawn anew", Boolean(panel()));
   press(b);
   check("a second press on what was drawn anew", !panel());
+  // a digit picks its entry while nothing is typed, and is a letter like any other after that
+  const d = button(20, 120, () => picker(d, { label: "Of", items: [{ value: null, label: "None", key: "0" }, { value: "a", label: "A 1", key: "1" }, { value: "b", label: "B", key: "2" }], onpick: (v) => got.push(["digit", v]) }));
+  press(d); await frame();
+  check("a digit is not taken", key("2").defaultPrevented && got.at(-1).join() === "digit,b" && !panel());
+  press(d); await frame();
+  await type("1");
+  check("a digit picks while something is typed", !key("2").defaultPrevented && panel() && words().join() === "A 1" && !panel().querySelector(".pick-key"));
+  key("Escape");
+  d.remove();
   press(b); await frame();
   await type("Bug");
   check("New offered for a name there is", !words().some((w) => w.startsWith("New")));
