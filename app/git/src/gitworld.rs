@@ -211,8 +211,8 @@ impl World {
         self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
     }
 
-    /// A 3D part for the viewer, part.stl: a block, and in a second commit a
-    /// smaller one on top of it
+    /// Files for the viewers: a board, a drawing, and a 3D part, part.stl: a
+    /// block, and in a second commit a smaller one on top of it
     pub fn push_part(&self, repo: &str) -> Result<(), String> {
         fn block(lo: [f32; 3], hi: [f32; 3]) -> String {
             let v = |i: usize| std::array::from_fn::<f32, 3, _>(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
@@ -225,6 +225,12 @@ impl World {
                 })
                 .collect()
         }
+        self.push_file(repo, "main", "board.kicad_pcb", r#"(kicad_pcb (version 20241229) (generator "commonty_walk") (general (thickness 1.6)) (paper "A4")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user)) (net 0 "") (net 1 "GND")
+(gr_rect (start 10 10) (end 50 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+(gr_text "Lamp" (at 30 35 0) (layer "F.SilkS") (effects (font (size 3 3) (thickness 0.4))))
+(segment (start 15 15) (end 45 15) (width 2) (layer "F.Cu") (net 1)) (segment (start 15 20) (end 45 20) (width 2) (layer "B.Cu") (net 1)))"#)?;
+        self.push_file(repo, "main", "mark.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#1d5c42"/><circle cx="60" cy="40" r="24" fill="#e0a21b"/></svg>"##)?;
         let first = block([0.0, 0.0, 0.0], [60.0, 40.0, 6.0]);
         self.push_file(repo, "main", "part.stl", &format!("solid part\n{first}endsolid part\n"))?;
         let more = block([10.0, 10.0, 6.0], [22.0, 22.0, 18.0]);

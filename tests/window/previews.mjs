@@ -3,11 +3,12 @@
 // a file that is none of these, a machine that can't draw and a picture that
 // is lost all leave its text.
 //   node previews.mjs <app/web> <chromium> [folder for pictures]
-// Its files are made up (tests/web/preview/shapes.mjs).
+// Its files are made up (tests/web/preview/).
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browser, page, pixels, serve } from "./corner.mjs";
 import { png, rich, svgOf, wrapped } from "../web/preview/pictures.mjs";
+import * as kicad from "../web/preview/kicad.mjs";
 import { ball, binary, block, parts, plate, text } from "../web/preview/shapes.mjs";
 
 const [web, chromium, pictures] = process.argv.slice(2);
@@ -57,6 +58,10 @@ const made = {
   "words.stl": text([["block", block([0, 0, 0], [20, 10, 5])], ["ball", ball([30, 5, 5], 5, 16)]]),
   "parts.3mf": parts(),
   "large.stl": binary(ball([0, 0, 0], 50, 300)),
+  "lamp.kicad_sch": kicad.sheet(), "lamp2.kicad_sch": kicad.sheet(kicad.placed(40, 60, 130, 0, "U9")),
+  "lamp.kicad_pcb": kicad.board(), "lamp2.kicad_pcb": kicad.board("", kicad.part(20, 20, 0) + kicad.part(40, 18, 90, "R2")),
+  "lamp.kicad_mod": kicad.footprint(), "lamp.kicad_sym": kicad.library(...Array.from({ length: 30 }, (_, i) => kicad.CHIP(`CHIP${10 + i}`))),
+  "cut.kicad_sch": kicad.sheet().subarray(0, 900),
   "cut.stl": binary(plate(60, 40, 6, [20, 20], 9)).subarray(0, 5000),
 };
 const SCRIPT = `window.show = async (name, other) => {
@@ -207,6 +212,40 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.rest();
   hold(await p.run("(() => { const r = p.querySelector('.line.at').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"), `a parameter goes to its line ${at}`);
   hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no line is wider than the window ${at}`);
+  // KiCad's
+  const copper = (r, g, bl) => r > 150 && g < 90 && bl < 90, wire = (r, g, bl) => g > r + 60 && g > bl + 60, paper = (r, g, bl) => r > 235 && g > 235 && bl > 225, body = (r, g, bl) => r > 240 && g > 240 && bl > 170 && bl < 215;
+  await p.show("lamp.kicad_sch");
+  const sheet = await p.keep(`schematic-${width}`);
+  hold(share(sheet, paper) > 0.2 && share(sheet, body) > 0.002 && share(sheet, wire) > 0.00005, `a schematic is drawn ${at}: ${[paper, body, wire].map((c) => share(sheet, c))}`);
+  if (coarse) await p.run("p.querySelector('c-iconbutton[label=Sheets] button, c-iconbutton:last-child button').click()");
+  hold(await p.run("[...p.querySelectorAll('.pv-list a')].map((a) => a.textContent + a.getAttribute('href')).join()") === "power#blob/sub/power.kicad_sch", `its sheets are links ${at}: ${await p.run("p.querySelector('.pv-list').innerHTML")}`);
+  // closer, the letters are drawn sharp and not only stretched
+  await p.run("p.view.to([85, 80, 120, 115], 0)");
+  const near = await p.keep(`schematic-near-${width}`);
+  hold(share(near, body) > 0.05, `closer by ${at}`);
+  await p.show("lamp.kicad_pcb");
+  hold(await p.run("p.querySelector('.size').textContent") === "40 × 30 mm", `a board's size ${at}: ${await p.run("p.querySelector('.size').textContent")}`);
+  hold(share(await p.keep(`board-${width}`), copper) > 0.001, `a board is drawn ${at}`);
+  if (coarse) await p.run("p.querySelector('c-iconbutton:last-child button').click()");
+  await p.run("[...p.querySelectorAll('.pv-list button')].find((x) => x.textContent === 'F.Cu').click()");
+  await p.until("p.view.still", "the layer gone");
+  hold(share(await p.keep(`board-without-${width}`), copper) < 0.0003, `a layer is hidden ${at}`);
+  await p.show("lamp.kicad_mod");
+  await p.keep(`footprint-${width}`);
+  await p.show("lamp.kicad_sym");
+  hold(await p.run("p.querySelector('.size').textContent") === "30 symbols" && await p.run("p.querySelectorAll('.pv-list button').length") === 30, `a library's symbols ${at}`);
+  hold(share(await p.keep(`symbols-${width}`), body) > 0.02, `a library opens at its first symbol ${at}`);
+  for (const kind of ["sch", "pcb"]) {
+    await p.show(`lamp.kicad_${kind}`, `lamp2.kicad_${kind}`);
+    await p.keep(`${kind}-beside-${width}`);
+    await tab("Overlay");
+    await p.rest();
+    const o = await p.keep(`${kind}-over-${width}`);
+    hold(share(o, GREEN) > 0.0003 && (kind === "sch" || share(o, RED) > 0.0003), `what came and went of a ${kind} ${at}`);
+  }
+  await p.show("cut.kicad_sch");
+  hold(await p.run("p.dataset.state === 'plain' && p.innerText.endsWith('the text of cut.kicad_sch')"), `a damaged one gives way ${at}`);
+  hold(await p.run("document.documentElement.scrollWidth <= innerWidth"), `no drawing is wider than the window ${at}`);
   // lost, and back
   await p.show("large.stl");
   await p.run("window.lost = p.view.lose(), lost.loseContext()");
@@ -222,13 +261,13 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   // What is held of a file, by its reader, its picture and its element: none
   // of it is there after a lock, nor after the file is left
   const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set(); window.bitmaps = [];
-    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); return f(m); }); } }); }
+    { const real = Worker.prototype, on = Object.getOwnPropertyDescriptor(real, "onmessage"); Object.defineProperty(real, "onmessage", { set(f) { on.set.call(this, (m) => { for (const one of [m.data?.old, m.data?.now]) for (const b of [one?.whole, one?.small]) if (b) bitmaps.push(b); if (m.data?.picture) bitmaps.push(m.data.picture); return f(m); }); } }); }
     { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
     { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
     HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
   const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, bitmaps.filter((x) => x.width).length, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
   const NONE = "[0,0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
-  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"]]) {
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"], ["board.png", "board2.png"], ["flower.svg"], ["stock.csv"], ["stock.csv", "stock2.csv"], ["clamp.fg"], ["lamp.kicad_sch"], ["lamp.kicad_pcb", "lamp2.kicad_pcb"]]) {
     await p.show(...names);
     hold(await held() !== NONE, `${names} is held while it is shown`);
     await p.run(lock);
@@ -285,6 +324,14 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.run("mute = true, p.querySelector('.pv-table').scrollTop = 90000");
   await p.until("p.dataset.state === 'plain'", "a table that answers no more gives way");
   hold(await p.run("p.innerText") === "This table takes too long to be shown.\nthe text of stock.csv" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
+  await p.run("mute = false, 0");
+  await p.show("lamp.kicad_pcb");
+  await p.until("p.view.still", "the board is drawn");
+  await p.until("due.size === 0", "each picture ends its wait");
+  hold(await p.run("p.dataset.state === 'done' && readers.size === 1"), "a drawing that answers stays, and so does its reader");
+  await p.run("mute = true, p.view.closer(9, 200, 200)");
+  await p.until("p.dataset.state === 'plain'", "a drawing that answers no more gives way");
+  hold(await p.run("p.innerText") === "This file takes too long to draw.\nthe text of lamp.kicad_pcb" && await p.run("readers.size") === 0, `it says so, and its reader is ended: ${JSON.stringify(await p.run("p.innerText"))}`);
   await p.close();
 }
 {
