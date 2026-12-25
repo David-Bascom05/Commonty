@@ -32,6 +32,8 @@ NOT_THE_LOGO = (
     "workers/site/static/linux.svg",
     "workers/site/static/windows11.svg",
     "docs/design/",
+    # the games' covers, 300 by 450, not icons
+    "app/web/screens/games/art/",
     # the user guide's pictures are screenshots of the app, not icons
     "docs/guide/",
     "app/core/src/message/fixtures/",
