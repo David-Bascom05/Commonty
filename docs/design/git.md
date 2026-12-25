@@ -519,8 +519,10 @@ group runs, one more waits and takes the place of any that waited before, and
 `cancel-in-progress` stops the running one, the new one starting once its boxes
 have stopped. A replaced run that had not started leaves no record. Groups are
 kept by the device that queues the runs, so runs raised on two devices are not
-grouped together. A job that is never sent (one with an environment, today)
-keeps its group.
+grouped together. A job nothing can be sent to (no runner for it, an OIDC
+token, an environment today) holds no group, nor does one not yet let run. A run
+whose record on the device cannot be read is not sent and says so on its
+repository's page; it holds nothing else.
 
 Not yet: waiting for a change without polling (the change feed), logs and
 re-runs of a job by these commands, and use without the app unlocked (Limited
