@@ -2,6 +2,7 @@
 // Dependencies): load a model, run one chat turn greedily. Flat arguments
 // only; no sampling choices reach the caller (temperature 0, always).
 #include "llama.h"
+#include "shim_dev.h"
 #include <cstring>
 #include <new>
 #include <string>
@@ -21,7 +22,16 @@ static bool g_backends = false;
 ce_llama * ce_llama_open(const char * path, int n_ctx, int n_gpu_layers, int threads) {
     if (!g_backends) { llama_backend_init(); g_backends = true; }
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = n_gpu_layers;
+    // the strongest graphics device alone, or the processor
+    ggml_backend_dev_t gpu = n_gpu_layers > 0 ? ce_pick_gpu(nullptr, nullptr) : nullptr;
+    ggml_backend_dev_t only[2] = {gpu, nullptr};
+    if (gpu) {
+        mp.devices = only;
+        mp.main_gpu = 0;
+        mp.n_gpu_layers = n_gpu_layers;
+    } else {
+        mp.n_gpu_layers = 0;
+    }
     mp.use_mmap = true;
     llama_model * m = llama_model_load_from_file(path, mp);
     if (!m) return nullptr;

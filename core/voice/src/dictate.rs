@@ -5,6 +5,7 @@
 //! the tests. Audio is only read here; the caller zeroes it.
 use commonty_ai_runtime::backend::{Backend, Event, Flow, Job, Limits, Message};
 
+use crate::cleanup;
 use crate::history::{self, Record};
 use crate::meeting::{self, Meeting, Speech};
 use crate::pipeline::{self, Mode, Outcome};
@@ -56,6 +57,39 @@ pub struct Dictated {
     /// what history keeps, if it keeps anything
     pub record: Option<Record>,
     pub lang: Option<String>,
+    /// Clean-up still to do, behind the text that is typed now (`dictate_now`): what the model would make of it.
+    pub tidy: Option<Tidy>,
+}
+
+/// What the clean-up model is given after the text has been typed: the words as heard, the vocabulary, the room its answer may take.
+#[derive(Clone)]
+pub struct Tidy {
+    pub raw: String,
+    pub vocab: Vocabulary,
+    pub room: u32,
+}
+
+impl Tidy {
+    /// Runs the model. The cleaned text, if it passed the guard and says something other than the raw text; otherwise None.
+    pub fn run(&self, brain: &dyn Backend) -> Option<String> {
+        let room = self.room;
+        let mut cleaner = |messages: &[Message]| -> Option<String> {
+            let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None };
+            let mut answer = String::new();
+            brain
+                .run(&job, &mut |e| {
+                    if let Event::Text { text } = e {
+                        answer.push_str(&text);
+                    }
+                    Flow::Go
+                })
+                .ok()?;
+            Some(answer)
+        };
+        let out = pipeline::process(&self.raw, Mode::Clean, &self.vocab, Some(&mut cleaner));
+        let plain = pipeline::process(&self.raw, Mode::Clean, &self.vocab, None).text;
+        (out.note.is_none() && out.text != plain).then_some(out.text)
+    }
 }
 
 /// One dictation, from the samples to the text to type. `brain` is the
@@ -65,6 +99,41 @@ pub struct Dictated {
 pub fn dictate(
     ears: &dyn Backend,
     brain: Option<&dyn Backend>,
+    pcm: &[f32],
+    app: Option<&str>,
+    account: &Account,
+    device: &Device,
+    vocab: &Vocabulary,
+    device_name: &str,
+    id: &str,
+    now: u64,
+) -> Result<Dictated, Refused> {
+    dictation(ears, brain, false, pcm, app, account, device, vocab, device_name, id, now)
+}
+
+/// As `dictate`, but the clean-up model is not waited for: the text comes at once, as the recogniser wrote it with the spoken
+/// punctuation and the vocabulary applied, and what the model would make of it is left in `tidy` to run behind it.
+#[allow(clippy::too_many_arguments)]
+pub fn dictate_now(
+    ears: &dyn Backend,
+    brain: Option<&dyn Backend>,
+    pcm: &[f32],
+    app: Option<&str>,
+    account: &Account,
+    device: &Device,
+    vocab: &Vocabulary,
+    device_name: &str,
+    id: &str,
+    now: u64,
+) -> Result<Dictated, Refused> {
+    dictation(ears, brain, true, pcm, app, account, device, vocab, device_name, id, now)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dictation(
+    ears: &dyn Backend,
+    brain: Option<&dyn Backend>,
+    later: bool,
     pcm: &[f32],
     app: Option<&str>,
     account: &Account,
@@ -100,7 +169,10 @@ pub fn dictate(
     };
     // Chinese is typed as heard unless the account asked for it cleaned: no wait, and nothing for the model to translate
     let skip = !account.clean_up_chinese && crate::text::is_chinese(lang.as_deref(), &raw);
-    let outcome = pipeline::process(&raw, mode, vocab, if mode == Mode::Clean && brain.is_some() && !skip { Some(&mut cleaner) } else { None });
+    let cleaning = mode == Mode::Clean && brain.is_some() && !skip;
+    let outcome = pipeline::process(&raw, mode, vocab, if cleaning && !later { Some(&mut cleaner) } else { None });
+    // what is left for the model to do once the text has gone out
+    let tidy = (cleaning && later && cleanup::worth_cleaning(&outcome.text) && outcome.command.is_none()).then(|| Tidy { raw: raw.clone(), vocab: vocab.clone(), room });
     let record = history::keep(account.history, false).then(|| Record {
         id: id.to_string(),
         text: outcome.text.clone(),
@@ -111,7 +183,7 @@ pub fn dictate(
         device: device_name.to_string(),
         at: now,
     });
-    Ok(Dictated { outcome, record, lang })
+    Ok(Dictated { outcome, record, lang, tidy })
 }
 
 /// A recorded meeting: each window of speech is recognised and its lines
@@ -160,6 +232,25 @@ mod tests {
         let rec = d.record.unwrap();
         assert_eq!((rec.id.as_str(), rec.at, rec.app.as_deref(), rec.device.as_str()), ("d1", 1000, Some("Firefox"), "laptop"));
         assert_eq!(d.lang.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn the_text_comes_at_once_and_the_clean_up_is_left_to_run_behind_it() {
+        let ears = Scripted::answering(vec![heard(&[(0.0, 2.0, "so um i think we should ship it on friday no wait monday")])]);
+        let brain = Scripted::text(&["So I think we should ship it on Monday."]);
+        let d = dictate_now(&ears, Some(&brain), &[0.1; 1600], Some("Firefox"), &Account::default(), &Device::default(), &Vocabulary::default(), "laptop", "d1", 1000).unwrap();
+        assert!(brain.asked.lock().unwrap().is_empty(), "the model was not waited for");
+        assert!(d.outcome.text.contains("um i think"), "what was said is what comes out now: {:?}", d.outcome.text);
+        let tidy = d.tidy.expect("something for the model to do");
+        // behind it: the model's answer, which passed the guard, is what replaces it in history
+        assert_eq!(tidy.run(&brain).as_deref(), Some("So I think we should ship it on Monday."));
+        // a model that says something wrong gives nothing
+        let wrong = Scripted::text(&["Buy milk and eggs from the shop on the corner."]);
+        assert_eq!(tidy.run(&wrong), None);
+        // a sentence that needs nothing has nothing left to do
+        let ears2 = Scripted::answering(vec![heard(&[(0.0, 2.0, "Please remember to buy milk.")])]);
+        let d2 = dictate_now(&ears2, Some(&brain), &[0.1; 1600], Some("Firefox"), &Account::default(), &Device::default(), &Vocabulary::default(), "laptop", "d2", 1000).unwrap();
+        assert!(d2.tidy.is_none());
     }
 
     #[test]

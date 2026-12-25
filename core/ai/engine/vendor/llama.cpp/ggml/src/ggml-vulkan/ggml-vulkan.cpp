@@ -6948,6 +6948,13 @@ static void ggml_vk_instance_init() {
     }
     VK_LOG_DEBUG("ggml_vk_instance_init()");
 
+    // COMMONTY (the one change to this file): the program does not link the Vulkan loader, it opens it when first asked
+    // (core/ai/engine/native/vk_shim.cpp). On a computer with none the entry point is not there: Vulkan is not, and the
+    // backend is left out (ggml_backend_vk_reg catches this), instead of the first call going to nothing.
+    if (vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion") == nullptr) {
+        throw std::runtime_error("no Vulkan loader on this computer");
+    }
+
     // See https://github.com/KhronosGroup/Vulkan-Hpp?tab=readme-ov-file#extensions--per-device-function-pointers-
     ggml_vk_default_dispatcher_instance.init(vkGetInstanceProcAddr);
 

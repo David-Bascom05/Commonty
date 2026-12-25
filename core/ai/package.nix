@@ -51,20 +51,32 @@ let
     url = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
     sha256 = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
   };
+  # Qwen3-ASR and its audio part, at the commit the app pins them to (about 1 GB: the speech model's tests need them)
+  asrModel = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf";
+    sha256 = "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d";
+  };
+  asrProjector = pkgs.fetchurl {
+    url = "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf";
+    sha256 = "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d";
+  };
   # CMake is only the engine's build tool: it configures nothing by itself;
   # every crate that links the engine builds it with CMake at hand
   withCmake = m: m // {
     build = m.build.override (old: {
       crateOverrides = old.crateOverrides // {
         commonty-ai-engine = _: {
-          nativeBuildInputs = [ pkgs.cmake ];
+          # glslc and Vulkan's headers: the graphics card's backend is built when they are here (native/CMakeLists.txt); the
+          # loader itself is opened by ggml at run time, so a computer without one still starts
+          nativeBuildInputs = [ pkgs.cmake pkgs.shaderc ];
+          buildInputs = [ pkgs.vulkan-headers pkgs.vulkan-loader pkgs.spirv-headers ];
           dontUseCmakeConfigure = true;
         };
       };
     });
   };
   tested = m: ((rust.tested m).override (old: {
-    testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}\nexport COMMONTY_TEST_CHAT_MODEL=${chatModel}\nexport COMMONTY_TEST_VAD_MODEL=${vadModel}";
+    testPreRun = old.testPreRun + "\nexport COMMONTY_TEST_WHISPER_MODEL=${model}\nexport COMMONTY_TEST_CHAT_MODEL=${chatModel}\nexport COMMONTY_TEST_VAD_MODEL=${vadModel}\nexport COMMONTY_TEST_ASR_MODEL=${asrModel}\nexport COMMONTY_TEST_ASR_PROJECTOR=${asrProjector}";
   })).test;
 in
 pkgs.linkFarm "commonty-ai-tests" [

@@ -97,7 +97,17 @@ function recordBar(redraw) {
   // the engine stopped answering and the recording is kept in memory: one more try
   const again = el("button", { type: "button", className: "dic-new", text: "Try again", hidden: true,
     onclick: async () => { again.disabled = true; try { const r = await ask({ do: "retry" }); if (r?.text) toast("Saved"); redraw(); } catch (e) { fail(e); } again.disabled = false; told(); } });
-  const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, problem, again, note);
+  // the words as they are said: asked for while a dictation is recorded, a moment behind the voice
+  const live = el("p", { className: "dic-heard", role: "status", ariaLive: "polite", hidden: true });
+  const hear = async () => {
+    if (!recording || recording.mode !== "dictate") { live.hidden = true; return; }
+    try {
+      const r = await ask({ do: "level" });
+      live.textContent = r.heard ?? "";
+      live.hidden = !r.heard;
+    } catch { /* not shown now */ }
+  };
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, live, hint, problem, again, note);
   const told = async () => {
     try {
       const s = await ask({ do: "status" });
@@ -109,8 +119,9 @@ function recordBar(redraw) {
     } catch { /* the page is not shown now */ }
   };
   watchers.add(paint);
-  const poll = setInterval(() => { if (!bar.isConnected) { clearInterval(poll); clearInterval(tell); watchers.delete(paint); } else paint(); }, 500);
+  const poll = setInterval(() => { if (!bar.isConnected) { clearInterval(poll); clearInterval(tell); clearInterval(hearing); watchers.delete(paint); } else paint(); }, 500);
   const tell = setInterval(told, 2000);
+  const hearing = setInterval(hear, 700);
   told();
   paint();
   return bar;
@@ -131,7 +142,8 @@ function floatingBar() {
   const go1 = el("button", { type: "button", className: "dic-fgo", text: "Record" });
   const open = el("button", { type: "button", className: "dic-fopen", ariaLabel: "Open Dictation", onclick: () => go("dictation") }, icon("mic", 16));
   const hide = el("button", { type: "button", className: "dic-fhide", ariaLabel: "Hide the recorder", onclick: () => keepBar(false) }, icon("x", 12));
-  const bar = el("div", { className: "dic-float", role: "group", ariaLabel: "Recorder", hidden: true }, dot, clockEl, meter, modeSel, go1, open, hide);
+  const heardEl = el("span", { className: "dic-fheard", ariaLive: "polite" });
+  const bar = el("div", { className: "dic-float", role: "group", ariaLabel: "Recorder", hidden: true }, dot, clockEl, meter, heardEl, modeSel, go1, open, hide);
   go1.onclick = async () => { try { if (!recording) await startRecording(modeSel.value); else await stopRecording(); } catch (e) { fail(e); } paint(); };
   const paint = () => {
     const on = !!status?.unlocked && !!status?.apps?.includes("dictation") && mineOn("dictation");
@@ -150,6 +162,8 @@ function floatingBar() {
       if (r.recording === null || r.recording === undefined) { if (recording) { recording = null; changed(); } }
       else if (!recording) { recording = { at: Date.now() - r.recording * 1000, mode: "dictate" }; changed(); }
       bar.querySelector(".dic-flevel").style.width = `${Math.round(Math.min(1, (r.level ?? 0) * 3) * 100)}%`;
+      // the last words said, beside the meter
+      bar.querySelector(".dic-fheard").textContent = (r.heard ?? "").split(/\s+/).slice(-6).join(" ");
     } catch { /* locked or not yet there */ }
   };
   setInterval(() => { paint(); if (!bar.hidden) sync(); }, 1000);
@@ -189,6 +203,7 @@ function modelsCard(redraw) {
           const active = m.got !== null && m.got !== undefined;
           return el("div", { className: "dic-model" },
             el("span", { className: "dic-name", text: `${m.name} · ${size(m.size)} · from ${m.from}${m.required ? "" : " · optional"}` }),
+            m.note ? el("span", { className: "dic-meta", text: m.note }) : null,
             have(m) > 0 ? bar(have(m), m.size) : null,
             have(m) > 0 ? el("span", { className: "dic-meta", text: `${size(have(m))} of ${size(m.size)}${m.paused ? " · paused" : ""}` }) : null,
             active

@@ -39,7 +39,8 @@ impl Backend for Stand {
         }
         // the first event goes out before the hang could come: nothing of it may reach the caller twice
         assert!(pcm.iter().all(|s| s.is_finite()));
-        out(Event::Segment { start: 0.0, end: 1.0, text: format!("heard {}", pcm.len()), lang: Some("en".into()) });
+        let cpu = if std::env::var_os("COMMONTY_ENGINE_CPU").is_some() { " on the processor" } else { "" };
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("heard {}{cpu}", pcm.len()), lang: Some("en".into()) });
         Ok(Done { usage: Default::default(), finish: Finish::Stop })
     }
     fn clear(&self, _: u32) -> Result<(), Error> {

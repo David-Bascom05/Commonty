@@ -67,7 +67,7 @@ fn a_worker_that_hangs_is_ended_by_its_pid_and_started_again_with_the_same_audio
     // the first process hangs on this request
     let t = std::time::Instant::now();
     let texts = heard(&w, 16_000).unwrap();
-    assert_eq!(texts, ["heard 16000"], "the same audio, whole, once");
+    assert_eq!(texts, ["heard 16000 on the processor"], "the same audio, whole, once, from a process told to use the processor only (the graphics card may be what failed)");
     assert!(t.elapsed() >= Duration::from_millis(1500) && t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
     let ended = w.ended();
     assert_eq!(ended.len(), 1);
@@ -89,7 +89,7 @@ fn a_worker_that_hangs_is_ended_by_its_pid_and_started_again_with_the_same_audio
 #[test]
 fn a_worker_that_dies_is_started_again() {
     let w = worker(&fresh("exit"), 1, "exit");
-    assert_eq!(heard(&w, 4000).unwrap(), ["heard 4000"]);
+    assert_eq!(heard(&w, 4000).unwrap(), ["heard 4000 on the processor"]);
     assert_eq!(w.ended().len(), 1);
 }
 
@@ -144,7 +144,7 @@ fn the_recording_is_kept_when_the_engine_cannot_answer_and_tried_again_on_reques
     assert!(r.has_kept(), "the recording is kept in memory");
     assert_eq!(w.ended().len(), 2);
     let Finished::Dictation(done) = r.retry(Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
-    assert_eq!(done.outcome.text, "heard 16000", "the whole recording, as it was");
+    assert_eq!(done.outcome.text, "heard 16000 on the processor", "the whole recording, as it was");
     assert!(!r.has_kept(), "and gone once it is recognised");
     // a recording kept is thrown away by a cancel and by the next one
     let w2 = Arc::new(worker(&fresh("kept2"), 99, "hang"));

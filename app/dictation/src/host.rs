@@ -47,7 +47,10 @@ impl<P: Platform> Host for Hosted<'_, P> {
     }
 
     fn start(&mut self, microphone: Option<&str>) -> Result<(), String> {
-        recorder(self.device)?.start(Kind::Dictation, microphone)
+        let rec = recorder(self.device)?;
+        let (_, settings, vocab) = self.with_api(|a| a.current());
+        rec.hint(settings.languages, vocab.context(400));
+        rec.start(Kind::Dictation, microphone)
     }
 
     fn recording(&self) -> bool {

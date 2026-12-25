@@ -11,6 +11,7 @@
 //! - `backend`: what a loaded model looks like to everything above it
 //! - `sched`: one queue per device or box, by class, and the resident set
 
+pub mod asr_lang;
 pub mod backend;
 pub mod fetch;
 pub mod list;

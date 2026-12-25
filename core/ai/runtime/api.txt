@@ -1,10 +1,15 @@
 # commonty-ai-runtime: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub fn sha256_hex(bytes: &[u8]) -> String
+crate: pub mod asr_lang
 crate: pub mod backend
 crate: pub mod fetch
 crate: pub mod list
 crate: pub mod sched
 crate: pub mod store
+crate::asr_lang: pub const LANGUAGES: &[(&str, &str)]
+crate::asr_lang: pub fn code_of(name: &str) -> Option<&'static str>
+crate::asr_lang: pub fn name_of(code: &str) -> Option<&'static str>
+crate::asr_lang: pub fn supports(code: &str) -> bool
 crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage
 crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage :: pub output: u32
 crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage :: pub prompt: u32

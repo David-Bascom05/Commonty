@@ -3,6 +3,7 @@
 //! (`native/shim.cpp`). This crate is the only place with `unsafe` for it.
 //! Nothing here reaches the network or the disk beyond opening the model
 //! file it is given, and it never translates.
+pub mod asr_lang;
 pub mod backend;
 pub use backend::Ggml;
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong};
@@ -27,6 +28,11 @@ unsafe extern "C" {
     fn ce_vad_close(v: *mut Raw);
     #[allow(clippy::too_many_arguments)]
     fn ce_vad_segments(v: *mut Raw, pcm: *const c_float, n: c_int, threshold: c_float, min_speech_ms: c_int, min_silence_ms: c_int, pad_ms: c_int, out: *mut c_float, cap: c_int) -> c_int;
+    fn ce_asr_open(model: *const c_char, mmproj: *const c_char, use_gpu: c_int, threads: c_int, why: *mut c_char, room: usize) -> *mut Raw;
+    fn ce_asr_close(a: *mut Raw);
+    #[allow(clippy::too_many_arguments)]
+    fn ce_asr_run(a: *mut Raw, pcm: *const c_float, n: c_int, context: *const c_char, language: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int, lang: *mut c_char, lang_cap: c_int, why: *mut c_char, room: usize) -> c_int;
+    fn ce_gpu_report_c(out: *mut c_char, cap: usize);
     fn ce_llama_open(path: *const c_char, n_ctx: c_int, n_gpu_layers: c_int, threads: c_int) -> *mut Raw;
     fn ce_llama_close(l: *mut Raw);
     fn ce_llama_chat(l: *mut Raw, system: *const c_char, user: *const c_char, max_new: c_int, out: *mut c_char, cap: c_int) -> c_int;
@@ -142,6 +148,79 @@ impl Whisper {
             Ok(Recognised { language, segments })
         }
     }
+}
+
+/// Qwen3-ASR: a small language model that is given the sound's encoding (llama.cpp's audio input, `mtmd`) and writes what was
+/// said, with its punctuation and capitals, in 30 languages and 22 Chinese dialects. The same words every time.
+pub struct Asr {
+    raw: *mut Raw,
+}
+
+// SAFETY: as Whisper: one thread at a time through `&mut self`.
+unsafe impl Send for Asr {}
+
+impl Drop for Asr {
+    fn drop(&mut self) {
+        // SAFETY: raw came from ce_asr_open and is closed once.
+        unsafe { ce_asr_close(self.raw) }
+    }
+}
+
+/// What the model said: the words, and the language it named ("English").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub language: String,
+}
+
+impl Asr {
+    /// `use_gpu`: the strongest device this build can use, if there is one; the caller opens again without it if that fails.
+    pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize) -> Result<Asr, String> {
+        let m = CString::new(model.to_str().ok_or("the model's name")?).map_err(|_| "the model's name")?;
+        let p = CString::new(mmproj.to_str().ok_or("the model's name")?).map_err(|_| "the model's name")?;
+        let mut why = vec![0u8; 256];
+        // SAFETY: both are NUL-terminated strings, and `why` has the room it is told.
+        let raw = unsafe { ce_asr_open(m.as_ptr(), p.as_ptr(), use_gpu as c_int, threads.clamp(1, 64) as c_int, why.as_mut_ptr().cast(), why.len()) };
+        if raw.is_null() {
+            return Err(CStr::from_bytes_until_nul(&why).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default());
+        }
+        Ok(Asr { raw })
+    }
+
+    /// Recognises 16 kHz mono samples (at most about thirty seconds at once). `context`: words to expect; `language`:
+    /// the language's English name, or None to let the model say.
+    pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error> {
+        if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
+            return Err(Error::Audio);
+        }
+        let ctx = CString::new(context.replace('\0', " ")).map_err(|_| Error::Language)?;
+        let lang = CString::new(language.unwrap_or("").replace('\0', " ")).map_err(|_| Error::Language)?;
+        let mut out = vec![0u8; 16 * 1024];
+        let mut said = vec![0u8; 64];
+        let mut why = vec![0u8; 256];
+        // longest answer: a person says about 5 words, 12 tokens, a second; a model that runs on is stopped well before a minute of that
+        let max_new = ((pcm.len() as f32 / 16_000.0) * 14.0) as c_int + 48;
+        // SAFETY: pcm and the strings are valid for the call; each out buffer has the room it is told.
+        let n = unsafe {
+            ce_asr_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, ctx.as_ptr(), lang.as_ptr(), max_new, out.as_mut_ptr().cast(), out.len() as c_int, said.as_mut_ptr().cast(), said.len() as c_int, why.as_mut_ptr().cast(), why.len())
+        };
+        if n < 0 {
+            return Err(Error::Engine);
+        }
+        out.truncate(n as usize);
+        let text = String::from_utf8_lossy(&out).trim().to_string();
+        let language = CStr::from_bytes_until_nul(&said).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(Said { text, language })
+    }
+}
+
+/// What ggml found to compute on, one device a line, and which it uses ("[used]"): for the report a person can ask for when a
+/// graphics card seems not to be used. The engine's backends are set up by the first call (a few seconds the first time).
+pub fn gpu_report() -> String {
+    let mut out = vec![0u8; 4096];
+    // SAFETY: the buffer has the room it is told.
+    unsafe { ce_gpu_report_c(out.as_mut_ptr().cast(), out.len()) };
+    CStr::from_bytes_until_nul(&out).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Whether this computer's processor can run the engine: it is built for the instruction sets of every x86-64 computer

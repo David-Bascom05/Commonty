@@ -156,6 +156,8 @@ pub struct Worker {
     live: Mutex<Option<Live>>,
     /// the processes ended for not answering, for the tests and the log
     ended: Mutex<Vec<u32>>,
+    /// set once a process has failed to answer: the next ones are told to use the processor (the graphics card may be what failed)
+    processor_only: std::sync::atomic::AtomicBool,
 }
 
 /// How many times a request is tried: once, and once more on a new process.
@@ -163,7 +165,7 @@ const TRIES: usize = 2;
 
 impl Worker {
     pub fn new(command: Arc<dyn Fn() -> Command + Send + Sync>, init: Init) -> Worker {
-        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), ended: Mutex::new(Vec::new()) }
+        Worker { command, init, deadline: Arc::new(default_deadline), start: Duration::from_secs(300), live: Mutex::new(None), ended: Mutex::new(Vec::new()), processor_only: std::sync::atomic::AtomicBool::new(false) }
     }
 
     pub fn with_deadlines(mut self, start: Duration, deadline: Arc<dyn Fn(&Job) -> Duration + Send + Sync>) -> Worker {
@@ -199,6 +201,9 @@ impl Worker {
 
     fn spawn(&self) -> Result<Live, Error> {
         let mut command = (self.command)();
+        if self.processor_only.load(std::sync::atomic::Ordering::Relaxed) {
+            command.env("COMMONTY_ENGINE_CPU", "1");
+        }
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| Error::Engine(format!("the engine process did not start: {e}")))?;
         let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
@@ -308,6 +313,8 @@ impl Backend for Worker {
                 Err(()) => {
                     let pid = slot.take().map(Live::end).unwrap_or(0);
                     self.ended.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+                    // whatever failed, the next process goes without the graphics card: slower, and certain
+                    self.processor_only.store(true, std::sync::atomic::Ordering::Relaxed);
                     eprintln!("dictation: engine process {pid} did not answer (try {attempt} of {TRIES}); ended it, the recording is kept");
                     last = Error::Engine(format!("the engine process {pid} did not answer"));
                 }

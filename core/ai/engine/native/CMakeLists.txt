@@ -27,11 +27,47 @@ set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
 set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+# The graphics card's backend, when the build has what it needs (Vulkan's headers and its shader compiler): ggml then finds
+# the cards at run time through the system's Vulkan loader, which it opens itself, so that a computer with no loader still
+# starts and uses the processor. COMMONTY_VULKAN=OFF builds the processor alone.
+if (NOT DEFINED COMMONTY_VULKAN)
+  set(COMMONTY_VULKAN ON)
+endif()
+if (COMMONTY_VULKAN AND NOT APPLE)
+  find_package(Vulkan QUIET COMPONENTS glslc)
+  if (Vulkan_FOUND AND Vulkan_GLSLC_EXECUTABLE)
+    set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+    message(STATUS "commonty: the Vulkan backend is built (glslc ${Vulkan_GLSLC_EXECUTABLE})")
+  else()
+    message(STATUS "commonty: no Vulkan headers or glslc here: the processor only")
+  endif()
+endif()
 set(V ${CMAKE_CURRENT_SOURCE_DIR}/../vendor)
 # one ggml for both: whisper.cpp and llama.cpp skip their own when the target exists
 # (the ggml is llama.cpp's own, which is the newer; llama goes first so the target exists)
 add_subdirectory(${V}/llama.cpp llama EXCLUDE_FROM_ALL)
 add_subdirectory(${V}/whisper.cpp whisper EXCLUDE_FROM_ALL)
-add_library(commonty_engine STATIC shim.cpp shim_llama.cpp)
-target_include_directories(commonty_engine PRIVATE ${V}/whisper.cpp/include ${V}/llama.cpp/include ${V}/llama.cpp/ggml/include)
-target_link_libraries(commonty_engine PUBLIC whisper llama)
+# mtmd: llama.cpp's way of giving a model sound (the audio encoder and its glue): what Qwen3-ASR is run through. Its own
+# CMake file is for the whole of llama.cpp's tools; this is the same list of sources, without the command line and the tests.
+file(GLOB MTMD_MODELS ${V}/llama.cpp/tools/mtmd/models/*.cpp)
+add_library(mtmd STATIC
+    ${V}/llama.cpp/tools/mtmd/mtmd.cpp
+    ${V}/llama.cpp/tools/mtmd/mtmd-audio.cpp
+    ${V}/llama.cpp/tools/mtmd/mtmd-image.cpp
+    ${V}/llama.cpp/tools/mtmd/mtmd-helper.cpp
+    ${V}/llama.cpp/tools/mtmd/clip.cpp
+    ${MTMD_MODELS})
+target_link_libraries(mtmd PUBLIC ggml llama)
+target_include_directories(mtmd PUBLIC ${V}/llama.cpp/tools/mtmd)
+target_include_directories(mtmd PRIVATE ${V}/llama.cpp ${V}/llama.cpp/vendor ${V}/llama.cpp/ggml/include)
+target_compile_features(mtmd PRIVATE cxx_std_17)
+find_package(Threads REQUIRED)
+target_link_libraries(mtmd PRIVATE Threads::Threads)
+add_library(commonty_engine STATIC shim.cpp shim_dev.cpp shim_llama.cpp shim_asr.cpp)
+if (GGML_VULKAN)
+  # three Vulkan functions given here, so that the system's loader is opened at run time and not linked (vk_shim.cpp)
+  target_sources(commonty_engine PRIVATE vk_shim.cpp)
+  target_include_directories(commonty_engine PRIVATE ${Vulkan_INCLUDE_DIR})
+endif()
+target_include_directories(commonty_engine PRIVATE ${V}/whisper.cpp/include ${V}/llama.cpp/include ${V}/llama.cpp/ggml/include ${V}/llama.cpp/tools/mtmd)
+target_link_libraries(commonty_engine PUBLIC mtmd whisper llama)

@@ -28,7 +28,9 @@ function toggle(label, on, change) {
 
 const KEEP = [["off", "Not kept"], ["day", "A day"], ["week", "A week"], ["month", "A month"], ["year", "A year"], ["forever", "Forever"]];
 const MODES = [["clean", "Clean up"], ["raw", "As heard"], ["code", "Code (never a new line)"]];
-const LANGS = [["", "Detect"], ["en", "English"], ["zh", "Chinese"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ja", "Japanese"], ["ko", "Korean"], ["pt", "Portuguese"], ["ru", "Russian"], ["it", "Italian"]];
+const LANGS = [["", "Detect"], ["en", "English"], ["zh", "Chinese"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ja", "Japanese"], ["ko", "Korean"], ["pt", "Portuguese"], ["ru", "Russian"], ["it", "Italian"],
+  // not in Qwen3-ASR: recognised by Whisper, which is fetched when one of them is chosen
+  ["he", "Hebrew (Whisper)"], ["uk", "Ukrainian (Whisper)"], ["bn", "Bengali (Whisper)"], ["ur", "Urdu (Whisper)"], ["sw", "Swahili (Whisper)"], ["ta", "Tamil (Whisper)"]];
 
 export function dictationTab() {
   const body = el("div", { className: "tab dictation-tab" }, el("div", { className: "empty", text: "Loading…" }));

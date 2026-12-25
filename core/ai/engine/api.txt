@@ -15,12 +15,19 @@ crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub end_ms: u64
 crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub no_speech: f32
 crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub start_ms: u64
 crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub text: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Said
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Said :: pub language: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Said :: pub text: String
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Audio
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Engine
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Language
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Model
+crate: impl Asr
+crate: impl Asr :: pub fn open(model: &Path, mmproj: &Path, use_gpu: bool, threads: usize) -> Result<Asr, String>
+crate: impl Asr :: pub fn recognise(&mut self, pcm: &[f32], context: &str, language: Option<&str>) -> Result<Said, Error>
 crate: impl Default for VadParams
+crate: impl Drop for Asr
 crate: impl Drop for Llama
 crate: impl Drop for Vad
 crate: impl Drop for Whisper
@@ -39,15 +46,21 @@ crate: pub const MAX_SAMPLES: usize
 crate: pub const MAX_SPEECH: usize
 crate: pub const SAMPLE_RATE: usize
 crate: pub fn cpu_supported() -> Result<(), String>
+crate: pub fn gpu_report() -> String
 crate: pub fn looks_wrong(r: &Recognised, seconds: f32) -> bool
+crate: pub mod asr_lang
 crate: pub mod backend
+crate: pub struct Asr
 crate: pub struct Llama
 crate: pub struct Vad
 crate: pub struct Whisper
 crate: pub use backend::Ggml
+crate: unsafe impl Send for Asr
 crate: unsafe impl Send for Llama
 crate: unsafe impl Send for Vad
 crate: unsafe impl Send for Whisper
+crate::asr_lang: pub fn windows(pcm: &[f32]) -> Vec<(usize, usize)>
+crate::asr_lang: pub use commonty_ai_runtime::asr_lang::
 crate::backend: #[derive(Default)] pub struct Ggml
 crate::backend: impl Backend for Ggml
 crate::backend: impl Ggml

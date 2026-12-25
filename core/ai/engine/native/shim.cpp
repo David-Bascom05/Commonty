@@ -2,6 +2,7 @@
 // Dependencies). Flat arguments only, so the Rust side never mirrors a
 // whisper struct and a library update cannot silently change a layout.
 #include "whisper.h"
+#include "shim_dev.h"
 #include <cstring>
 #include <cstdlib>
 #include <new>
@@ -16,6 +17,11 @@ struct ce_whisper {
 ce_whisper * ce_whisper_open(const char * path, int use_gpu) {
     whisper_context_params p = whisper_context_default_params();
     p.use_gpu = use_gpu != 0;
+    if (p.use_gpu) {
+        // whisper counts the graphics devices in ggml's order: the strongest, not the first
+        int ordinal = -1;
+        if (ce_pick_gpu(&ordinal, nullptr)) p.gpu_device = ordinal; else p.use_gpu = false;
+    }
     whisper_context * c = whisper_init_from_file_with_params(path, p);
     if (!c) return nullptr;
     ce_whisper * w = new (std::nothrow) ce_whisper{c};
@@ -56,7 +62,8 @@ int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, 
     // half a minute
     p.max_tokens = (int) (seconds * 10.0) + 32;
     p.language = (lang && std::strcmp(lang, "auto") != 0) ? lang : "auto";
-    p.detect_language = !(lang && std::strcmp(lang, "auto") != 0);
+    // whisper.cpp's detect_language means "say the language and stop, recognise nothing": the language "auto" is what asks it to guess and go on
+    p.detect_language = false;
     return whisper_full(w->ctx, p, pcm, n);
 }
 
@@ -116,3 +123,5 @@ int ce_vad_segments(ce_vad * v, const float * pcm, int n, float threshold, int m
 }
 
 }
+
+extern "C" void ce_gpu_report_c(char * out, size_t cap) { ce_gpu_report(out, cap); }

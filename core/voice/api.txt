@@ -95,19 +95,27 @@ crate::commands: impl Command
 crate::commands: impl Command :: pub fn instruction(self) -> Option<&'static str>
 crate::commands: pub fn leading(text: &str) -> Option<(Command, String)>
 crate::commands: pub fn whole(text: &str) -> Option<Command>
+crate::dictate: #[derive(Clone)] pub struct Tidy
+crate::dictate: #[derive(Clone)] pub struct Tidy :: pub raw: String
+crate::dictate: #[derive(Clone)] pub struct Tidy :: pub room: u32
+crate::dictate: #[derive(Clone)] pub struct Tidy :: pub vocab: Vocabulary
 crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused
 crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused :: Engine(String)
 crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused :: NeverHere
 crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused :: NothingHeard
+crate::dictate: impl Tidy
+crate::dictate: impl Tidy :: pub fn run(&self, brain: &dyn Backend) -> Option<String>
 crate::dictate: impl std::fmt::Display for Refused
 crate::dictate: pub const RATE: usize
 crate::dictate: pub fn dictate(ears: &dyn Backend, brain: Option<&dyn Backend>, pcm: &[f32], app: Option<&str>, account: &Account, device: &Device, vocab: &Vocabulary, device_name: &str, id: &str, now: u64) -> Result<Dictated, Refused>
+crate::dictate: pub fn dictate_now(ears: &dyn Backend, brain: Option<&dyn Backend>, pcm: &[f32], app: Option<&str>, account: &Account, device: &Device, vocab: &Vocabulary, device_name: &str, id: &str, now: u64) -> Result<Dictated, Refused>
 crate::dictate: pub fn meeting(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], notes: &[(f32, String)], title: &str, id: &str, now: u64, device: &Device, vocab: &Vocabulary) -> Result<Meeting, Refused>
 crate::dictate: pub fn recognise(ears: &dyn Backend, pcm: &[f32], device: &Device, vocab: &Vocabulary) -> Result<Vec<Segment>, Refused>
 crate::dictate: pub struct Dictated
 crate::dictate: pub struct Dictated :: pub lang: Option<String>
 crate::dictate: pub struct Dictated :: pub outcome: Outcome
 crate::dictate: pub struct Dictated :: pub record: Option<Record>
+crate::dictate: pub struct Dictated :: pub tidy: Option<Tidy>
 crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge
 crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge :: Down
 crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge :: Up
@@ -311,10 +319,15 @@ crate::meeting: pub fn windows(speech: &[Speech]) -> Vec<Speech>
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Brain
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Ears
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Projector
 crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Voice
+crate::models: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Whisper
 crate::models: pub fn built_in() -> Vec<Wanted>
+crate::models: pub fn ears_ready(store: &Store) -> Option<(PathBuf, PathBuf)>
+crate::models: pub fn files(role: Role) -> Vec<Wanted>
 crate::models: pub fn get(store: &Store, role: Role, source: &dyn Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
 crate::models: pub fn missing(store: &Store) -> Vec<Role>
+crate::models: pub fn needs_whisper(languages: &[String]) -> bool
 crate::models: pub fn ready(store: &Store, role: Role) -> Option<PathBuf>
 crate::models: pub fn wanted(role: Role) -> Wanted
 crate::models: pub struct Wanted

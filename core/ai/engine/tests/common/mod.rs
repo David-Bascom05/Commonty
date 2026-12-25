@@ -63,3 +63,18 @@ pub fn jfk() -> Vec<f32> {
 pub fn words(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect()
 }
+
+/// Qwen3-ASR-0.6B at one pinned commit of ggml-org's conversion: the model and its audio part (what llama.cpp's `mtmd` reads).
+pub const ASR_COMMIT: &str = "b98bf4381df3b400b929dcaff0dc83b6dafe221b";
+pub const ASR_SHA: &str = "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d";
+pub const ASR_PROJECTOR_SHA: &str = "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d";
+
+pub fn asr_model() -> PathBuf {
+    let url = format!("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/{ASR_COMMIT}/Qwen3-ASR-0.6B-Q8_0.gguf");
+    pinned("COMMONTY_TEST_ASR_MODEL", "Qwen3-ASR-0.6B-Q8_0.gguf", &url, ASR_SHA)
+}
+
+pub fn asr_projector() -> PathBuf {
+    let url = format!("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/{ASR_COMMIT}/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf");
+    pinned("COMMONTY_TEST_ASR_PROJECTOR", "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", &url, ASR_PROJECTOR_SHA)
+}

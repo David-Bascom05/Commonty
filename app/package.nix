@@ -16,6 +16,10 @@
   # the microphone (cpal) and the ggml engine's CMake build (Dictation)
   alsa-lib,
   cmake,
+  shaderc,
+  vulkan-headers,
+  vulkan-loader,
+  spirv-headers,
   libx11,
   libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
@@ -73,7 +77,9 @@ let
           buildInputs = [ alsa-lib ];
         };
         commonty-ai-engine = _: {
-          nativeBuildInputs = [ cmake ];
+          # glslc and Vulkan's headers: the graphics card's backend is built when they are here (core/ai/engine/native/CMakeLists.txt)
+          nativeBuildInputs = [ cmake shaderc ];
+          buildInputs = [ vulkan-headers vulkan-loader spirv-headers ];
           dontUseCmakeConfigure = true;
         };
       };

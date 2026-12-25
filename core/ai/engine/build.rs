@@ -40,9 +40,9 @@ fn main() {
     // consumers before what they use: engine, whisper, then ggml's parts
     let rank = |name: &str| match name {
         "commonty_engine" => 0,
-        "whisper" => 1,
+        "mtmd" | "whisper" | "llama" => 1,
         "ggml" => 2,
-        "ggml-cpu" => 3,
+        "ggml-cpu" | "ggml-vulkan" => 3,
         "ggml-base" => 4,
         _ => 5,
     };

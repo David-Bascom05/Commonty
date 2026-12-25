@@ -186,3 +186,90 @@ fn a_device_with_no_speech_model_has_its_dictation_recognised_by_a_helper_and_a_
     assert!(r.stop(&dir, &ctx(&a, &d, &v)).is_err());
     assert_eq!(*helper.0.lock().unwrap(), 1, "the helper was not asked for a meeting");
 }
+
+/// An engine that answers each pass with the number of samples it was given, and takes a moment over it.
+struct Counting(std::sync::Mutex<Vec<usize>>, std::time::Duration);
+
+impl commonty_ai_runtime::backend::Backend for Counting {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "c".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::*;
+        let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
+        std::thread::sleep(self.1);
+        self.0.lock().unwrap().push(pcm.len());
+        out(Event::Segment { start: 0.0, end: 1.0, text: format!("{} samples", pcm.len()), lang: None });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+/// A source that gives its samples a little at a time, as a microphone does, for as long as it is open.
+struct Live(Arc<AtomicBool>);
+struct Mic(Arc<AtomicBool>);
+impl Capture for Mic {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+impl Drop for Mic {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+impl Source for Live {
+    fn open(&self, _: Option<&str>, mut sink: commonty_voice_run::Sink) -> Result<Box<dyn Capture>, String> {
+        let open = self.0.clone();
+        open.store(true, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            while open.load(Ordering::SeqCst) {
+                sink(&vec![0.1f32; 1600]);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        Ok(Box::new(Mic(self.0.clone())))
+    }
+}
+
+#[test]
+fn the_words_so_far_come_while_a_dictation_is_spoken_and_are_gone_when_it_ends() {
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(50)));
+    let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    r.start(Kind::Dictation, None).unwrap();
+    assert_eq!(r.heard(), "", "nothing yet");
+    // a second and a half is the least that is asked for, and a pass comes every second
+    std::thread::sleep(std::time::Duration::from_millis(3300));
+    let heard = r.heard();
+    assert!(heard.ends_with(" samples") && !heard.starts_with('0'), "words while speaking: {heard:?}");
+    let first = ears.0.lock().unwrap().len();
+    assert!((1..=3).contains(&first), "one a second: {first}");
+    // the sentence's own end is recognised whole, and the words so far are gone
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
+    let Finished::Dictation(done) = r.stop(std::path::Path::new("/nonexistent"), &ctx).unwrap() else { panic!("not a dictation") };
+    assert!(done.outcome.text.ends_with(" samples"));
+    assert_eq!(r.heard(), "");
+    let at_stop = ears.0.lock().unwrap().len();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(ears.0.lock().unwrap().len(), at_stop, "no pass after the recording ended");
+}
+
+#[test]
+fn a_computer_too_slow_to_hear_while_the_words_are_spoken_shows_none_and_keeps_its_engine_for_the_end() {
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device::default(), Vocabulary::default());
+    let ears = Arc::new(Counting(Default::default(), std::time::Duration::from_millis(1500)));
+    let r = Recorder::with_engines(Arc::new(Live(Arc::new(AtomicBool::new(false)))), Engines { ears: ears.clone(), brain: None, vad: None, warm: None });
+    r.start(Kind::Dictation, None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5500));
+    assert_eq!(r.heard(), "", "a pass of 1.5 s is over the limit: nothing shown");
+    assert_eq!(ears.0.lock().unwrap().len(), 1, "and no second pass: the engine is the sentence's");
+    let ctx = Context { account: &a, device: &d, vocab: &v, device_name: "t", app: None, id: "r", title: "t", now: 1, notes: &[] };
+    assert!(r.stop(std::path::Path::new("/nonexistent"), &ctx).is_ok());
+}

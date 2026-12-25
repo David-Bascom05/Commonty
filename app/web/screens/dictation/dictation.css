@@ -70,3 +70,5 @@
 .dic-problem { color: var(--danger); }
 .dic-progress { display: block; flex: 1 1 140px; height: 6px; border-radius: 3px; background: var(--line, rgba(128,128,128,.25)); overflow: hidden; }
 .dic-fill { display: block; height: 100%; background: var(--accent, #3b6df0); transition: width .4s ease; }
+.dic-heard { margin: 0; min-height: 1.4em; font-size: 18px; text-align: center; color: var(--ink-2, inherit); }
+.dic-fheard { max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }

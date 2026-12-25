@@ -136,13 +136,15 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 fn role_name(r: Role) -> &'static str {
     match r {
         Role::Ears => "ears",
+        Role::Projector => "projector",
+        Role::Whisper => "whisper",
         Role::Brain => "brain",
         Role::Voice => "voice",
     }
 }
 
 fn role_of(s: &str) -> Option<Role> {
-    [Role::Ears, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
+    [Role::Ears, Role::Whisper, Role::Brain, Role::Voice].into_iter().find(|r| role_name(*r) == s)
 }
 
 fn new_id(device: &str) -> String {
@@ -231,22 +233,32 @@ fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
 fn model_state(device: &Device) -> Result<Value, String> {
     let store = Store::new(&models_dir(device)).map_err(|e| e.to_string())?;
     let busy = sitting(device)?.memory(|l: &mut Live| l.download).flatten();
-    Ok(json!({ "models": models::built_in().iter().map(|w| {
-        let ready = store.path(&w.file).is_some();
-        let active = busy.filter(|b| b.0 == w.role).map(|b| b.1);
-        // what is on the disk of one not finished (a download paused, or stopped by the network or by closing the app)
-        let kept = if ready { w.file.size } else { store.partial_len(&w.file) };
+    // Whisper is shown only where the person's language needs it: it is fetched when one of them is chosen, not before
+    let own = Own::new(device);
+    let id = device_id(device)?;
+    let languages = Api { files: &own, now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") }.current().1.languages;
+    let wants_whisper = models::needs_whisper(&languages);
+    let models: Vec<Value> = [Role::Ears, Role::Whisper, Role::Voice, Role::Brain].into_iter().filter(|r| *r != Role::Whisper || wants_whisper).map(|role| {
+        // a role is one or more files (the speech model and its audio part): shown as one, sizes and bytes together
+        let files = models::files(role);
+        let first = &files[0];
+        let size: u64 = files.iter().map(|w| w.file.size).sum();
+        let ready = files.iter().all(|w| store.path(&w.file).is_some());
+        let kept: u64 = if ready { size } else { files.iter().map(|w| if store.path(&w.file).is_some() { w.file.size } else { store.partial_len(&w.file) }).sum() };
+        let active = busy.filter(|b| b.0 == role).map(|b| b.1);
         json!({
-            "role": role_name(w.role), "name": w.name, "licence": w.licence, "size": w.file.size,
+            "role": role_name(role), "name": first.name, "licence": first.licence, "size": size,
             "ready": ready,
-            // the speech model is the one thing dictation cannot do without; the others make it better
-            "required": w.role == Role::Ears,
-            "from": w.file.url.split('/').nth(2).unwrap_or(""),
+            // the speech model is the one thing dictation cannot do without (Whisper, where the language needs it); the others make it better
+            "required": role == Role::Ears || role == Role::Whisper,
+            "note": match role { Role::Whisper => "for the language you chose, which Qwen3-ASR does not have", Role::Ears => "speech, in 30 languages and 22 Chinese dialects", Role::Voice => "finds where the speech is", _ => "tidies what you said" },
+            "from": first.file.url.split('/').nth(2).unwrap_or(""),
             "got": active,
             "kept": kept,
             "paused": active.is_none() && !ready && kept > 0,
         })
-    }).collect::<Vec<_>>() }))
+    }).collect();
+    Ok(json!({ "models": models }))
 }
 
 struct Source {
@@ -263,9 +275,11 @@ impl Fetch for Source {
 /// what came is kept when it stops, so it is fetched only once however many times it is paused.
 fn model_download(device: &Device, role: Role) -> Result<Value, String> {
     let s = sitting(device)?;
-    let size = models::wanted(role).file.size;
+    let files = models::files(role);
+    let size: u64 = files.iter().map(|w| w.file.size).sum();
     let dir = models_dir(device);
-    let have = Store::new(&dir).map(|st| st.partial_len(&models::wanted(role).file)).unwrap_or(0);
+    // what is already here of the role's files counts as bytes in
+    let have: u64 = Store::new(&dir).map(|st| files.iter().map(|w| if st.path(&w.file).is_some() { w.file.size } else { st.partial_len(&w.file) }).sum()).unwrap_or(0);
     let taken = s.memory(|l: &mut Live| {
         if l.download.is_some() {
             return None;
@@ -289,7 +303,17 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
         };
         let paused = stop.clone();
         let result = Store::new(&dir).map_err(|e| e.to_string()).and_then(|store| {
-            models::get(&store, role, &Source { stop: stop.clone() }, &mut |n| progress(n)).map(|_| ()).map_err(|e| e.to_string())
+            // one file after the other; the bytes shown are all the role's together
+            let mut before = 0u64;
+            for w in models::files(role) {
+                if store.path(&w.file).is_some() {
+                    before += w.file.size;
+                    continue;
+                }
+                models::get(&store, w.role, &Source { stop: stop.clone() }, &mut |n| progress(before + n)).map_err(|e| e.to_string())?;
+                before += w.file.size;
+            }
+            Ok(())
         });
         if let Err(e) = result {
             // a pause is not a failure
@@ -339,6 +363,20 @@ fn finish_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_
         Finished::Dictation(d) => {
             if let Some(r) = &d.record {
                 api.keep_dictation(r)?;
+            }
+            // the text goes out now; the clean-up model, if it has something to do, runs behind it and what it makes of the text
+            // replaces it in history only. It is never typed over what is on the screen: the person may have written on.
+            if let (Some(t), Some(r)) = (d.tidy.clone(), d.record.clone()) {
+                let rec = recorder(device)?;
+                let dir = models_dir(device);
+                let id = id.to_string();
+                device.behind(APP, move |sitting| {
+                    let Some(cleaned) = rec.tidy(&dir, &t) else { return };
+                    let device = sitting.device();
+                    let own = Own::new(device);
+                    let api = Api { files: &own, now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") };
+                    let _ = api.keep_dictation(&commonty_voice::history::Record { text: cleaned, ..r });
+                });
             }
             Ok(json!({ "text": d.outcome.text, "raw": d.outcome.raw, "lang": d.lang }))
         }
@@ -477,8 +515,11 @@ impl DictationExt for Device {
             Some("start") => {
                 let kind = if action["mode"] == "meeting" { Kind::Meeting } else { Kind::Dictation };
                 let _ = own.remove(LIVE_NOTES);
-                let mic = api.current().1.microphone;
-                recorder(self)?.start(kind, mic.as_deref())?;
+                let (_, settings, vocab) = api.current();
+                let rec = recorder(self)?;
+                // what to expect, for the words shown while the person speaks
+                rec.hint(settings.languages.clone(), vocab.context(400));
+                rec.start(kind, settings.microphone.as_deref())?;
                 Ok(json!({ "recording": true }))
             }
             Some("stop") => stop_recording(self, &api, &id, None, false),
@@ -513,7 +554,7 @@ impl DictationExt for Device {
             }
             Some("level") => {
                 let r = recorder(self)?;
-                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1) }))
+                Ok(json!({ "level": r.level(), "recording": r.recording().map(|x| x.1), "heard": r.heard() }))
             }
             _ => api.run(action),
         }

@@ -89,7 +89,7 @@ pub fn publish(device: &Device) {
     let gate = Gate { device: device.clone() };
     let record = commonty_voice::helper::Helper { device: key, reach: String::new(), models: vec![ears_sha()], speed: sitting(device).ok().and_then(|s| s.memory(|l: &mut Live| l.speed)).flatten().unwrap_or(1.0), at: now() };
     let Some(path) = record.path() else { return };
-    let have = Store::new(&models_dir(device)).ok().is_some_and(|s| commonty_voice::models::ready(&s, commonty_voice::models::Role::Ears).is_some());
+    let have = Store::new(&models_dir(device)).ok().is_some_and(|s| commonty_voice::models::ears_ready(&s).is_some());
     let _ = id;
     if gate.enabled() && have {
         let _ = own.put(&path, &serde_json::to_vec(&record).unwrap_or_default());

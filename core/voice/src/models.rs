@@ -10,8 +10,12 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// speech to text
+    /// speech to text: Qwen3-ASR (30 languages, with its punctuation)
     Ears,
+    /// the audio part of Qwen3-ASR (llama.cpp reads it beside the model): fetched and kept with `Ears`
+    Projector,
+    /// speech to text for the languages Qwen3-ASR lacks: Whisper, fetched only when one of them is chosen
+    Whisper,
     /// clean-up and commands
     Brain,
     /// where speech is
@@ -34,6 +38,28 @@ pub fn built_in() -> Vec<Wanted> {
     vec![
         Wanted {
             role: Role::Ears,
+            name: "Qwen3-ASR 0.6B",
+            licence: "Apache-2.0",
+            file: file(
+                "Q8_0",
+                "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf",
+                "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+                804_749_536,
+            ),
+        },
+        Wanted {
+            role: Role::Projector,
+            name: "Qwen3-ASR 0.6B, its audio part",
+            licence: "Apache-2.0",
+            file: file(
+                "Q8_0",
+                "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+                "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+                214_392_544,
+            ),
+        },
+        Wanted {
+            role: Role::Whisper,
             name: "Whisper large-v3-turbo",
             licence: "MIT",
             file: file(
@@ -72,6 +98,25 @@ pub fn wanted(role: Role) -> Wanted {
     built_in().into_iter().find(|w| w.role == role).expect("every role has a model")
 }
 
+/// The files a role needs, in the order they are fetched: the speech model is two (its audio part beside it).
+pub fn files(role: Role) -> Vec<Wanted> {
+    match role {
+        Role::Ears => vec![wanted(Role::Ears), wanted(Role::Projector)],
+        other => vec![wanted(other)],
+    }
+}
+
+/// Whether Whisper is needed for what the person speaks: a language the device is pinned to that Qwen3-ASR does not have.
+/// (Detection, or no pinning, is Qwen3-ASR's: it names the language itself.)
+pub fn needs_whisper(languages: &[String]) -> bool {
+    languages.len() == 1 && !commonty_ai_runtime::asr_lang::supports(&languages[0])
+}
+
+/// The speech model and its audio part, checked, if the store holds both.
+pub fn ears_ready(store: &Store) -> Option<(PathBuf, PathBuf)> {
+    Some((ready(store, Role::Ears)?, ready(store, Role::Projector)?))
+}
+
 /// The checked path of a role's model, if the store holds it (hashed again now).
 pub fn ready(store: &Store, role: Role) -> Option<PathBuf> {
     store.checked(&wanted(role).file).ok()
@@ -82,7 +127,7 @@ pub fn get(store: &Store, role: Role, source: &dyn Fetch, progress: &mut dyn FnM
     store.fetch(&wanted(role).file, source, progress)
 }
 
-/// Which roles are missing here, for Settings and the first run.
+/// Which files are missing here, for Settings and the first run.
 pub fn missing(store: &Store) -> Vec<Role> {
     built_in().into_iter().filter(|w| store.path(&w.file).is_none()).map(|w| w.role).collect()
 }
@@ -111,14 +156,14 @@ mod tests {
             assert!(!w.licence.is_empty());
         }
         let roles: Vec<Role> = built_in().iter().map(|w| w.role).collect();
-        assert_eq!(roles, [Role::Ears, Role::Voice, Role::Brain]);
+        assert_eq!(roles, [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
     }
 
     #[test]
     fn a_missing_model_is_not_ready_and_a_wrong_download_is_refused() {
         let dir = tmp("a");
         let store = Store::new(&dir).unwrap();
-        assert_eq!(missing(&store), [Role::Ears, Role::Voice, Role::Brain]);
+        assert_eq!(missing(&store), [Role::Ears, Role::Projector, Role::Whisper, Role::Voice, Role::Brain]);
         assert!(ready(&store, Role::Voice).is_none());
         // a source that sends other bytes than the pinned file: refused, nothing kept
         let lie = FromFn(|_: &str| Ok(vec![7u8; 885_098]));
@@ -126,5 +171,17 @@ mod tests {
         assert!(ready(&store, Role::Voice).is_none());
         assert_eq!(store.held().len(), 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_speech_model_is_two_files_and_whisper_is_for_the_languages_it_lacks() {
+        let f: Vec<Role> = files(Role::Ears).iter().map(|w| w.role).collect();
+        assert_eq!(f, [Role::Ears, Role::Projector]);
+        assert_eq!(files(Role::Whisper).len(), 1);
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(!needs_whisper(&s(&[])), "detection is Qwen's");
+        assert!(!needs_whisper(&s(&["en"])) && !needs_whisper(&s(&["zh"])) && !needs_whisper(&s(&["ja"])));
+        assert!(needs_whisper(&s(&["sw"])) && needs_whisper(&s(&["is"])), "Swahili and Icelandic are Whisper's");
+        assert!(!needs_whisper(&s(&["en", "sw"])), "several are detected, by Qwen");
     }
 }

@@ -856,8 +856,7 @@ Clean-up, checked with the real model on English sentences it was not shown (fil
 punctuation, a dictated instruction typed as text and not obeyed): it answers in about 6 s. On Chinese the 2B model translated or
 looped in the same test, the guard refused its answers, and the text was typed as heard; Chinese clean-up is not yet good.
 
-Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: built, not
-run), the Android input method.
+Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: the engine is built for the processor only; see Speech engine), the Android input method.
 
 ## Waiting on a helper, and what may stop it
 
@@ -873,8 +872,7 @@ run), the Android input method.
 
 ## Speed, first use and what it costs (measured)
 
-Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a computer with a GPU (Vulkan: built, not run
-here) or more cores is faster, and nothing below needs the models to be anything but what they are.
+Measured on four cores of a 2.1 GHz Xeon, no GPU, with the built-in models; a computer with a GPU (Vulkan, see Speech engine) or more cores is faster, and nothing below needs the models to be anything but what they are.
 
 - **Verified once.** A model is hashed as it arrives (the one time), and the file's size, modification time and inode are kept beside
   it; a model that still looks so is not read through again. A file written to since, or replaced by another, shows in its time or its
@@ -931,6 +929,42 @@ works in every case):
 | The person says no to typing, or allows the session but not the keyboard | *You said no to Dictation typing for you, so what you say is kept in your history and shown on the Record page, not typed. Restart Commonty to be asked again.* The shortcut still records. |
 | No RemoteDesktop portal | *Your desktop has no portal that lets Dictation type, so what you say is kept in your history and shown on the Record page, not typed.* |
 | The desktop ends the keyboard session later | *What you said is in your history, but could not be typed: (its words).* and then *The desktop ended Dictation's keyboard session … Restart Commonty to be asked again.* |
+
+## Speech engine (measured 2026-12-25)
+
+One recogniser, in `core/ai/engine`, for both the speech (Qwen3-ASR) and the chat (Qwen3.5) models, on one ggml.
+
+- **Qwen3-ASR-0.6B (Q8_0, 0.80 GB + its audio part 0.21 GB, Apache-2.0) is the default**, through llama.cpp's `mtmd` (vendored from the same pinned
+  release). Whisper large-v3-turbo (0.57 GB) is loaded only for a language Qwen lacks (Hebrew, Ukrainian, Bengali, Urdu, Swahili, Tamil) and is
+  downloaded only when one of them is chosen. Qwen names the language it heard and takes the vocabulary as context.
+- **Words and speed, four cores of a 2.1 GHz Xeon, no GPU, 73 LibriSpeech utterances (481 s of speech):**
+
+  | engine | word errors | time for 481 s | per utterance (median / p90) |
+  |---|---|---|---|
+  | Qwen3-ASR-0.6B Q8, ours (ggml, mtmd) | 4.35 % | 168 s | 1.9 s / 3.4 s |
+  | Qwen3-ASR-0.6B int8, sherpa-onnx | 4.96 % | 137 s | 1.4 s / 3.1 s |
+  | X-ASR zh-en streaming 480 ms (Translate's engine), sherpa-onnx | 6.0 % | 106 s | words 1.0 s after they begin, 0.1 s after the last sound |
+  | Whisper large-v3-turbo q5_0, ours | 5.13 % | 2786 s | 36 s / 61 s |
+
+  (Whisper's time is with the full thirty-second window; the narrow window is faster and unreliable, below.) Qwen3-ASR is both the fastest and the most
+  accurate of the three that ran here on a processor. It was not Whisper for a reason: Whisper was what had a plain C interface first.
+- **After the end of speech, with the real models, the recorder gives the text in 1.4 to 1.6 s for a phrase and about 3.5 s for an 11 s sentence**
+  (before: 6 to 15 s, sometimes 30). The 11 s recording has a test with a time budget on the processor (`the_11_second_recording_is_recognised_on_the_processor_within_its_budget`,
+  6 s, stretched on a loaded machine by timing a fixed piece of arithmetic), so that this cannot come back unseen.
+- **The narrow Whisper window** (the audio context cut to the speech) makes the encoder see less than it was trained on; it then repeats a sentence or runs on. A guard
+  catches it and asks again with the full window (30 s). That path is only for the six Whisper-only languages now, and a rerun is not waited for by anything else.
+- **Text at once, clean-up behind it.** The text is typed as the recogniser wrote it, with the spoken punctuation and the vocabulary applied; a sentence that has a
+  capital, a stop and no filler is final. Otherwise the clean-up model runs behind the typing, and what it makes of the text (if the guard passes it) replaces it
+  **in history only**: what is typed is never overwritten, because the person may have written on.
+- **Words while speaking.** Once a second the recorder asks the engine for the words of the last stretch said, and the bar shows them. A computer where one pass
+  takes more than 1.1 s shows none (and keeps the engine for the sentence itself): on this processor a pass of the whole is 1.4 s, so none; on a graphics card
+  (0.17 s measured on the RTX) they come. The streaming recogniser of Translate (above) is the way to words while speaking without a card; it is not shared yet.
+- **Graphics cards.** The engine is built with ggml's Vulkan backend when the build has Vulkan's headers and `glslc` (Nix: `shaderc`, `vulkan-headers`), and opens the
+  system's Vulkan loader at run time (`native/vk_shim.cpp`), so that a computer without a loader or a card starts and uses the processor. The device is the strongest by
+  memory of its own (a discrete card before an integrated one), chosen before anything is loaded, for the speech model, its audio part, Whisper and the chat model alike.
+  The card makes its programs the first time it is asked (6 to 9 s on the RTX): that is done at load, with a second of quiet, so that the first dictation does not
+  pay for it. When a process does not answer, the next one is started with `COMMONTY_ENGINE_CPU=1`: the card may be what failed. **Proved here with Mesa's software
+  Vulkan (lavapipe), which runs the whole path and says nothing of speed; the card itself is the laptop's to measure:** `sh tests/dictation-gpu.sh`.
 
 ## Translate mode (Live Translator)
 
@@ -994,9 +1028,11 @@ Built (first pull request, in progress; the speech and clean-up models are the b
   claims; settings.
 
 - `core/ai/engine`: whisper.cpp v1.9.6 and llama.cpp b9999 vendored with one
-  ggml (CPU, Vulkan and Metal sources), our own C layers, the runtime's
-  `Backend` over them (speech to text, chat), and Silero voice activity.
-  Tested on the CPU with small pinned models; the GPU builds are not run.
+  ggml (the CPU backend built; the Vulkan and Metal sources are in the tree but
+  `GGML_VULKAN` was never set, so the engine ran on the processor only: an earlier
+  version of this page said "built, not run", which was wrong), llama.cpp's audio input
+  (`mtmd`), our own C layers, the runtime's `Backend` over them (speech to text with
+  Qwen3-ASR or Whisper, chat), and Silero voice activity. Tested on the CPU.
 - `core/voice/mic` (cpal), `core/voice/run` (the recorder: the microphone
   closed before recognition, the audio zeroed after), `core/voice/net` (a
   helper computer and the device that asks it, on `commonty/ai/1`, over the
