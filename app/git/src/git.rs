@@ -80,6 +80,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::Notifications { .. }
         | Action::NotificationsRead { .. }
         | Action::Watch { .. }
+        // a star is a record too
+        | Action::Star { .. }
+        | Action::Stars { .. }
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }

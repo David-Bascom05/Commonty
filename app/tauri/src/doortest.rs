@@ -369,6 +369,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("merge", r#","number":1,"method":"merge""#),
         repo("revise", r#","number":1"#),
         repo("watch", ""),
+        repo("star", r#","on":true"#),
         repo("fork", r#","owner":"bo""#),
     ]);
     git.extend([

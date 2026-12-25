@@ -616,7 +616,9 @@ impl Scanner {
             // shown only as a fork of what it names: that username's account
             // in the names log, and a public repository of theirs served here
             fork_of: meta.fork_of.as_ref().filter(|f| self.fork_holds(f)).map(|f| format!("{}/{}", f.username, f.repo)),
+            stars: talk.shown.stars.len(),
         };
+        let stars = card.stars;
         let people: BTreeMap<Key, String> = crate::talk::people(&talk.shown).into_iter().filter_map(|k| Some((k, self.names.name_of(&k)?))).collect();
         let heads: BTreeSet<String> = talk.shown.threads.iter().filter_map(|t| t.revisions.last()).map(|r| hex(&r.head)).collect();
         let checks: BTreeMap<String, serde_json::Value> = if heads.is_empty() {
@@ -637,7 +639,16 @@ impl Scanner {
                 .map(|r| r.card.clone())
         };
         let card = match (indexed, head) {
-            (Some(c), _) => c,
+            (Some(mut c), _) => {
+                // only its stars moved: the search has them too
+                if c.stars != stars {
+                    c.stars = stars;
+                    if let Some(r) = self.shared.index.write().unwrap_or_else(|e| e.into_inner()).repos.get_mut(&key) {
+                        r.card.stars = stars;
+                    }
+                }
+                c
+            }
             (None, Some(h)) => {
                 let r = Repo::open(&dir).map_err(|e| e.to_string())?;
                 let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;

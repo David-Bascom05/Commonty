@@ -15,10 +15,18 @@ const see = (selector, words = "") => until(`${selector} ${words}`, () => [...do
 const click = async (selector, words) => { html.dataset.walk = `at ${selector} ${words}`; (await see(selector, words)).click(); };
 
 try {
-  await click(".few a", "david/commonty");
+  await see(".few .stars", "1,200");
+  await click(".head a", "All by stars");
+  await see(".orders [aria-current]", "Most stars");
+  if (!(await see(".repo-row", "")).textContent.includes("ann/recipes")) throw new Error("the most starred is not first");
+  await click("a.rname", "david/commonty");
   await see(".about code", "git clone https://git.commonty.org/david/commonty.git");
   const zip = await see(".about a", "Download zip");
   if (new URL(zip.href).pathname !== "/david/commonty/archive/main.zip") throw new Error(`the archive is at ${zip.href}`);
+
+  await click(".tools button", "Star");
+  await see("dialog", "Stars are public");
+  await click("dialog button", "Close");
 
   await click("[role=tab]", "Pull requests");
   await click("a", "Say something");

@@ -66,7 +66,7 @@ export function parse(href) {
   const q = url.searchParams;
   if (!segs.length) return { view: "home" };
   if (segs[0] === "search" && segs.length === 1) {
-    return { view: "search", q: q.get("q") ?? "", type: q.get("type") === "code" ? "code" : "repos", owner: q.get("owner") ?? "", lang: q.get("lang") ?? "" };
+    return { view: "search", q: q.get("q") ?? "", type: q.get("type") === "code" ? "code" : "repos", owner: q.get("owner") ?? "", lang: q.get("lang") ?? "", sort: q.get("sort") === "stars" ? "stars" : "" };
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
   if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
@@ -273,9 +273,13 @@ export function render(href, host) {
 
 function repoRow(r, showOwner) {
   return el("div", { className: "repo-row" },
-    el("div", { className: "top" }, link(to.repo(r.owner, r.name), { className: "rname", text: showOwner ? `${r.owner}/${r.name}` : r.name, title: showOwner ? `${r.owner}/${r.name}` : r.name }), vis(r.public)),
+    el("div", { className: "top" }, link(to.repo(r.owner, r.name), { className: "rname", text: showOwner ? `${r.owner}/${r.name}` : r.name, title: showOwner ? `${r.owner}/${r.name}` : r.name }), r.bare ? null : vis(r.public)),
     r.description ? el("p", { text: r.description }) : null,
-    el("div", { className: "meta" }, lang(r.language), r.updated ? el("span", { text: `Updated ${ago(r.updated)}` }) : null));
+    el("div", { className: "meta" }, lang(r.language), starCount(r), r.updated ? el("span", { text: `Updated ${ago(r.updated)}` }) : null));
+}
+
+function starCount(r) {
+  return r.stars ? el("span", { className: "stars", title: plural(r.stars, "star") }, icon("star", 14), r.stars.toLocaleString("en-US")) : null;
 }
 
 function repoList(list, showOwner, empty) {
@@ -285,6 +289,14 @@ function repoList(list, showOwner, empty) {
 }
 
 const byUpdated = (a, b) => (b.updated ?? 0) - (a.updated ?? 0);
+
+// one's own repositories with the stars the site counts: a public one's are
+// not on this device
+async function withStars(host, list) {
+  if (host.web || !list.some((r) => r.public)) return list;
+  const stars = new Map((await host.data.siteRepos(host.me())).map((r) => [r.name, r.stars]));
+  return list.map((r) => ({ ...r, stars: stars.get(r.name) ?? 0 }));
+}
 
 function home(p, host, root) {
   let list = [];
@@ -303,7 +315,11 @@ function home(p, host, root) {
   const members = el("div", { className: "card members" }, loading());
   root.append(el("main", { className: "git-page git-home" }, section,
     el("aside", { className: "side-col" }, el("h2", { text: "From members" }), members)));
-  host.data.mine().then((l) => { list = [...l].sort(byUpdated); redraw(); }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, nothing(String(e)))); });
+  host.data.mine().then((l) => {
+    list = [...l].sort(byUpdated);
+    redraw();
+    withStars(host, list).then((s) => { list = s; redraw(); }).catch(() => {});
+  }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, nothing(String(e)))); });
   host.data.recent().then((hits) => {
     const theirs = (hits.hits ?? []).filter((r) => r.owner !== host.me()).slice(0, 8);
     members.replaceChildren(...(theirs.length ? theirs.map((r) => link(to.repo(r.owner, r.name), { className: "member-row" },
@@ -319,7 +335,7 @@ function home(p, host, root) {
 function search(p, host, root) {
   const q = p.q.trim();
   const type = p.type;
-  const filters = { owner: p.owner, lang: p.lang };
+  const filters = { owner: p.owner, lang: p.lang, sort: p.sort };
   const full = [q, filters.owner && `owner:${filters.owner}`, filters.lang && `lang:${/\s/.test(filters.lang) ? `"${filters.lang}"` : filters.lang}`].filter(Boolean).join(" ");
   const counts = { repos: el("span", { className: "n" }), code: el("span", { className: "n" }) };
   const tab = (key, label, iconName) => link(to.search(q, key, filters), { className: "kind", ariaCurrent: key === type ? "page" : undefined },
@@ -327,13 +343,15 @@ function search(p, host, root) {
   const owners = el("div", { className: "facet" });
   const langs = el("div", { className: "facet" });
   const heading = el("h1", { text: q ? `Searching for “${q}”…` : host.web && type === "repos" ? "Public repositories" : "Search" });
+  const order = (sort, text) => link(to.search(q, type, { ...filters, sort }), { ariaCurrent: p.sort === sort ? "true" : undefined, text });
+  const orders = el("nav", { className: "orders", ariaLabel: "Order" }, order("", q ? "Best match" : "Changed lately"), order("stars", "Most stars"));
   const results = el("div", { className: "results-col" }, loading());
   const more = el("div");
   root.append(el("main", { className: "git-page git-search" },
     el("aside", { className: "filters" },
       el("nav", { className: "kinds", ariaLabel: "Result type" }, tab("repos", "Repositories", "repo"), tab("code", "Code", "code")),
       owners, langs),
-    el("section", { className: "main-col" }, heading, results, more)));
+    el("section", { className: "main-col" }, el("div", { className: "head" }, heading, type === "repos" ? orders : null), results, more)));
   // the site's search with no words is its whole list
   if (!q && !(host.web && type === "repos")) {
     results.replaceChildren(el("div", { className: "card" }, nothing(host.web ? "Search public repositories and their code" : "Search repositories and code")));
@@ -352,7 +370,7 @@ function search(p, host, root) {
     if (filters[group] && !entries.some(([k]) => k === filters[group])) entries.unshift([filters[group], 0]);
     box.replaceChildren(...(entries.length ? [el("h2", { text: heading }), ...entries.map(([k, n]) => check(group, k, n))] : []));
   };
-  const plain = host.data.searchRepos(q, 1);
+  const plain = host.data.searchRepos(q, 1, p.sort);
   const plainCode = q ? host.data.searchCode(q, 1) : Promise.reject(new Error("no words"));
   plain.then((r) => { counts.repos.textContent = String(r.total ?? 0); }).catch(() => {});
   plainCode.then((r) => { counts.code.textContent = String(r.total ?? 0); }).catch(() => {});
@@ -375,7 +393,7 @@ function search(p, host, root) {
     more.replaceChildren(shown.length < total && (r.hits ?? []).length
       ? btn("More results", "", () => { page++; get().then(draw).catch(host.fail); }, "more") : "");
   };
-  const get = () => (type === "code" ? host.data.searchCode(full, page) : host.data.searchRepos(full, page));
+  const get = () => (type === "code" ? host.data.searchCode(full, page) : host.data.searchRepos(full, page, p.sort));
   (full === q ? (type === "code" ? plainCode : plain) : get()).then(draw).catch((e) => {
     heading.textContent = `Search for “${q}”`;
     results.replaceChildren(el("div", { className: "card" }, nothing(String(e))));
@@ -418,13 +436,24 @@ function profile(p, host, root) {
     const shown = list.filter((r) => !q || `${r.name} ${r.description ?? ""}`.toLowerCase().includes(q));
     section.lastChild.replaceWith(repoList(shown, false, q ? "No repository matches" : "No public repositories yet"));
   };
+  const starred = el("section", { className: "starred", hidden: true });
   root.append(el("main", { className: "git-page git-profile" },
     el("aside", { className: "who" }, avatar(owner, 120), el("h1", { text: owner }), count),
-    section));
+    el("div", { className: "main-col" }, section, starred)));
+  const own = !host.web && owner === host.me();
+  Promise.all([own ? host.data.stars() : null, host.data.userStars(owner).catch(() => [])]).then(([mine, cards]) => {
+    // one's own list is one's own files; the site adds what it knows of each
+    const known = new Map(cards.map((c) => [`${c.owner}/${c.name}`.toLowerCase(), c]));
+    const all = mine ? mine.repos.map((r) => known.get(`${r.owner}/${r.name}`.toLowerCase()) ?? { ...r, bare: true }) : cards;
+    if (!all.length) return;
+    starred.hidden = false;
+    starred.replaceChildren(el("div", { className: "head" }, el("h2", { text: "Starred" }), mine ? starsShown(host, mine) : null), repoList(all, true, ""));
+  }).catch(() => {});
   host.data.userRepos(owner).then((l) => {
     list = l.filter((r) => r.public).sort(byUpdated);
     count.textContent = plural(list.length, "public repository", "public repositories");
     redraw();
+    if (!host.web && owner === host.me()) withStars(host, list).then((s) => { list = s; redraw(); }).catch(() => {});
   }).catch((e) => problem(e, root));
 }
 
@@ -577,6 +606,53 @@ function cloneBox(p, host, repo) {
   return popup(button, panel);
 }
 
+// whether others see the list of what the person starred
+function starsShown(host, mine) {
+  const box = el("input", { type: "checkbox", checked: mine.shown });
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      const r = await host.data.stars({ show: box.checked });
+      host.toast(r.failed.length ? `Not changed yet for ${r.failed.join(", ")}. Try again later.` : r.shown ? "Shown on your page" : "Hidden from your page");
+    } catch (e) { box.checked = !box.checked; host.fail(e); }
+    box.disabled = false;
+  });
+  return el("label", { className: "tick-line" }, box, el("span", { text: "Show this list on my page. Each repository still counts your star and can show who gave it." }));
+}
+
+// the person's star, and how many there are, as this device checked them
+function starBox(p, host, repo) {
+  if (host.web) return host.star?.(p, repo) ?? null;
+  if (host.readOnly) return null;
+  const words = el("span");
+  const n = el("span", { className: "n" });
+  const button = el("button", { type: "button", className: "gbtn star" }, icon("star", 16), words, n);
+  let on = false;
+  let count = repo.stars ?? 0;
+  const draw = () => {
+    words.textContent = on ? "Starred" : "Star";
+    n.textContent = count.toLocaleString("en-US");
+    button.ariaPressed = String(on);
+    button.title = repo.public ? "Stars are public" : "Only those who can read this repository see its stars";
+  };
+  const take = (s) => { on = s.starred; count = s.stars; draw(); };
+  draw();
+  // not to be had here (a shared space's): no button
+  host.data.star(p.owner, p.repo).then(take).catch(() => button.remove());
+  button.addEventListener("click", async () => {
+    const was = { starred: on, stars: count };
+    const next = !on;
+    button.disabled = true;
+    take({ starred: next, stars: Math.max(0, count + (next ? 1 : -1)) });
+    try {
+      take(await host.data.star(p.owner, p.repo, next));
+      if (next) host.toast(repo.public ? "Starred. Stars are public." : "Starred");
+    } catch (e) { take(was); host.fail(e); }
+    button.disabled = false;
+  });
+  return button;
+}
+
 // how closely the person follows a repository (git.md, Notifications)
 function watchBox(p, host) {
   if (host.web) return null;
@@ -607,14 +683,18 @@ function notifications(p, host, root) {
   const read = btn("Mark all as read", "check", async () => {
     try { await host.data.readNotifications(Math.floor(Date.now() / 1000)); host.toast("All read"); host.go(to.notifications()); } catch (e) { host.fail(e); }
   });
-  root.append(el("main", { className: "git-page notif-page" }, el("div", { className: "tools" }, el("h1", { text: "Notifications" }), el("span", { className: "grow" }), read), list));
+  const box = el("input", { type: "checkbox", disabled: true });
+  const tell = el("label", { className: "tick-line" }, box, el("span", { text: "Tell me about new stars" }));
+  host.data.stars().then((s) => { box.checked = s.tell; box.disabled = false; }).catch(() => { tell.hidden = true; });
+  box.addEventListener("change", () => host.data.stars({ tell: box.checked }).then(() => host.go(to.notifications()), (e) => { box.checked = !box.checked; host.fail(e); }));
+  root.append(el("main", { className: "git-page notif-page" }, el("div", { className: "tools" }, el("h1", { text: "Notifications" }), el("span", { className: "grow" }), tell, read), list));
   const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
   host.data.notifications().then((n) => {
     read.hidden = !n.unread;
-    list.replaceChildren(...(n.items.length ? n.items.map((i) => link((i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number), { className: `nrow${i.unread ? " unread" : ""}` },
-      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
+    list.replaceChildren(...(n.items.length ? n.items.map((i) => link(i.what === "starred" ? to.repo(i.owner, i.repo) : (i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number), { className: `nrow${i.unread ? " unread" : ""}` },
+      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.what === "starred" ? "star" : i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
       el("span", { className: "what" },
-        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), el("span", { className: "num", text: ` #${i.number}` })),
+        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), i.number ? el("span", { className: "num", text: ` #${i.number}` }) : null),
         i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
@@ -678,7 +758,7 @@ function code(p, host, root) {
     const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
     if (path) tools.append(crumbs(p, ref, path));
     else tools.append(link(to.branches(p.owner, p.repo), { className: "count-link" }, icon("branch", 15), el("span", { text: plural(repo.branches ?? 0, "branch", "branches") })));
-    tools.append(...[el("span", { className: "grow" }), goToFile(p, host, ref), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo)].filter(Boolean));
+    tools.append(...[el("span", { className: "grow" }), goToFile(p, host, ref), starBox(p, host, repo), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo)].filter(Boolean));
     const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
     main.append(tools, files, readme);
@@ -765,8 +845,7 @@ function readmeImages(p, host, ref, base) {
 
 // a picture, or its words when it does not load
 function picture(src, alt) {
-  const img = el("img", { className: "pic", alt, loading: "lazy", onerror: () => img.replaceWith(alt) });
-  img.src = src;
+  const img = el("img", { className: "pic", alt, loading: "lazy", onerror: () => img.replaceWith(alt), src });
   return img;
 }
 
@@ -1823,7 +1902,8 @@ function publicData(get) {
     contributors: (o, r) => get(`${R(o, r)}/contributors`),
     userRepos: (o) => get(`users/${enc(o)}/repos`),
     recent: () => get("search/repos", { q: "" }).then(withFacets),
-    searchRepos: (q, page) => get("search/repos", { q, page }).then(withFacets),
+    userStars: (o) => get(`users/${enc(o)}/stars`),
+    searchRepos: (q, page, sort) => get("search/repos", { q, page, sort }).then(withFacets),
     searchCode: (q, page) => get("search/code", { q, page }).then(withFacets),
   };
 }
@@ -1929,7 +2009,18 @@ export function appData(call, me, onChange) {
     paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
     userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
-    searchRepos: (q, page) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
+    searchRepos: (q, page, sort) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page, sort).catch(() => empty)]).then(([a, b]) => {
+      // one's own come from this device, which knows no stars but the site's
+      const stars = new Map((b.hits ?? []).map((h) => [`${h.owner}/${h.name}`, h.stars]));
+      const r = merge({ ...a, hits: (a.hits ?? []).map((h) => ({ ...h, stars: stars.get(`${h.owner}/${h.name}`) ?? h.stars })) }, b);
+      return sort === "stars" ? { ...r, hits: [...r.hits].sort((x, y) => (y.stars ?? 0) - (x.stars ?? 0)) } : r;
+    }),
+    userStars: (o) => pub.userStars(o),
+    siteRepos: (o) => pub.userRepos(o),
+    // the person's star on a repository, given or taken back with `on`
+    star: (o, r, on) => call({ do: "star", owner: whose(o), repo: r, on: on ?? null }),
+    // what they starred, and the two settings about stars
+    stars: ({ show, tell } = {}) => call({ do: "stars", show: show ?? null, tell: tell ?? null }),
     searchCode: (q, page) => Promise.all([call({ do: "searchCode", q, page: page ?? 1 }), pub.searchCode(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
     // shown at once as saving; the boxes' answers come behind it, and a
     // refusal takes it away again (the page says why)
@@ -1997,4 +2088,4 @@ export function appData(call, me, onChange) {
 }
 
 // what the site's own screens (site/public.js) are made of
-export { avatar, btn, copyButton, httpsOf, lang, linkBtn, loading, nothing, plural, problem, repoPage, short };
+export { avatar, btn, copyButton, httpsOf, lang, linkBtn, loading, nothing, plural, problem, repoPage, short, starCount };

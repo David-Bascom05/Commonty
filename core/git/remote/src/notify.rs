@@ -39,6 +39,9 @@ pub struct Kept {
     // read up to this time (seconds)
     #[serde(default)]
     pub read: u64,
+    // told of stars on the member's own repositories; off unless asked for
+    #[serde(default)]
+    pub stars: bool,
 }
 
 impl Kept {
@@ -211,6 +214,15 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
         by_names.extend(names(c, local, Some(&h)));
         // a repository's own name as its owner gave it
         let shown = if h.mine { crate::repo::locate(c, &repo).0.map(|(_, m)| m.repo).unwrap_or(repo.clone()) } else { repo.clone() };
+        if kept.stars && h.mine && h.public {
+            let given = crate::stars::given(c, local, &repo);
+            for s in given {
+                if let Some(u) = local.names.as_ref().and_then(|n| n.name_of(&s.who)) {
+                    by_names.insert(s.who, u);
+                }
+                all.push(Event { owner: owner.clone(), repo: shown.clone(), number: 0, pull: false, title: shown.clone(), what: "starred", by: s.who, time: s.time, text: String::new(), why: "yours" });
+            }
+        }
         all.extend(events_of(&owner, &shown, &h.fold, &me, &local.username, watch));
     }
     all.sort_by_key(|e| std::cmp::Reverse(e.time));
@@ -259,6 +271,16 @@ pub fn read_up_to(local: &Local, upto: u64) -> Result<(), String> {
 pub fn watch_of(local: &Local, owner: &str, repo: &str) -> Watch {
     let k = Kept::load(local);
     k.watch.get(&key_of(owner, repo)).copied().unwrap_or(if owner == local.username { Watch::All } else { Watch::Participating })
+}
+
+pub fn stars_told(local: &Local) -> bool {
+    Kept::load(local).stars
+}
+
+pub fn set_stars(local: &Local, on: bool) -> Result<(), String> {
+    let mut k = Kept::load(local);
+    k.stars = on;
+    k.save(local)
 }
 
 pub fn set_watch(local: &Local, owner: &str, repo: &str, w: Watch) -> Result<(), String> {

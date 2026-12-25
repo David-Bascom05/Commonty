@@ -18,6 +18,8 @@ crate: pub mod access
 crate: pub mod bundle
 crate: pub mod http
 crate: pub mod names
+crate: pub mod pages
+crate: pub mod public
 crate: pub mod registry
 crate: pub mod scan
 crate: pub mod talk
@@ -61,12 +63,44 @@ crate::names: pub struct File :: pub path: PathBuf
 crate::names: pub struct Log
 crate::names: pub trait Names
 crate::names: pub trait Names :: fn log(&self) -> Option<&Checked>
+crate::names: pub trait Names :: fn name_of(&self, key: &Key) -> Option<String>
+crate::names: pub trait Names :: fn names_key(&self) -> Option<Key>
 crate::names: pub trait Names :: fn refresh(&mut self)
 crate::names: pub trait Names :: fn root_of(&self, username: &str) -> Option<Key>
+crate::pages: #[derive(Default, Debug)] pub struct Files
+crate::pages: #[derive(Default, Debug)] pub struct Files :: pub hash: String
+crate::pages: #[derive(Deserialize, Default)] pub struct At
+crate::pages: impl Files
+crate::pages: impl Files :: pub fn of(site: &FsPath) -> Files
+crate::pages: pub async fn commits_feed(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response
+crate::pages: pub async fn page(State(app): State<App>, method: Method, uri: Uri) -> Response
+crate::pages: pub async fn releases_feed(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response
+crate::pages: pub async fn robots(State(app): State<App>) -> Response
+crate::pages: pub async fn site_file(State(app): State<App>, Path(file): Path<String>) -> Response
+crate::pages: pub async fn sitemap(State(app): State<App>) -> Response
+crate::pages: pub fn esc(s: &str) -> String
+crate::pages: pub fn rfc3339(secs: i64) -> String
+crate::public: #[derive(Deserialize, Default)] pub struct File
+crate::public: #[derive(Deserialize, Default)] pub struct Which
+crate::public: pub async fn archive(State(app): State<App>, Path((o, r, file)): Path<(String, String, String)>, headers: HeaderMap) -> Response
+crate::public: pub async fn blame(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<File>, headers: HeaderMap) -> Response
+crate::public: pub async fn contributors(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response
+crate::public: pub async fn home(State(app): State<App>) -> Response
+crate::public: pub async fn image(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<File>) -> Response
+crate::public: pub async fn issue(State(app): State<App>, Path((o, r, n)): Path<(String, String, u64)>) -> Response
+crate::public: pub async fn issues(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response
+crate::public: pub async fn pull_diff(State(app): State<App>, Path((o, r, n)): Path<(String, String, u64)>, headers: HeaderMap) -> Response
+crate::public: pub async fn stars(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<Which>) -> Response
+crate::public: pub async fn user_stars(State(app): State<App>, Path(o): Path<String>) -> Response
+crate::public: pub fn blame_runs(out: &str) -> Vec<Value>
+crate::public: pub fn card(e: &Entry) -> Value
+crate::public: pub fn takes(e: &Entry) -> &'static str
+crate::public: pub fn thread_of(e: &Entry, number: u64) -> Option<&Thread>
 crate::registry: pub fn routes(r: Router<App>) -> Router<App>
 crate::scan: #[derive(Clone)] pub struct Space(pub Arc<dyn PieceStore>)
 crate::scan: #[derive(Clone, Debug)] pub struct Entry
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub card: Card
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub checks: Arc<BTreeMap<String, serde_json::Value>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub conflicts: BTreeMap<String, String>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub dir: PathBuf
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub kept: Space
@@ -74,6 +108,7 @@ crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub lfs: Arc<BTreeMap<S
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub meta: Arc<Vec<u8>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub owner: Key
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub packages: Arc<Vec<commonty_git::packages::Package>>
+crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub people: Arc<BTreeMap<Key, String>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub releases: Arc<Vec<commonty_git::releases::Release>>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub rid: Option<[u8; 16]>
 crate::scan: #[derive(Clone, Debug)] pub struct Entry :: pub runs: Arc<Vec<RunRecord>>
@@ -101,6 +136,7 @@ crate::scan: pub struct Scanner :: pub data: PathBuf
 crate::scan: pub struct Scanner :: pub names: Box<dyn Names>
 crate::scan: pub struct Scanner :: pub shared: Arc<Shared>
 crate::scan: pub struct Shared
+crate::scan: pub struct Shared :: pub files: crate::pages::Files
 crate::scan: pub struct Shared :: pub index: RwLock<Index>
 crate::scan: pub struct Shared :: pub public_url: String
 crate::scan: pub struct Shared :: pub scanned: AtomicBool
@@ -111,11 +147,14 @@ crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub accounts: Arc<BTreeMap<String, Vec<u8>>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub batches: Arc<Vec<String>>
 crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub recs: Arc<Vec<collab::Rec>>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub shown: Arc<collab::Fold>
+crate::talk: #[derive(Clone, Debug, Default)] pub struct Talk :: pub stars: Arc<Vec<(String, Key)>>
 crate::talk: pub const ACCOUNT: &str
 crate::talk: pub const MOST_KEPT: usize
 crate::talk: pub const MOST_MARKS: usize
 crate::talk: pub const MOST_NAMES: usize
 crate::talk: pub const MOST_PER_PASS: usize
 crate::talk: pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>>
-crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>) -> Talk
+crate::talk: pub fn intake(owner: &Key, repo: &str, rid: &[u8; 16], own: &Arc<dyn PieceStore>, others: &[(Key, String)], spaces: &BTreeMap<Key, Arc<dyn PieceStore>>, kept: &Arc<dyn PieceStore>, names_key: Option<&Key>) -> Talk
+crate::talk: pub fn people(f: &collab::Fold) -> BTreeSet<Key>
 crate::talk: pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Option<&'static str>

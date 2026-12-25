@@ -25,6 +25,10 @@ crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary ::
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub id: String
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub parents: Vec<String>
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct CommitSummary :: pub summary: String
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor :: pub commits: usize
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor :: pub last: i64
+crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Contributor :: pub name: String
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub additions: u32
 crate: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct FileDiff :: pub binary: bool
@@ -72,6 +76,8 @@ crate: impl Repo :: pub fn commit(&self, id: ObjectId) -> R<Commit>
 crate: impl Repo :: pub fn commit_count(&self, commit: ObjectId) -> R<usize>
 crate: impl Repo :: pub fn commit_diff(&self, id: &str) -> R<CommitDiff>
 crate: impl Repo :: pub fn commits(&self, reference: Option<&str>, default_branch: &str, path: &str, limit: Option<usize>, after: Option<&str>) -> R<CommitList>
+crate: impl Repo :: pub fn contributors(&self, commit: ObjectId) -> R<Vec<Contributor>>
+crate: impl Repo :: pub fn diff_between(&self, from: &str, to: &str) -> R<(Vec<FileDiff>, bool)>
 crate: impl Repo :: pub fn files(&self, commit: ObjectId, most: usize) -> R<Vec<(String, ObjectId, u64)>>
 crate: impl Repo :: pub fn last(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<BTreeMap<String, CommitSummary>>
 crate: impl Repo :: pub fn object(&self, id: ObjectId) -> R<Vec<u8>>
@@ -79,6 +85,7 @@ crate: impl Repo :: pub fn open(path: &Path) -> R<Repo>
 crate: impl Repo :: pub fn path_id(&self, commit: ObjectId, path: &str) -> R<Option<ObjectId>>
 crate: impl Repo :: pub fn paths(&self, reference: Option<&str>, default_branch: &str) -> R<Vec<String>>
 crate: impl Repo :: pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>>
+crate: impl Repo :: pub fn raw_within(&self, reference: Option<&str>, default_branch: &str, path: &str, most: u64) -> R<Vec<u8>>
 crate: impl Repo :: pub fn reachable(&self, commit: ObjectId) -> R<bool>
 crate: impl Repo :: pub fn readme(&self, reference: Option<&str>, default_branch: &str) -> R<Option<Blob>>
 crate: impl Repo :: pub fn refs(&self, prefix: &str) -> R<Vec<(String, ObjectId)>>
@@ -119,6 +126,7 @@ crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub name: String
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub owner: String
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub public: bool
+crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub stars: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub tags: usize
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub topics: Vec<String>
 crate::search: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)] pub struct Card :: pub updated: i64
@@ -166,6 +174,7 @@ crate::search: impl Index :: pub fn load_one(dir: &Path, owner: &str, name: &str
 crate::search: impl Index :: pub fn put(&mut self, ix: RepoIndex)
 crate::search: impl Index :: pub fn remove(&mut self, owner: &str, name: &str)
 crate::search: impl Index :: pub fn repos(&self, q: &str, page: usize, now: i64) -> RepoHits
+crate::search: impl Index :: pub fn repos_by(&self, q: &str, page: usize, now: i64, stars: bool) -> RepoHits
 crate::search: impl Index :: pub fn save(ix: &RepoIndex, dir: &Path) -> std::io::Result<()>
 crate::search: impl RepoIndex
 crate::search: impl RepoIndex :: pub fn build(repo: &Repo, card: Card, commit: gix::ObjectId) -> Result<RepoIndex, crate::Error>
