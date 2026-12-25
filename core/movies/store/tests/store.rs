@@ -276,3 +276,49 @@ fn a_place_whose_save_failed_is_marked_not_sent_and_sent_at_the_next_sync() {
     other.refresh(&lib, &Mine(&mine)).unwrap();
     assert_eq!(other.library().continuing(other.records()).len(), 1, "the other device sees where the person stopped");
 }
+
+// A read that this device's change overtook is not thrown away: `apply` gives it back, and `apply_over` takes in
+// what another device added, keeps the change, and leaves for the next full read what only that read can say
+#[test]
+fn a_read_overtaken_by_a_change_is_gone_over_and_nothing_is_lost() {
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut me = Movies::open(d1.path(), [1; 32], [101; 32], "me").unwrap();
+    let mut other = Movies::open(d2.path(), [2; 32], [102; 32], "me").unwrap();
+    let kept = me.title_for(&lib, Kind::Film, "Kept", None, 10).unwrap();
+    me.refresh(&lib, &Mine(&mine)).unwrap();
+    // another device adds a title; this device reads storage; then this device changes its library
+    let theirs = other.title_for(&lib, Kind::Film, "Theirs", None, 20).unwrap();
+    let read = Movies::fetch(me.snapshot(), &lib, &Mine(&mine)).unwrap();
+    let mine_now = me.title_for(&lib, Kind::Film, "Mine now", None, 30).unwrap();
+    let given_back = me.apply(read).unwrap().expect("this device changed it since: the read is given back");
+    assert!(!me.library().titles.contains_key(&theirs), "nothing was taken by apply");
+    me.apply_over(given_back).unwrap();
+    for id in [&kept, &theirs, &mine_now] { assert!(me.library().titles.contains_key(id), "{id}"); }
+    // a title this device has is not replaced by an older read, and the next full read finds both sides in agreement
+    me.refresh(&lib, &Mine(&mine)).unwrap();
+    assert_eq!(me.library().titles.len(), 3);
+    assert_eq!(me.unread(), 0);
+}
+
+// What this device freed while a read was under way is not brought back by going over that read
+#[test]
+fn going_over_an_overtaken_read_does_not_bring_back_what_this_device_freed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+    let file = bytes(300_000, 9);
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(file.clone()))) };
+    let a = adding("Charade (1963).mp4", 300_000);
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    m.add_file(&lib, &open, a, &t, 100).unwrap();
+    m.trash(&lib, &t, 300).unwrap();
+    // read while the title and its file are still in storage, then freed here before the read is taken in
+    let read = Movies::fetch(Movies::open(tempfile::tempdir().unwrap().path(), [1; 32], [2; 32], "family1").unwrap().snapshot(), &lib, &Mine(&mine)).unwrap();
+    assert_eq!(m.purge(&lib, 300 + 31 * 86_400).unwrap(), 1);
+    assert!(m.library().titles.is_empty() && lib.list("movies/t/").unwrap().is_empty());
+    // that read began from nothing, so it lists what has just been freed; this device's change since gives it back
+    let back = m.apply(read).unwrap().expect("overtaken");
+    m.apply_over(back).unwrap();
+    assert!(m.library().titles.is_empty() && m.library().videos.is_empty(), "freed here, not brought back by an older read");
+}
