@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "controller": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798179632,
+        "narHash": "sha256-aSNw461i15xg8pktirJF5SEWHbP8fZ/BZqpDSiVthY4=",
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "59900da1f4606cea6273f5b216ea46beb777aa25",
+        "type": "github"
+      },
+      "original": {
+        "owner": "David-Bascom05",
+        "repo": "Commonty",
+        "rev": "59900da1f4606cea6273f5b216ea46beb777aa25",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1789760033,
@@ -149,6 +166,7 @@
     },
     "root": {
       "inputs": {
+        "controller": "controller",
         "disko": "disko",
         "kernel": "kernel",
         "lanzaboote": "lanzaboote",

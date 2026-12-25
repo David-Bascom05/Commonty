@@ -310,16 +310,10 @@ Worker, for as long as any of them is about:
 - Without `ALLOWANCE_SEED` the users Worker gives and checks no tokens, so
   no box takes a copy it must be paid for; the release train says so and
   goes on.
-- Going back. The controller can be put back to 0.46, or to any version
-  since, as long as nothing newer than that version is in its state: it opens
-  what this one saved (`control-way-back` builds the released one and runs it
-  on such a state). For that alone each box is written with `home`, empty, and
-  the train empties the name in the pinned boxes' settings instead of taking
-  it out. The older controller then takes all boxes for one home: what stands
-  stays where it is, a lost copy goes to the first box with room, never to one
-  that has a copy, but possibly into the same home as the other, and it says
-  "reduced redundancy: every instance in one home" throughout, whether it is
-  so or not. The storage Worker cannot go back once boxes took its dated list
+- Going back. The controller can be put back to the one that is live or to
+  the last release's: both open what this one saved, and what stands stays
+  where it is (`control-way-back` runs both on such a state). The storage
+  Worker cannot go back once boxes took its dated list
   (docs/internal/releases.md, Workers).
 - Older devices read every home as unknown from the storage Worker and
   spread pieces over boxes, as they do for boxes of no known home.

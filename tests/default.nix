@@ -1287,25 +1287,30 @@ in
   # the box's git service sees only what it serves
   git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
-  # the released controller opens the state this one writes, and carries on:
-  # the way back when this one is broken (docs/design/addresses.md, Mixed
-  # releases). The released code with one test of ours put beside its own
+  # the live controller, and the released one, open the state this one writes
+  # and carry on: the way back when this one is broken (docs/design/
+  # addresses.md, Mixed releases). Their code with one test of ours beside it
   control-way-back =
     let
-      released = "${inputs.released}/core";
-      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
-      worker = pkgs.runCommand "controller-released-with-our-state" { } ''
-        mkdir -p $out/tests
-        cp -r ${released}/control/worker/{Cargo.toml,src} $out/
-        cp ${../core/control/worker/tests/way-back}/{opens.rs,state.json} $out/tests/
-      '';
+      into =
+        name: tree:
+        let
+          rust = import "${tree}/core/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+          worker = pkgs.runCommand "controller-${name}-with-our-state" { } ''
+            mkdir -p $out/tests
+            cp -r ${tree}/core/control/worker/{Cargo.toml,src} $out/
+            cp ${./control/way-back.rs} $out/tests/opens.rs
+            cp ${../core/control/worker/tests/way-back/state.json} $out/tests/state.json
+          '';
+        in
+        (rust.tested
+          (rust.workspace {
+            commonty-control-core = "${tree}/core/control/core";
+            commonty-control-worker = worker;
+          }).workspaceMembers.commonty-control-worker
+        ).test;
     in
-    (rust.tested
-      (rust.workspace {
-        commonty-control-core = "${released}/control/core";
-        commonty-control-worker = worker;
-      }).workspaceMembers.commonty-control-worker
-    ).test;
+    pkgs.linkFarm "control-way-back" (pkgs.lib.mapAttrs into { live = inputs.controller; inherit (inputs) released; });
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
   ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
