@@ -357,7 +357,8 @@ links         Git links, page links, attachments (Integrations)
   Decline (cancelled, with a reason), Duplicate of, Snooze. Anyone with
   Write triages.
 - The command menu (Ctrl+K, Cmd+K on a Mac) runs every action on the
-  selection by name.
+  selection by name, with its key beside it, and opens any issue by its
+  number or words.
 - Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
   `P` priority, `L` labels, `E` estimate, `Shift+D` due date,
   `Shift+P` project, `Shift+C` cycle, `Ctrl+B` copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,

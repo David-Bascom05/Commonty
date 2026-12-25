@@ -3,7 +3,8 @@
 // `options` may be a promise: the list is there at once and fills when it
 // comes; `none` is said when it comes empty. `multi`: it stays open, and
 // `onpick(value, on)` is told of each turned on or off. `current`: the values
-// picked now, ticked. The anchor may be layer.js's follow(), for a page drawn
+// picked now, ticked. An option's `hint` stands at its end: the key for it.
+// `more(text)` promises further options for what is typed, under the rest. The anchor may be layer.js's follow(), for a page drawn
 // again while the list is open. Up, Down, Enter; Esc closes it
 "use strict";
 
@@ -23,6 +24,7 @@ adopt("pick", `
 .c-picklist button.at { background: var(--panel); }
 .c-picklist button:active { background: var(--picked); }
 .c-picklist .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-picklist .hint { flex: none; font: 500 var(--t-xs) var(--mono); color: var(--ink-4); }
 .c-picklist .tick { color: var(--green); }
 .c-picklist .said { padding: 10px; font-size: var(--t-sm); color: var(--ink-4); }
 @media (pointer: coarse) { .c-picklist button { min-height: 44px; font-size: var(--t); } .c-picklist input { font-size: var(--t); } }
@@ -34,9 +36,10 @@ let made = 0;
 
 // the field and the list alone, for a place of its own (a popup). `done` is
 // called before `onpick` when one value was asked for
-export function picklist(title, options, { multi = false, current = [], none = "Nothing here", onpick, done } = {}) {
+export function picklist(title, options, { multi = false, current = [], none = "Nothing here", more = null, onpick, done } = {}) {
   let all = Array.isArray(options) ? options : null;
   let shown = [], at = -1, rows = [];
+  let further = [], asking = 0; // what more() found, and the timer to ask it
   const id = `c-pick-${++made}`;
   const chosen = new Set(current);
   const list = el("div", { className: "options", id, role: "listbox", ariaLabel: title, ariaMultiSelectable: String(multi) });
@@ -50,10 +53,10 @@ export function picklist(title, options, { multi = false, current = [], none = "
     input.setAttribute?.("aria-activedescendant", rows[at]?.id ?? "");
   };
   const row = (o, i) => el("button", { type: "button", tabIndex: -1, id: `${id}-${i}`, role: "option", ariaSelected: String(chosen.has(o.value)), title: o.label, onclick: () => choose(o), onpointermove: () => { if (at !== i) go(i); } },
-    o.mark ?? null, el("span", { className: "words", text: o.label }), chosen.has(o.value) ? el("span", { className: "tick" }, icon("check", 14)) : null);
+    o.mark ?? null, el("span", { className: "words", text: o.label }), o.hint ? el("span", { className: "hint", text: o.hint }) : null, chosen.has(o.value) ? el("span", { className: "tick" }, icon("check", 14)) : null);
   const fill = (to) => {
     const q = input.value.trim().toLowerCase();
-    const found = (all ?? []).filter((o) => o.label.toLowerCase().includes(q));
+    const found = [...(all ?? []).filter((o) => o.label.toLowerCase().includes(q)), ...further];
     shown = found.slice(0, MOST);
     rows = shown.map(row);
     const said = !all ? "" : !all.length ? none : !found.length ? "No match" : found.length > MOST ? `${found.length - MOST} more` : "";
@@ -64,6 +67,7 @@ export function picklist(title, options, { multi = false, current = [], none = "
   };
   const first = () => (multi ? 0 : Math.max(0, shown.findIndex((o) => chosen.has(o.value))));
   const choose = (o) => {
+    if (o.off) return;
     if (!multi) { done?.(); onpick(o.value); return; }
     const on = !chosen.has(o.value);
     if (on) chosen.add(o.value); else chosen.delete(o.value);
@@ -72,7 +76,20 @@ export function picklist(title, options, { multi = false, current = [], none = "
     list.scrollTop = top;
     onpick(o.value, on);
   };
-  input.addEventListener("input", () => fill(0));
+  const ask = async () => {
+    const q = input.value.trim();
+    const found = await more(q);
+    if (input.value.trim() !== q || !input.isConnected) return; // typed on, or gone
+    further = found;
+    fill(Math.max(0, at));
+  };
+  input.addEventListener("input", () => {
+    further = [];
+    fill(0);
+    if (!more) return;
+    clearTimeout(asking);
+    if (input.value.trim().length > 1) asking = setTimeout(() => ask().catch((e) => { further = [{ value: null, label: e.message ?? String(e), off: true }]; fill(0); }), 80);
+  });
   const box = el("div", { className: "c-picklist" }, input, list);
   box.addEventListener("keydown", (e) => {
     const n = shown.length;

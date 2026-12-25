@@ -904,7 +904,7 @@ function backTo() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Down / up, or the next / last issue"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"], ["Shift P", "Project"], ["Shift C", "Cycle"],
-  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Do again"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["F", "Filter"], ["/", "Find in this list"], ["Ctrl K", "Commands and issues"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -1846,9 +1846,9 @@ function commandMenu() {
   if (document.querySelector(".c-veil, .c-layer")) return;
   const ids = targets();
   const cmds = [
-    ["New issue", () => createIssue()], ...(root.querySelector(".pj-filter") ? [["Filter", () => filterMenu(shape())]] : []), ["Undo", () => undoLast()], ["Do again", () => undoLast(true)], ["New team", () => newTeam()], ["New project", () => newProject()],
-    ["Go to Inbox", () => moveTo({ kind: "inbox" })], ["Notification settings", () => moveTo({ kind: "notify" })], ["Settings", () => openSettings()],
-    ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Projects", () => moveTo({ kind: "projects" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })], ["Go to Initiatives", () => moveTo({ kind: "initiatives" })],
+    ["New issue", () => createIssue(), "C"], ...(root.querySelector(".pj-filter") ? [["Filter", () => filterMenu(shape()), "F"]] : []), ["Undo", () => undoLast(), "Ctrl Z"], ["Do again", () => undoLast(true), "Ctrl Shift Z"], ["New team", () => newTeam()], ["New project", () => newProject()],
+    ["Go to Inbox", () => moveTo({ kind: "inbox" }), "G I"], ["Notification settings", () => moveTo({ kind: "notify" })], ["Settings", () => openSettings()],
+    ["Go to My issues", () => moveTo({ kind: "mine" }), "G M"], ["Go to Projects", () => moveTo({ kind: "projects" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" }), "G R"], ["Go to Initiatives", () => moveTo({ kind: "initiatives" })],
     ...(home?.teams ?? []).flatMap((t) => [
       [`Go to ${t.name} triage`, () => moveTo({ kind: "list", team: t.id, scope: "triage" })],
       [`Go to ${t.name} issues`, () => moveTo({ kind: "list", team: t.id, scope: "" })],
@@ -1861,12 +1861,14 @@ function commandMenu() {
     ]),
   ];
   if (ids.length) {
-    cmds.unshift(...issueActions(ids).map(([label, run]) => [`Set ${label.toLowerCase()}`, run]), ["Assign to me", () => setField(ids, "assignee", home?.me)],
-      ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
+    cmds.unshift(...issueActions(ids).map(([label, run, key]) => [`Set ${label.toLowerCase()}`, run, key]), ["Assign to me", () => setField(ids, "assignee", home?.me), "I"],
+      ["Copy branch name", () => copyBranch(), "Ctrl B"], ["Link pull request", () => links.linkPull(ids[0])],
       ["Start timer", () => { toast("Timer started"); behindPage(ask({ do: "timerStart", issue: ids[0] })); }],
       ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", () => deleteIssues(ids)]);
   }
-  picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { at: null, onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
+  // and any issue, by its number or its words
+  const more = async (text) => (await ask({ do: "search", text })).rows.slice(0, 8).map((x) => ({ value: x.id, label: `${x.key} ${x.title}`, mark: icon("issue", 14) }));
+  picker("Commands", cmds.map(([label, , hint], i) => ({ value: i, label, hint })), { at: null, more, none: "No match", onpick: (i) => setTimeout(() => (typeof i === "string" ? openIssue(i) : cmds[i][1]()), 0) });
 }
 
 ex.lend({

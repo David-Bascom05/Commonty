@@ -74,6 +74,28 @@ test("a long list draws a hundred and says how many more there are", () => {
   p.close();
 });
 
+test("what more() finds stands under the rest, and what is late is left out", async () => {
+  const asked = [];
+  const got = [];
+  const p = pick(button(10, 100), "Fruit", fruit, { more: (q) => new Promise((done) => asked.push([q, done])), onpick: (v) => got.push(v) });
+  const input = p.el.querySelector("input");
+  const wait = () => new Promise((done) => setTimeout(done, 100));
+  type(input, "pl");
+  await wait();
+  type(input, "plu");
+  await wait();
+  assert.deepEqual(asked.map((a) => a[0]), ["pl", "plu"]);
+  asked[1][1]([{ value: 7, label: "Plug", hint: "G" }]);
+  await settled();
+  asked[0][1]([{ value: 8, label: "Late" }]);
+  await settled();
+  assert.deepEqual(words(p), ["Plum", "Plug"]);
+  assert.equal(p.el.querySelector(".hint").textContent, "G");
+  key(p, "ArrowDown");
+  key(p, "Enter");
+  assert.deepEqual(got, [7]);
+});
+
 test("held to a page drawn again, it stays open and goes with its button", async () => {
   let b = button(10, 100);
   const p = pick(follow(() => b), "Fruit", fruit, { multi: true, onpick() { /* none picked */ } });
