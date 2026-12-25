@@ -25,6 +25,12 @@ const parts = () => Promise.all([import("../../kit/menu.js"), import("../../kit/
 const look = { grid: false, by: "name", down: false, details: false, set: false };
 const appName = (app) => catalog.find((a) => a.key === app)?.name ?? "Commonty";
 const left = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+// why the uploads wait for room
+const noRoom = (f) => {
+  const disk = f.of === "disk";
+  if (!f.need) return disk ? "Paused: this computer is full" : "Paused: your storage is full";
+  return `Paused: ${base(f.name)} is ${size(f.need)}, ${disk ? "this computer" : "your storage"} has ${size(f.free)} left`;
+};
 const order = new Intl.Collator(undefined, { numeric: true });
 // the entries directly in `folder` ("" for the top)
 function inside(things, folders, folder) {
@@ -382,10 +388,11 @@ export const files = {
     let comingAs = "";
     const drawComing = () => {
       const u = key ? null : store.uploads();
-      coming.hidden = !u || !(u.active || u.asks > 1);
-      const as = coming.hidden ? "" : JSON.stringify(u.active ? [u.paused] : [u.asks]);
+      const cut = store.cutOff();
+      coming.hidden = !u || !(u.active || u.asks > 1 || cut);
+      const as = coming.hidden ? "" : JSON.stringify(u.active ? [u.paused, u.full] : u.asks > 1 ? [u.asks] : cut);
       const words = u && [`${u.done} of ${u.count}`, `${size(u.sent)} of ${size(u.total)}${u.left ? `, ${left(u.left)}` : ""}`];
-      if (as && as === comingAs && u.active) {
+      if (as && as === comingAs && u.active && !u.full) {
         far(coming, { sent: u.sent, total: u.total });
         coming.querySelector("b").textContent = words[0]; coming.querySelector(".q").textContent = words[1];
       }
@@ -393,9 +400,16 @@ export const files = {
       comingAs = as;
       if (!as) { coming.replaceChildren(); return; }
       const all = (how) => () => store.upload({ do: "answer", id: null, how });
+      const said = (text) => el("b", { className: "grow t", text, title: text });
+      const stop = () => act("Stop", "x", () => store.upload({ do: "stop", id: null }));
+      if (u.active && u.full) { coming.replaceChildren(said(noRoom(u.full)), act("Resume", "play", () => store.upload({ do: "pause", on: false })), stop()); return; }
+      if (!u.active && u.asks <= 1) {
+        coming.replaceChildren(said(cut.whole ? `${cut.done} of ${cut.count} came in before Commonty locked` : `${cut.done} came in before Commonty locked, not all`), act("Close", "x", store.cutSeen));
+        return;
+      }
       coming.replaceChildren(...(u.active ? [icon("upload", 16), el("b", { text: words[0] }), progress("Uploading", u.total ? (u.sent / u.total) * 100 : 0),
         el("span", { className: "q", text: words[1] }),
-        act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), act("Stop", "x", () => store.upload({ do: "stop", id: null }))]
+        act(u.paused ? "Resume" : "Pause", u.paused ? "play" : "pause", () => store.upload({ do: "pause", on: !u.paused })), stop()]
         : [el("b", { className: "grow", text: `${u.asks} names are taken` }), small("Keep all", all("both")), small("New versions", all("version")), small("Skip all", all("skip"))]));
     };
     const pickFiles = (folders) => () => store.upload({ do: "pick", to: folder, folders });
