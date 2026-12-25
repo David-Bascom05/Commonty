@@ -112,6 +112,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::Last { .. }
         | Action::Paths { .. }
         | Action::About { .. }
+        | Action::Activity
         | Action::Runs { .. }
         | Action::RunSave { .. }
         | Action::RunSummary { .. }
@@ -214,22 +215,29 @@ impl OfSitting for Counting {
     const APP: &'static str = "git";
 }
 
-// a front page that showed what is kept and said it is counting: counted here,
-// one count a repository, ended by a lock
+// a page that showed what is kept and said it is counting: counted here, one
+// count a repository, one after another, ended by a lock
 fn count_behind(device: &Device, me: &str, action: &Action, answer: &Result<Value, String>) {
-    let (Action::About { repo, reference }, Ok(said)) = (action, answer) else { return };
-    let asked = (repo.clone(), reference.clone());
+    let Ok(said) = answer else { return };
+    let mut asked: Vec<(String, Option<String>)> = match action {
+        Action::About { repo, reference } if said["counting"] == true => vec![(repo.clone(), reference.clone())],
+        Action::Activity => said["repos"].as_array().into_iter().flatten().filter(|r| r["counting"] == true).filter_map(|r| Some((r["name"].as_str()?.to_string(), None))).collect(),
+        _ => return,
+    };
     let Some(sitting) = device.this_sitting() else { return };
-    if said["counting"] != true || sitting.memory(|Counting(going)| going.insert(asked.clone())) != Some(true) {
+    asked.retain(|a| sitting.memory(|Counting(going)| going.insert(a.clone())) == Some(true));
+    if asked.is_empty() {
         return;
     }
     let me = me.to_string();
     device.behind("git", move |sitting| {
         let d = sitting.device();
-        if let Err(e) = local(d, &d.dir.join("git"), &me).count_about(&asked.0, asked.1.as_deref()) {
-            eprintln!("git: not counted: {e}");
+        for a in asked {
+            if let Err(e) = local(d, &d.dir.join("git"), &me).count_about(&a.0, a.1.as_deref()) {
+                eprintln!("git: not counted: {e}");
+            }
+            sitting.memory(|Counting(going)| going.remove(&a));
         }
-        sitting.memory(|Counting(going)| going.remove(&asked));
     });
 }
 

@@ -64,6 +64,8 @@ pub enum Git {
         #[serde(rename = "ref", default)]
         at: Option<String>,
     },
+    /// the days with commits in every repository of the account
+    Activity,
     About {
         repo: String,
         #[serde(rename = "ref", default)]
@@ -463,7 +465,7 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
     let shape = match parts.as_slice() {
         ["repos", o, r] => owner_ok(o) && repo_ok(r),
         ["repos", o, r, what] => {
-            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages")
+            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages" | "contributors")
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
         ["users", o, "repos"] => owner_ok(o),
@@ -493,7 +495,7 @@ impl Git {
             Some(p) => Err(format!("{p} is not a path in a repository")),
         };
         match self {
-            Git::Repos | Git::Search { .. } => Ok(()),
+            Git::Repos | Git::Activity | Git::Search { .. } => Ok(()),
             Git::Refresh { repo: Some(r) } => repo(r),
             Git::Refresh { repo: None } => Ok(()),
             Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
@@ -799,6 +801,7 @@ mod tests {
         assert!(public_ok("repos/ann/recipes", &q(&[])));
         assert!(public_ok("repos/ann/recipes/tree", &q(&[("ref", "main"), ("path", "a/b")])));
         assert!(public_ok("repos/ann/recipes/commit/f4e1770", &q(&[])));
+        assert!(public_ok("repos/ann/recipes/contributors", &q(&[])));
         assert!(public_ok("users/ann/repos", &q(&[])));
         assert!(public_ok("search/code", &q(&[("q", "x"), ("page", "2")])));
         for bad in ["repos/ann", "repos/ann/recipes/raw", "repos/../x/y", "repos/ann/recipes/commit/zz", "users/ann", "admin", "repos/Ann/x", "search/users", "repos/ann/recipes/tree/x"] {

@@ -95,6 +95,9 @@ pub enum Action {
         #[serde(rename = "ref", default)]
         reference: Option<String>,
     },
+    /// the days with commits in every repository of the account, as far as this
+    /// device has them
+    Activity,
     /// its code by language, and who wrote it
     About {
         repo: String,
@@ -662,6 +665,22 @@ impl Local {
         self.dir.join("kept").join(commonty_git_core::name::repo_key(repo))
     }
 
+    // What the kept counts of `cards` say of the last year. Never fetches: a
+    // repository not on this device is one of `elsewhere`
+    fn activity(&self, cards: &[Card]) -> Value {
+        let (mut repos, mut elsewhere) = (Vec::new(), 0);
+        for card in cards {
+            let here = self.quick_card(&card.name).and_then(|(c, _)| crate::about::about(&self.bare(&card.name), &self.kept(&card.name), None, &c.default_branch).ok());
+            match here {
+                Some(a) => repos.push(json!({ "name": card.name, "days": a["days"], "counting": a["counting"] })),
+                // one with no commits yet has none to count
+                None if card.branches == 0 => {}
+                None => elsewhere += 1,
+            }
+        }
+        json!({ "repos": repos, "elsewhere": elsewhere })
+    }
+
     /// The count behind a front page that answered `counting` (about.rs)
     pub fn count_about(&self, repo: &str, reference: Option<&str>) -> Result<(), String> {
         let (card, _) = self.quick_card(repo).ok_or("no copy of it here")?;
@@ -1187,6 +1206,7 @@ impl Local {
             Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
+            Action::Activity => Ok(self.activity(&self.saved_cards().unwrap_or_default())),
             Action::About { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 crate::about::about(&self.bare(&repo), &self.kept(&repo), reference.as_deref(), &card.default_branch)
             }),
@@ -1813,7 +1833,7 @@ impl Local {
             && matches!(
                 parts.as_slice(),
                 ["repos", _, _]
-                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages"]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages" | "contributors"]
                     | ["repos", _, _, "commit", _]
                     | ["repos", _, _, "issues", _, "diff"]
                     | ["users", _, "repos"]
