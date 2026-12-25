@@ -102,7 +102,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.linux != ''
     env:
-      NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}
+      MODE: ${{ needs.changes.outputs.mode }}
       DENY: ${{ needs.changes.outputs.mode == 'cache' && '' || '-D warnings' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -189,6 +189,10 @@ jobs:
               *) p+=(-p "$u") ;;
             esac
           done
+          if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
+            cargo build --profile test "${p[@]}" --lib --bins
+            exit
+          fi
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
           if [ -n "$keystore" ]; then cargo test --no-run -p commonty-app-keystore; fi
       # everything is built: saved now, so a test that fails, or a run that is
@@ -203,7 +207,7 @@ jobs:
       # inbox and mail tests run the mail Worker under node; Developer
       # settings' tests (commonty-agent) refuse another user with sudo
       - name: Tests, the units tested
-        if: env.CARGO_CACHE_FRESH != 'true'
+        if: env.MODE == 'test'
         timeout-minutes: 90
         shell: bash
         env:
@@ -225,13 +229,13 @@ jobs:
             esac
           done
           # several test binaries at a time, not one after another
-          if [ ${#p[@]} -gt 0 ]; then python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" ${NORUN:+"$NORUN"} "${p[@]}" -- --skip e2e_recovery; fi
-          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test ${NORUN:+"$NORUN"} -p commonty-app-keystore; fi
+          if [ ${#p[@]} -gt 0 ]; then python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" "${p[@]}" -- --skip e2e_recovery; fi
+          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own:
           # the same packages as above, so the same features and nothing built
           # again (-p commonty-app-device alone rebuilt 186 third-party crates);
           # the filter matches no other library's tests
-          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test ${NORUN:+"$NORUN"} "${p[@]}" --lib e2e_recovery; fi
+          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test "${p[@]}" --lib e2e_recovery; fi
       # a fault at every step of a box's update (tests/updates/sim/sim.py)
       - name: The updater, cut off at every step
         if: needs.changes.outputs.mode == 'test' && contains(format(' {0} ', needs.changes.outputs.linux), ' commonty ')
@@ -307,7 +311,6 @@ jobs:
     if: needs.changes.outputs.platforms != '[]'
     env:
       MODE: ${{ needs.changes.outputs.mode }}
-      NORUN: ${{ needs.changes.outputs.mode == 'cache' && '--no-run' || '' }}
       DENY: ${{ needs.changes.outputs.mode == 'cache' && '' || '-D warnings' }}
     strategy:
       fail-fast: false
@@ -367,7 +370,11 @@ jobs:
           UNITS: ${{ matrix.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          cargo test --no-run "${p[@]}"
+          if [ "$MODE$CARGO_CACHE_LIBS" = cachetrue ]; then
+            cargo build --profile test "${p[@]}" --lib --bins
+          else
+            cargo test --no-run "${p[@]}"
+          fi
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
@@ -377,15 +384,14 @@ jobs:
       # its ACL (Windows), the caller's identity from the kernel, another user
       # refused (sudo -u nobody, Mac), choosing the program
       - name: Tests
-        if: env.CARGO_CACHE_FRESH != 'true'
+        if: env.MODE == 'test'
         timeout-minutes: 90
         shell: bash
         env:
           UNITS: ${{ matrix.units }}
         run: |
           p=(); for u in $UNITS; do p+=(-p "$u"); done
-          # shellcheck disable=SC2086 # one word for main's cache, else empty
-          cargo test --no-fail-fast $NORUN "${p[@]}"
+          cargo test --no-fail-fast "${p[@]}"
       # the built app starts on each system: its page loads under its content
       # policy and calls a command through the isolation frame (smoke.rs;
       # Linux's is check-native-ui.sh's). It gives itself a minute

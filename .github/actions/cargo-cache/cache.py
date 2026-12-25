@@ -10,9 +10,8 @@
 #       after the build: how many crates cargo compiled since the restore
 #   cache.py prune <target>
 #       before main saves: what no later run reads left out (incremental
-#       state, packaged bundles), and the commit written beside it. Test and
-#       program executables stay: linking them again took 213 s on four cores
-#       against 14 s to move them (2026-12-22)
+#       state, packaged bundles, the tests' executables: a run tests what
+#       changed, and links that again), and the commit written beside it
 #   cache.py tidy
 #       main's caches: the newest of each job and system kept, older ones
 #       and the caches no workflow writes any more deleted (GH_TOKEN with
@@ -163,9 +162,20 @@ def drop(path):
     return n
 
 
+def linked_test(unit):
+    """Whether a unit's folder (cargo's build/<crate>/<hash>) holds a test's
+    executable; what clippy leaves of a test is a few bytes, and stays"""
+    out = os.path.join(unit, "out")
+    return os.path.isdir(out) and any(f.startswith("test-") for f in os.listdir(os.path.join(unit, "fingerprint"))) \
+        and any(os.path.getsize(os.path.join(out, f)) > 100_000 for f in os.listdir(out))
+
+
 def prune(target):
     gone = 0
     for root, dirs, _ in os.walk(target):
+        if "fingerprint" in dirs and linked_test(root):
+            gone += drop(os.path.join(root, "out"))
+            dirs.clear()
         # incremental state (CI builds none, a hand's run may), and the
         # packages a bundle made (target/<profile>/bundle): uploaded already
         for unread in ("incremental", "bundle"):
