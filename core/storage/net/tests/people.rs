@@ -200,7 +200,9 @@ fn a_pass_writes_and_reads_nothing_and_ends_with_the_list() {
     let t = now();
     let pass = Pass([40; 32]);
     let rec = Record { state: State::Friend, mine: Some(pass.0), ..Record::default() };
-    assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(1)), Status::NotFound);
+    // their devices put no inbox here: it may be on a box the sender does not
+    // know, so that is no answer for good
+    assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(1)), Status::Refused);
     b.put(PASSES, passes([&rec], &[5; 32], t).unwrap().concat());
     assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(1)), Status::Ok);
     assert_eq!(b.leave(&pass.key(), Door::Pass, None, &item(1)), Status::Ok, "the same again");
@@ -238,6 +240,9 @@ fn a_link_takes_one_answer_until_its_time() {
     let b = Box::new();
     let link = key(30);
     let slot = format!("{LINKS}{}", hex(&link.verifying_key().to_bytes()));
+    // no inbox of theirs here, as with a pass; then one that never had the link
+    assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Refused);
+    b.put(PASSES, passes([], &[5; 32], now()).unwrap().concat());
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::NotFound);
     b.put(&slot, (now() + 60).to_be_bytes().to_vec());
     assert_eq!(b.leave(&link, Door::Link, None, &item(1)), Status::Ok);

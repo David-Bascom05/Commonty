@@ -168,6 +168,11 @@ fn later(why: &str) -> Answer {
     Answer::status(Status::Refused, why)
 }
 
+// their inbox may be on boxes the sender does not know: never "for good"
+fn elsewhere() -> Answer {
+    later("no inbox of theirs is here")
+}
+
 impl Inboxes {
     /// `dir`: the box's state directory; `store`: its first disk's. A state
     /// that cannot be read is an error: taken for none, a stamp used here
@@ -293,8 +298,18 @@ impl Inboxes {
         Ok(Answer::ok(vec![]))
     }
 
+    // who may write to this member, as their device put it here; none while no
+    // device of theirs keeps an inbox on this box
+    fn list(&self, owner: &Key) -> Result<Option<Vec<u8>>, String> {
+        match self.store.get(&format!("{}{PASSES}", owner_prefix(owner))) {
+            Ok(l) => Ok(Some(l)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     fn by_pass(&self, owner: &Key, from: &Key, sealed: &[u8], t: u64) -> Result<Answer, String> {
-        let list = self.store.get(&format!("{}{PASSES}", owner_prefix(owner))).unwrap_or_default();
+        let Some(list) = self.list(owner)? else { return Ok(elsewhere()) };
         if list.len() > PADS[PADS.len() - 1] * 32 || !list.chunks_exact(32).any(|k| k == from) {
             return Ok(gone("not a pass here"));
         }
@@ -320,6 +335,9 @@ impl Inboxes {
             return Ok(if same { Answer::ok(vec![]) } else { gone("this link was used") });
         }
         let until = self.store.get(&slot).ok().and_then(|b| b.try_into().ok()).map(u64::from_be_bytes);
+        if until.is_none() && self.list(owner)?.is_none() {
+            return Ok(elsewhere());
+        }
         if until.is_none_or(|u| t >= u) {
             return Ok(gone("this link was used, or is old"));
         }
