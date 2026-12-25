@@ -14,6 +14,7 @@ jobs:
   # the crates it changed, the checks of a box's settings, and the live
   # controller's own code with what these boxes say of themselves
   crates:
+    if: inputs.tests != 'room-load'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -50,6 +51,7 @@ jobs:
         working-directory: new
         run: cargo test --locked --no-fail-fast -p commonty-storage-net -p commonty-compute-box -p commonty-ci-executor
   settings:
+    if: inputs.tests != 'room-load'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

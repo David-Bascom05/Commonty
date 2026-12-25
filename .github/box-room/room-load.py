@@ -61,6 +61,9 @@ def load(what, seconds, during=None):
     now, for_ = spent(), time.time() - at
     waited[what] = (now["storage cpu wait"] - had["storage cpu wait"]) / for_
     print(f"{what}: {for_:.0f} s; " + "; ".join(f"{k} {(now[k] - had[k]):.1f}" for k in now))
+    # the fault ends with the measured time: a file under way could not end under it
+    if what == "computers-first":
+        weights(50, 20)
     laptop.succeed("touch /tmp/load-stop")
     for n in range(DEVICES):
         laptop.wait_until_fails(f"systemctl is-active --quiet load{n}", timeout=4 * REQUEST)
@@ -226,7 +229,6 @@ for what, full in [("without-1", False), ("with", True), ("without-2", False), (
         if what == "computers-first":
             weights(1, 10000)
         took, bad = load(what, 60)
-        weights(50, 20)
         assert not bad, bad
         rounds.append(a_round(took))
 kept = slower("a round", rounds[1], rounds[0], rounds[2])
