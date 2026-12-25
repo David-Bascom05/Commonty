@@ -88,6 +88,35 @@ for (const [width, height, coarse] of [[1100, 800, false], [390, 844, true]]) {
   await p.close();
 }
 {
+  // What is held of a file, by its reader, its picture and its element: none
+  // of it is there after a lock, nor after the file is left
+  const p = await open({ width: 1000, height: 700 }, `window.readers = new Set(); window.pictures = new Set(); window.addresses = new Set();
+    { const real = Worker; window.Worker = class extends real { constructor(...a) { super(...a); readers.add(this); } terminate() { readers.delete(this); super.terminate(); } }; }
+    { const made = URL.createObjectURL, gone = URL.revokeObjectURL; URL.createObjectURL = (b) => { const u = made.call(URL, b); addresses.add(u); return u; }; URL.revokeObjectURL = (u) => { addresses.delete(u); gone.call(URL, u); }; }
+    HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { const c = real.call(this, kind, ...a); if (c && kind.startsWith("webgl")) pictures.add(c); return c; })(HTMLCanvasElement.prototype.getContext);`);
+  const held = () => p.run("JSON.stringify([readers.size, [...pictures].filter((c) => !c.isContextLost()).length, addresses.size, p.childNodes.length, p.of ?? null, p.view ?? null, p.leave ?? null].map((v) => (v === null ? 0 : typeof v === 'number' ? v : 1)))");
+  const NONE = "[0,0,0,0,0,0,0]", lock = "window.dispatchEvent(new CustomEvent('commonty-locked'))";
+  for (const names of [["parts.3mf"], ["plate.stl", "plate2.stl"]]) {
+    await p.show(...names);
+    hold(await held() !== NONE, `${names} is held while it is shown`);
+    await p.run(lock);
+    hold(await held() === NONE, `nothing of ${names} is held after a lock: ${await held()}`);
+    await p.show(...names);
+    hold(await p.run("p.dataset.state") === "done", `${names} opens again after an unlock`);
+    await p.run("p.remove()");
+    await p.until("p.over", `${names} is let go of once it is left`);
+    hold(await held() === NONE, `nothing of ${names} is held once it is left: ${await held()}`);
+  }
+  // locked while it is read
+  await p.run('window.show("large.stl").then(() => 0)');
+  await p.until("readers.size", "a file is being read");
+  await p.run(lock);
+  hold(await held() === NONE, `nothing is held of a file locked while it is read: ${await held()}`);
+  await new Promise((r) => setTimeout(r, 500));
+  hold(await held() === NONE, `nor does any of it come after the lock: ${await held()}`);
+  await p.close();
+}
+{
   const p = await open({ width: 1000, height: 700 }, "HTMLCanvasElement.prototype.getContext = ((real) => function (kind, ...a) { return kind.startsWith('webgl') ? null : real.call(this, kind, ...a); })(HTMLCanvasElement.prototype.getContext);");
   await p.show("plate.stl");
   hold(await p.run("p.innerText") === "This device can't draw 3D here.\nthe text of plate.stl", "without WebGL the text is shown");

@@ -349,34 +349,22 @@ const PIECE: usize = 3 << 20;
 const TOO_LARGE: &str = "it is too large to be shown here";
 
 // The file being handed over in pieces, so that the later ones are not read
-// from the repository anew: one, for as long as its last piece is not taken
-static HANDED: std::sync::Mutex<Option<(String, std::sync::Arc<Vec<u8>>)>> = std::sync::Mutex::new(None);
+// from the repository anew: one, until its last piece is taken, its repository
+// moves, is renamed or deleted, nobody asks on for IDLE, or a lock
+static HANDED: Held<Option<Handed>> = Held::new(None);
+const IDLE: std::time::Duration = std::time::Duration::from_secs(10);
 
-// a piece of the file `which` names, whose bytes `all` reads
-fn piece(which: String, from: u64, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String> {
-    use base64::Engine;
-    let had = {
-        let held = HANDED.lock().unwrap_or_else(|e| e.into_inner());
-        held.as_ref().filter(|(w, _)| from > 0 && *w == which).map(|(_, b)| b.clone())
-    };
-    let b = match had {
-        Some(b) => b,
-        None => std::sync::Arc::new(all()?),
-    };
-    if b.len() as u64 > MOST_SHOWN {
-        return Err(TOO_LARGE.into());
-    }
-    let at = usize::try_from(from).unwrap_or(usize::MAX).min(b.len());
-    let end = b.len().min(at + PIECE);
-    let data = base64::engine::general_purpose::STANDARD.encode(&b[at..end]);
-    let size = b.len();
-    let mut held = HANDED.lock().unwrap_or_else(|e| e.into_inner());
-    if end < size {
-        *held = Some((which, b));
-    } else if held.as_ref().is_some_and(|(w, _)| *w == which) {
-        *held = None;
-    }
-    Ok(json!({ "size": size, "data": data }))
+struct Handed {
+    which: String,
+    // which bytes these are: the page puts no two versions together
+    id: String,
+    bytes: std::sync::Arc<Vec<u8>>,
+    asked: std::time::Instant,
+}
+
+// whatever is being handed over is read anew: some repository changed
+fn hand_over_anew() {
+    HANDED.forget(u64::MAX);
 }
 
 // What the mirror does to its bare repository: by git where git is
@@ -456,6 +444,8 @@ pub fn changed_here(repo: &str) {
     m.0 += 1;
     let n = m.0;
     m.1.insert(commonty_git_core::name::repo_key(repo), n);
+    drop(m);
+    hand_over_anew();
 }
 
 // the window told the repository moved (a push through another process
@@ -467,6 +457,7 @@ pub fn tell_moved(repo: &str) {
     let n = m.0;
     m.1.insert(commonty_git_core::name::repo_key(repo), n);
     drop(m);
+    hand_over_anew();
     if let Some(tell) = MOVED_TOLD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         tell(repo);
     }
@@ -484,6 +475,7 @@ pub fn forget_all(ended: u64) {
     listed.0 += 1;
     listed.1.clear();
     MIRRORED.forget(ended);
+    HANDED.forget(ended);
 }
 
 // The git folders whose copies' cards in MIRRORED are every repository the
@@ -605,6 +597,72 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
 }
 
 impl Local {
+    // a piece of the file `which` names, whose bytes `all` reads
+    fn piece(&self, which: String, from: u64, all: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Value, String> {
+        use base64::Engine;
+        use sha2::Digest;
+        let had = HANDED.with(|| (self.still)(), |h| {
+            let h = h.as_mut().filter(|h| from > 0 && h.which == which)?;
+            h.asked = std::time::Instant::now();
+            Some((h.id.clone(), h.bytes.clone()))
+        });
+        let (fresh, (id, b)) = match had.flatten() {
+            Some(had) => (None, had),
+            None => {
+                let moves = MOVED.lock().unwrap_or_else(|e| e.into_inner()).0;
+                let b = all()?;
+                if b.len() as u64 > MOST_SHOWN {
+                    return Err(TOO_LARGE.into());
+                }
+                (Some(moves), (crate::record::hex(&sha2::Sha256::digest(&b)[..16]), std::sync::Arc::new(b)))
+            }
+        };
+        let at = usize::try_from(from).unwrap_or(usize::MAX).min(b.len());
+        let end = b.len().min(at + PIECE);
+        let answer = json!({ "size": b.len(), "id": id, "data": base64::engine::general_purpose::STANDARD.encode(&b[at..end]) });
+        if end == b.len() {
+            HANDED.with(|| (self.still)(), |h| {
+                if h.as_ref().is_some_and(|h| h.which == which) {
+                    *h = None;
+                }
+            });
+        } else if let Some(moves) = fresh {
+            let kept = HANDED.with(|| (self.still)(), |h| {
+                // one that moved while it was read is not kept
+                let stands = MOVED.lock().unwrap_or_else(|e| e.into_inner()).0 == moves;
+                if stands {
+                    *h = Some(Handed { which, id, bytes: b.clone(), asked: std::time::Instant::now() });
+                }
+                stands
+            });
+            if kept == Some(true) {
+                self.let_go_when_idle(std::sync::Arc::downgrade(&b), IDLE);
+            }
+        }
+        Ok(answer)
+    }
+
+    // the file held, let go once nobody has asked on for `idle`
+    fn let_go_when_idle(&self, b: std::sync::Weak<Vec<u8>>, idle: std::time::Duration) {
+        let still = self.still.clone();
+        std::thread::spawn(move || {
+            let mut wait = Some(idle);
+            while let Some(w) = wait {
+                std::thread::sleep(w);
+                wait = HANDED
+                    .with(|| still(), |h| {
+                        let held = h.as_ref().filter(|h| std::ptr::eq(std::sync::Arc::as_ptr(&h.bytes), b.as_ptr()))?;
+                        let left = idle.checked_sub(held.asked.elapsed()).filter(|l| !l.is_zero());
+                        if left.is_none() {
+                            *h = None;
+                        }
+                        left
+                    })
+                    .flatten();
+            }
+        });
+    }
+
     pub fn new(dir: &Path, username: &str) -> Local {
         Local {
             dir: dir.to_path_buf(),
@@ -811,7 +869,7 @@ impl Local {
                 Action::Tags { .. } => self.refs_of(repo, "refs/tags/", &conflicts),
                 Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
                 Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
-                Action::Bytes { repo, reference, path, from } => piece(self.piece_of(repo, reference, path), *from, || {
+                Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(repo, reference, path), *from, || {
                     let b = open()?.raw(reference.as_deref(), d, path).map_err(view)?;
                     // a Git LFS object is in storage: read the usual way
                     if commonty_git_core::lfs::pointer(&b).is_some() { Err("kept in storage".into()) } else { Ok(b) }
@@ -916,6 +974,7 @@ impl Local {
 
     pub fn forget(&self, repo: &str) {
         self.cards(|m| m.remove(&self.bare(repo)));
+        hand_over_anew();
         let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
     }
 
@@ -1149,7 +1208,7 @@ impl Local {
             Action::Blob { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
             }),
-            Action::Bytes { repo, reference, path, from } => piece(self.piece_of(&repo, &reference, &path), from, || self.whole(c, &repo, reference.as_deref(), &path)),
+            Action::Bytes { repo, reference, path, from } => self.piece(self.piece_of(&repo, &reference, &path), from, || self.whole(c, &repo, reference.as_deref(), &path)),
             Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
                     open(&repo)?
@@ -1824,7 +1883,7 @@ impl Local {
             .into();
         crate::may_reach(&url)?;
         if matches!(parts.as_slice(), ["repos", _, _, "raw"]) {
-            return piece(url.clone(), from, || {
+            return self.piece(url.clone(), from, || {
                 let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
                 if r.status().as_u16() != 200 {
                     return Err(format!("the site answered {}", r.status().as_u16()));
@@ -1934,6 +1993,90 @@ mod tests {
         local.mirrored("late-orchard", &got, 0, None);
         assert!(!held(&local));
         assert!(local.kept("late-orchard").join("card.json").exists());
+    }
+
+    // A file handed over in pieces is held for its sitting only, and no longer
+    // than somebody asks on for it
+    #[test]
+    fn a_file_in_pieces_is_not_held_past_a_lock() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+        // HANDED is one for the whole process: no other test here asks for pieces
+        let tmp = tempfile::tempdir().unwrap();
+        let sitting = std::sync::Arc::new(AtomicU64::new(1));
+        let local = |n: u64| {
+            let now = sitting.clone();
+            Local::new(tmp.path(), "david").within(move || (now.load(Ordering::SeqCst) == n).then_some(n))
+        };
+        let holds = |n: u64| HANDED.with(|| Some(n), |h| h.is_some()).unwrap();
+        let read = AtomicUsize::new(0);
+        let whole: Vec<u8> = (0..PIECE * 2 + 5).map(|i| (i % 251) as u8).collect();
+        let ask = |l: &Local, from: usize| {
+            l.piece("large".into(), from as u64, || {
+                read.fetch_add(1, Ordering::SeqCst);
+                Ok(whole.clone())
+            })
+            .unwrap()
+        };
+        let data = |v: &Value| {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().unwrap()).unwrap()
+        };
+        // Another test's repository may move at any moment, and that lets go
+        // of it too: asked again until it is held
+        let begin = |l: &Local, n: u64| {
+            for _ in 0..1000 {
+                let first = ask(l, 0);
+                if holds(n) {
+                    return first;
+                }
+            }
+            panic!("the file is never held");
+        };
+
+        let one = local(1);
+        let first = begin(&one, 1);
+        assert_eq!(data(&first), whole[..PIECE]);
+        // locked: nothing is held, and what the ended sitting still asks is not kept
+        sitting.store(0, Ordering::SeqCst);
+        forget_all(1);
+        assert!(!holds(1));
+        ask(&one, 0);
+        assert!(!holds(1));
+
+        // unlocked: asked on, it is read again, and is the same file
+        sitting.store(2, Ordering::SeqCst);
+        let two = local(2);
+        let before = read.load(Ordering::SeqCst);
+        let on = ask(&two, PIECE);
+        assert_eq!((read.load(Ordering::SeqCst), data(&on)), (before + 1, whole[PIECE..PIECE * 2].to_vec()));
+        assert_eq!(on["id"], first["id"]);
+        // its last piece taken
+        assert_eq!(data(&ask(&two, PIECE * 2)), whole[PIECE * 2..]);
+        assert!(!holds(2));
+        // a repository moved, was renamed or deleted
+        for gone in [&(|| tell_moved("orchard")) as &dyn Fn(), &|| changed_here("orchard"), &|| two.forget("orchard")] {
+            begin(&two, 2);
+            gone();
+            assert!(!holds(2));
+        }
+        // it moved while it was read
+        two.piece("large".into(), 0, || {
+            changed_here("orchard");
+            Ok(whole.clone())
+        })
+        .unwrap();
+        assert!(!holds(2));
+        // nobody asks on
+        begin(&two, 2);
+        let held = HANDED.with(|| Some(2), |h| h.as_ref().map(|h| std::sync::Arc::downgrade(&h.bytes))).unwrap();
+        if let Some(held) = held {
+            two.let_go_when_idle(held, Duration::from_millis(1));
+        }
+        let began = std::time::Instant::now();
+        while holds(2) {
+            assert!(began.elapsed() < Duration::from_secs(9), "still held");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     // Git's home takes its fresh look after a restart (GitColdRestartNew)

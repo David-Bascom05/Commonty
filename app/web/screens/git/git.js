@@ -1838,10 +1838,10 @@ export function appData(call, me, onChange) {
   // a file in the pieces the app hands it over in
   const pieces = async (get) => {
     const out = [];
-    for (let had = 0, size = 1; had < size;) {
+    for (let had = 0, size = 1, id = null; had < size;) {
       const b = await get(had);
-      if (had && b.size !== size) throw new Error("the file changed while it was read");
-      size = b.size;
+      if (had && b.id !== id) throw new Error("the file changed while it was read");
+      ({ size, id } = b);
       if (!b.data) break;
       out.push(b.data);
       had += (b.data.length / 4) * 3 - (b.data.endsWith("==") ? 2 : b.data.endsWith("=") ? 1 : 0);

@@ -44,22 +44,36 @@ class Preview extends HTMLElement {
     const far = [...open].filter((p) => p.away).sort((a, b) => a.away - b.away);
     while (open.size > OPEN && far.length) far.shift().close();
     import("./open.js").then((m) => { if (open.has(this)) { this.leave = m.open(this, this.of); this.style.minHeight = ""; } })
-      .catch((e) => { console.error("preview:", e); this.replaceChildren(...[this.of.plain?.()].filter(Boolean)); });
+      .catch((e) => { console.error("preview:", e); if (!this.over) this.replaceChildren(...[this.of.plain?.()].filter(Boolean)); });
   }
   close() {
     this.style.minHeight = `${this.offsetHeight}px`;
     open.delete(this);
     this.leave?.();
-    this.leave = null;
+    this.leave = this.view = null;
     delete this.dataset.state;
     this.replaceChildren(el("div", { className: "pv-wait", text: "Loading…" }));
   }
   disconnectedCallback() {
     near.unobserve(this);
-    this.leaving = setTimeout(() => { this.over = true; kept.delete(this.key); open.delete(this); this.leave?.(); this.replaceChildren(); }, KEEP);
+    this.leaving = setTimeout(() => this.end(), KEEP);
+  }
+  // nothing of the file stays: its reader, its picture, its text, the way to it
+  end() {
+    clearTimeout(this.leaving);
+    near.unobserve(this);
+    this.over = true;
+    if (kept.get(this.key) === this) kept.delete(this.key);
+    open.delete(this);
+    this.leave?.();
+    this.leave = this.of = this.view = null;
+    this.replaceChildren();
   }
 }
 customElements.define("c-preview", Preview);
+
+// locked: at once, on the page or not
+window.addEventListener("commonty-locked", () => { for (const p of [...kept.values()]) p.end(); });
 
 function one(key, of) {
   const had = kept.get(key);
@@ -68,7 +82,7 @@ function one(key, of) {
   Object.assign(p, { key, of });
   kept.set(key, p);
   // one shown by nobody is let go of too
-  p.leaving = setTimeout(() => { if (!p.isConnected) { p.over = true; kept.delete(key); } }, KEEP);
+  p.leaving = setTimeout(() => { if (!p.isConnected) p.end(); }, KEEP);
   return p;
 }
 
