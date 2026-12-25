@@ -234,7 +234,7 @@ function editor(host, repo, set, taken, done) {
 // Asks before changes under `root` are left, and `leave`s on yes. Answers
 // whether it asked: with nothing changed the caller just goes
 export function mayLeave(root, leave) {
-  const form = root.matches(".rule-edit") ? root : root.querySelector(".rule-edit");
+  const form = root.classList.contains("rule-edit") ? root : root.querySelector(".rule-edit");
   if (!form?.unsaved?.()) return false;
   confirmPopup({ title: "Leave this rule?", text: "Your changes are not saved and will be lost.", yes: "Leave",
     onyes: async () => { form.unsaved = null; leave(); } });
