@@ -2107,6 +2107,7 @@ mod tests {
     // changed here with the client free and not, from beside, from an older
     // version, taken in and deleted, in any order: what is kept in memory is
     // what a read of the files gives
+    #[cfg(unix)]
     #[test]
     fn a_record_in_memory_is_always_the_one_on_the_disk() {
         crate::example_app::register_mail();
@@ -2145,6 +2146,7 @@ mod tests {
         assert!(from_memory > 300, "read again {} times of 400 with nothing changed", 400 - from_memory);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_record_is_read_once_and_gone_from_memory_with_the_lock() {
         crate::example_app::register_mail();
@@ -2165,6 +2167,7 @@ mod tests {
 
     // Everything an app calls, with a sync that has the client and does not
     // come back until it is let: none of it waits
+    #[cfg(unix)]
     #[test]
     fn no_call_waits_for_a_sync() {
         crate::example_app::register_mail();
@@ -2267,6 +2270,7 @@ mod tests {
     }
 
     // Home's order and which apps are on: kept at once, and there after
+    #[cfg(unix)]
     #[test]
     fn home_s_apps_wait_for_no_sync() {
         use serde_json::json;

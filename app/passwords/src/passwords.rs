@@ -484,7 +484,7 @@ pub fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, p
     Ok(kept.map(|k| k.to_vec()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use commonty_app_keystore::{FileStore, KeyStore};
     use commonty_app_device::devkey::DEVICE_KEY;

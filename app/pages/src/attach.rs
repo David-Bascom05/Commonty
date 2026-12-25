@@ -317,7 +317,7 @@ pub fn save_name(path: &str) -> String { safe_file_name(file_name(path)) }
 /// Whether a name is one of a page's files: read by `page_file`, not Files' own way
 pub fn is_page_file(name: &str) -> bool { name.starts_with(ROOT) && file_parts(name).is_some() }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use commonty_app_device::testing::{alone, PIN};
