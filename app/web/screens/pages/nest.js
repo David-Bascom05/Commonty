@@ -45,6 +45,28 @@ export function shifted(blocks, i, by) {
   return d.slice(i, end).map((n, k) => [i + k, n + by]);
 }
 
+// line `i`, with what stands inside it, before the line at `gap` and `depth`
+// deep: the new list, where it stands in it (`at`) and the depths of what
+// moved; null where nothing changes or it cannot go
+export function moved(blocks, i, gap, depth) {
+  const d = depths(blocks), end = behind(d, i), by = depth - d[i];
+  if ((gap > i && gap < end) || ((gap === i || gap === end) && !by) || Math.max(...d.slice(i, end)) + by > DEEPEST) return null;
+  const rest = [...blocks.slice(0, i), ...blocks.slice(end)], at = gap > i ? gap - (end - i) : gap;
+  return { list: [...rest.slice(0, at), ...blocks.slice(i, end), ...rest.slice(at)], at, depths: d.slice(i, end).map((n) => n + by) };
+}
+
+// where line `i` goes one place up (-1) or down (1): the gap and the depth there
+export function beside(blocks, i, to) {
+  const d = depths(blocks);
+  if (to < 0) {
+    let j = i - 1;
+    while (j >= 0 && d[j] > d[i]) j--;
+    return j < 0 ? null : { gap: j, depth: d[j] };
+  }
+  const k = behind(d, i);
+  return k === d.length ? null : { gap: behind(d, k), depth: d[k] };
+}
+
 // what stands before each line of a numbered list; 0 for other lines
 export function numbers(blocks, d = depths(blocks)) {
   const at = [];

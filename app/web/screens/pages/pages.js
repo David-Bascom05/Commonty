@@ -19,12 +19,13 @@ import { files, isOwn } from "./files.js";
 import { emojiFor, iconButton, pickEmoji } from "../../shared/emoji/picker.js";
 import { KINDS, LINES, found, shortcut } from "./kinds.js";
 import { carried, marked, runsOf, toTell, turned, typed } from "./marks.js";
-import { asked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
 import { menu as openMenu } from "./menus.js";
 import { moved, parted, turns } from "./take.js";
 import { lines, place, step as cellStep, tableEl } from "./table.js";
-import { behind, depths, folded, numbers, over, shifted } from "./nest.js";
+import { handle } from "./handle.js";
+import { behind, beside, depths, folded, moved as placed, numbers, over, shifted } from "./nest.js";
 import { steps } from "./undo.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -229,7 +230,7 @@ function shaped(edit, to) {
     if (!v.title.isConnected) return;
     if (composing || edits.made() !== made) { takeLater(); return; }
     drawTaken(v, data);
-    const cell = to(v.mirror.blocks.find((b) => b.id === edit.block)?.table ?? { rows: [], cols: [] });
+    const cell = to(v.mirror.blocks.find((b) => b.id === edit.block)?.table ?? { rows: [], cols: [] }, v.mirror.blocks);
     if (cell?.id) v.focusAt(cell.id, "end");
     if (data.more) takeLater();
   }).catch(fail);
@@ -1205,6 +1206,14 @@ function toggleMark(key, b, text) {
   next = set && { block: b.id, at: at.start, set };
 }
 
+// what a line can become, for a menu; nothing for one that is not words
+const becomes = (b) => (b.type === "cell" || CARDS.includes(b.type) || b.type === "page" ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => {
+  const row = rowOf(b.id), at = row?.contains(document.activeElement) && selection(row);
+  b.type = k.type;
+  send({ do: "set_type", block: b.id, type: k.type });
+  redrawBlocks(view.mirror, b.id, at || "end");
+} })));
+
 // (its parts of the kit are not read before a page is drawn)
 let shownBar = null;
 const bar = {
@@ -1220,12 +1229,7 @@ const barOf = {
     return at && at.start !== at.end ? { b, ...at } : null;
   },
   put: (on, key, to) => putMark(on.b, on, key, to),
-  kinds: (b) => (b.type === "cell" || CARDS.includes(b.type) ? [] : LINES.map((k) => ({ label: k.label, checked: k.type === b.type, onpick: () => {
-    const at = selection(rowOf(b.id));
-    b.type = k.type;
-    send({ do: "set_type", block: b.id, type: k.type });
-    redrawBlocks(view.mirror, b.id, at ?? "end");
-  } }))),
+  kinds: becomes,
 };
 
 // Ctrl or Cmd with B, I, U, E (code), Shift+S or Shift+X (struck), K (a link), Shift+H (the last colour)
@@ -1292,6 +1296,47 @@ function shift(b, mirror, by) {
   redrawBlocks(mirror, b.id, at);
   return true;
 }
+// a line, with what stands inside it, to another place
+function moveTo(b, mirror, gap, depth) {
+  const m = placed(mirror.blocks, mirror.blocks.indexOf(b), gap, depth);
+  if (!m) return false;
+  const row = rowOf(b.id), at = row?.contains(document.activeElement) ? caret(row) : 0;
+  step.cut();
+  mirror.blocks.splice(0, mirror.blocks.length, ...m.list);
+  m.depths.forEach((deep, k) => {
+    const x = m.list[m.at + k];
+    send({ do: "move_block", block: x.id, after: m.list[m.at + k - 1]?.id ?? null });
+    setDepth(x, deep);
+  });
+  for (const t of over(mirror.blocks, m.at)) shut.delete(t.id);
+  redrawBlocks(mirror, b.id, at);
+  return true;
+}
+const moveBeside = (b, mirror, to) => { const g = beside(mirror.blocks, mirror.blocks.indexOf(b), to); return Boolean(g) && moveTo(b, mirror, g.gap, g.depth); };
+// the lines of `b` and what stands inside it
+const within = (b, mirror) => { const i = mirror.blocks.indexOf(b); return mirror.blocks.slice(i, behind(depths(mirror.blocks), i)); };
+function copyLine(b, mirror) {
+  const lines = within(b, mirror), fresh = lines.map(() => `new-${crypto.randomUUID()}`);
+  shaped({ do: "copy_blocks", block: b.id, blocks: lines.map((x) => x.id), after: lines.at(-1).id, new: fresh }, () => ({ id: fresh[0] }));
+}
+function dropLine(b, mirror) {
+  if (b.type === "page") { insets.delete(b.page); removeLine(b, mirror); return; }
+  // (a page inside it goes to Deleted, by its own line)
+  const lines = within(b, mirror).filter((x) => x.type !== "page"), i = mirror.blocks.indexOf(b);
+  step.cut();
+  for (const x of lines) { mirror.blocks.splice(mirror.blocks.indexOf(x), 1); send({ do: "delete_block", block: x.id }); }
+  if (!mirror.blocks.length) addLine(mirror, 0);
+  redrawBlocks(mirror, (mirror.blocks[i] ?? mirror.blocks.at(-1)).id, 0);
+}
+function lineItems(b, mirror) {
+  const kinds = becomes(b), way = (to) => Boolean(beside(mirror.blocks, mirror.blocks.indexOf(b), to));
+  return [
+    ...(b.type === "page" ? [] : [{ label: "Duplicate", icon: "copy", hint: "Ctrl D", onpick: () => copyLine(b, mirror) }]),
+    { label: "Move up", hint: "Ctrl Shift ↑", disabled: !way(-1), onpick: () => moveBeside(b, mirror, -1) },
+    { label: "Move down", hint: "Ctrl Shift ↓", disabled: !way(1), onpick: () => moveBeside(b, mirror, 1) },
+    { label: "Delete", icon: "trash", danger: true, onpick: () => dropLine(b, mirror) },
+    ...(kinds.length ? ["-", { heading: "Turn into" }, ...kinds] : [])];
+}
 function setDepth(b, depth) {
   if ((b.depth ?? 0) === depth) return;
   b.depth = depth || undefined;
@@ -1338,7 +1383,11 @@ function onInput(b, text, mirror) {
   if (!composing && !asPainted(text, b)) { const at = selection(text); paintText(text, b); if (at) select(text, at); }
   if (b.type !== "code" && b.type !== "cell" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else if (at) offerPages(text, b, mirror, at, value.startsWith("[[", at.from) ? 2 : 1);
-  else if (b.type !== "code" && emojiAsked(value, caret(text))) offerEmoji(text, b, mirror, emojiAsked(value, caret(text)));
+  else if (b.type !== "code" && commandAsked(value, caret(text))) {
+    const part = commandAsked(value, caret(text));
+    // (a table's cell takes words, no lines)
+    offer(text, b, mirror, found(part.query).filter((k) => b.type !== "cell" || k.writes).map((k) => ({ ...k, part })));
+  } else if (b.type !== "code" && emojiAsked(value, caret(text))) offerEmoji(text, b, mirror, emojiAsked(value, caret(text)));
   else closeSlash();
 }
 
@@ -1349,10 +1398,13 @@ async function offerEmoji(text, b, mirror, { from, to, query }) {
   offer(text, b, mirror, list.map(([emoji, name]) => ({ emoji, label: `${emoji} ${name}`, hint: "", from, to })));
 }
 function putEmoji(b, from, to, emoji) {
-  const text = rowOf(b.id), was = b.text ?? "", value = was.slice(0, from) + emoji + was.slice(to), at = from + emoji.length;
-  // behind the word first, so that it looks as the word does, not as what is before it
-  const both = was.slice(0, to) + emoji + was.slice(to), { spans } = typed(runsOf(b), was, both, to + emoji.length);
   used(emoji);
+  putWords(b, from, to, emoji);
+}
+function putWords(b, from, to, words) {
+  const text = rowOf(b.id), was = b.text ?? "", value = was.slice(0, from) + words + was.slice(to), at = from + words.length;
+  // behind the word first, so that it looks as the word does, not as what is before it
+  const both = was.slice(0, to) + words + was.slice(to), { spans } = typed(runsOf(b), was, both, to + words.length);
   step.cut();
   sendText(b, value, typed(runsOf({ ...b, text: both, spans }), both, value, from).spans);
   step.cut();
@@ -1378,7 +1430,13 @@ function caret(text) {
 let leaving = false;
 function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
-  if ((e.ctrlKey || e.metaKey) && !e.altKey) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (b.type === "cell") return;
+    const to = e.shiftKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (to) { e.preventDefault(); closeSlash(); moveBeside(b, mirror, to); }
+    else if (!e.shiftKey && e.key.toLowerCase() === "d") { e.preventDefault(); if (!e.repeat) copyLine(b, mirror); }
+    return;
+  }
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
   if (b.type === "cell") { cellKey(e, b, text, mirror, focusAt); return; }
   // Tab goes a step in, with Shift out; after Escape it leaves the page, as elsewhere
@@ -1574,11 +1632,31 @@ function menuKey(e) {
   menuAt = (menuAt + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
   [...menu.children].forEach((c, i) => { c.ariaSelected = String(i === menuAt); });
 }
+// a command within a line: what it writes goes where it was typed, what it
+// makes goes below the line
+function command({ part: { from, to }, ...k }, b, mirror) {
+  if (k.writes) {
+    putWords(b, from, to, k.writes());
+    if (k.type === "emoji") askEmoji(b, from);
+    if (k.type === "link") offerPages(rowOf(b.id), b, mirror, { from, query: "" });
+    return;
+  }
+  putWords(b, from, to, "");
+  const d = depths(mirror.blocks), i = mirror.blocks.indexOf(b), nb = addLine(mirror, behind(d, i));
+  setDepth(nb, d[i]);
+  redrawBlocks(mirror, nb.id, 0);
+  menuState = { hits: [], b: nb, mirror };
+  pick(k);
+}
+function askEmoji(b, at) {
+  pickEmoji({ anchor: rowOf(b.id), used: () => recent, choose: (v) => putEmoji(b, at, at, v) }).catch(fail);
+}
 function pick(k) {
   const { b, mirror } = menuState;
   closeSlash();
   menuAt = 0;
   if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
+  if (k.part) { command(k, b, mirror); return; }
   if (k.emoji) { putEmoji(b, k.from, k.to, k.emoji); return; }
   if (k.type === "attach") { own.add(mirror, b); return; }
   if (k.type === "page" || k.type === "database") { pageInside(b, mirror, k.type); return; }
@@ -1592,9 +1670,7 @@ function pick(k) {
     sendText(b, words);
     redrawBlocks(mirror, b.id, words.length);
     // (an "@" asks which page)
-    if (k.type === "emoji") {
-      pickEmoji({ anchor: rowOf(b.id), used: () => recent, choose: (v) => putEmoji(b, 0, 0, v) }).catch(fail);
-    }
+    if (k.type === "emoji") askEmoji(b, 0);
     if (k.type === "link") offerPages(rowOf(b.id), b, mirror, { from: 0, query: "" });
     return;
   }
@@ -1631,6 +1707,8 @@ function pageView(page, data) {
       const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; sideName(mirror.title); } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
   const body = el("div", { className: "blocks", ariaLabel: "Page" });
+  const grip = handle({ body, items: (i) => lineItems(mirror.blocks[i], mirror),
+    drop: (i, gap) => moveTo(mirror.blocks[i], mirror, gap, depths(mirror.blocks)[gap] ?? 0) });
   const focusAt = (id, where) => {
     // (into a table from above: its first cell, from below its last line)
     const all = body.querySelectorAll(`[data-id="${CSS.escape(id)}"] .txt`);
@@ -1652,6 +1730,8 @@ function pageView(page, data) {
     if (field?.isConnected && !focus) field.focus();
     nest(m, body);
     if (focus) focusAt(focus, at);
+    // (last: it goes by the line that has the cursor now)
+    grip.drawn();
   };
   drawBlocks(mirror);
   body.addEventListener("paste", (e) => {
@@ -1680,7 +1760,7 @@ function pageView(page, data) {
   linkedFrom(page, from);
   const fields = data.row ? rowFields(data.row) : null;
   view.fields = fields;
-  return el("article", { className: "pbody" }, field, title, ...(fields ? [fields.box] : []), body, tail, from);
+  return el("article", { className: "pbody" }, field, title, ...(fields ? [fields.box] : []), grip.holder, tail, from);
 }
 
 // what `open` says, for every drawing: the spaces it names

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
+import { asked, commandAsked, emojiAsked, linkOf, pageIn, pagesFor } from "./links.js";
 
 test("a page is asked for behind @ and [[, right before the cursor", () => {
   const ask = (t, at = t.length) => asked(t, at);
@@ -18,6 +18,13 @@ test("an emoji is asked for behind : and a word, right before the cursor", () =>
   assert.deepEqual(ask(":smi"), { from: 0, to: 4, query: "smi" });
   assert.deepEqual(ask("so (:red_heart"), { from: 4, to: 14, query: "red heart" });
   for (const t of ["", ":", ":s", "10:30", "note: this", "a:bc", ": word", "https://x"]) assert.equal(ask(t), null, t);
+});
+
+test("a command is asked for behind / within a line, right before the cursor", () => {
+  const ask = (t, at = t.length) => commandAsked(t, at);
+  assert.deepEqual(ask("on /tod"), { from: 3, to: 7, query: "tod" });
+  assert.deepEqual(ask("on / it", 4), { from: 3, to: 4, query: "" });
+  for (const t of ["/table", "and/or", "https://a", "1 / 2", "a //b", "a /b/c"]) assert.equal(ask(t), null, t);
 });
 
 test("titles that begin with the words come first", () => {

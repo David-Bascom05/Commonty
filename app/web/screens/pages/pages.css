@@ -78,6 +78,13 @@
 .pages-screen .blk.todo:has(.tick input:checked) .txt { color: var(--ink-4); text-decoration: line-through; }
 .pages-screen .blk[hidden] { display: none; }
 .pages-screen .blocks { --step: 26px; }
+.pages-screen .plines { position: relative; }
+.pages-screen .pgrip { position: absolute; left: -32px; top: 0; opacity: 0; touch-action: none; cursor: grab; }
+.pages-screen .pgrip.on,
+.pages-screen .pgrip:focus-within { opacity: 1; }
+@media (max-width: 720px) { .pages-screen .blocks { margin-right: 20px; } .pages-screen .pgrip { left: auto; right: -14px; } }
+.pages-screen .pdrop { position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.pages-screen .blk.moved { opacity: .45; }
 .pages-screen .blk.in1 { margin-left: var(--step); }
 .pages-screen .blk.in2 { margin-left: calc(2 * var(--step)); }
 .pages-screen .blk.in3 { margin-left: calc(3 * var(--step)); }

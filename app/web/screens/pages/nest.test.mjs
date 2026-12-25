@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { beside, moved } from "./nest.js";
 import { test } from "node:test";
 import { behind, depths, folded, numbers, over, shifted } from "./nest.js";
 
@@ -40,4 +41,17 @@ test("a line goes in and out with what stands inside it", () => {
 test("each depth counts for itself", () => {
   const l = [["number", 0], ["number", 1], ["text", 2], ["number", 1], ["number", 0], ["number", 1], ["text", 0], ["number", 0]].map(([type, depth]) => ({ type, depth }));
   assert.deepEqual(numbers(l), [1, 1, 0, 2, 2, 1, 0, 1]);
+});
+
+test("a line moves with what stands inside it", () => {
+  const page = () => [["a", 0], ["b", 0], ["c", 1], ["d", 0], ["e", 1], ["f", 2]].map(([id, depth]) => ({ id, type: "text", depth }));
+  const at = (i, gap, depth) => { const m = moved(page(), i, gap, depth); return m && [m.list.map((b) => b.id).join(""), m.at, m.depths]; };
+  assert.deepEqual(at(1, 0, 0), ["bcadef", 0, [0, 1]]);
+  assert.deepEqual(at(1, 6, 0), ["adefbc", 4, [0, 1]]);
+  assert.deepEqual(at(1, 5, 2), ["adebcf", 3, [2, 3]]);
+  assert.deepEqual(at(5, 5, 1), ["abcdef", 5, [1]]);
+  // into itself, to where it is, and too deep
+  for (const [i, gap, depth] of [[1, 2, 1], [1, 1, 0], [1, 3, 0], [3, 6, 7]]) assert.equal(at(i, gap, depth), null);
+  assert.deepEqual([beside(page(), 1, -1), beside(page(), 1, 1), beside(page(), 2, -1), beside(page(), 0, -1), beside(page(), 3, 1)],
+    [{ gap: 0, depth: 0 }, { gap: 6, depth: 0 }, { gap: 1, depth: 0 }, null, null]);
 });

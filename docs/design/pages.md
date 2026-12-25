@@ -679,6 +679,25 @@ the document model in JavaScript).
   and Put back find it. A copy of a page names the same file.
 - Adding one costs the size of the file, whatever else there is.
 
+## Commands
+
+- "/" at the start of a line, or behind a space within it, offers the
+  commands; a word behind it finds them by their names and by other words.
+- Within a line, what a command writes (the date, an emoji, a link) goes where
+  it was typed, and what it makes stands below the line. A table's cell takes
+  only what writes.
+
+## The handle of a line
+
+- A handle stands beside the line under the pointer or with the cursor.
+  Pressed, it opens what can be done with the line: duplicate, a place up or
+  down, delete, and what it can become. Drawn, it takes the line to where a
+  mark shows it goes; Escape lets it go. On a phone it stands at the right.
+- Ctrl+Shift with Up or Down moves the line with the cursor, Ctrl+D copies it.
+- What stands inside a line goes with it, moved, copied or deleted. A page
+  inside is not copied with a line and not deleted with it: it has its own.
+- Each of these is one step to take back.
+
 ## Emoji
 
 - The list, the search and the picker are `app/web/shared/emoji`, for every

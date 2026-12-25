@@ -1037,6 +1037,26 @@ impl Pages {
                 d.delete_block(&b).map_err(err)?;
             }
             Some("move_block") => self.move_block(page, id, s("block")?, e["after"].as_str())?,
+            // lines as they are, once more, behind `after`: a page inside is not among them
+            Some("copy_blocks") => {
+                let names = |k: &str| e[k].as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).ok_or_else(|| format!("no {k}"));
+                let (from, new) = (names("blocks")?, names("new")?);
+                if from.is_empty() || from.len() != new.len() { return Err("a new name for each line".into()); }
+                let mut after = self.block(page, id, s("after")?)?;
+                for (b, new) in from.iter().zip(new) {
+                    if Self::line_of(b).is_some() { continue; }
+                    let b = self.block(page, id, b)?;
+                    let d = self.page_doc(page)?;
+                    let blocks = d.blocks();
+                    let one = blocks.iter().find(|x| x.id == b).ok_or("no such block")?.clone();
+                    copy::write(d, &[one], None, |p| Some(p.to_string()))?;
+                    let made = d.blocks().last().ok_or("no such block")?.id.clone();
+                    let at = d.blocks().iter().position(|x| x.id == after).ok_or("no such block")? + 1;
+                    if at < d.blocks().len() - 1 { d.move_block(&made, None, at).map_err(err)?; }
+                    self.alias.insert((id, new), made.clone());
+                    after = made;
+                }
+            }
             Some("delete_block") if Self::line_of(s("block")?).is_some() => self.delete_line(page, Self::line_of(s("block")?).unwrap_or_default())?,
             Some("delete_block") => {
                 let b = text_of(self, s("block")?)?;
@@ -3718,6 +3738,28 @@ pub(crate) mod tests {
         assert!(export(&mut p, true, "pdf")["base64"].as_str().unwrap().len() > export(&mut p, false, "pdf")["base64"].as_str().unwrap().len());
         // the last page looked at stays the one the person exported from, not a table inside it
         assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["last"], json!(page));
+    }
+
+    #[test]
+    fn a_line_is_copied_with_what_it_carries() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let child = p.handle(&json!({ "do": "add_page", "parent": page, "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "toggle" }, { "do": "set_text", "block": b, "text": "Shop" }, { "do": "mark", "block": b, "start": 0, "end": 4, "key": "bold", "value": true },
+            { "do": "add_block", "after": b, "new": "w1", "type": "todo" }, { "do": "set_text", "block": "w1", "text": "milk" }, { "do": "set_prop", "block": "w1", "key": "checked", "value": true }, { "do": "set_prop", "block": "w1", "key": "depth", "value": 1 },
+            { "do": "add_block", "after": "w1", "new": "w2", "type": "text" }, { "do": "set_text", "block": "w2", "text": "end" }]));
+        let line = format!("page:{child}");
+        edit(&mut p, &page, json!([{ "do": "copy_blocks", "block": b, "blocks": [b, "w1", line], "after": "w1", "new": ["c1", "c2", "c3"] }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"].as_array().unwrap().clone();
+        assert_eq!(r.iter().map(|x| x["text"].as_str().unwrap_or("-")).collect::<Vec<_>>(), ["Shop", "milk", "Shop", "milk", "end", ""]);
+        assert_eq!((&r[2]["id"], &r[2]["type"], &r[2]["spans"]), (&json!("c1"), &json!("toggle"), &r[0]["spans"]));
+        assert_eq!((&r[3]["id"], &r[3]["checked"], &r[3]["depth"]), (&json!("c2"), &json!(true), &json!(1)));
+        // the copy is its own, and goes in one step
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": "c2", "text": "bread" }]));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][1]["text"], "milk");
+        for bad in [json!([]), json!(["c4", "c5"])] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "copy_blocks", "block": b, "blocks": [b], "after": b, "new": bad }] })).is_err());
+        }
     }
 
     #[test]
