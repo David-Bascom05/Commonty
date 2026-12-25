@@ -930,6 +930,17 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
     device.apps(&action)
 })}
 
+// a website a person pressed, in the system's browser: web addresses only
+fn open_site(app: &tauri::AppHandle, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = action["url"].as_str().ok_or("which site")?;
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+        return Err("not a web address".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Settings, Passwords (docs/design/passwords.md): the loopback server
 /// for this device's Bitwarden apps
 #[tauri::command(async)]
@@ -937,13 +948,7 @@ pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde
     device.activity();
     // an item's website, opened in the system's browser: web addresses only
     if action["do"].as_str() == Some("openSite") {
-        use tauri_plugin_opener::OpenerExt;
-        let url = action["url"].as_str().ok_or("which site")?;
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
-            return Err("not a web address".into());
-        }
-        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
-        return Ok(serde_json::json!({ "ok": true }));
+        return open_site(&app, &action);
     }
     device.passwords(&action)
 })}
@@ -1006,6 +1011,11 @@ pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_
     match action["do"].as_str() {
         Some("save") => crate::projects::save(&app, &device, &action["action"]),
         Some("importApi") => commonty_app_projects::import_api(&device, &action),
+        // a link in an issue's text
+        Some("openSite") => {
+            device.unlocked_here()?;
+            open_site(&app, &action)
+        }
         _ => commonty_app_projects::handle(&device, &action),
     }
 })}
