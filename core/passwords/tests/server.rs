@@ -612,6 +612,40 @@ fn screen_reads_and_writes() {
     assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
 }
 
+// A password changed on the screen: the one before stays with the entry, on
+// top of its older ones, whatever the page sends of them; no other change does that
+#[test]
+fn the_password_before_stays_with_the_entry() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let save = |item: &Value| api.screen(&json!({ "do": "save", "item": item })).unwrap();
+    let older = |r: &Value| r["passwordHistory"].as_array().map(|l| l.iter().map(|h| h["password"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut r = save(&json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "password": "one" } }));
+    assert!(older(&r).is_empty());
+    r["login"]["password"] = "two".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["one"]);
+    assert!(r["passwordHistory"][0]["lastUsedDate"].is_string() && r["login"]["passwordRevisionDate"].is_string());
+    r["name"] = "Bank 2".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["one"], "another change adds none");
+    r["login"]["password"] = "three".into();
+    r["passwordHistory"] = Value::Null;
+    r = save(&r);
+    assert_eq!(older(&r), ["two", "one"]);
+    r["login"]["password"] = "".into();
+    r = save(&r);
+    assert_eq!(older(&r), ["three", "two", "one"], "taken out is a change too");
+    // in a shared folder the same
+    let fam = "11111111-aaaa-4aaa-8aaa-111111111111";
+    let share = |item: &Value| api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": item })).unwrap();
+    let mut s = share(&json!({ "type": 1, "name": "Hulu", "login": { "password": "h" } }));
+    s["login"]["password"] = "i".into();
+    assert_eq!(older(&share(&s)), ["h"]);
+}
+
 // Website icons (passwords.md, Website icons; threats: a site that sends the
 // device to its own network, an image that is a script, asking again and
 // again): fetched once over the device's own connection, cached, refused for

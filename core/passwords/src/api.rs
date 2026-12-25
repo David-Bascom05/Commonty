@@ -317,7 +317,12 @@ impl Api {
                     m.remove("editable");
                 }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
-                    Some(id) => changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?,
+                    Some(id) => {
+                        if let Some(old) = o.vault.items.get(&id) {
+                            keep_password_before(old, &mut record);
+                        }
+                        changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?
+                    }
                     None => changed(o.vault.create(store.as_ref(), record))?,
                 }
             }
@@ -454,6 +459,9 @@ impl Api {
                 }
                 if let Some(m) = r.as_object_mut() {
                     m.remove("editable");
+                }
+                if let Some(old) = &old {
+                    keep_password_before(old, &mut r);
                 }
                 r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
                 r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
@@ -1345,6 +1353,23 @@ impl Api {
             }
         })();
         r.unwrap_or_else(|e| e)
+    }
+}
+
+// a login's password changed on the screen: the one before goes on top of its
+// older ones, which are those of the record and not what the page sends (the
+// Bitwarden apps keep them themselves)
+fn keep_password_before(old: &Value, new: &mut Value) {
+    let before = old["login"]["password"].as_str().unwrap_or_default();
+    if before.is_empty() || new["login"]["password"].as_str().unwrap_or_default() == before {
+        return;
+    }
+    let now = iso(now_ms());
+    let mut all = vec![json!({ "password": before, "lastUsedDate": now })];
+    all.extend(old["passwordHistory"].as_array().cloned().unwrap_or_default());
+    new["passwordHistory"] = all.into();
+    if new["login"].is_object() {
+        new["login"]["passwordRevisionDate"] = now.into();
     }
 }
 
