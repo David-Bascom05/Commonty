@@ -29,7 +29,7 @@ export async function askCrash(invoke, status, toast) {
       open = false;
       if (r?.left) askCrash(invoke, { crashWaiting: r.left }, toast);
     } catch (e) {
-      toast(String(e), "error");
+      toast(e, "error");
       for (const b of p.el.querySelectorAll("button")) b.disabled = false;
       button.focus();
     }

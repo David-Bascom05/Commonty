@@ -42,6 +42,13 @@ fn main() {
     std::fs::write(out, format!("pub const SCRIPTS: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
     own_symbols();
     commit();
+    // our sources' texts, for an error's own words (core's phrases.rs)
+    let root = here().join("../..");
+    for dir in ["app", "core"] {
+        println!("cargo:rerun-if-changed={}", root.join(dir).display());
+    }
+    let phrases = commonty_app_core::phrases::collect(&root);
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("phrases.txt"), phrases).unwrap();
 }
 
 // The app carries its own SQLite, and the system's libraries it loads (NSS
