@@ -69,8 +69,15 @@ pub fn keep(dir: &Path, user: &SymKey, name: &str, item: &Value) -> Result<(), S
     let sealed = seal_key(user).encrypt_text(&text);
     std::fs::create_dir_all(folder(dir)).map_err(|e| e.to_string())?;
     let path = file_of(dir, user, name);
-    if !path.exists() && std::fs::read_dir(folder(dir)).map(|d| d.count()).unwrap_or(0) >= MOST {
-        return Err("too many unfinished entries".into());
+    if !path.exists() {
+        // what cannot be counted is let through: the write that follows says if the folder is broken
+        let held = match std::fs::read_dir(folder(dir)) {
+            Ok(d) => d.count(),
+            Err(_) => 0,
+        };
+        if held >= MOST {
+            return Err("too many unfinished entries".into());
+        }
     }
     // written beside, made whole on disk, then put in place: a stop in the middle leaves the earlier draft whole
     let tmp = path.with_extension("tmp");
@@ -97,16 +104,27 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// short (not a sealed value at all), is removed, and a half-written one left by a stop; one that is
 /// sealed under another key stays, for it is not this opening's to remove
 pub fn read_all(dir: &Path, user: &SymKey) -> Vec<Value> {
-    let Ok(entries) = std::fs::read_dir(folder(dir)) else { return Vec::new() };
+    // a folder that cannot be listed shows no draft and removes none
+    let entries = match std::fs::read_dir(folder(dir)) {
+        Ok(d) => d,
+        Err(_) => return Vec::new(),
+    };
     let key = seal_key(user);
     let mut found: Vec<(i64, Value)> = Vec::new();
-    for e in entries.flatten() {
-        let path = e.path();
+    for e in entries {
+        let path = match e {
+            Ok(e) => e.path(),
+            Err(_) => continue,
+        };
         if path.extension().is_some_and(|x| x == "tmp") {
             let _ = std::fs::remove_file(&path);
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        // one that cannot be read now is left as it is, and not shown
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
         let text = text.trim();
         if text.parse::<EncString>().is_err() {
             let _ = std::fs::remove_file(&path);
