@@ -52,6 +52,7 @@ crate::games: pub fn live() -> &'static Games
 crate::games: pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
+crate::games: pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn seal_before(dir: &std::path::Path, key: &Sealer) -> Result<(), String>
 crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value

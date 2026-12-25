@@ -7,13 +7,17 @@ import { el } from "./dom.js";
 // only. `opts.image(src, alt)` may give an element for an image; by default
 // an image is its alt text. Headings, paragraphs, lists (nested, ordered,
 // tasks), quotes, fenced and indented code, rules, tables, and inline code,
-// emphasis, strong, strikethrough, links and autolinks
+// emphasis, strong, strikethrough, links and autolinks. `opts.typed`: words a
+// person typed in the app, not a document: each line break stays one, a
+// tag or comment is shown as the words it is, and a web address is a link
 export function markdown(source, opts = {}) {
   const ctx = {
     link: opts.link ?? defaultLink,
     image: opts.image ?? null,
+    typed: Boolean(opts.typed),
   };
-  const text = uncommented(String(source ?? "").replace(/\r\n?/g, "\n"));
+  const plain = String(source ?? "").replace(/\r\n?/g, "\n");
+  const text = ctx.typed ? plain : uncommented(plain);
   const out = document.createDocumentFragment();
   out.append(...blocks(text.split("\n"), ctx, 0));
   return out;
@@ -204,6 +208,13 @@ function items(lines, start, ctx, depth) {
   return [list, i];
 }
 
+// an address in a sentence, without what ends the sentence
+function bare(url) {
+  let n = url.length;
+  while (".,;:!?'\"*_~`".includes(url[n - 1]) || (url[n - 1] === ")" && !url.includes("("))) n--;
+  return url.slice(0, n);
+}
+
 // the words of a line: code, links, emphasis; HTML tags dropped
 function inline(src, ctx) {
   const out = [];
@@ -223,7 +234,7 @@ function inline(src, ctx) {
     let m;
     if (c === "\\" && /^[\\`*_{}[\]()#+\-.!|~<>"']/.test(src[i + 1] ?? "")) { add(src[i + 1]); i += 2; continue; }
     if (c === "\n") {
-      if (tail === "  " || tail.endsWith("\\")) { buf = buf.replace(/( {2,}|\\)$/, ""); flush(); out.push(el("br")); }
+      if (ctx.typed || tail === "  " || tail.endsWith("\\")) { buf = buf.replace(/( {2,}|\\)$/, ""); flush(); out.push(el("br")); }
       else add(" ");
       i++;
       continue;
@@ -240,7 +251,14 @@ function inline(src, ctx) {
       i += m[0].length;
       continue;
     }
-    if (c === "<" && (m = /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/.exec(rest))) { i += m[0].length; continue; }
+    if (ctx.typed && (c === "h" || c === "H") && !/\w$/.test(tail) && (m = /^https?:\/\/[^\s<>]+/i.exec(rest))) {
+      const url = bare(m[0]);
+      flush();
+      out.push(anchor(url, [document.createTextNode(url)], ctx));
+      i += url.length;
+      continue;
+    }
+    if (c === "<" && !ctx.typed && (m = /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/.exec(rest))) { i += m[0].length; continue; }
     if ((c === "!" && src[i + 1] === "[") || c === "[") {
       const img = c === "!";
       pairs ??= brackets(src);

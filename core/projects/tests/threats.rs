@@ -428,6 +428,31 @@ fn activity_times_clamped() {
     assert!(back.at >= future.at, "never before the change it follows");
 }
 
+/// Two edits of one field made apart: the one from the device that had made
+/// or seen more changes stands on both, whatever the clocks say, and the
+/// activity ends with the edit that stands (store.rs, `standing`)
+#[test]
+fn edits_apart_stand_by_changes_seen_not_the_clock() {
+    let access = people();
+    let mut a = team(access.clone());
+    setup(&mut a);
+    issue(&mut a, "ann", "i", "Gate");
+    let mut b = team(access);
+    b.receive(a.changes().to_vec(), NOW);
+    // Ann renames it at ten, after another change; Bob an hour later
+    a.write("ann-d", "ann", 0, NOW, vec![(ik("i", "priority"), json!(1))]);
+    a.write("ann-d", "ann", 0, NOW, vec![(ik("i", "title"), json!("Ann's, at ten"))]);
+    b.write("bob-d", "bob", 0, NOW + 3600, vec![(ik("i", "title"), json!("Bob's, at eleven"))]);
+    let (ca, cb) = (a.changes().to_vec(), b.changes().to_vec());
+    a.receive(cb, NOW + 7200);
+    b.receive(ca, NOW + 7200);
+    for t in [&a, &b] {
+        assert_eq!(t.issue(&id("i")).unwrap().title, "Ann's, at ten");
+        let titles: Vec<Value> = t.activity(&id("i")).into_iter().filter(|x| x.field == "title").map(|x| x.to).collect();
+        assert_eq!(titles, [json!("Gate"), json!("Bob's, at eleven"), json!("Ann's, at ten")]);
+    }
+}
+
 #[test]
 fn sub_issue_moves_never_loop() {
     let access = people();

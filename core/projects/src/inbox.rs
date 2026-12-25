@@ -49,6 +49,7 @@ impl Workspace {
                 self.save_personal()?;
                 Ok(json!({}))
             }
+            "favourite" => self.favourite(a, now),
             "mute" => self.mute(a, now),
             "setReach" => {
                 let kind: NoteKind = serde_json::from_value(a.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| "not a kind of notification")?;
