@@ -312,118 +312,39 @@ Account creation is David's. Once, in a browser:
 5. `npx wrangler secret put FCM_SERVICE_ACCOUNT --name <the storage Worker>`
    and paste the file's contents, then delete the file.
 
-## Internal notes
+## What a box tells its owner, as built
 
-- Built 2026-12-10 on branch `feed-core` (PR #175): `core/feed` (signals,
-  `Hub`, `Follower`, `Batcher`, the local socket), the box's `BoxGate`,
-  `WorkerWake` and the hook in `PieceServer::answer`
-  (`core/storage/net/src/feed.rs`), the mail box telling the socket, the
-  app's `feed.rs` (follow after each connect, a sync on each signal, the
-  window's `commonty-changed`, the git bell, the fallback socket), the
-  storage Worker's `/feed/handle`, `/feed/wake`, `/feed/challenge` and
-  `/feed/socket`, the budget rows, `proofs/model/Transport/Feed.lean`.
-- Branch `feed-push` (PR #183): FCM on Android (`Fcm.kt`,
-  `FeedMessagingService`, `Phone.fcmToken`/`pushWoken`/`pushTestWake`),
-  the handle asked of the storage Worker when the FCM token is new
-  (`feed::push_handle`, kept in `feed-push.json`), the emulator walk's FCM
-  wake while locked, and the app test of a change on one device on another
-  by its signal alone (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
-  apiKey, senderId) from David's Firebase project and the Worker's
-  `FCM_SERVICE_ACCOUNT` (Setting up FCM, above).
-- Handoff, 2026-12-10, after #174, #175 and #183 merged. Left to do, in
-  this order:
-  1. DONE 2026-12-10: the storage Worker deployed from main at 48c7291
-     (`commonty-os-storage`, both files uploaded twice, every binding kept
-     with `keep_bindings`; no `FCM_SERVICE_ACCOUNT`, so FCM stays inert).
-     `/feed/challenge` answers at storage.commonty.org; `/feed/handle` and
-     `/feed/wake` refuse unsigned requests (403). The brake is unchanged:
-     the alerts Worker's `CONTROL` and the controller's `ROUTES` are the
-     same KV namespace, the controller's five-minute cron reads `slow`
-     (absent: not slow).
-  2. DONE (branch `feed-shared`): the app follows every namespace its
-     account reads. `shared_maintenance` lists them once (albums,
-     organisation libraries, repositories) and gives the feed each one's
-     reader key made from the ring (`content::current_reader`, nothing
-     asked); opening a namespace gives it the key the Worker names
-     (`Feed::set_reader`). A space a box refused is followed again at the
-     next look. A Shared signal reads that album again into Photos' cache
-     (`shared_album_changed`) and tells the window that service's screens;
-     the account's own sync runs only for its own topics. Test: a member
-     taken out of an album hears nothing more once the key moves (GATE_FOR
-     at most), is refused with the old reader key, and a reader still in
-     follows with the new one (accounts keys test
-     `a_removed_member_follows_an_album_no_more...`, real users Worker
-     logic and shared gate).
-  3. DONE (branch `feed-control`): the control agent tells the feed
-     (`core/control/agent/src/feed.rs`). Each job report also sends
-     `o/<space>/ci/<job>/<state>` (the state in the name: running then
-     failed within a second are two signals), private jobs to the owner's
-     space, public ones to the submitter's. Owner events: each owner
-     refresh (the controller's `owner-v2` hint, else hourly) gives the box's
-     state for its owner (`box-active`, `box-paused`, `box-left`), kept in
-     `owner-state.json`; a change sends `o/<space>/notice/<state>-<at>`
-     (a fresh box with no state was in no one's fleet, so its first joined
-     look is a change). The controller never says whose a box is: the
-     owner's space comes from the ownership record the app already signs at
-     joining (by code, ticket or pin). The app seals that record, with the
-     account's storage space signed by the same device, to the box's own
-     key (its Ed25519 key's X25519 form; `boxowner::ToBox`), and the
-     controller keeps the sealed copy beside the admins' copies and hands it
-     back in `pair-status` with the digest of the record the box joined
-     under. The box takes the space only when the copy opens with its key,
-     is about this box, matches that digest and both signatures are the
-     device's (`feed::sealed_space`), and keeps it as `owner-space.json`
-     with the owner key it came under. A box that joined before the copy
-     gets one when the app that added it next unlocks
-     (`seal_to_old_boxes`): `box-status` gives the log position its record
-     names, the device signs that record again (Ed25519 signs alike, so the
-     digest is the controller's) and sends it with the copy as an owner
-     request, `box-seal`, taken only for that digest and only once. Until
-     then the space comes from private jobs, as before; a box that left
-     tells only the owner it was under. Test:
-     `a_fresh_box_tells_its_first_owner_event_to_the_space_sealed_to_it_with_no_job`
-     (agent) and `a_fresh_box_learns_its_owners_space_from_the_copy_sealed_to_it_at_joining`
-     (controller, through `pair-claim` and `pair-status`).
-     The agent's unit has the `commonty-storage` group for the socket.
-  4. DONE (branch `feed-nat`): measured across two NATs in
-     `transport-nat` (2026-12-10, laptop lane). box2, behind one NAT, runs
-     the feed as the storage box does (`BoxGate`, the piece server's
-     hook); on box1, behind the other, `commonty-nat feed` follows the
-     owner's space as the owner's device and writes ten index entries,
-     UDP between the homes blocked so the box relay carries everything.
-     Each write's start to its signal: median 9 ms, worst 10 ms (path
-     relayed through https://20.0.0.1:8443, no Cloudflare frame). The VMs
-     share one host, so a real pair of homes adds its round trips to the
-     relay; the test fails above 2 s. The test's relay admits the owner's
-     device as the relay box admits a member's device by its chain.
-- Shipped 2026-12-10: box OS release 0.30 (from e1b136a, signed with the
-  spare key, first wave home1, home2, home3) carries the control agent's
-  feed tells. Still to ship: an app release with the shared-space
-  following (#188). Its Android APK needs main's android build fixed
-  first: #193 put photos-render's font in the app's Nix sources, and
-  android-clippy then stops on seven desktop-only Photos/Movies functions
-  unused on Android (`photos_original`, `shared_original`, `extension`,
-  `movies_import_picked`, `walk`, `photos_import_picked`,
-  `photos_backup_add`). The app walk's `PhotosFirstPaint` (< 100 ms)
-  failed on ubuntu CI for #188 (117 ms) and for git-cold-open (223 ms),
-  neither touching Photos: a timing flake to root-cause.
-- Found by the app's end-to-end test (2026-12-10) and fixed: a device
-  never took its old catalog marks off the boxes (it listed
-  `index/<device>.`, which a box refuses: only whole folders are listed),
-  and a reader with two marks for one device kept whichever came last, so
-  a change could be skipped for good; a sync also tells twice, and the
-  second tell's list predates the first's mark. Old marks now go by the
-  `index/` list already read and the mark told earlier, and a device with
-  more than one mark is read.
-- Built 2026-12-10 on branch `notify-key`: the notify-only key (above).
-  `core/feed/src/notify.rs` (the seal, preview keys, `Note`), the hub's
-  `notes/` wake, the shared gate taking `notes/<hash>` (at most 768 bytes,
-  write ticket), `WorkerWake` sending `note`; the storage Worker's handle
-  carrying the notify key and `n` in FCM data; the mail service's `push`
-  op taking `notify` and sealing `{who, subject}`; the app's `notify.rs`
-  (store kept at each sync and when shared spaces or the setting change,
-  forgotten when the device is removed), Photos' `note_readers`, Settings,
-  This device, Lock screen; `Notify.kt`, `Push.kt`, `Fcm.kt`; the emulator
-  walk's `notify-test` and the preview steps; `Transport/Notify.lean`.
-  Boxes take notes from the box OS release after it; until then a phone
-  hears the topic for shared spaces (mail previews need only the Worker).
+- The control agent tells the feed
+  (`core/control/agent/src/feed.rs`). Each job report also sends
+  `o/<space>/ci/<job>/<state>` (the state in the name: running then
+  failed within a second are two signals), private jobs to the owner's
+  space, public ones to the submitter's. Owner events: each owner
+  refresh (the controller's `owner-v2` hint, else hourly) gives the box's
+  state for its owner (`box-active`, `box-paused`, `box-left`), kept in
+  `owner-state.json`; a change sends `o/<space>/notice/<state>-<at>`
+  (a fresh box with no state was in no one's fleet, so its first joined
+  look is a change). The controller never says whose a box is: the
+  owner's space comes from the ownership record the app already signs at
+  joining (by code, ticket or pin). The app seals that record, with the
+  account's storage space signed by the same device, to the box's own
+  key (its Ed25519 key's X25519 form; `boxowner::ToBox`), and the
+  controller keeps the sealed copy beside the admins' copies and hands it
+  back in `pair-status` with the digest of the record the box joined
+  under. The box takes the space only when the copy opens with its key,
+  is about this box, matches that digest and both signatures are the
+  device's (`feed::sealed_space`), and keeps it as `owner-space.json`
+  with the owner key it came under. A box that joined before the copy
+  gets one when the app that added it next unlocks
+  (`seal_to_old_boxes`): `box-status` gives the log position its record
+  names, the device signs that record again (Ed25519 signs alike, so the
+  digest is the controller's) and sends it with the copy as an owner
+  request, `box-seal`, taken only for that digest and only once. Until
+  then the space comes from private jobs, as before; a box that left
+  tells only the owner it was under. Test:
+  `a_fresh_box_tells_its_first_owner_event_to_the_space_sealed_to_it_with_no_job`
+  (agent) and `a_fresh_box_learns_its_owners_space_from_the_copy_sealed_to_it_at_joining`
+  (controller, through `pair-claim` and `pair-status`).
+  The agent's unit has the `commonty-storage` group for the socket.
+- FCM needs fleet.json `fcm` (projectId, appId, apiKey, senderId) and the
+  Worker's `FCM_SERVICE_ACCOUNT` (Setting up FCM, above); without them it
+  stays inert.

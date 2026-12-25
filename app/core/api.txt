@@ -477,6 +477,7 @@ crate::lock: impl Lock :: pub fn activity(&mut self, now: u64) -> Option<Why>
 crate::lock: impl Lock :: pub fn begin_unlock(&self) -> Ticket
 crate::lock: impl Lock :: pub fn epoch(&self) -> u64
 crate::lock: impl Lock :: pub fn finish_unlock(&mut self, ticket: Ticket, now: u64) -> bool
+crate::lock: impl Lock :: pub fn idle_within(&self, now: u64, secs: u64) -> bool
 crate::lock: impl Lock :: pub fn is_unlocked(&self) -> bool
 crate::lock: impl Lock :: pub fn lock(&mut self, why: Why) -> Option<Why>
 crate::lock: impl Lock :: pub fn new(idle_minutes: u64) -> Lock

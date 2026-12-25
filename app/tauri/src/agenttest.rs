@@ -527,6 +527,30 @@ fn steps(t: &T) {
     t.answer(&format!("{} wants to use Git", t.term()), false);
     t.finish("stopped, then asked again and said no to", e, false);
 
+    // typed in a draft, and the computer locks at once: the last words are
+    // there after the unlock, from the window through its own save
+    t.eval("import('./app.js').then((a) => a.go('compose'));");
+    t.typed("#compose-body", "half a");
+    let draft = || {
+        let d = t.device();
+        let kept = d.saves("mail");
+        let names = kept.names("mail/drafts/").unwrap_or_default();
+        names.iter().filter_map(|n| kept.read(n).ok()?).map(|x| String::from_utf8_lossy(&x.bytes).into_owned()).collect::<String>()
+    };
+    t.wait("a draft typed in the window is saved", 60, || draft().contains("half a"));
+    t.eval("(() => { const e = document.querySelector('#compose-body'); e.value = 'half a sentence'; e.dispatchEvent(new Event('input', { bubbles: true })); })();");
+    let began = Instant::now();
+    crate::leaving::lock(&t.app, Why::SystemLocked);
+    let took = began.elapsed();
+    if t.device().session().is_some() {
+        fail("the computer locked and the app did not".into());
+    }
+    t.unlock_in_the_window();
+    if !draft().contains("half a sentence") {
+        fail(format!("the last words before the lock are gone (it took {took:?}): {}", draft()));
+    }
+    mark(&format!("the last words typed before the computer locked are kept (the lock took {} ms)", took.as_millis()));
+
     // locking ends every connection and approval
     let app = t.app.clone();
     let held = std::thread::spawn(move || {

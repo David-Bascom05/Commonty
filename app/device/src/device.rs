@@ -234,11 +234,17 @@ impl By<'_> {
     }
 
     pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.device.lend(Some(self.app), f)
+        self.device.lend(Some(self.app), Some(crate::reads::WRITE_WAIT), f)
     }
 
     pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.device.save_file_by(Some(self.app), name, bytes)
+    }
+
+    /// `with_client_lent` for what is too large to keep in saves: a sync is
+    /// waited out, however long, and never refused
+    pub fn with_client_waiting<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.device.lend(Some(self.app), None, f)
     }
 }
 
@@ -853,13 +859,14 @@ impl Device {
     /// device's state not held while `f` runs (it may wait on the boxes); a
     /// lock meanwhile keeps it from coming back
     pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.lend(None, f)
+        self.lend(None, Some(crate::reads::WRITE_WAIT), f)
     }
 
-    fn lend<T>(&self, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+    // `wait`: as for `client_inner`
+    pub(crate) fn lend<T>(&self, by: Option<&'static str>, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let began = std::time::Instant::now();
         let (epoch, client) = {
-            let mut inner = self.client_inner(Some(crate::reads::WRITE_WAIT))?;
+            let mut inner = self.client_inner(wait)?;
             if !inner.lock.is_unlocked() {
                 return Err("locked".into());
             }
@@ -1401,6 +1408,11 @@ impl Device {
         self.locked_now(&mut inner, why);
     }
 
+    /// Whether the app locks for idleness within `most`, untouched
+    pub fn idle_within(&self, most: std::time::Duration) -> bool {
+        self.inner().lock.idle_within(now(), most.as_secs())
+    }
+
     /// Lock if idle too long; true when this locked it
     pub fn tick(&self) -> bool {
         let mut inner = self.inner();
@@ -1611,6 +1623,8 @@ impl Device {
         }
         let epoch = inner.lock.epoch();
         if let Some(c) = inner.client.as_mut() {
+            // what was kept earlier and waits is there first (saves.rs)
+            crate::saves::folder(&self.storage_dir()).give_first(c, |c| self.views.changed(c, epoch));
             // on the disk with it, in the log: the whole catalog is not written
             c.put(name, bytes).map_err(|e| self.write_failed(e))?;
             c.changed_in.clear();
@@ -1636,6 +1650,11 @@ impl Device {
         drop(inner);
         self.changed_here(by, [name].iter());
         Ok(())
+    }
+
+    /// Whether a sync or another call has the client
+    pub fn away(&self) -> bool {
+        self.inner().away
     }
 
     /// `f` on the client if it is here and free this moment: false, and

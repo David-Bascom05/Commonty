@@ -1,8 +1,19 @@
 //! Closing, quitting or locking: the window hands over what was typed last.
-//! While it holds something that could not be saved, it asks first. Asked for again while that
-//! question is open, it goes ahead: a window that answers nothing never
-//! keeps the app open
+//! A lock, by itself or asked for, waits HAND_OVER for that at most and then
+//! locks, whatever the window holds or answers. Closing and quitting ask
+//! first while it holds something that could not be saved. Asked for again
+//! while that question is open, it goes ahead: a window that answers nothing
+//! never keeps the app open
+use commonty_app_core::lock::Why;
+use commonty_app_device::device::Device;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+use tauri::Manager;
+
+/// The most a lock waits for the window
+pub const HAND_OVER: Duration = Duration::from_millis(300);
+#[cfg(desktop)]
+const BEFORE_QUESTION: Duration = Duration::from_millis(2500);
 
 pub struct Leaving {
     holds: AtomicBool,
@@ -44,31 +55,58 @@ impl Leaving {
         self.holds.load(SeqCst)
     }
 
+    // `ask` asks the window, which answers with `sent`: true once it has,
+    // false when `most` has passed
+    fn hand_over(&self, most: Duration, ask: impl FnOnce()) -> bool {
+        let before = self.sent.load(SeqCst);
+        let began = Instant::now();
+        ask();
+        while self.sent.load(SeqCst) == before {
+            let left = most.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(5)));
+        }
+        true
+    }
+
     #[cfg(any(desktop, test))]
     fn asks(&self) -> bool {
         self.holds.load(SeqCst) && !self.asked.swap(true, SeqCst)
     }
 }
 
+/// The window saves what was typed last, `most` waited for it. A locked app
+/// holds nothing. Off the main thread, which the window answers on
+pub fn hand_over(app: &tauri::AppHandle, most: Duration) {
+    if app.state::<Device>().sitting().is_none() {
+        return;
+    }
+    let Some(w) = app.get_webview_window("main") else { return };
+    LEAVING.hand_over(most, || {
+        let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-ending'));");
+    });
+}
+
+/// Every lock but the window's own (which has handed over by then, app.js):
+/// what was typed last is saved, HAND_OVER at most, then it locks. Off the
+/// main thread
+pub fn lock(app: &tauri::AppHandle, why: Why) {
+    hand_over(app, HAND_OVER);
+    app.state::<Device>().lock(why);
+}
+
 /// Hands over what was typed last, then whether the person is asked first;
-/// `what` is "lock", "close" or "quit". A locked app holds nothing. Off the
-/// main thread: it waits for the window, 2.5 s at most
+/// `what` is "close" or "quit". Off the main thread
 #[cfg(desktop)]
 pub fn asks(app: &tauri::AppHandle, what: &str) -> bool {
-    use tauri::Manager;
-    let open = app.state::<commonty_app_device::device::Device>().sitting().is_some();
+    let open = app.state::<Device>().sitting().is_some();
     if LEAVING.sure.swap(false, SeqCst) || !open {
         return false;
     }
     let Some(w) = app.get_webview_window("main") else { return false };
-    let before = LEAVING.sent.load(SeqCst);
-    let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-ending'));");
-    for _ in 0..250 {
-        if LEAVING.sent.load(SeqCst) != before {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    hand_over(app, BEFORE_QUESTION);
     if !LEAVING.asks() {
         return false;
     }
@@ -79,7 +117,53 @@ pub fn asks(app: &tauri::AppHandle, what: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Leaving;
+    use super::{Leaving, HAND_OVER};
+    use commonty_app_core::{commands::Mail, lock::Why};
+    use commonty_app_device::testing::{alone, PIN};
+    use commonty_app_mail::mail::MailExt;
+    use std::time::{Duration, Instant};
+
+    // typing, and the app locks itself before the pause that saves: the
+    // window's last words are there after the unlock
+    #[test]
+    fn the_last_words_before_a_lock_are_there_after_the_unlock() {
+        commonty_app_mail::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let id = "d".repeat(32);
+        let save = |body: &str, on: Option<String>| d.mail(&Mail::DraftSave { id: id.clone(), text: serde_json::from_value(serde_json::json!({ "to": "", "subject": "", "body": body, "files": [] })).unwrap(), on });
+        let stamp = save("half a", None).unwrap()["stamp"].as_str().map(String::from);
+        let (l, answered) = (Leaving::new(), std::sync::atomic::AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let got = l.hand_over(HAND_OVER, || {
+                s.spawn(|| {
+                    save("half a sentence", stamp).unwrap();
+                    answered.store(true, std::sync::atomic::Ordering::SeqCst);
+                    l.sent(false);
+                });
+            });
+            assert!(got && answered.load(std::sync::atomic::Ordering::SeqCst));
+        });
+        d.lock(Why::SystemLocked);
+        // the window's gate (lib.rs, `gated`): nothing is written while locked
+        assert!(d.unlocked_here().is_err() && !commonty_app_core::commands::WHILE_LOCKED.contains(&"mail"));
+        d.unlock(Some(PIN)).unwrap();
+        let kept = d.saves("mail");
+        let texts: Vec<String> = kept.names("mail/drafts/").unwrap().iter().filter_map(|n| kept.read(n).unwrap()).map(|t| String::from_utf8_lossy(&t.bytes).into_owned()).collect();
+        assert!(texts.len() == 1 && texts[0].contains("half a sentence"), "{texts:?}");
+    }
+
+    #[test]
+    fn a_window_that_does_not_answer_holds_a_lock_up_no_longer() {
+        let l = Leaving::new();
+        // it answered an earlier time, and holds something: neither counts
+        l.sent(true);
+        let began = Instant::now();
+        assert!(!l.hand_over(HAND_OVER, || {}));
+        let took = began.elapsed();
+        assert!(took >= HAND_OVER && took < HAND_OVER + Duration::from_millis(200), "{took:?}");
+    }
 
     #[test]
     fn it_is_asked_once_and_only_while_something_is_held() {

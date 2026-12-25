@@ -468,10 +468,19 @@ impl Files {
             known = self.versions.iter().filter(|v| !without.contains(&v.id)).filter_map(|v| v.parent).map(|p| (p, ())).collect();
             &known
         };
+        self.listing_under(&[], |v| !without.contains(&v.id) && !replaced.contains_key(&v.id))
+    }
+
+    /// The same of the paths that start with `prefix`, and the versions
+    /// `live` takes: nothing else is looked at
+    pub fn listing_under(&self, prefix: &[u8], live: impl Fn(&Version) -> bool) -> Vec<(&Version, bool)> {
         let mut out = Vec::new();
         let mut some: Vec<&Version> = Vec::new();
-        for v in &self.versions {
-            if v.deleted || without.contains(&v.id) || replaced.contains_key(&v.id) || contains_id(&self.forgotten, &v.id) {
+        let (piece, at) = self.versions.at(|v| v.path.as_slice() < prefix);
+        for v in self.versions.pieces[piece..].iter().flat_map(|p| p.iter()).skip(at).take_while(|v| v.path.starts_with(prefix)) {
+            #[cfg(test)]
+            LOOKED_AT.set(LOOKED_AT.get() + 1);
+            if v.deleted || !live(v) || contains_id(&self.forgotten, &v.id) {
                 continue;
             }
             if some.len() >= FULL && some.last().is_some_and(|l| l.path != v.path) {
@@ -483,6 +492,10 @@ impl Files {
         out
     }
 }
+
+// how many versions a listing looked at, for the tests that count
+#[cfg(test)]
+thread_local!(pub(crate) static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
 fn list<'a>(some: &mut Vec<&'a Version>, out: &mut Vec<(&'a Version, bool)>) {
     let idx = Index { versions: some.iter().copied().cloned().collect(), forgotten: Vec::new() };
