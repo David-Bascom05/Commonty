@@ -7,6 +7,7 @@
 // kit/markdown.js, which never reads markup
 "use strict";
 
+import { confirmPopup } from "../../kit/popup.js";
 import { el, icon, link } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
 import { failure, says } from "../../kit/failure.js";
@@ -1314,20 +1315,34 @@ function keys(p, host, root) {
 const SECTIONS = [["general", "General"], ["access", "Access"], ["actions", "Actions"], ["keys", "Deploy keys"], ["danger", "Danger zone"]];
 
 // one setting: what it is, what saves it, and "Saved" beside it for a while
-function setting(title, control) {
+// A setting on its own row, saved where it is changed. Saves go one after
+// another and only the newest waiting one is sent, so the last change wins.
+// After a failure `refused` puts back what the repository still has; without
+// it the typed text stays, marked as not saved
+function setting(title, control, refused) {
   const saved = el("span", { className: "saved", role: "status" });
   const said = el("span", { className: "said", role: "alert" });
   const row = el("div", { className: "setting" }, el("h3", { text: title }), saved, control, said);
-  let timer = 0;
-  const save = async (change) => {
+  let timer = 0, newest = 0, last = Promise.resolve();
+  const mark = (text) => { clearTimeout(timer); saved.textContent = text; saved.classList.toggle("unsaved", text === "Not saved"); };
+  const save = (change) => {
+    const mine = ++newest;
     said.textContent = "";
-    saved.textContent = "";
-    try {
-      await change();
-      saved.textContent = "Saved";
-      clearTimeout(timer);
-      timer = setTimeout(() => { saved.textContent = ""; }, 3000);
-    } catch (e) { says(said, e); }
+    mark("");
+    last = last.then(async () => {
+      if (mine !== newest) return;
+      try {
+        await change();
+        if (mine !== newest) return;
+        mark("Saved");
+        timer = setTimeout(() => mark(""), 3000);
+      } catch (e) {
+        if (mine !== newest) return;
+        if (refused) refused(); else mark("Not saved");
+        says(said, e);
+      }
+    });
+    return last;
   };
   return { row, save };
 }
@@ -1340,21 +1355,25 @@ function general(p, host, repo, root) {
   const named = setting("Name", el("span", { className: "with" }, name, rename));
   rename.onclick = () => {
     const n = name.value.trim();
-    if (n === repo.name) return;
+    if (n === repo.name || rename.disabled) return;
+    rename.disabled = true;
     named.save(async () => {
       const bad = nameProblem(n);
       if (bad) throw bad;
       await host.data.rename(p.repo, n);
       host.toast(`Renamed to ${n}`);
       host.go(to.settings(p.owner, n));
-    });
+    }).finally(() => { rename.disabled = false; });
   };
   const about = el("c-field", { label: "Description", bare: true, value: repo.description ?? "", maxlength: 350 });
   const described = setting("Description", about);
-  about.onchange = () => described.save(async () => {
-    await host.data.describe(p.repo, { description: about.value.trim() });
-    root.querySelector("c-repohead")?.update({ about: about.value.trim() });
-  });
+  about.onchange = () => {
+    const text = about.value.trim();
+    described.save(async () => {
+      await host.data.describe(p.repo, { description: text });
+      root.querySelector("c-repohead")?.update({ about: text });
+    });
+  };
   const topics = el("c-field", { label: "Topics", bare: true, value: (repo.topics ?? []).join(", "), placeholder: "garden, sensors" });
   const tagged = setting("Topics", topics);
   topics.onchange = () => tagged.save(async () => {
@@ -1365,8 +1384,15 @@ function general(p, host, repo, root) {
   });
   const branch = el("c-select", { label: "Default branch", bare: true, size: "small", value: repo.defaultBranch,
     options: [{ value: repo.defaultBranch, label: repo.defaultBranch }] });
-  const based = setting("Default branch", branch);
-  branch.addEventListener("change", () => based.save(() => host.data.describe(p.repo, { defaultBranch: branch.value })));
+  let kept = repo.defaultBranch;
+  const based = setting("Default branch", branch, () => { branch.value = kept; });
+  branch.addEventListener("change", () => {
+    const name = branch.value;
+    based.save(async () => {
+      await host.data.describe(p.repo, { defaultBranch: name });
+      kept = name;
+    });
+  });
   host.data.branches(p.owner, p.repo, true).then((all) => {
     if (all.length) branch.update({ options: all.map((b) => ({ value: b.name, label: b.name })), value: branch.value });
   }).catch(() => {}); // the list then holds the one branch it has
@@ -1374,14 +1400,18 @@ function general(p, host, repo, root) {
 }
 
 function access(p, host, repo) {
-  const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public", onclick: async () => {
+  const full = `${p.owner}/${p.repo}`;
+  const change = async (open) => {
     flip.disabled = true;
     try {
-      const r = await host.data.setPublic(p.repo, !repo.public);
-      host.toast(r.public ? "Now public" : "Now private");
+      const r = await host.data.setPublic(p.repo, open);
+      host.toast(r.public ? "Now public" : "Now private. Copies already fetched stay where they are.");
       host.go(to.settings(p.owner, p.repo, "access"));
     } catch (e) { host.fail(e); flip.disabled = false; }
-  } });
+  };
+  const flip = el("c-button", { variant: "secondary", icon: repo.public ? "lock" : "globe", label: repo.public ? "Make private" : "Make public",
+    onclick: () => (repo.public ? change(false) : confirmPopup({ title: `Make ${full} public?`, yes: "Make public", onyes: () => change(true),
+      text: `The whole history of ${full} becomes public: anyone can read and fetch it, and what was fetched cannot be taken back.` })) });
   return [el("div", { className: "card" }, el("div", { className: "setting" }, el("h3", { text: "Who can see it" }), vis(repo.public), flip))];
 }
 
