@@ -3,6 +3,8 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e_mail;
+#[cfg(all(test, unix))]
+mod e2e_nowait;
 mod fetchers;
 mod lists;
 pub mod mail;
