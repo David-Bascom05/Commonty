@@ -69,6 +69,8 @@ function cover(g, cls = "") {
 }
 
 const gb = (n) => `${Math.round(n / 1024 * 10) / 10} GB`;
+// why what its box says is not known, if it is not
+const unknown = (s) => (s.placing ? `not known yet: it is ${s.placing}` : s.unheard ? "not known: its box has not answered" : null);
 const stateWord = (s) => el("span", { className: `state-word ${s.tone}`, role: "status", text: s.label });
 
 function serverCard(s) {
@@ -389,7 +391,7 @@ function playersSection(s, again) {
   const name = can.invite ? el("c-field", { bare: true, label: "Username to invite", placeholder: "Their exact username", value: typed.get(s.id) ?? "" }) : null;
   name?.addEventListener("input", () => typed.set(s.id, name.value));
   return el("div", {},
-    el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
+    el("h3", { text: s.placing || (s.unheard && ["running", "unknown"].includes(s.state.state)) ? `Who is on is ${unknown(s)}` : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("div", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
     name ? el("form", { className: "addmember", onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) invite(name.value.trim()); } },
@@ -482,7 +484,7 @@ function worldsSection(s, again) {
     s.rollFailed ? el("p", { className: "spec", text: `Roll back failed: ${s.rollFailed}` }) : null,
     s.backupFailed ? el("p", { className: "spec", text: `The last backup was not kept: ${s.backupFailed}` }) : null,
     el("h3", { text: "Kept" }),
-    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : el("p", { className: "spec", text: s.unheard ? "Not known: its box has not answered." : "None yet." }),
+    w.kept.length ? el("ul", { className: "plist" }, ...w.kept.map((x) => worldRow(s, x, again))) : el("p", { className: "spec", text: unknown(s) ? `N${unknown(s).slice(1)}.` : "None yet." }),
     s.backups?.length ? el("h3", { text: "On the server" }) : null,
     s.backups?.length ? el("ul", { className: "plist" }, ...[...s.backups].reverse().map((b) => worldRow(s, b, again))) : null,
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
@@ -519,7 +521,7 @@ function modsSection(s, again) {
   return el("div", {},
     s.can.mods && g.mods !== "files" ? q : null, results, restart,
     el("h3", { text: s.can.mods ? "On this server" : "Install these to play" }),
-    s.unheard ? el("p", { className: "spec", text: "Not known: its box has not answered." }) : null,
+    unknown(s) ? el("p", { className: "spec", text: `N${unknown(s).slice(1)}.` }) : null,
     el("ul", { className: "plist" }, ...s.mods.map((m) => el("li", {}, el("span", { text: m.name }),
       s.can.mods ? doing(m.on ? "Turn off" : "Turn on", { do: "modSwitch", id: s.id, name: m.name, on: !m.on }, changed) : el("span", { className: "kind", text: m.on ? "" : "off" }),
       s.can.mods ? doing("Remove", { do: "modRemove", id: s.id, name: m.name }, changed) : null))));
@@ -668,7 +670,7 @@ export const guestServer = {
                 try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
               })))),
         el("div", { className: "gsection" },
-          el("h3", { text: s.unheard && ["running", "unknown"].includes(s.state.state) ? "Who is on is not known: its box has not answered" : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
+          el("h3", { text: s.placing || (s.unheard && ["running", "unknown"].includes(s.state.state)) ? `Who is on is ${unknown(s)}` : s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
           el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
           s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
           el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));

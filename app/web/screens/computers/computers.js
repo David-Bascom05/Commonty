@@ -46,6 +46,12 @@ const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "ni
 const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
 const sshLine = (c) => `commonty computer ssh ${c.name}`;
 
+// a computer just made or moved: where it runs is not known yet, asked
+// again at each look. Past this long its box has not answered
+const PLACING_MOST = 5 * 60_000;
+const PLACING = { starting: "Starting", moving: "Moving" };
+const placing = (c, now) => (c.state === "running" && now?.placing && Date.now() - now.placingFrom < PLACING_MOST ? PLACING[now.placing] : null);
+
 function uptime(since) {
   const s = Math.max(0, Date.now() / 1000 - since);
   if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min`;
@@ -59,7 +65,7 @@ function pill(c, now) {
     return el("span", { className: "cp-pill wait", role: "status", ariaBusy: "true" },
       el("span", { className: "c-spin", ariaHidden: "true" }), DOING[d.what]);
   }
-  const [label, tone] = WORDS[c.state] ?? [c.state, "off"];
+  const [label, tone] = placing(c, now) ? [placing(c, now), "wait"] : (WORDS[c.state] ?? [c.state, "off"]);
   const up = c.state === "running" && now?.since ? ` · ${uptime(now.since)}` : "";
   return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
 }
@@ -157,7 +163,11 @@ async function load() {
 }
 
 async function look(c) {
-  try { nows.set(c.id, await ask({ do: "now", id: c.id })); } catch { /* the box may be away: the card keeps its last look */ }
+  try {
+    const now = await ask({ do: "now", id: c.id });
+    const before = nows.get(c.id);
+    nows.set(c.id, now.placing ? { ...now, placingFrom: before?.placingFrom ?? Date.now(), events: before?.events } : now);
+  } catch { /* the box may be away: the card keeps its last look */ }
 }
 
 function card(c) {
@@ -353,7 +363,7 @@ function nowPanel(c, now) {
     meter("Memory", now?.memory),
     meter("System disk", now?.system),
     meter("Home disk", now?.home),
-    live ? null : el("p", { className: "cp-quiet", text: c.state === "running" ? "Waiting for its box" : "Not running" }));
+    live ? null : el("p", { className: "cp-quiet", text: placing(c, now) ?? (c.state === "running" ? "Waiting for its box" : "Not running") }));
 }
 
 function activityPanel(now) {

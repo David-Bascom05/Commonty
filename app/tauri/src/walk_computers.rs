@@ -59,6 +59,9 @@ pub(crate) static LIST_HANGS: std::sync::atomic::AtomicBool = std::sync::atomic:
 /// the controller's list failing with this, the last answer kept
 pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
 
+/// what each does now not known: starting, or moving
+pub(crate) static PLACING: Mutex<Option<String>> = Mutex::new(None);
+
 fn listed(w: &[Made]) -> Value {
     let all = json!({
         "computers": w.iter().map(raw).collect::<Vec<_>>(),
@@ -86,6 +89,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
         "list" | "known" => Ok(listed(&w)),
         "now" => {
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
+            if let Some(p) = PLACING.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
+                return Ok(commonty_app_computers::computers::placing(p == "moving"));
+            }
             let running = view(m)["state"] == "running";
             let gib = 1u64 << 30;
             let t = 1_797_100_000u64;
