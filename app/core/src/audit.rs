@@ -35,7 +35,7 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// `img-src photo:`: Photos' pictures, served by the app itself from this
 /// device (photos.rs); nothing remote. `connect-src photo:` and
 /// `media-src blob:`: its videos, whose bytes the page reads from the same
-/// place and plays through a MediaSource (screens/photos/video.js).
+/// place and plays through a MediaSource (shared/video/video.js).
 /// `img-src data:`: a message's own images, which the app decodes and hands
 /// the mail frame as data (crate::message); nothing remote. The mail frame's
 /// one script by its hash, as the frame inherits this policy and must be

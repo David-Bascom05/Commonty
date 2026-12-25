@@ -1,9 +1,9 @@
 ---
 title: Find and open a file
-description: Browse folders, search by name and read a text file.
+description: Browse folders, search by name and open a file.
 ---
 
-You get to any file by folder or by name, and read it if it is text.
+You get to any file by folder or by name, and open it if it is text, a picture, video or sound.
 
 ## Steps
 
@@ -14,7 +14,7 @@ You get to any file by folder or by name, and read it if it is text.
 
 ![A text file open in Files](open.png)
 
-A text file shows its words. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
+A text file shows its words. Pictures, videos and sound open too. Any other file shows its name and kind. To use it on this computer, [fetch it from a terminal](command-line.md).
 
 ## If something goes wrong
 

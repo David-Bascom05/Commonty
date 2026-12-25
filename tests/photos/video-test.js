@@ -1,4 +1,4 @@
-// Each sample through Photos' player (app/web/screens/photos/video.js): it
+// Each sample through Photos' player (app/web/shared/video/video.js): it
 // plays (its picture's size, from when) and seeks near its end, or it says
 // it cannot play, with why. A sample that does neither in time fails.
 //
@@ -10,7 +10,7 @@
 // against a bare <video> of the same file, in the same page and run.
 const params = new URLSearchParams(location.search);
 // the player under test; the script also runs its own deliberately slower copies (video-test.sh)
-const { play } = await import(`./screens/photos/${params.get("player") ?? "video.js"}`);
+const { play } = await import(`./shared/video/${params.get("player") ?? "video.js"}`);
 
 const samples = params.get("s").split(",");
 const wait = (cond, ms) => new Promise((ok) => { const t0 = performance.now(); const look = () => (cond() || performance.now() - t0 > ms ? ok(cond()) : setTimeout(look, 50)); look(); });
