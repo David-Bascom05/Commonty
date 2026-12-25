@@ -16,6 +16,11 @@ import "../../kit/listitem.js";
 import "../../kit/meter.js";
 import "../../kit/ring.js";
 import "../../kit/copyfield.js";
+import "../../kit/search.js";
+import "../../kit/select.js";
+import "../../kit/slider.js";
+import "../../kit/empty.js";
+import { popover } from "../../kit/popover.js";
 import { strength, ageWords } from "../../kit/strength.js";
 import { sections, firstScreen, emptyList } from "./views.js";
 
@@ -83,8 +88,8 @@ async function totp(t, now = Date.now()) {
   return { code: String(n).padStart(p.digits, "0"), left: p.period - (Math.floor(now / 1000) % p.period), period: p.period };
 }
 
-function generate(length = 20) {
-  const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+";
+function generate(length = 20, symbols = true) {
+  const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" + (symbols ? "!@#$%^&*-_=+" : "");
   const r = crypto.getRandomValues(new Uint32Array(length));
   return [...r].map((x) => a[x % a.length]).join("");
 }
@@ -139,9 +144,8 @@ function sidebar(page) {
 
 // the list: a search that is always on top, New, and the rows; or one line and its one action
 function listPane(page) {
-  const search = el("c-field", { id: "pw-search", label: "", placeholder: "Search (press /)" });
-  search.value = query;
-  search.addEventListener("input", () => { query = search.value; picked = null; redrawList(page); });
+  const search = el("c-search", { id: "pw-search", label: "Search (press /)", value: query, wait: 0, size: "small" });
+  search.addEventListener("input", (e) => { query = e.detail ?? ""; picked = null; redrawList(page); });
   const add = () => { editing = { type: 1, name: "", login: { username: "", password: "", uris: [] } }; picked = null; redraw(page); };
   const top = el("div", { className: "pw-top" }, search, el("c-button", { label: "New", onclick: add }));
   return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page, add))];
@@ -156,7 +160,7 @@ function listRows(page, add) {
   const none = emptyList({ category: kind, query, rows: rows.length });
   if (none) {
     const act = none.does === "clear" ? () => { query = ""; redraw(page); } : none.does === "add" ? add : none.does === "share" ? () => { sendEditing = { name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }; redraw(page); } : null;
-    return [el("div", { className: "pw-none" }, el("p", { text: none.line }), none.action && act ? el("c-button", { label: none.action, variant: "secondary", onclick: act }) : null)];
+    return [el("c-empty", { className: "quiet", title: none.line, action: none.action && act ? el("c-button", { label: none.action, variant: "secondary", onclick: act }) : undefined, quiet: true })];
   }
   return rows.map((r) => el("c-listitem", { title: r.name, meta: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || ""].filter(Boolean).join(" · "), badge: r.editable ? undefined : "Conflict", selected: picked === r.id && !editing,
     onpick: () => { picked = r.id; editing = null; shown = new Set(); redraw(page); } }));
@@ -256,25 +260,47 @@ function detail(page, r) {
     history ? el("div", { className: "pw-foot", text: `${history} older password${history > 1 ? "s" : ""} kept` }) : null);
 }
 
-// ---- new and edit: the same field cards, with inputs ----
+// ---- new and edit, in place: the same fields as inputs, the generator beside the password ----
 function editor(page, r) {
   const login = (r.login ??= { username: "", password: "", uris: [] });
-  const input = (value, onput, opts = {}) => el("input", { className: `pw-input${opts.mono ? " mono" : ""}`, value: value ?? "", placeholder: opts.placeholder ?? "", type: "text", autocomplete: "off", spellcheck: false, oninput: (e) => onput(e.target.value) });
-  const name = input(r.name, (v) => { r.name = v; }, { placeholder: "Name" });
+  const text = (label, value, onput, opts = {}) => {
+    const f = el("c-field", { label, mono: opts.mono, placeholder: opts.placeholder, lines: opts.lines });
+    f.value = value ?? "";
+    f.addEventListener("input", () => onput(f.value));
+    return f;
+  };
+  const name = text("Name", r.name, (v) => { r.name = v; }, { placeholder: "Name" });
   name.classList.add("pw-name-input");
-  const pwInput = input(login.password, (v) => { login.password = v; tag.replaceChildren(...badge(v)); }, { mono: true });
-  const badge = (v) => { const s = strength(v); return s ? [el("c-badge", { text: s.word, tone: s.tone === "red" ? "red" : s.tone === "amber" ? "amber" : "green" })] : []; };
-  const tag = el("span", {}, ...badge(login.password));
+  const meter = el("c-meter", {});
+  const rate = (v) => { const s = strength(v); meter.hidden = !s; if (s) meter.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+  const pw = text("Password", login.password, (v) => { login.password = v; rate(v); }, { mono: true });
+  rate(login.password);
   const uri = (login.uris ??= [])[0]?.uri ?? "";
-  const folders = r._shared ? el("span", { className: "pw-value", text: `Shared · ${r._shared.name}` }) : el("select", { className: "pw-input", onchange: (e) => { r.folderId = e.target.value || null; } },
-    el("option", { value: "", text: "None", selected: !r.folderId }), ...data.folders.map((f) => el("option", { value: f.id, text: f.name, selected: r.folderId === f.id })));
-  const card1 = el("div", { className: "card pw-card" },
-    field("username", input(login.username, (v) => { login.username = v; })),
-    field("password", el("span", { className: "pw-inrow" }, pwInput, tag), pill("New", () => { login.password = generate(); pwInput.value = login.password; tag.replaceChildren(...badge(login.password)); })),
-    field("one-time password key", input(login.totp, (v) => { login.totp = v || null; }, { mono: true })),
-    field("website", input(uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" })));
-  const notes = el("textarea", { className: "pw-input pw-textarea", value: r.notes ?? "", oninput: (e) => { r.notes = e.target.value || null; } });
-  const card2 = el("div", { className: "card pw-card" }, field("folder", folders), field("notes", notes));
+  const generator = el("c-button", { label: "Generate", variant: "secondary" });
+  generator.onclick = () => {
+    const g = { len: 20, symbols: true, value: "" };
+    const shown = el("div", { className: "pw-gen mono" });
+    const bar = el("c-meter", {});
+    const again = () => { g.value = generate(g.len, g.symbols); shown.textContent = g.value; const s = strength(g.value); bar.update({ percent: s.percent, tone: s.tone, text: s.word }); };
+    const length = el("c-slider", { label: "Length", min: 8, max: 48, step: 1, value: g.len });
+    length.addEventListener("input", (e) => { g.len = e.detail; again(); });
+    const symbols = el("c-toggle", { label: "Symbols", checked: true });
+    symbols.addEventListener("change", (e) => { g.symbols = e.detail; again(); });
+    let handle = null;
+    const use = el("c-button", { label: "Use this", onclick: () => { pw.value = g.value; login.password = g.value; rate(g.value); handle?.close(); } });
+    again();
+    handle = popover(generator, { label: "Password generator", align: "end", body: el("div", { className: "pw-genbody" }, shown, bar, length, el("label", { className: "pw-line" }, el("span", { text: "Symbols" }), symbols),
+      el("div", { className: "pw-line" }, el("c-button", { label: "Another", variant: "secondary", onclick: again }), use)) });
+  };
+  const folderChoice = r._shared ? el("c-empty", { quiet: true, title: `Shared · ${r._shared.name}` }) : el("c-select", { label: "Folder", options: [{ value: "", label: "None" }, ...data.folders.map((f) => ({ value: f.id, label: f.name }))], value: r.folderId ?? "" });
+  if (!r._shared) folderChoice.addEventListener("change", (e) => { r.folderId = e.detail || null; });
+  const card = el("div", { className: "card pw-form" },
+    text("Username", login.username, (v) => { login.username = v; }),
+    el("div", { className: "pw-pwrow" }, pw, generator), meter,
+    text("One-time code key", login.totp, (v) => { login.totp = v || null; }, { mono: true }),
+    text("Website", uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" }),
+    folderChoice,
+    text("Notes", r.notes, (v) => { r.notes = v || null; }, { lines: 4 }));
   const save = async () => {
     if (!r.name.trim()) { toast("Give it a name", "error"); return; }
     try {
@@ -295,7 +321,7 @@ function editor(page, r) {
     el("div", { className: "pw-ihead" }, tile(r, true), el("div", { className: "pw-it" }, name),
       el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => { editing = null; redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
-    card1, card2, trash ? el("div", { className: "card rows" }, trash) : null);
+    card, trash ? el("div", { className: "rows" }, trash) : null);
 }
 
 // the first screen, when Passwords holds nothing: three actions and what it does (views.js)
@@ -424,7 +450,7 @@ function keys(e) {
   const rows = kind === "links" ? [] : inView();
   const at = rows.findIndex((r) => r.id === picked);
   const r = rows[at];
-  if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search")?.focus(); }
+  if (e.key === "/") { e.preventDefault(); document.querySelector("#pw-search input")?.focus(); }
   else if (e.key === "n") { editing = { type: 1, name: "", login: { username: "", password: "", uris: [] } }; picked = null; redraw(page); }
   else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     if (!rows.length) return;
