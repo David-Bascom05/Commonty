@@ -40,9 +40,8 @@ export function viewer({ actions, step, again, original, letGo }) {
       const v = l.view;
       const px = (n) => (v.s === 1 ? Math.round(n * devicePixelRatio) / devicePixelRatio : n);
       shown.box.style.cssText = `left:${px(v.x)}px;top:${px(v.y)}px;width:${l.pic.w * v.s}px;height:${l.pic.h * v.s}px`;
-      const percent = l.percent();
-      shown.box.classList.toggle("pixels", percent >= 200);
-      much.textContent = `${percent} %`;
+      shown.box.classList.toggle("pixels", l.pixel() >= 2);
+      much.textContent = l.bigger();
       shown.layer.hidden = v.s === 1;
       if (v.s === 1) return;
       sharpen(shown);

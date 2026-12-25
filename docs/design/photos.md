@@ -250,13 +250,15 @@ at the size it is shown. It is met by making loading and drawing fast:
   video starts under 300 ms.
 - Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
   shows): the photo fills the window. Arrows at its sides, and zoom buttons
-  with the percentage, come as the pointer moves and go once it rests 2
-  seconds; there is none at the first and last photo. The arrow keys and a
+  with how much bigger than fitted it is ("Fit", "2.5×"), come as the
+  pointer moves and go once it rests 2 seconds; the zoom buttons stay while
+  the photo is zoomed or the pointer is over them. There is no arrow past the first and last photo. The arrow keys and a
   swipe go on too. The details are under the photo: scrolling down, the
   info button or "i" brings them up.
 - Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a
-  double click goes to 100 % (one of the photo's pixels to one of the
-  screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
+  double click goes to the photo's own pixels, one to one of the screen's,
+  at that point and back; 0 fits it again; at most eight of the screen's to
+  one. Zoomed,
   a drag or the plain wheel moves the photo, never past its edges, and
   nothing goes to another photo.
 - A zoomed photo shows its original's own pixels. The device decodes the

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitted, whole, within, zoomed, swiped, pieces, PIECE, MOST, look, deep, HELD } from "./look.js";
+import { fitted, whole, within, zoomed, swiped, pieces, said, PIECE, MOST, look, deep, HELD } from "./look.js";
 
 const box = { w: 1200, h: 800 }, original = { w: 8192, h: 6144 };
 const pic = fitted(box, original);
@@ -23,7 +23,7 @@ test("zooming keeps the point under the pointer", () => {
   }
 });
 
-test("100 % is one pixel for one, 400 % and more can be reached, never past the edges", () => {
+test("one pixel for one, and four times that and more, can be reached, never past the edges", () => {
   for (const dpr of [1, 2, 1.25]) {
     const one = whole(pic, original, dpr);
     assert.ok(Math.abs(pic.w * one * dpr - original.w) < 1e-6);
@@ -62,7 +62,7 @@ test("a 50-megapixel photo: the pieces in sight cover the window, at its sharpne
   }
 });
 
-test("100 % is the original's own, also when its size is learnt after the double click", () => {
+test("its own pixels are the original's, also when its size is learnt after the double click", () => {
   globalThis.devicePixelRatio = 1;
   const stage = Object.assign(new EventTarget(), { clientWidth: 1000, clientHeight: 750, classList: { toggle() {} }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
   const eye = look(stage, { drawn() {} });
@@ -70,7 +70,8 @@ test("100 % is the original's own, also when its size is learnt after the double
   eye.show({ w: 1000, h: 750 }, { w: 4000, h: 3000 });
   eye.toggle([250, 375]);
   eye.known({ w: 8000, h: 6000 });
-  assert.equal(eye.percent(), 100);
+  assert.equal(eye.pixel(), 1);
+  assert.equal(eye.bigger(), "8.0×");
   // what was double-clicked is still under the pointer
   assert.ok(Math.abs((250 - eye.view.x) / (1000 * eye.view.s) - 0.25) < 1e-9);
   // moved since: the zoom stays where the person put it
@@ -94,4 +95,8 @@ test("however fast a photo is moved, no more pieces are held than the limit", ()
     assert.ok(made.size >= sight);
   }
   delete globalThis.document;
+});
+
+test("the control says Fit for the fitted photo, whatever the original's size, then how much bigger it is", () => {
+  assert.deepEqual([1, 1.5, 2, 9.96, 13.4].map(said), ["Fit", "1.5×", "2.0×", "10.0×", "13×"]);
 });

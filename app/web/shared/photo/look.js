@@ -4,13 +4,15 @@
 // top corner is in its box, all in CSS pixels.
 "use strict";
 
-// 100 % is one of the original's pixels to one of the screen's
+// the closest: this many of the screen's pixels to one of the original's
 export const MOST = 8;
 export const fitted = (box, size) => {
   const k = Math.min(box.w / size.w, box.h / size.h);
   return { w: size.w * k, h: size.h * k };
 };
-// how many times the fitted size 100 % is
+// what a zoom of `s` times the fitted size reads: "Fit", then "3.5×"
+export const said = (s) => (s < 1.05 ? "Fit" : `${s < 10 ? s.toFixed(1) : Math.round(s)}×`);
+// how many times the fitted size the original's own pixels are
 export const whole = (pic, original, dpr) => Math.max(1, original.w / (pic.w * dpr));
 // kept over its box: in the middle where it is smaller, never past an edge
 export function within(v, box, pic) {
@@ -38,7 +40,7 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
   let v = { s: 1, x: 0, y: 0 }, box = { w: 1, h: 1 }, pic = { w: 1, h: 1 }, original = { w: 1, h: 1 }, off = { l: 0, t: 0 };
   const downs = new Map();
   let was = null, from = null, held = 0;
-  let full = null; // where 100 % was asked for, until the view is changed again
+  let full = null; // where the original's own pixels were asked for, until the view is changed again
   const most = () => MOST * whole(pic, original, devicePixelRatio);
   const say = (to, at = null) => { full = at; v = to; stage.classList.toggle("zoomed", v.s > 1); drawn(api); };
   const point = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - off.l, e.clientY - r.top - off.t]; };
@@ -48,7 +50,10 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     get pic() { return pic; },
     get original() { return original; },
     get moving() { return downs.size > 0 && Boolean(from?.moved || downs.size > 1); },
-    percent: () => Math.round((100 * v.s * pic.w * devicePixelRatio) / original.w),
+    // how much bigger than fitted, as the control says it
+    bigger: () => said(v.s),
+    // screen pixels to one of the original's
+    pixel: () => (v.s * pic.w * devicePixelRatio) / original.w,
     // the picture there now: its size on the page when fitted, and its original's
     show(p, o) { pic = p; original = o; say(within({ s: 1, x: 0, y: 0 }, box, pic)); },
     // its original's size learnt, or the box changed: the same place kept
@@ -57,7 +62,7 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
       // the fitted picture's sides are whole pixels: its own shape instead
       const h = (pic.w * o.h) / o.w;
       if (Math.abs(h - pic.h) < 2) pic = { w: pic.w, h };
-      // 100 % is the learnt original's, not the size its record had
+      // its own pixels are the learnt original's, not the size its record had
       if (full) say(zoomed(within({ s: 1, x: 0, y: 0 }, box, pic), whole(pic, original, devicePixelRatio), ...full, box, pic, most()), full);
       else say(zoomed(v, v.s, ...middle(), box, pic, most()));
     },
@@ -73,7 +78,7 @@ export function look(stage, { drawn, swipe = null, mine = () => true, twice = tr
     fit: () => say(within({ s: 1, x: 0, y: 0 }, box, pic)),
     by: (k, at = middle()) => say(zoomed(v, v.s * k, ...at, box, pic, most())),
     pan: (dx, dy) => say(within({ s: v.s, x: v.x + dx, y: v.y + dy }, box, pic)),
-    // 100 % at that point, and back
+    // its own pixels at that point, and back
     toggle(at = middle()) {
       if (v.s > 1) { api.fit(); return; }
       const w = whole(pic, original, devicePixelRatio);

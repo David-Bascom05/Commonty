@@ -22,7 +22,8 @@
 .ph-step.ph-next { left: auto; right: 16px; transform: scaleX(-1); }
 .ph-step[hidden], .ph-zoom[hidden] { display: none; }
 .ph-zoom { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; border-radius: var(--r); }
-.ph-left.awake :is(.ph-step, .ph-zoom), .ph-step:focus-visible, .ph-zoom:focus-within { opacity: 1; pointer-events: auto; }
+/* the zoom buttons stay while it is zoomed and under the pointer */
+.ph-left.awake :is(.ph-step, .ph-zoom), .ph-step:focus-visible, .ph-zoom:focus-within, .ph-zoom:hover, .ph-stage.zoomed ~ .ph-zoom { opacity: 1; pointer-events: auto; }
 .ph-much { min-width: 58px; height: 44px; border: 0; background: transparent; color: #fff; font: 600 14px var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; }
 .ph-waits:not(:empty) { padding-left: 14px; font-size: 13px; color: var(--head-ink); }
 .ph-zoom:has(.ph-waits:not(:empty)) { opacity: 1; pointer-events: auto; }
