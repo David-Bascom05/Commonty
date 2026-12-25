@@ -103,8 +103,9 @@ export async function page(b, { width = 1000, height = 700, scale = 1, coarse = 
       const k = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code };
       await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...k }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
     },
-    // nothing moving any more, and the corner looked at again
-    rest: () => run(`(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
+    // nothing moving any more, and the corner looked at again (the promise kept
+    // by the page: one it does not hold may be collected before the answer)
+    rest: () => run(`window.__rested = (async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(400);
       while (document.getAnimations().some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity)) await wait(30); })()`),
     shot: async (clip) => Buffer.from((await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { scale: 1, ...clip } } : {}) })).data, "base64"),
     close: () => b.send("Target.closeTarget", { targetId }),

@@ -11,6 +11,8 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast, go, take } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 import { passwordsSettings } from "./settings.js";
+import { popup } from "../../kit/popup.js";
+import { hold, tell } from "../../leaving.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -26,11 +28,40 @@ let sends = null;
 let sendPicked = null;
 let sendEditing = null;
 let emergency = null;
+// what an entry or a Send being typed was when it was opened: a change from it is unsaved
+let editBase = null;
+let sendBase = null;
+
+// What an edit was when it was opened is kept as a short fingerprint, never as a copy of it (a copy would hold the
+// password in the clear after the edit is over). Keys sorted, so the same edit is the same fingerprint
+const fingerprint = (s) => {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+};
+const sorted = (k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+const snap = (x) => fingerprint(JSON.stringify(x, sorted));
+const startEditing = (r) => { editing = r; editBase = snap(r); };
+const startSend = (x) => { sendEditing = x; sendBase = snap(x); };
+// the one place an edit ends: what was typed and what it is compared with are let go together
+function endEdit(which = "both") {
+  if (which !== "send") { editing = null; editBase = null; }
+  if (which !== "item") { sendEditing = null; sendBase = null; }
+}
+const dirtyItem = () => Boolean(editing) && snap(editing) !== editBase;
+const dirtySend = () => Boolean(sendEditing) && snap(sendEditing) !== sendBase;
+// typed and not saved: the app asks before it locks, closes or quits (leaving.js)
+export const holds = () => dirtyItem() || dirtySend();
+hold("passwords", holds);
+const here = () => document.querySelector(".pw");
 
 // a lock: nothing read from the vault stays in the page
 export function forgetSession() {
-  data = null; kind = "all"; picked = null; editing = null; shown = new Set(); tab = "items";
-  sends = null; sendPicked = null; sendEditing = null; emergency = null;
+  data = null; kind = "all"; picked = null; shown = new Set(); tab = "items";
+  sends = null; sendPicked = null; emergency = null;
+  endEdit();
 }
 
 const KINDS = [
@@ -124,7 +155,7 @@ const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap
 
 const tabs = (page) => el("div", { className: "pw-tabs", role: "tablist" }, ...[["items", "Items"], ["sends", "Sends"], ["emergency", "Emergency"]].map(([k, label]) =>
   el("button", { type: "button", role: "tab", className: `pw-tab${tab === k ? " on" : ""}`, ariaSelected: String(tab === k), text: label,
-    onclick: async () => { tab = k; editing = null; sendEditing = null; redraw(page); try { if (k === "sends") sends = await ask({ do: "sends" }); if (k === "emergency") emergency = await ask({ do: "emergency" }); } catch (e) { fail(e); } redraw(page); } })));
+    onclick: async () => { if (!(await settleEdits())) return; tab = k; endEdit(); redraw(page); try { if (k === "sends") sends = await ask({ do: "sends" }); if (k === "emergency") emergency = await ask({ do: "emergency" }); } catch (e) { fail(e); } redraw(page); } })));
 
 function navPane(page) {
   if (tab === "sends") return sendsNav(page);
@@ -134,13 +165,13 @@ function navPane(page) {
   const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
     el("button", { type: "button", role: "tab", className: `pw-kind${kind === k.key ? " on" : ""}`, ariaSelected: String(kind === k.key),
       text: k.key === "all" ? `${k.label} · ${counts.all}` : k.label, onclick: () => { kind = k.key; redraw(page); } })));
-  const add = el("c-button", { label: "New item", size: "small", onclick: () => { editing = { type: 1, name: "", login: { username: "", password: "", uris: [] } }; picked = null; redraw(page); } });
+  const add = el("c-button", { label: "New item", size: "small", onclick: async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); } });
   const list = el("div", { className: "pw-list" });
   const shownItems = items.filter(KINDS.find((k) => k.key === kind).test).sort((a, b) => a.name.localeCompare(b.name));
   if (!data) list.append(el("div", { className: "empty", text: "" }));
   else if (!shownItems.length) list.append(el("div", { className: "empty", text: items.length ? "None here" : "No passwords yet" }));
   for (const r of shownItems) {
-    const row = el("button", { type: "button", className: `pw-row${picked === r.id && !editing ? " on" : ""}`, onclick: () => { picked = r.id; editing = null; shown = new Set(); redraw(page); } },
+    const row = el("button", { type: "button", className: `pw-row${picked === r.id && !editing ? " on" : ""}`, onclick: async () => { if (!(await settleEdits())) return; picked = r.id; endEdit("item"); shown = new Set(); redraw(page); } },
       tile(r),
       el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: r.name }), el("span", { className: "pw-ru", text: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || ""].filter(Boolean).join(" · ") })));
     if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
@@ -170,6 +201,107 @@ async function saveAttachment(r, att) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (e) { fail(e); }
+}
+
+// ---- typed and not saved: kept while the screen is left, asked about when it would be lost ----
+// "Save this entry?": Save, Discard or Keep editing (closing the question is Keep editing). One question
+// at a time: asked again while it is open, the open one is given back, and its one answer is every caller's
+let asking = null;
+function question(what) {
+  if (asking) return asking;
+  asking = new Promise((resolve) => {
+    let said = false;
+    const end = (answer) => { if (said) return; said = true; asking = null; box.close(); resolve(answer); };
+    const box = popup({ title: `Save this ${what}?`, body: el("p", { text: "It has changes that are not saved." }),
+      foot: el("div", { className: "pw-ask" },
+        el("c-button", { label: "Save", onclick: () => end("save") }),
+        el("c-button", { label: "Discard", variant: "secondary", onclick: () => end("discard") }),
+        el("c-button", { label: "Keep editing", variant: "secondary", onclick: () => end("keep") })),
+      onclose: () => end("keep") });
+  });
+  return asking;
+}
+
+// before what is typed would be lost: true when it may go on (saved, discarded, or nothing to lose)
+export async function settleEdits() {
+  const what = dirtyItem() ? "entry" : dirtySend() ? "Send" : null;
+  if (!what) return true;
+  const answer = await question(what);
+  if (answer === "keep") return false;
+  if (answer === "discard") {
+    endEdit(what === "entry" ? "item" : "send");
+    redraw(here());
+  } else if (!(await (what === "entry" ? saveEntry(here(), editing) : saveSend(here(), sendEditing)))) return false;
+  return settleEdits();
+}
+
+// the lock, or Passwords closing by itself: it cannot ask, so what was typed is dropped
+export function drop() {
+  endEdit();
+  tell(invoke, fail);
+}
+
+// One save at a time: pressed again while it runs, the running one is given back, never a second save
+const saving = { item: null, send: null };
+
+function saveEntry(page, r) {
+  return (saving.item ??= doSaveEntry(page, r).finally(() => { saving.item = null; }));
+}
+
+// The save alone decides true or false. Typed while it ran, the editor stays, with what is typed, and what was
+// saved (its id, its revision) is what the edit goes on from; reading the list again may fail on its own
+async function doSaveEntry(page, r) {
+  if (!r.name.trim()) { toast("Give it a name", "error"); return false; }
+  const sent = structuredClone(r);
+  let saved;
+  try {
+    const { _shared, ...plain } = sent;
+    saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: sent, revisionDate: sent.revisionDate ?? null });
+  } catch (e) { fail(e); return false; }
+  picked = saved.id;
+  if (editing === r && snap(r) !== snap(sent)) {
+    r.id = saved.id;
+    r.revisionDate = saved.revisionDate ?? r.revisionDate;
+    editBase = snap({ ...sent, id: r.id, revisionDate: r.revisionDate });
+  } else if (editing === r) endEdit("item");
+  toast("Saved");
+  try { await load(page); } catch (e) { fail(e); }
+  return true;
+}
+
+// a Send's password is a secret field: it is only taken, straight into the call, never read into the
+// screen's state. The state knows only that one was typed (and, once the screen was left, lost)
+function sendPassword(x) {
+  const f = el("c-field", { id: "send-password", label: "", type: "password", placeholder: x._lostPw ? "Type the password again: it is not kept when you leave" : "Asked for when it is opened (optional)" });
+  f.addEventListener("input", () => { x._typedPw = true; x._lostPw = false; });
+  return f;
+}
+
+function saveSend(page, x) {
+  return (saving.send ??= doSaveSend(page, x).finally(() => { saving.send = null; }));
+}
+
+async function doSaveSend(page, x) {
+  if (!x.name.trim() || !x.text.trim()) { toast("Give it a name and a text", "error"); return false; }
+  // the screen was left after a password was typed: it is gone, and a Send meant to have one is not saved without it
+  if ((x._lostPw || x._typedPw) && !document.getElementById("send-password")) { toast("Open Passwords to save this Send: its password has to be typed again", "error"); return false; }
+  const hadPw = Boolean(x._typedPw);
+  const call = invoke("passwords", { action: { do: "sendSave", id: x.id ?? null, name: x.name, text: x.text, notes: x.notes ?? "", deleteInDays: x.deleteInDays, maxAccessCount: x.maxAccessCount, hidden: x.hidden, password: take("send-password") || null } });
+  // the password field was taken (emptied) as the call was made: what is typed from here on is new
+  x._typedPw = false;
+  x._lostPw = false;
+  const sent = structuredClone(x);
+  let saved;
+  try { saved = await call; } catch (e) { x._lostPw = hadPw; fail(e); return false; }
+  sendPicked = saved.id;
+  if (sendEditing === x && snap(x) !== snap(sent)) {
+    x.id = saved.id;
+    sendBase = snap({ ...sent, id: x.id });
+  } else if (sendEditing === x) endEdit("send");
+  toast("Saved");
+  try { sends = await ask({ do: "sends" }); } catch (e) { fail(e); }
+  redraw(page);
+  return true;
 }
 
 // ---- the item ----
@@ -232,7 +364,7 @@ function detail(page, r) {
     el("div", { className: "pw-ihead" }, tile(r, true),
       el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
       attach,
-      r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { editing = structuredClone(r); redraw(page); } }) : null),
+      r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { startEditing(structuredClone(r)); redraw(page); } }) : null),
     rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
     more.length ? el("div", { className: "card pw-card" }, ...more) : null,
     el("div", { className: "pw-foot" }, edited ? `Edited ${edited}` : "", history ? ` · ${history} older password${history > 1 ? "s" : ""}` : ""));
@@ -257,25 +389,15 @@ function editor(page, r) {
     field("website", input(uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" })));
   const notes = el("textarea", { className: "pw-input pw-textarea", value: r.notes ?? "", oninput: (e) => { r.notes = e.target.value || null; } });
   const card2 = el("div", { className: "card pw-card" }, field("folder", folders), field("notes", notes));
-  const save = async () => {
-    if (!r.name.trim()) { toast("Give it a name", "error"); return; }
-    try {
-      const { _shared, ...plain } = r;
-      const saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: r, revisionDate: r.revisionDate ?? null });
-      editing = null;
-      picked = saved.id;
-      await load(page);
-      toast("Saved");
-    } catch (e) { fail(e); }
-  };
+  const save = () => saveEntry(page, r);
   const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Delete from the shared folder" : "Move to Trash", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
-    try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); editing = null; picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
+    try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); endEdit("item"); picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
     catch (e) { fail(e); }
   };
-  return el("div", { className: "pw-item" },
+  return el("div", { className: "pw-item", oninput: () => tell(invoke, fail), onchange: () => tell(invoke, fail) },
     el("div", { className: "pw-ihead" }, tile(r, true), el("div", { className: "pw-it" }, name),
-      el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => { editing = null; redraw(page); } }),
+      el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("item"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
     card1, card2, trash ? el("div", { className: "card rows" }, trash) : null);
 }
@@ -283,14 +405,15 @@ function editor(page, r) {
 function viewPane(page) {
   if (tab === "sends") return sendsView(page);
   if (tab === "emergency") return emergencyView(page);
-  if (editing) return editor(page, editing);
+  if (editing) return data ? editor(page, editing) : el("div", { className: "empty", text: "" });
   const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
 }
 
 function redraw(page) {
-  if (!page.isConnected && page.__drawn) return;
+  tell(invoke, fail);
+  if (!page || (!page.isConnected && page.__drawn)) return;
   page.__drawn = true;
   page.replaceChildren(frame(navPane(page), viewPane(page)));
 }
@@ -307,12 +430,12 @@ const DAYS = [[1, "1 day"], [2, "2 days"], [7, "7 days"], [14, "14 days"], [30, 
 
 function sendsNav(page) {
   const list = el("div", { className: "pw-list" });
-  const add = el("c-button", { label: "New Send", size: "small", onclick: () => { sendEditing = { name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }; sendPicked = null; redraw(page); } });
+  const add = el("c-button", { label: "New Send", size: "small", onclick: async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); sendPicked = null; redraw(page); } });
   if (!sends) list.append(el("div", { className: "empty", text: "" }));
   else if (!sends.available) list.append(el("div", { className: "empty", text: "Sends need Commonty's link page, which this device does not have yet" }));
   else if (!sends.sends.length) list.append(el("div", { className: "empty", text: "No Sends yet" }));
   for (const x of sends?.sends ?? []) {
-    list.append(el("button", { type: "button", className: `pw-row${sendPicked === x.id && !sendEditing ? " on" : ""}`, onclick: () => { sendPicked = x.id; sendEditing = null; redraw(page); } },
+    list.append(el("button", { type: "button", className: `pw-row${sendPicked === x.id && !sendEditing ? " on" : ""}`, onclick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } },
       tile(x),
       el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: x.name }), el("span", { className: "pw-ru", text: x.type === 1 ? "File" : "Text" }))));
   }
@@ -336,7 +459,7 @@ function sendsView(page) {
   del.onaction = async () => { try { await ask({ do: "sendDelete", id: x.id }); sendPicked = null; sends = await ask({ do: "sends" }); redraw(page); toast("Deleted"); } catch (e) { fail(e); } };
   return el("div", { className: "pw-item" },
     el("div", { className: "pw-ihead" }, tile(x, true), el("div", { className: "pw-it" }, el("h1", { text: x.name }), el("span", { className: "pw-sub", text: "Send · anyone with the link" })),
-      x.type === 0 ? el("c-button", { label: "Edit", size: "small", onclick: () => { sendEditing = { id: x.id, name: x.name, text: x.text ?? "", notes: x.notes, deleteInDays: 7, maxAccessCount: x.maxAccessCount, hidden: false }; redraw(page); } }) : null),
+      x.type === 0 ? el("c-button", { label: "Edit", size: "small", onclick: () => { startSend({ id: x.id, name: x.name, text: x.text ?? "", notes: x.notes, deleteInDays: 7, maxAccessCount: x.maxAccessCount, hidden: false }); redraw(page); } }) : null),
     el("div", { className: "card pw-card" }, ...rows), el("div", { className: "card pw-card" }, ...more), el("div", { className: "card rows" }, del));
 }
 
@@ -348,24 +471,13 @@ function sendEditor(page, x) {
     field("text", text),
     field("deleted after", days),
     field("most opens", input(x.maxAccessCount ?? "", (v) => { x.maxAccessCount = v ? Number(v) : null; }, { placeholder: "No limit", type: "number" })),
-    field("password", el("c-field", { id: "send-password", label: "", type: "password", placeholder: "Asked for when it is opened (optional)" })));
-  const save = async () => {
-    if (!x.name.trim() || !x.text.trim()) { toast("Give it a name and a text", "error"); return; }
-    try {
-      await ask({ do: "sendSave", id: x.id ?? null, name: x.name, text: x.text, notes: x.notes ?? "", deleteInDays: x.deleteInDays, maxAccessCount: x.maxAccessCount, hidden: x.hidden, password: take("send-password") || null }).then(async (saved) => {
-        sendEditing = null;
-        sends = await ask({ do: "sends" });
-        sendPicked = saved.id;
-        redraw(page);
-        toast("Saved");
-      });
-    } catch (e) { fail(e); }
-  };
+    field("password", sendPassword(x)));
+  const save = () => saveSend(page, x);
   const name = input(x.name, (v) => { x.name = v; }, { placeholder: "Name" });
   name.classList.add("pw-name-input");
-  return el("div", { className: "pw-item" },
+  return el("div", { className: "pw-item", oninput: () => tell(invoke, fail), onchange: () => tell(invoke, fail) },
     el("div", { className: "pw-ihead" }, tile({ name: x.name || "S" }, true), el("div", { className: "pw-it" }, name),
-      el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => { sendEditing = null; redraw(page); } }),
+      el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: async () => { if (!(await settleEdits())) return; endEdit("send"); redraw(page); } }),
       el("c-button", { label: "Save", size: "small", onclick: save })),
     card, el("p", { className: "meta", text: "The link holds the key after its #, which never reaches a server. Anyone with the whole link can read this until it is deleted." }));
 }
@@ -428,7 +540,7 @@ export const passwords = {
     redraw(page);
     ask({ do: "status" }).then((s) => {
       // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
-      if (s.open) load(page).catch(fail);
+      if (s.open) load(page).then(async () => { if (tab === "sends") { sends = await ask({ do: "sends" }); redraw(page); } }).catch(fail);
       else unlockOver(page, !s.on);
     }).catch(fail);
     return page;
@@ -440,8 +552,13 @@ export const passwords = {
     if (!services.includes("passwords") || !page || !data || editing || sendEditing || tab !== "items") return;
     load(page).catch(fail);
   },
-  leave() { document.querySelector(".locked.over")?.remove(); data = null; editing = null; shown = new Set(); tab = "items"; sends = null; sendEditing = null; emergency = null; },
+  // going to another screen keeps an entry or a Send being typed (it is asked about when it would be lost:
+  // at a lock, a close or a quit, or closing it); everything else is dropped
+  leave() { document.querySelector(".locked.over")?.remove(); data = null; shown = new Set(); if (sendEditing?._typedPw) { sendEditing._typedPw = false; sendEditing._lostPw = true; } tab = sendEditing ? "sends" : "items"; if (!sendEditing) sends = null; emergency = null; },
+  holds,
+  settleEdits,
+  drop,
 };
 
 export const screens = { passwords, passwordsSettings };
-window.addEventListener("commonty-passwords-closed", () => { data = null; if (document.querySelector(".pw")) go("home"); });
+window.addEventListener("commonty-passwords-closed", () => { data = null; drop(); if (document.querySelector(".pw")) go("home"); });
