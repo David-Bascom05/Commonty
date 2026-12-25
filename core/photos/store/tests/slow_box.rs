@@ -1,0 +1,90 @@
+// A box that does not answer keeps no picture of another waiting, whichever
+// way it is asked: under a refresh, or under another picture.
+use commonty_photos_core::pack::Size;
+use commonty_photos_store::library::Upload;
+use commonty_photos_store::{Added, Blobs, Given, Photos, Shared};
+use std::collections::BTreeMap;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Mutex;
+use std::time::Duration;
+
+const T: i64 = 1_700_000_000;
+const HANGS: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
+impl Blobs for Mem {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(n).cloned().ok_or_else(|| "not found".into()) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.lock().unwrap().insert(n.into(), b.to_vec()); Ok(()) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.lock().unwrap().remove(n); Ok(()) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(p)).map(|(k, v)| (k.clone(), v.len().to_string())).collect())
+    }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// the same storage behind a box that says it was asked, then waits
+struct Slow<'a> { mem: &'a Mem, asked: Mutex<Sender<()>>, answer: Mutex<Receiver<()>> }
+impl Slow<'_> {
+    fn wait(&self) {
+        self.asked.lock().unwrap().send(()).unwrap();
+        // let go: every call from then on is answered at once
+        assert_ne!(self.answer.lock().unwrap().recv_timeout(HANGS), Err(RecvTimeoutError::Timeout), "never let go");
+    }
+}
+impl Blobs for Slow<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.wait(); self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { if p == "photos/e/" { self.wait(); } self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+fn library(dir: &std::path::Path, mem: &Mem) -> (Photos, Vec<[u8; 32]>) {
+    let mut p = Photos::open(dir, [1; 32], [2; 32]).unwrap();
+    let up = |n: u8| Upload { name: format!("{n}.jpg"), bytes: commonty_photos_render::sample(64, 48, n), from: None, modified: T, given: Given::default() };
+    let ids = p.add(mem, vec![up(10), up(200)], T).unwrap().iter().map(|a| match a { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect();
+    (p, ids)
+}
+
+// `slow` waits on its box while `other` runs; only then does the box answer
+fn while_waiting(mem: &Mem, slow: impl Fn(&dyn Blobs) + Sync, other: impl Fn() + Sync) {
+    let ((asked, was_asked), (let_go, answer), (done, is_done)) = (channel(), channel::<()>(), channel());
+    let slow_box = Slow { mem, asked: Mutex::new(asked), answer: Mutex::new(answer) };
+    std::thread::scope(|s| {
+        s.spawn(|| slow(&slow_box));
+        was_asked.recv_timeout(HANGS).expect("the box was never asked");
+        let other = &other;
+        s.spawn(move || { other(); let _ = done.send(()); });
+        let went = is_done.recv_timeout(HANGS);
+        drop(let_go);
+        assert!(went.is_ok(), "waited on the other's box");
+    });
+}
+
+#[test]
+fn a_refresh_from_a_slow_box_keeps_no_picture_waiting() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let (p, ids) = library(dir.path(), &mem);
+    let lib = Shared::new(p);
+    while_waiting(&mem, |b| lib.write().refresh(b).unwrap(), || {
+        for size in [Size::Grid, Size::Screen] { assert!(!lib.read().image(&mem, size, &ids[0], false).unwrap().is_empty()); }
+        assert_eq!(lib.read().library().items.len(), 2);
+    });
+}
+
+#[test]
+fn a_picture_from_a_slow_box_keeps_no_change_and_no_other_picture_waiting() {
+    let (dir, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    // opened again, so no picture is in memory
+    let (p, ids) = library(dir.path(), &mem);
+    drop(p);
+    let mut p = Photos::open_with(dir.path(), [1; 32], [2; 32], 0).unwrap();
+    p.refresh(&mem).unwrap();
+    let lib = Shared::new(p);
+    while_waiting(&mem, |b| { lib.read().image(b, Size::Screen, &ids[0], false).unwrap(); }, || {
+        lib.write().change(&mem, &ids[1], T + 1, |l| l.favourite(&ids[1], true)).unwrap();
+        assert!(lib.read().get(&ids[1], false).unwrap().favourite, "the change is not in place");
+        assert!(!lib.read().image(&mem, Size::Screen, &ids[1], false).unwrap().is_empty());
+    });
+}

@@ -23,7 +23,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// How stale a device's view of storage may be when it writes.
 pub const LAG: i64 = 86_400;
@@ -112,17 +112,23 @@ struct Local {
 #[derive(Serialize, Deserialize)]
 struct Settings { trash_days: u32 }
 
+// Cloned (its records copied, its caches shared) for every change: shared.rs
+#[derive(Clone)]
 pub struct Photos {
     disk: Disk,
     // pictures viewed lately, within the person's cap (cache.rs, Recent)
-    recent: Recent,
+    recent: Arc<Recent>,
     // one read from storage at a time for each picture or pack: a screen of
     // tiles asking at once fetches their pack once
-    fetching: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    tiles: Memory,
-    screens: Memory,
+    fetching: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    tiles: Arc<Memory>,
+    screens: Arc<Memory>,
     // videos' opening seconds near the screen
-    heads: Memory,
+    heads: Arc<Memory>,
+    // which change this copy came of, and the last change that let each name
+    // go: a read begun before one keeps nothing of what it let go
+    pub(crate) turn: u64,
+    gone: Arc<RwLock<HashMap<String, u64>>>,
     fp_key: [u8; 32],
     lib: Library,
     packs: Packs,
@@ -441,7 +447,7 @@ impl Photos {
     pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
+        Ok(Photos { disk, recent: Arc::new(Recent::new(dir, key, recent, crate::cache::PHOTOS)?), fetching: Arc::default(), tiles: Arc::new(Memory::new(MOST_TILES)), screens: Arc::new(Memory::new(MOST_SCREENS)), heads: Arc::new(Memory::new(MOST_HEADS)), turn: 0, gone: Arc::default(), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, unread: 0 })
     }
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
@@ -471,6 +477,18 @@ impl Photos {
 
     /// The account's fingerprint key: what an upload's work needs (`make`).
     pub fn fp_key(&self) -> [u8; 32] { self.fp_key }
+
+    fn let_go(&self, name: &str) {
+        self.gone.write().unwrap_or_else(|e| e.into_inner()).insert(name.into(), self.turn);
+        self.recent.forget(name);
+        for m in [&self.tiles, &self.screens, &self.heads] { m.forget(name); }
+    }
+
+    // `keep` runs unless a later change let `name` go
+    fn keeping(&self, name: &str, keep: impl FnOnce()) {
+        let gone = self.gone.read().unwrap_or_else(|e| e.into_inner());
+        if gone.get(name).is_none_or(|t| *t <= self.turn) { keep(); }
+    }
 
     // one fetch of `name` at a time: the others wait for it, then find it held
     fn one_fetch(&self, name: &str) -> Arc<Mutex<()>> {
@@ -578,8 +596,7 @@ impl Photos {
                 // holds the same pictures, else it is old
                 let same = self.packs.stamps.is_empty() && self.recent.get(name).is_some_and(|have| pack::table(&have).is_ok_and(|t| t.iter().map(|(i, _)| *i).eq(ids.iter().copied())));
                 if !same {
-                    self.recent.forget(name);
-                    self.tiles.forget(name);
+                    self.let_go(name);
                 }
                 for id in ids { packs.at.insert(format!("{size}/{}", hex::encode(id)), name.clone()); }
             }
@@ -786,8 +803,8 @@ impl Photos {
             let thumbs: Vec<([u8; 32], &[u8])> = ids.iter().map(|id| (*id, by_id[id].as_slice())).collect();
             let bytes = pack::build(&thumbs);
             b.put(&name, &bytes)?;
+            self.let_go(&name);
             self.recent.put(&name, &bytes);
-            self.tiles.forget(&name);
             // its stamp now: a refresh does not read back what this device wrote
             if let Some((_, stamp)) = b.list(&name)?.into_iter().find(|(n, _)| *n == name) { self.packs.stamps.insert(name.clone(), stamp); }
             for id in ids { self.packs.at.insert(at_key(size, id), name.clone()); }
@@ -796,8 +813,7 @@ impl Photos {
         // packs past the new last one are gone
         for stale in old.iter().filter(|n| !kept_names.contains(n)) {
             b.delete(stale)?;
-            self.recent.forget(stale);
-            self.tiles.forget(stale);
+            self.let_go(stale);
             self.packs.stamps.remove(stale);
         }
         self.packs.names.insert(key, kept_names);
@@ -812,10 +828,10 @@ impl Photos {
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
         let bytes = match self.recent.get(name) {
             Some(have) => have,
-            None => { let got = b.get(name)?; self.recent.keep(name, got.clone()); got }
+            None => { let got = b.get(name)?; self.keeping(name, || self.recent.keep(name, got.clone())); got }
         };
         let bytes = Arc::new(bytes);
-        self.tiles.put(name, bytes.clone());
+        self.keeping(name, || { self.tiles.put(name, bytes.clone()); });
         Ok(bytes)
     }
 
@@ -967,13 +983,13 @@ impl Photos {
                 let bytes = match self.recent.get(&name) {
                     Some(have) => have,
                     None => match b.get(&name) {
-                        Ok(got) => { if keep { self.recent.keep(&name, got.clone()); } got }
+                        Ok(got) => { if keep { self.keeping(&name, || self.recent.keep(&name, got.clone())); } got }
                         // a photo kept before halves were made: its whole one
                         Err(_) if size == Size::Half => { drop(_one); return self.image(b, Size::Screen, id, open); }
                         Err(e) => return Err(e),
                     },
                 };
-                if keep { self.screens.put(&name, Arc::new(bytes.clone())); }
+                if keep { self.keeping(&name, || { self.screens.put(&name, Arc::new(bytes.clone())); }); }
                 Ok(bytes)
             }
             _ => {
@@ -1016,12 +1032,12 @@ impl Photos {
                         let at = kept::HEAD as u64 + mp4::playable_at(kept::head(&kept_head)?.0);
                         let first = b.get_range(&original(&item.content), at, head_len(item.bytes, u64::from(item.duration_ms)))?;
                         let h = [&at.to_be_bytes()[..], &first].concat();
-                        if !item.hidden { self.recent.keep(&name, h.clone()); }
+                        if !item.hidden { self.keeping(&name, || self.recent.keep(&name, h.clone())); }
                         h
                     }
                 };
                 let h = Arc::new(bytes);
-                if !item.hidden { self.heads.put(&name, h.clone()); }
+                if !item.hidden { self.keeping(&name, || { self.heads.put(&name, h.clone()); }); }
                 h
             }
         };
@@ -1188,13 +1204,10 @@ impl Photos {
             if !leaves(&fresh) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
-            self.recent.forget(&screen_name(&id));
-            self.screens.forget(&screen_name(&id));
+            self.let_go(&screen_name(&id));
             let _ = b.delete(&half_name(&id));
-            self.recent.forget(&half_name(&id));
-            self.screens.forget(&half_name(&id));
-            self.recent.forget(&head_name(&id));
-            self.heads.forget(&head_name(&id));
+            self.let_go(&half_name(&id));
+            self.let_go(&head_name(&id));
             if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }

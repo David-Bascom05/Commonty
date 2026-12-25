@@ -181,12 +181,12 @@ pub trait PhotosAlbumsExt {
 impl PhotosAlbumsExt for Device {
     fn shared_cache_get(&self, name: &str) -> Option<Value> {
         let p = crate::photos::library_of(self).ok()?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.local(&format!("shared/{name}")).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok())
     }
     fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let lib = p.read();
         lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)
     }
 
@@ -391,7 +391,7 @@ impl PhotosAlbumsExt for Device {
         let users = self.users()?;
         // what is added must be in the library and shown (never a hidden photo)
         let (items, tiles): (Vec<Item>, HashMap<Key, Vec<u8>>) = {
-            let l = lib.read().unwrap_or_else(|e| e.into_inner());
+            let l = lib.read();
             let items: Vec<Item> = if adding {
                 ids.iter().map(|i| l.get(i, false).cloned().ok_or("no such photo")).collect::<Result<_, _>>()?
             } else { Vec::new() };
@@ -400,7 +400,7 @@ impl PhotosAlbumsExt for Device {
         };
         // this account's own photos, as the grant is worked out from them
         let mine: HashMap<Key, Item> = {
-            let l = lib.read().unwrap_or_else(|e| e.into_inner());
+            let l = lib.read();
             l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
@@ -476,7 +476,7 @@ impl PhotosAlbumsExt for Device {
         let name = format!("photos/sa/t/{album}/{key}");
         if let Some(t) = s.memory(|t: &mut SharedTiles| t.0.get(&name))? { return Some(t.to_vec()); }
         let p = crate::photos::library_of(self).ok()?;
-        let t = p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&name)?;
+        let t = p.read().recent_get(&name)?;
         s.memory(|m: &mut SharedTiles| m.0.put(&name, Arc::new(t.clone())));
         Some(t)
     }
@@ -511,7 +511,7 @@ impl PhotosAlbumsExt for Device {
             "s" | "o" => {
                 let local = format!("photos/sa/{kind}/{album}/{}", hex::encode(id));
                 if kind == "s" {
-                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local)) { return Ok(p); }
+                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().recent_get(&local)) { return Ok(p); }
                 }
                 let (e, boxes) = self.shared_entry(&ns, &id)?;
                 let bytes = album::read(&e, if kind == "s" { Which::Screen } else { Which::Original }, &reader_of(&boxes, &ns, &e.storage))?;
@@ -557,7 +557,7 @@ impl PhotosAlbumsExt for Device {
                 let video = album::video(&e, &reader)?;
                 let local = format!("photos/sa/m/{album}/{}", hex::encode(id));
                 let opening = commonty_photos_store::library::head_len(video.total, u64::from(e.duration_ms));
-                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local))
+                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().recent_get(&local))
                     .filter(|h| h.len() as u64 == opening);
                 let head = match kept {
                     Some(h) => h,
@@ -601,7 +601,7 @@ impl PhotosAlbumsExt for Device {
     // kept in Photos' recent cache, within the person's cap
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]) {
         if let Ok(p) = crate::photos::library_of(self) {
-            p.read().unwrap_or_else(|e| e.into_inner()).recent_put(name, bytes);
+            p.read().recent_put(name, bytes);
         }
     }
 }

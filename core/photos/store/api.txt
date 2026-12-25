@@ -3,8 +3,10 @@ crate: pub mod album
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod pmtiles
+crate: pub mod shared
 crate: pub use commonty_storage_media::cache
 crate: pub use library::
+crate: pub use shared::Shared
 crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which
 crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which :: Half
 crate::album: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Which :: Original
@@ -52,6 +54,7 @@ crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Resu
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::library: #[derive(Clone)] pub struct Photos
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub favourite: bool
@@ -145,7 +148,6 @@ crate::library: pub fn read_original(b: &dyn Blobs, name: &str) -> Result<Vec<u8
 crate::library: pub fn screen_name(id: &[u8; 32]) -> String
 crate::library: pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String>
 crate::library: pub struct Made<'a>
-crate::library: pub struct Photos
 crate::library: pub struct Placed
 crate::library: pub struct Placed :: pub content: String
 crate::library: pub struct Placed :: pub id: [u8; 32]
@@ -200,3 +202,12 @@ crate::pmtiles: pub struct PmTiles<S: Source>
 crate::pmtiles: pub struct PmTiles<S: Source> :: pub header: Header
 crate::pmtiles: pub trait Source: Send + Sync
 crate::pmtiles: pub trait Source: Send + Sync :: fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String>
+crate::shared: impl Deref for Change<'_>
+crate::shared: impl DerefMut for Change<'_>
+crate::shared: impl Drop for Change<'_>
+crate::shared: impl Shared
+crate::shared: impl Shared :: pub fn new(p: Photos) -> Shared
+crate::shared: impl Shared :: pub fn read(&self) -> Arc<Photos>
+crate::shared: impl Shared :: pub fn write(&self) -> Change<'_>
+crate::shared: pub struct Change<'a>
+crate::shared: pub struct Shared

@@ -45,7 +45,7 @@ impl Drop for Done {
 /// What photos_mend.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait PhotosMendExt {
     fn photos_mend(&self);
-    fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool;
+    fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool;
 }
 
 impl PhotosMendExt for Device {
@@ -58,16 +58,16 @@ impl PhotosMendExt for Device {
         // dates first: a frame's tiles go into the month it then shows under
         let (mut moved, mut read) = (0usize, 0usize);
         loop {
-            let ids: Vec<[u8; 32]> = p.read().unwrap_or_else(|e| e.into_inner()).undated().into_iter().take(BATCH).collect();
+            let ids: Vec<[u8; 32]> = p.read().undated().into_iter().take(BATCH).collect();
             if ids.is_empty() { break; }
             for id in ids {
                 if self.photos_unlocked().is_err() { return; }
-                let own = match p.read().unwrap_or_else(|e| e.into_inner()).own_date(&b, &id) {
+                let own = match p.read().own_date(&b, &id) {
                     Ok(own) => own,
                     Err(e) => { eprintln!("photos: dating stopped, {read} read, {moved} moved: {e}"); return; }
                 };
                 let _one = crate::photos::writer();
-                match p.write().unwrap_or_else(|e| e.into_inner()).redate(&b, &id, own, commonty_app_device::device::now() as i64) {
+                match p.write().redate(&b, &id, own, commonty_app_device::device::now() as i64) {
                     Ok(m) => { read += 1; moved += usize::from(m); }
                     Err(e) => { eprintln!("photos: dating stopped, {read} read, {moved} moved: {e}"); return; }
                 }
@@ -79,13 +79,13 @@ impl PhotosMendExt for Device {
         if !commonty_storage_ffmpeg::still::available() { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
-        let ids: Vec<[u8; 32]> = p.read().unwrap_or_else(|e| e.into_inner()).pictureless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
+        let ids: Vec<[u8; 32]> = p.read().pictureless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
         let mut made = 0usize;
         for (n, id) in ids.into_iter().enumerate() {
             if self.photos_unlocked().is_err() { return; }
             if n > 0 && n % BATCH == 0 { std::thread::sleep(PAUSE); }
             let (src, total, want) = {
-                let lib = p.read().unwrap_or_else(|e| e.into_inner());
+                let lib = p.read();
                 let Some(item) = lib.get(&id, true) else { continue };
                 let want = (item.width, item.height);
                 match lib.frame_source(&b, &id) { Ok((s, t)) => (s, t, want), Err(e) => { eprintln!("photos: frames stopped: {e}"); return; } }
@@ -97,7 +97,7 @@ impl PhotosMendExt for Device {
                 continue;
             };
             let _one = crate::photos::writer();
-            match p.write().unwrap_or_else(|e| e.into_inner()).add_frame(&b, &id, &jpeg) {
+            match p.write().add_frame(&b, &id, &jpeg) {
                 Ok(()) => made += 1,
                 Err(e) => { eprintln!("photos: frames stopped, {made} made: {e}"); return; }
             }
@@ -107,17 +107,17 @@ impl PhotosMendExt for Device {
     // Raw files with no grid picture, given one from their own preview;
     // whether the pass went to its end (not stopped by a lock or a failed
     // read or write)
-    fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool {
+    fn photos_mend_raw(&self, p: &commonty_photos_store::Shared, b: &crate::photos::Store) -> bool {
         let tried_at = self.dir.join("photos").join(RAW_TRIED);
         let kept = std::fs::read_to_string(&tried_at).unwrap_or_default();
         let mut lines = kept.lines();
         let mut tried: HashSet<String> = if lines.next() == Some(RAW_READER) { lines.map(String::from).collect() } else { HashSet::new() };
-        let ids: Vec<[u8; 32]> = p.read().unwrap_or_else(|e| e.into_inner()).rawless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
+        let ids: Vec<[u8; 32]> = p.read().rawless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
         let mut made = 0usize;
         for (n, id) in ids.into_iter().enumerate() {
             if self.photos_unlocked().is_err() { return false; }
             if n > 0 && n % BATCH == 0 { std::thread::sleep(PAUSE); }
-            let got = p.read().unwrap_or_else(|e| e.into_inner()).raw_picture(b, &id);
+            let got = p.read().raw_picture(b, &id);
             let picture = match got {
                 Ok(Some(pic)) => commonty_photos_render::picture(&pic.jpeg, pic.details.orientation.unwrap_or(1)).ok().map(|r| (pic, r)),
                 Ok(None) => None,
@@ -130,7 +130,7 @@ impl PhotosMendExt for Device {
                 continue;
             };
             let _one = crate::photos::writer();
-            match p.write().unwrap_or_else(|e| e.into_inner()).add_raw(b, &id, &pic, &r, commonty_app_device::device::now() as i64) {
+            match p.write().add_raw(b, &id, &pic, &r, commonty_app_device::device::now() as i64) {
                 Ok(()) => made += 1,
                 Err(e) => { eprintln!("photos: raw pictures stopped, {made} made: {e}"); return false; }
             }
