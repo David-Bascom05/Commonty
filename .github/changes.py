@@ -63,6 +63,8 @@ JOBS = {
         + closure(["commonty-storage-net", "commonty-control-worker", "commonty-accounts-worker", "commonty-buckets-files"]),
         "ci-windows": RUST + closure(CI_WINDOWS) + [".github/workflows/os.yml"],
         "engine": closure(["commonty-ci-executor"]) + ["core/ci", ".github/workflows", ".github/actions", "tests/ci/plan-repository.sh"],
+        # the speech listener and the ONNX Runtime it is built on (os.yml keeps that)
+        "listen": ["core/listen", "flake.nix", "flake.lock", ".github/workflows/os.yml"],
     },
     "storage": {"tests": RUST + closure(STORAGE + ["commonty-git", "commonty-git-testing"]) + SETUP
                 + [".github/test-run.py", ".github/workflows/storage.yml"]},
