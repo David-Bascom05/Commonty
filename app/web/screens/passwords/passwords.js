@@ -174,17 +174,19 @@ function listPane(page) {
   search.value = query;
   search.addEventListener("input", () => { query = search.value; picked = null; redrawList(page); });
   const add = async () => { if (!(await settleEdits())) return; startEditing({ type: 1, name: "", login: { username: "", password: "", uris: [] } }); picked = null; redraw(page); };
-  const top = el("div", { className: "pw-top" }, search, el("c-button", { label: "New", onclick: add }));
+  // in Shared links the new thing is a link (a Send), everywhere else an entry
+  const addLink = async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); };
+  const top = el("div", { className: "pw-top" }, search, el("c-button", { label: kind === "links" ? "New link" : "New", onclick: kind === "links" ? addLink : add }));
   return [top, el("div", { className: "pw-list", id: "pw-list", role: "listbox", ariaLabel: "Passwords" }, ...listRows(page, add))];
 }
 
 function listRows(page, add) {
   if (!data) return [];
-  if (kind === "links") return (sends?.sends ?? []).map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
+  if (kind === "links" && sends?.sends?.length) return sends.sends.map((x) => el("c-listitem", { title: x.name, meta: x.type === 1 ? "File" : "Text", selected: sendPicked === x.id, onpick: async () => { if (!(await settleEdits())) return; sendPicked = x.id; endEdit("send"); redraw(page); } }));
   const q = query.trim().toLowerCase();
   const rows = inView().filter((r) => !q || [r.name, r.login?.username, ...(r.login?.uris ?? []).map((u) => u.uri)].filter(Boolean).join(" ").toLowerCase().includes(q));
   if (!live().length && !query && kind === "all") return [];
-  const none = emptyList({ category: kind, query, rows: rows.length });
+  const none = emptyList({ category: kind, query, rows: kind === "links" ? 0 : rows.length });
   if (none) {
     const act = none.does === "clear" ? () => { query = ""; redraw(page); } : none.does === "add" ? add : none.does === "share" ? async () => { if (!(await settleEdits())) return; startSend({ name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }); redraw(page); } : null;
     return [el("div", { className: "pw-none" }, el("p", { text: none.line }), none.action && act ? el("c-button", { label: none.action, variant: "secondary", onclick: act }) : null)];
