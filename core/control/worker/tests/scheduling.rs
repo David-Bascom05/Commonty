@@ -2550,6 +2550,16 @@ impl Day {
 #[test]
 fn controller_rows_written_a_day() {
     use commonty_control_worker::cost::*;
+    // the count itself: a record new, there already, gone; and the root
+    let mut meter = Rows { index: 2, ..Default::default() };
+    meter.stage("a", "x").unwrap();
+    meter.stage("a", "x").unwrap();
+    assert_eq!(meter.written, 2);
+    meter.publish("r").unwrap();
+    assert_eq!(meter.written, 3);
+    meter.remove("a").unwrap();
+    meter.remove("a").unwrap();
+    assert_eq!(meter.written, 5);
     // the whole account's day, written by the controller alone
     let over = |hourly: u64| hourly * 24 > 100_000;
     let run = |legacy: bool| {
